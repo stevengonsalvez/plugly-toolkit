@@ -25,10 +25,10 @@
 #
 #   scripts/handoff.sh dod <file|->
 #       Definition-of-done lint (SKILL.md hard rule 31, references/lanes.md § Definition of done) for any
-#       text sent to a lane: a brief, a nudge, an instruction. It needs a line `DONE: <text>` and a line
+#       text that gives a lane a task: a brief, a handed item, a task-changing instruction (a nudge that keeps the task is not linted). It needs a line `DONE: <text>` and a line
 #       `NOT DONE: <text>` (at the start of a line, after optional spaces, `-`, `*` or `>`), each with real
-#       text: an empty value, a `{{placeholder}}`, `<...>` anywhere in it, an `e.g.` example, TBD/TODO/XXX/n/a or only punctuation is refused, on any such line (a valid pair then an
-#       unfilled duplicate fails), and lines inside a ``` fence are not read. Exit 0 both present, exit 1
+#       text: an empty value, a `{{placeholder}}`, `<...>` anywhere in it, an `e.g.` example (also inside quotes), TBD/TODO/XXX/n/a or only punctuation is refused, on any such line (a valid pair then an
+#       unfilled duplicate fails), and lines inside a ``` or ~~~ fence are not read. Exit 0 both present, exit 1
 #       naming each missing or unfilled line, exit 2 on usage or an unreadable file. Runs for every target,
 #       local or remote. Send nothing on exit 1.
 #
@@ -203,16 +203,41 @@ cmd_check() {
   return "$rc"
 }
 
-# _dod_values <text> <label>: the value after `<label>:` of EVERY matching line, one per line, text inside a ``` fence
-# ignored (a quoted example is not an instruction), both ends trimmed. `DONE` must not match inside `NOT DONE`, so the
-# label is anchored after only space, bullet and quote marks. An empty value prints as an empty line, so it still counts.
-_dod_unfenced() { printf '%s\n' "$1" | awk '/^[[:space:]]*(```|~~~)/ {f = !f; next} !f'; }
-_dod_values() {
-  _dod_unfenced "$1" | grep -E -- "^[[:space:]>*-]*$2:" | sed -E "s/^[[:space:]>*-]*$2:[[:space:]]*//; s/[[:space:]]+\$//"
+# dod lint, one awk pass over the text so an empty value on the last line is seen. A fenced block (``` or ~~~, closed
+# only by the same character at least as long, after any `>` quote marks) is an example, not an instruction, and is
+# skipped. Prints one `label<TAB>reason` line per refusal. `DONE` must not match inside `NOT DONE`: the label is
+# anchored after only space, bullet and quote marks.
+_dod_awk() {
+  awk '
+    function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+    function judge(v,    lv, lc) {
+      lv = tolower(v); lc = lv; sub(/[[:space:][:punct:]]+$/, "", lc)
+      if (lc == "") return "line has no text"
+      uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
+      if (lc ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg |tbd|todo|xxx)/) return "is not filled in: " substr(v, 1, 80)
+      if (lv ~ /\{\{/ || lv ~ /\}\}/ || lv ~ /<.*>/) return "is not filled in: " substr(v, 1, 80)
+      if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
+      return ""
+    }
+    {
+      line = $0; probe = line; sub(/^[ \t>]*/, "", probe)
+      if (probe ~ /^(```|~~~)/) {
+        ch = substr(probe, 1, 1); n = 0
+        while (substr(probe, n + 1, 1) == ch) n++
+        if (!fence) { fence = 1; fch = ch; flen = n; next }
+        if (ch == fch && n >= flen && substr(probe, n + 1) ~ /^[ \t]*$/) fence = 0
+        next
+      }
+      if (fence) next
+      if (match(line, /^[ \t>*-]*NOT DONE:/)) { seen["NOT DONE"] = 1; r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
+      if (match(line, /^[ \t>*-]*DONE:/))     { seen["DONE"] = 1;     r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
+    }
+    END { if (!seen["DONE"]) print "DONE\tno line outside a code fence"; if (!seen["NOT DONE"]) print "NOT DONE\tno line outside a code fence" }
+  '
 }
 
 cmd_dod() {
-  local src="" text label val vals rc=0 lc lv
+  local src="" out label reason rc=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) usage; exit 0 ;;
@@ -223,28 +248,18 @@ cmd_dod() {
     esac
   done
   [ -n "$src" ] || { usage; exit 2; }
-  if [ "$src" = "-" ]; then text="$(cat)" || { printf 'handoff: dod: cannot read stdin\n' >&2; exit 2; }; else
-    { [ -f "$src" ] && [ -r "$src" ]; } || { printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; }
-    text="$(cat -- "$src")" || { printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; }
-  fi
-  for label in 'DONE' 'NOT DONE'; do
-    vals="$(_dod_values "$text" "$label")"
-    if [ -z "$vals" ] && ! _dod_unfenced "$text" | grep -qE -- "^[[:space:]>*-]*$label:"; then
-      printf 'handoff: dod: no "%s:" line outside a code fence\n' "$label" >&2; rc=1; continue
-    fi
-    # every such line must be filled, so a real pair followed by an unfilled duplicate is refused too
-    while IFS= read -r val; do
-      lv="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
-      lc="$(printf '%s' "$lv" | sed -E 's/[[:space:][:punct:]]+$//')"   # "TBD." is TBD
-      case "$lc" in
-        "") printf 'handoff: dod: "%s:" line has no text\n' "$label" >&2; rc=1 ;;
-        tbd|todo|xxx|n/a|na|'e.g'*|'eg '*) printf 'handoff: dod: "%s:" is not filled in: %s\n' "$label" "$(printf '%s' "$val" | cut -c1-80)" >&2; rc=1 ;;
-        *) case "$lv" in *'{{'*|*'}}'*|*'<'*'>'*) printf 'handoff: dod: "%s:" is not filled in: %s\n' "$label" "$(printf '%s' "$val" | cut -c1-80)" >&2; rc=1 ;; esac ;;
-      esac
-      case "$lc" in ""|*[[:alnum:]]*) ;; *) printf 'handoff: dod: "%s:" has no words in it: %s\n' "$label" "$(printf '%s' "$val" | cut -c1-80)" >&2; rc=1 ;; esac
-    done <<<"$vals"
-  done
-  [ "$rc" -eq 0 ] || printf 'handoff: dod: every instruction to a lane carries a task-shaped DONE: line and NOT DONE: line (references/lanes.md § Definition of done); send nothing.\n' >&2
+  if [ "$src" != "-" ] && ! { [ -f "$src" ] && [ -r "$src" ]; }; then printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; fi
+  # the text plus a status line, so a read error is told from empty input and a trailing empty value survives
+  if [ "$src" = "-" ]; then out="$(cat; echo "@rc=$?")"; else out="$(cat -- "$src"; echo "@rc=$?")"; fi
+  case "$out" in
+    *"@rc=0") out="${out%@rc=0}" ;;
+    *) printf 'handoff: dod: cannot read %s\n' "$([ "$src" = "-" ] && echo stdin || echo "$src")" >&2; exit 2 ;;
+  esac
+  while IFS=$'\t' read -r label reason; do
+    [ -n "$label" ] || continue
+    printf 'handoff: dod: "%s:" %s\n' "$label" "$reason" >&2; rc=1
+  done < <(printf '%s' "$out" | _dod_awk)
+  [ "$rc" -eq 0 ] || printf 'handoff: dod: a brief, handed item or task-changing instruction to a lane carries a task-shaped DONE: line and NOT DONE: line (references/lanes.md § Definition of done); send nothing.\n' >&2
   return "$rc"
 }
 
