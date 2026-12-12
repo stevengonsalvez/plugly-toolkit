@@ -11,6 +11,9 @@ const TOOL_CONFIG = JSON.parse(
     execSync('node bootstrap.js --dump-config', { cwd: __dirname }).toString()
 );
 
+// Windows resolves home from USERPROFILE, so pin every home a child could pick to one throwaway dir.
+const sandboxHomeEnv = (home) => ({ ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: home });
+
 const ALWAYS_COPY_RULES = [
     'rule-interpreter-rule.md',
     'rulestyle-rule.md',
@@ -194,6 +197,115 @@ printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","SPECS_DIR":"%s","BRANCH":"%s"}\n'
         for (const rule of ALWAYS_COPY_RULES) {
             expect(fs.existsSync(path.join(destDir, rule))).toBe(true);
         }
+    });
+
+    it.each(['codex', 'claude-code-4.5'])('rejects remote %s bootstrap without an explicit target home', (tool) => {
+        const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-guard-'));
+        try {
+            expect(() => execSync(`node bootstrap.js --tool=${tool}`, {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: { ...sandboxHomeEnv(sandboxHome), SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
+            })).toThrow(/Remote bootstrap requires --homeDir=<agent-home>[\s\S]*--runtimeUser=<name>/);
+        } finally {
+            fs.rmSync(sandboxHome, { recursive: true, force: true });
+        }
+    });
+
+    describe('remote bootstrap with a declared runtime owner', () => {
+        let sandboxHome;
+        // An unclonable reflect-kb source fails fast instead of fetching from the network.
+        const remoteEnv = (extra) => ({
+            ...sandboxHomeEnv(sandboxHome),
+            REFLECT_KB_SOURCE: 'offline-reflect-kb',
+            SUDO_USER: undefined,
+            SSH_TTY: undefined,
+            SSH_CONNECTION: undefined,
+            ...extra,
+        });
+        const installedSkill = () => path.join(sandboxHome, '.codex', 'skills', 'make-a-goal', 'SKILL.md');
+
+        beforeEach(() => {
+            sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-owner-'));
+        });
+        afterEach(() => {
+            fs.rmSync(sandboxHome, { recursive: true, force: true });
+        });
+
+        it('rejects an SSH install whose declared owner is not the current user', () => {
+            expect(() => execFileSync('node', ['bootstrap.js', '--tool=codex', '--runtimeUser=not-the-runtime-owner'], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv({ SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' }),
+            })).toThrow(/Remote bootstrap requires --homeDir/);
+            expect(fs.existsSync(path.join(sandboxHome, '.codex'))).toBe(false);
+        });
+
+        // A preloaded stub reproduces a login whose HOME equals its passwd home, which the old guard trusted.
+        const writeUserInfoStub = (body) => {
+            const stub = path.join(sandboxHome, 'user-info-stub.cjs');
+            fs.writeFileSync(stub, `const os = require('os'); const real = os.userInfo; ${body}`);
+            return stub;
+        };
+        const expectRefused = (stub, args, env) => {
+            expect(() => execFileSync('node', ['--require', stub, 'bootstrap.js', '--tool=codex', ...args], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv(env),
+            })).toThrow(/Remote bootstrap requires --homeDir/);
+            expect(fs.existsSync(path.join(sandboxHome, '.codex'))).toBe(false);
+        };
+
+        it('rejects an SSH install when HOME equals the passwd home but no owner is declared', () => {
+            const stub = writeUserInfoStub('os.userInfo = (...a) => ({ ...real(...a), homedir: process.env.HOME });');
+            expectRefused(stub, [], { SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' });
+        });
+
+        it('rejects an SSH_TTY-only login with no declared owner', () => {
+            const stub = writeUserInfoStub('os.userInfo = (...a) => ({ ...real(...a), homedir: process.env.HOME });');
+            expectRefused(stub, [], { SSH_TTY: '/dev/pts/0' });
+        });
+
+        it('rejects a declared owner that sudo has switched away from', () => {
+            const stub = writeUserInfoStub('os.userInfo = (...a) => real(...a);');
+            expectRefused(stub, [`--runtimeUser=${os.userInfo().username}`], {
+                SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22',
+                SUDO_USER: 'someone-else',
+            });
+        });
+
+        it('treats a uid with no passwd entry as an owner that is not established', () => {
+            const stub = writeUserInfoStub("os.userInfo = () => { throw new Error('uv_os_get_passwd returned ENOENT'); };");
+            expectRefused(stub, [`--runtimeUser=${os.userInfo().username}`], { SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' });
+        });
+
+        it('installs into the current home over SSH when the declared owner is the current user', () => {
+            execFileSync('node', ['bootstrap.js', '--tool=codex', `--runtimeUser=${os.userInfo().username}`], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv({ SSH_TTY: '/dev/pts/0' }),
+            });
+            expect(fs.existsSync(installedSkill())).toBe(true);
+        });
+
+        it('installs into the current home without SSH and without a declared owner', () => {
+            execFileSync('node', ['bootstrap.js', '--tool=codex'], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv(),
+            });
+            expect(fs.existsSync(installedSkill())).toBe(true);
+        });
+    });
+
+    it('preserves equals signs in --homeDir', () => {
+        const targetHome = path.join(tempDir, 'agent=blue');
+        execFileSync('node', ['bootstrap.js', '--tool=codex', `--homeDir=${targetHome}`], {
+            cwd: __dirname,
+            stdio: 'pipe',
+            env: { ...process.env, SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
+        });
+        expect(fs.existsSync(path.join(targetHome, '.codex', 'skills', 'make-a-goal', 'SKILL.md'))).toBe(true);
     });
 
     it('deploys packages structure to antigravity home directory with template substitutions and setup-external.sh', () => {
@@ -755,15 +867,16 @@ describe('Ainb scoped Codex home (~/.agents-in-a-box/codex-home)', () => {
         }
     });
 
+    const scopedHomeOf = (mockHomeDir) => path.join(mockHomeDir, '.agents-in-a-box', 'codex-home');
+    const codexSkillsOf = (mockHomeDir) => path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'skills');
+
     const runBootstrap = (mockHomeDir) => {
-        execSync(`node bootstrap.js --tool=${tool} --homeDir=${mockHomeDir}`, {
+        execFileSync('node', ['bootstrap.js', `--tool=${tool}`, `--homeDir=${mockHomeDir}`], {
+            cwd: __dirname,
             stdio: 'pipe',
             env: { ...process.env },
         });
     };
-
-    const scopedHomeOf = (mockHomeDir) => path.join(mockHomeDir, '.agents-in-a-box', 'codex-home');
-    const codexSkillsOf = (mockHomeDir) => path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'skills');
 
     // A skill bootstrap always deploys, used as the canary for reconciliation.
     const CANARY = 'interview';
@@ -848,6 +961,8 @@ describe('Ainb scoped Codex home (~/.agents-in-a-box/codex-home)', () => {
         const script = fs.readFileSync(
             path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh'), 'utf8');
         expect(script).toContain('--reconcile-scoped-skills');
+        expect(script).toContain(`export HOME='${mockHomeDir}'`);
+        expect(script).toContain(`--reconcile-scoped-skills --homeDir='${mockHomeDir}'`);
 
         // Simulate the clone, then run the callback the script emits.
         const lateSkill = path.join(codexSkillsOf(mockHomeDir), 'late-external-skill');
@@ -861,6 +976,21 @@ describe('Ainb scoped Codex home (~/.agents-in-a-box/codex-home)', () => {
         const linked = path.join(scopedHomeOf(mockHomeDir), 'skills', 'late-external-skill');
         expect(fs.lstatSync(linked).isSymbolicLink()).toBe(true);
         expect(fs.readFileSync(path.join(linked, 'SKILL.md'), 'utf8')).toBe('cloned by setup-external\n');
+    });
+
+    it('shell-quotes generated external installer home paths', () => {
+        const marker = path.join(tempDir, 'injected-marker');
+        const mockHomeDir = path.join(tempDir, `home-$(touch\${IFS}${marker})`);
+        fs.mkdirSync(scopedHomeOf(mockHomeDir), { recursive: true });
+
+        runBootstrap(mockHomeDir);
+
+        const script = fs.readFileSync(
+            path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh'), 'utf8');
+        const exportLine = script.split('\n').find(line => line.startsWith('export HOME='));
+        expect(exportLine).toBe(`export HOME='${mockHomeDir}'`);
+        execFileSync('bash', ['-c', exportLine], { cwd: tempDir, stdio: 'pipe' });
+        expect(fs.existsSync(marker)).toBe(false);
     });
 
     it('does not create a scoped home that ainb has not created yet', () => {

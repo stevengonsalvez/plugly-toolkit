@@ -154,6 +154,19 @@ node bootstrap.js --tool=codex
 node bootstrap.js --tool=copilot
 node bootstrap.js --tool=gemini
 
+# Remote SSH target: over SSH (SSH_CONNECTION or SSH_TTY set) a home install
+# without --homeDir is refused, even when you are in your own home, because the
+# login user may not own the agent runtime. Resolve the process owner first.
+# Use an absolute script path: `sudo -i` starts in the target user's home, so a
+# relative bootstrap.js is not found. env_reset also drops SSH_CONNECTION, so the
+# guard cannot see the SSH session there; always pass --homeDir explicitly.
+sudo -iu claude node "$PWD/bootstrap.js" --tool=codex --homeDir=/home/claude
+# Logged in over SSH as the runtime owner itself (here `claude`): name it to use
+# your own home. --runtimeUser must equal the current user, and a sudo hop from
+# another user is refused. CLI change: SSH runs that used to install silently into
+# the login's own home now need --homeDir or --runtimeUser.
+node bootstrap.js --tool=codex --runtimeUser=claude
+
 # Verify everything landed (read-only)
 node bootstrap.js --tool=claude-code-4.5 --verify
 
