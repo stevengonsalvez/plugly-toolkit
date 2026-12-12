@@ -23,6 +23,14 @@
 #       reference plus one boundary character), not the whole line, so a second host-local path on the
 #       same line is still reported.
 #
+#   scripts/handoff.sh dod <file|->
+#       Definition-of-done lint (SKILL.md hard rule 31, references/lanes.md § Definition of done) for any
+#       text sent to a lane: a brief, a nudge, an instruction. It needs a line `DONE: <text>` and a line
+#       `NOT DONE: <text>` (at the start of a line, after optional spaces, `-`, `*` or `>`), each with real
+#       text: an empty value, a `{{placeholder}}`, `<...>` or TBD/TODO/XXX is refused. Exit 0 both present, exit 1
+#       naming each missing or unfilled line, exit 2 on usage or an unreadable file. Runs for every target,
+#       local or remote. Send nothing on exit 1.
+#
 # The inbox and $CM_HOME stay local to the concertmaster's host by design: never tell a lane to
 # read them. Durable content (plans, specs, evidence kept after the task) goes to a GitHub issue
 # or Discussion instead of a shared file. Every CLI call goes through cm_cli, under cm_timeout.
@@ -194,11 +202,45 @@ cmd_check() {
   return "$rc"
 }
 
+# _dod_value <text> <label>: prints the value after `<label>:` of the first matching line, else nothing.
+# `DONE` must not match inside `NOT DONE`, so the label is anchored after only space, bullet and quote marks.
+_dod_value() {
+  printf '%s\n' "$1" | grep -E -m1 -- "^[[:space:]>*-]*$2:" | sed -E "s/^[[:space:]>*-]*$2:[[:space:]]*//"
+}
+
+cmd_dod() {
+  local src="" text label val rc=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help) usage; exit 0 ;;
+      -) [ -z "$src" ] || { usage; exit 2; }; src="-"; shift ;;
+      --) shift; [ $# -eq 1 ] && [ -z "$src" ] || { usage; exit 2; }; src="$1"; shift ;;
+      -*) usage; exit 2 ;;
+      *) [ -z "$src" ] || { usage; exit 2; }; src="$1"; shift ;;
+    esac
+  done
+  [ -n "$src" ] || { usage; exit 2; }
+  if [ "$src" = "-" ]; then text="$(cat)"; else
+    { [ -f "$src" ] && [ -r "$src" ]; } || { printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; }
+    text="$(cat -- "$src")" || { printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; }
+  fi
+  for label in 'DONE' 'NOT DONE'; do
+    val="$(_dod_value "$text" "$label")"
+    case "$val" in
+      "") printf 'handoff: dod: no "%s:" line with text\n' "$label" >&2; rc=1 ;;
+      *'{{'*|*'}}'*|'<'*'>'|TBD|TODO|XXX|tbd|todo|xxx) printf 'handoff: dod: "%s:" is not filled in: %s\n' "$label" "$(printf '%s' "$val" | cut -c1-80)" >&2; rc=1 ;;
+    esac
+  done
+  [ "$rc" -eq 0 ] || printf 'handoff: dod: every instruction to a lane carries a task-shaped DONE: line and NOT DONE: line (references/lanes.md § Definition of done); send nothing.\n' >&2
+  return "$rc"
+}
+
 verb="${1:-}"
 [ $# -eq 0 ] || shift
 case "$verb" in
   share) cmd_share "$@" ;;
   check) cmd_check "$@" ;;
+  dod) cmd_dod "$@" ;;
   -h|--help|help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac
