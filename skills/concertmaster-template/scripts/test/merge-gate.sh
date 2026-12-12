@@ -926,11 +926,12 @@ rvout "warning: two ignored rows give one WARNING line, second on stdout, exit 0
 [ "$(sed -n 1p <<<"$RVO")" = "CLEAN codex=APPROVED head=$H" ] && [[ "$(sed -n 2p <<<"$RVO")" == "WARNING: 2 journal row(s) mention #1 at ${H12:0:7} "*"(newest: 2026-12-11T00:00:05Z review of #1 at $H12, CLEAN)" ]] \
   && ok "warning: the count is 2, the newest row is named and ends without a stray ?" || bad "warning: text ($RVO)"
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
-printf '2026-12-11T00:00:05Z review #1 %s \033[31m findings=9001 line=9002 %s\r\n' "$H12" "$(printf 'x%.0s' $(seq 1 150))" >> "$JN/pr-sweeper/journal.md"
+printf '2026-12-11T00:00:05Z review #1 %s \033[31m\r findings=9001 line=9002 %s\n' "$H12" "$(printf 'x%.0s' $(seq 1 150))" >> "$JN/pr-sweeper/journal.md"
 rvout "warning: a row with ESC, CR and over 120 bytes still gives one WARNING line" 0 2 1 "$RV" 1 "$H"
 W2="$(sed -n 2p <<<"$RVO")"; W2N="${W2#*(newest: }"; W2N="${W2N%)}"
-! LC_ALL=C grep -q '[^[:print:]]' <<<"$W2" && [ "${#W2N}" -eq 120 ] \
-  && ok "warning: ESC and CR become ?, and the newest row is cut at 120 bytes" || bad "warning: sanitised ($(od -c <<<"$W2" | head -3))"
+W2X="$(printf '2026-12-11T00:00:05Z review #1 %s ?[31m? findings=9001 line=9002 %s' "$H12" "$(printf 'x%.0s' $(seq 1 150))" | cut -c1-120)"
+! LC_ALL=C grep -q '[^[:print:]]' <<<"$W2" && [ "$W2N" = "$W2X" ] \
+  && ok "warning: ESC and CR inside the first 120 bytes become ?, exactly, and the row is cut at 120 bytes" || bad "warning: sanitised (got [$W2N] want [$W2X])"
 X=abcdef0123456789abcdef0123456789abcdef01
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:05Z review of #1 at %s, CLEAN\n' "${X:0:12}" >> "$JN/pr-sweeper/journal.md"
