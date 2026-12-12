@@ -182,5 +182,24 @@ ln -sfn "$ROOT/target" "$CM_HOME/watch/pr-7.alive"
 [ ! -L "$CM_HOME/watch/pr-7.alive" ] && [ -s "$CM_HOME/watch/pr-7.alive" ] && [ ! -e "$ROOT/target" ] && [ -z "$(find "$CM_HOME/watch" -name '.pr-7.alive.*')" ] \
   && pass "a stamp name that is a symlink is replaced, never followed, and no temp file is left" || fail "stamp link" "$(ls -la "$CM_HOME/watch")"
 
+# a conclusion counts only on a finished run; one id per queued run; a never-start id never covers a finished run
+printf '#!/usr/bin/env bash\necho "CLEAN codex=APPROVED head=%s"\nexit 0\n' "$H" > "$FAKE/review-verdict.sh"
+waive billing "$H" '[5001]'
+pr OPEN "$H" '[{"__typename":"CheckRun","status":"QUEUED","conclusion":"SUCCESS","detailsUrl":"'"$JOB"'/5001"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]' "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^checks-red checks=0/2' <<<"$OUT" && pass "a QUEUED row carrying conclusion SUCCESS is not a passed check: checks-red, never ready" || fail "queued success" "$RC/$OUT"
+pr OPEN "$H" '[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"'"$JOB"'/5001"},{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"'"$JOB"'/5001"}]' "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 3 ] && grep -q 'the rest queued' <<<"$OUT" && pass "two queued rows with one job id are never waived" || fail "dup id" "$RC/$OUT"
+waive billing "$H" '[5001,6001]'
+pr OPEN "$H" '[{"__typename":"CheckRun","status":"QUEUED","detailsUrl":"'"$JOB"'/5001"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"'"$JOB"'/6001"}]' "in-session review: /codex:review APPROVED at $H"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^checks-red checks=0/2' <<<"$OUT" && pass "a never-start id that names a finished failed run does not waive it: checks-red" || fail "overlap" "$RC/$OUT"
+# a directory at the stamp name is refused, nothing moved into it
+rm -f -- "$CM_HOME/watch/pr-7.alive"; mkdir "$CM_HOME/watch/pr-7.alive"; pr OPEN "$H" "$RUN" ""
+OUT="$("$W" 7 "$H" --interval 0 --max 0 2>&1)"
+grep -q 'pr-7.alive is a directory' <<<"$OUT" && [ -z "$(ls -A "$CM_HOME/watch/pr-7.alive")" ] && [ -z "$(find "$CM_HOME/watch" -name '.pr-7.alive.*')" ] \
+  && pass "a directory at the stamp name is refused and nothing is moved into it" || fail "stamp dir" "$OUT"
+rmdir "$CM_HOME/watch/pr-7.alive"
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

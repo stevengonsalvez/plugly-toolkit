@@ -52,7 +52,13 @@ umask 077
 DIR="$CM_HOME/watch"; mkdir -p "$DIR" || exit 1
 [ -d "$DIR" ] && [ ! -L "$DIR" ] || { cm_warn "pr-watch.sh: $DIR is not a directory (a symlink is refused)"; exit 1; }
 # the stamp goes to a new file first (mktemp never follows a link), then is renamed over the name
-stamp() { local t; t="$(mktemp "$DIR/.pr-$PR.alive.XXXXXX")" && printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$t" && mv -f -- "$t" "$DIR/pr-$PR.alive"; }
+# a directory at the stamp name is refused (mv would move the stamp into it); a failed write leaves no temp file
+stamp() {
+  local t
+  [ ! -d "$DIR/pr-$PR.alive" ] || { cm_warn "pr-watch.sh: $DIR/pr-$PR.alive is a directory: no stamp written"; return 1; }
+  t="$(mktemp "$DIR/.pr-$PR.alive.XXXXXX")" || return 1
+  { printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$t" && mv -f -- "$t" "$DIR/pr-$PR.alive"; } || { rm -f -- "$t"; return 1; }
+}
 pending="no read yet"
 # a repo with no CI (merge.per_repo.<repo>.wait_for_checks: false) is finished with no check at all
 WAIT_CHECKS="$(cm_cfg_json ".merge.per_repo[\"$CM_REPO\"].wait_for_checks | tostring" '"true"')"
@@ -74,7 +80,9 @@ while :; do
       # a check run is finished when its status is COMPLETED; a status context when its state is not PENDING or EXPECTED
       read -r total ndone ok queued nq < <(jq -r '[.statusCheckRollup[] | objects
           | if .__typename == "StatusContext" then {fin: ((.state // "") | IN("PENDING", "EXPECTED") | not), ok: (.state == "SUCCESS"), q: false}
-            else {fin: ((.status // "") == "COMPLETED"), ok: ((.conclusion // "") | IN("SUCCESS", "SKIPPED", "NEUTRAL")), q: ((.status // "") == "QUEUED")} end]
+            else ((.status // "") == "COMPLETED") as $f
+              # a conclusion counts only on a finished run: a QUEUED row that carries one is still queued, never passed
+              | {fin: $f, ok: ($f and ((.conclusion // "") | IN("SUCCESS", "SKIPPED", "NEUTRAL"))), q: ((.status // "") == "QUEUED")} end]
         | "\(length) \(map(select(.fin)) | length) \(map(select(.ok)) | length) \(map(select(.fin | not) | select(.q | not)) | length) \(map(select(.q)) | length)"' <<<"$v" 2>/dev/null)
       fin=0; waived=0
       # an element that is not an object, a status context with no state, or a failed read: never a finished rollup
@@ -90,12 +98,13 @@ while :; do
         ev="$(cm_timeout "${CM_GH_TIMEOUT:-60}" "$HERE/pr-evidence.sh" "$PR" "$HEAD" --json 2>/dev/null </dev/null)" || true
         # the queued runs by their check-run id, picked by the same rule that counted nq (the details url is this repo's
         # https://github.com/<org>/<repo>/actions/runs/<run>/job/<id>, as pr-evidence.sh reads it); a queued run with no
-        # such url cannot be waived (one id, or "none", per queued run: the same select as nq, so none is skipped)
+        # such url cannot be waived (one id, or "none", per queued run: the same select as nq, so none is skipped), and two
+        # queued rows with one id are never waived
         qids="$(jq -c --arg slug "$(tr '[:upper:]' '[:lower:]' <<<"$SLUG")" '[.statusCheckRollup[] | objects | select(.__typename != "StatusContext" and (.status // "") == "QUEUED")
                  | ((.detailsUrl // "") | strings | capture("\\Ahttps://github\\.com/(?<r>[^/]+/[^/]+)/actions/runs/[0-9]+/job/(?<id>[0-9]+)(\\?.*)?\\z")?
                     | select((.r | ascii_downcase) == $slug) | .id | tonumber) // "none"]' <<<"$v" 2>/dev/null)" || qids='["none"]'
         if jq -e --arg h "$HEAD" --argjson q "$qids" '.mode == "billing" and .head == $h
-             and ($q | length > 0) and ($q | all(type == "number")) and ((.neverstart | arrays) as $n | $q | all(. as $i | $n | index($i)))
+             and ($q | length > 0) and ($q | all(type == "number")) and ($q | unique | length) == ($q | length) and ((.neverstart | arrays) as $n | $q | all(. as $i | $n | index($i)))
              and (.reasons | type == "array") and ([.reasons[] | select((type != "string") or startswith("checks-") or startswith("api-error") or . == "evaluation-failed")] | length == 0)' \
              >/dev/null 2>&1 <<<"$ev"; then fin=1; waived=1
         else pending="checks $ndone/$total finished (the rest queued)"; fi
