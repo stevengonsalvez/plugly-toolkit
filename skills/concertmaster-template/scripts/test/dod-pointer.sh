@@ -18,10 +18,10 @@ ptr "plain text gets the pointer once, after a space" "Resumed after a restart."
 ptr "text that already ends with it is unchanged" "Resumed. $P" "Resumed. $P"
 ptr "reuse is exact: the helper applied twice equals once" "$(cm_with_dod_pointer 'Resumed.')" "Resumed. $P"
 ptr "trailing space after the pointer does not add a second one" "Resumed. $P " "Resumed. $P "
-ptr "trailing newline and tabs after the pointer do not add a second one" "$(printf 'Resumed. %s\t \n' "$P")" "$(printf 'Resumed. %s\t \n' "$P")"
+ptr "trailing tab, space and newline after the pointer do not add a second one" "Resumed. $P"$'\t \n' "Resumed. $P"$'\t \n'
 ptr "a pointer quoted mid-text does not suppress the real one" "Your status said: $P then stopped." "Your status said: $P then stopped. $P"
 ptr "a slash command is left untouched" "/loop /concertmaster tick" "/loop /concertmaster tick"
-ptr "a slash command that mentions the pointer words is untouched" "/loop re-arm" "/loop re-arm"
+ptr "a slash command that contains the pointer words is untouched" "/note $P later" "/note $P later"
 ptr "empty text gets just the pointer" "" " $P"
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
