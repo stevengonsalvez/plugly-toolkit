@@ -40,7 +40,7 @@ shareable() {
     awk -v allow="$ALLOW_SECTIONS" -v allowtop="$ALLOW_TOPLEVEL" -v keyre="$UPDATE_KEY_RE" -v dq3='"""' -v sq3="'''" '
         function flush(  i) { for (i = 1; i <= nbuf; i++) print buf[i]; nbuf = 0 }
         # In a basic multiline string a backslash-escaped quote or backslash must not count as a delimiter.
-        function unesc(s) { gsub(/\\\\/, "", s); gsub(/\\"/, "", s); return s }
+        function unesc(s) { gsub(/\\\\/, "x", s); gsub(/\\"/, "x", s); return s }
         # Inside a dropped multiline string value: drop every line up to and including the closing delimiter.
         skip != "" { if (index((skip == dq3) ? unesc($0) : $0, skip) > 0) skip = ""; next }
         /^[[:space:]]*(#|$)/ { buf[++nbuf] = $0; next }
@@ -134,6 +134,8 @@ EOF
     update_key_case $'check_for_update_on_startup = """one line private acme"""\nmodel = "gpt-5.6-terra"' 'model = "gpt-5.6-terra"' multiline-closed-same-line
     update_key_case $'check_for_update_on_startup = """\nprivate \\"""\nmodel = "leak"\n"""' '' multiline-escaped-delimiter
     update_key_case $'check_for_update_on_startup = """x \\"""\nmodel = "leak"\n"""' '' multiline-escaped-delimiter-on-opener
+    update_key_case $'check_for_update_on_startup = """\na ""\\"" b\nmodel = "leak"\n"""' '' multiline-escaped-quote-between-quotes
+    update_key_case $'check_for_update_on_startup = """a ""\\"" b\nmodel = "leak"\n"""' '' multiline-escaped-quote-between-quotes-on-opener
     # Dropped sections, their keys, their comments, and any un-vetted section.
     for forbidden in 'projects' 'trust_level' 'model_verbosity = "high"' 'notify =' 'acme' 'model_providers' 'base_url' 'env_key'; do
         grep -qF -- "$forbidden" <<<"$got" && { echo "self-check FAILED: leaked $forbidden"; exit 1; }
