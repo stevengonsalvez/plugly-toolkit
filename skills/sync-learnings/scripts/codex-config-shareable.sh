@@ -72,6 +72,7 @@ model = "gpt-5.6-terra"
 model_verbosity = "low"
 model_reasoning_summary = "none"
 hide_agent_reasoning = true
+check_for_update_on_startup = false
 notify = ["/Applications/Some.app/bin", "turn-ended"]
 
 # explains the next section
@@ -92,7 +93,7 @@ base_url = "https://llm.internal.acme.example/v1"
 env_key = "ACME_LLM_KEY"
 EOF
     got="$(shareable "$fixture")"
-    for expected in 'model = "gpt-5.6-terra"' 'model_verbosity = "low"' 'model_reasoning_summary = "none"' 'hide_agent_reasoning = true' '[tui]' 'notifications = false' '# explains the next section'; do
+    for expected in 'model = "gpt-5.6-terra"' 'model_verbosity = "low"' 'model_reasoning_summary = "none"' 'hide_agent_reasoning = true' 'check_for_update_on_startup = false' '[tui]' 'notifications = false' '# explains the next section'; do
         grep -qF -- "$expected" <<<"$got" || { echo "self-check FAILED: missing $expected"; exit 1; }
     done
     # Dropped sections, their keys, their comments, and any un-vetted section.
