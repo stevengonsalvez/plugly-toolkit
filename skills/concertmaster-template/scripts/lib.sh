@@ -373,10 +373,11 @@ cm_resume_lock_held() {
 # cm_timeout <seconds> <cmd...>: timeout(1), gtimeout(1), or a perl alarm.
 cm_timeout() {
   local secs="$1"; shift
+  # CM_TIMEOUT_KILL_S (unset: none): SIGKILL that long after TERM, for a caller that must stay bounded when a child ignores TERM
   if command -v timeout >/dev/null 2>&1; then
-    timeout "$secs" "$@"
+    timeout ${CM_TIMEOUT_KILL_S:+-k "$CM_TIMEOUT_KILL_S"} "$secs" "$@"
   elif command -v gtimeout >/dev/null 2>&1; then
-    gtimeout "$secs" "$@"
+    gtimeout ${CM_TIMEOUT_KILL_S:+-k "$CM_TIMEOUT_KILL_S"} "$secs" "$@"
   else
     perl -e 'alarm shift; exec @ARGV or exit 127' "$secs" "$@"
   fi
@@ -430,16 +431,19 @@ cm_merge_line_check() {
     echo "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: $(_cm_merge_word "${w%%=*}"))"; return 1
   done
 }
-# _cm_merge_word <word>: a refused word, shown only when it is a bare lower-case flag (--body, -t) or a placeholder ({pr});
-# anything else, a NAME=value or --token=value included, prints as "(a word not shown)", so a credential is never echoed
+# _cm_merge_word <word>: a refused word, shown only when it is a short bare lower-case flag (--body, -t: a dash or
+# two, then at most 23 ASCII letters or dashes) or a placeholder ({pr}); anything else, a NAME=value, --token=value or a long flag-shaped word
+# included, prints as "(a word not shown)", so a credential is never echoed
 _cm_merge_word() {
-  if [[ "$1" =~ ^-{1,2}[a-z][a-z-]*$ || "$1" =~ ^\{[a-z]+\}$ ]]; then printf '%s' "$1"; else printf '(a word not shown)'; fi
+  local LC_ALL=C
+  if [[ "$1" =~ ^-{1,2}[a-z][a-z-]{0,22}$ || "$1" =~ ^\{[a-z]+\}$ ]]; then printf '%s' "$1"; else printf '(a word not shown)'; fi
 }
 # cm_merge_str <config json> <jq path>: a merge-line field read the one way merge.sh and config-check.sh both use: absent
 # or null is empty, a string is printed (the caller's $(...) drops its trailing newlines, so a YAML block scalar's final
 # LF goes; any other CR or LF is refused by cm_merge_line_check), and any other type (a list, a number) returns 1
 cm_merge_str() {
-  printf '%s' "$1" | jq -er "($2) as \$v | if \$v == null then \"\" elif (\$v | type) == \"string\" then \$v else error(\"not a string\") end" 2>/dev/null
+  # a NUL inside the string is refused here: the caller's $(...) would drop it and join the words around it
+  printf '%s' "$1" | jq -er "($2) as \$v | if \$v == null then \"\" elif (\$v | type) == \"string\" and (\$v | explode | any(. == 0) | not) then \$v else error(\"not a string\") end" 2>/dev/null
 }
 
 # Standing-lane names. ONE definition, used by teardown.sh (lead and concertmaster mode) and followups.sh
