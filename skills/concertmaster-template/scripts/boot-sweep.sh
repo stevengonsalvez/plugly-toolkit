@@ -212,7 +212,7 @@ while IFS='|' read -r handle wt; do
   normwt="$(printf '%s' "$wt" | sed -E 's#/\.(/|$)#/#g; s#//+#/#g; s#(.)/+$#\1#')"
   # a session put to sleep on purpose (lane-health.sh sleep) is never nudged, the concertmaster's own row included
   if [ -n "$ASLEEP" ] && grep -qxF -- "$normwt" <<<"$ASLEEP"; then add "$name" "$handle" asleep "ledger state asleep: never nudged"; continue; fi
-  is_cm=0; text="$NUDGE"
+  is_cm=0; text="$(cm_with_dod_pointer "$NUDGE")"
   if [ -n "$CM_LEDGER_PATH" ] && [ "$normwt" = "$CM_LEDGER_PATH" ] || grep -qE "$CM_PATH_RE" <<<"$normwt"; then is_cm=1; text="$NUDGE_CM"; fi
   [ "$is_cm" = 1 ] && CM_HANDLES="$CM_HANDLES $handle"
   if [ -n "$LEDGER_HOLD" ]; then add "$name" "$handle" report "the ledger cannot be read ($LEDGER_HOLD): not nudged, fix the ledger"; kept=$((kept+1)); continue; fi

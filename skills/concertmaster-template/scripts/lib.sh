@@ -383,6 +383,20 @@ cm_timeout() {
 }
 
 cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+# cm_with_dod_pointer <text>: hard rule 31 for a message that keeps a lane on its current task (a resume, boot, tick or
+# freeze nudge). It is not a new task, so it carries no new DONE/NOT DONE pair, only this one-line pointer back to the
+# brief's pair. Appended once: text that already ENDS with it (trailing whitespace aside), or that is a slash command,
+# is printed unchanged. A lane-written status that merely quotes it mid-text does not suppress the real one.
+CM_DOD_POINTER='DONE and NOT DONE: as in your brief.'
+cm_with_dod_pointer() {
+  local t="$1"
+  t="${t%"${t##*[![:space:]]}"}"   # trailing whitespace does not hide an existing pointer
+  case "$t" in
+    /*) printf '%s' "$1" ;;                       # a slash command: more words would become its arguments
+    *"$CM_DOD_POINTER") printf '%s' "$1" ;;
+    *) printf '%s %s' "$1" "$CM_DOD_POINTER" ;;
+  esac
+}
 
 # cm_merge_line_check <merge.command> <merge.env_prefix>: the one check of the merge line, shared by
 # scripts/merge.sh (before any gate) and scripts/config-check.sh, so the two never drift. An allowlist: prints the first
