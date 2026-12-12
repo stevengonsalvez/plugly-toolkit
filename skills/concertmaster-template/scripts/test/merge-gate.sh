@@ -948,6 +948,11 @@ rvout "journal (j): ... and the NUL row gives one WARNING line" 0 2 1 "$RV" 1 "$
 JIDS="findings=9001 line=9002" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:05Z review of #1 at %s, CLEAN\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 expect "evidence: a failing verdict's reason carries the WARNING" 1 "[WARNING: 1 journal row(s) mention #1 at ${H12:0:7}" "$EV" 1 "$H"
+# a long WARNING is cut at 200 characters in the reason and keeps its closing ")"
+printf '2026-12-11T00:00:06Z review of #1 at %s, CLEAN %s\n' "$H12" "$(printf 'x%.0s' $(seq 1 150))" >> "$JN/pr-sweeper/journal.md"
+EVO="$("$EV" 1 "$H" 2>&1)"; EVRC=$?; EVW="$(grep -o '\[WARNING: [^]]*\]' <<<"$EVO" | head -1)"; EVW="${EVW#[}"; EVW="${EVW%]}"
+[ "$EVRC" = 1 ] && [ "${#EVW}" = 200 ] && [ "${EVW: -2}" = " )" ] && [[ "$EVW" == *"(newest: 2026-12-11T00:00:06Z"* ]] \
+  && ok "evidence: a long WARNING is cut at 200 characters with its closing ) kept" || bad "evidence: WARNING cut (rc=$EVRC len=${#EVW} w=$EVW)"
 QURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1?x=1#issuecomment-9001"')"
 jcase "a url with a query string never counts" "review #1 $H12 findings=9001 line=9002" 1 "review=NONE" "$LOCAL_GATES,$QURL,$CODEX_OK"
 TURL="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN" | jq -c '.url = "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001\nx"')"
