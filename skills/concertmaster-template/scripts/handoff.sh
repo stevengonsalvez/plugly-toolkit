@@ -217,14 +217,14 @@ _dod_awk() {
       uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
       # a placeholder word is the WHOLE value (Todoist and "Todo list" are real text); e.g./eg lead an example
       if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
-      # a placeholder in braces, or a <word words> shape not glued to an identifier (Promise<User>, p95<200ms are text)
+      # a placeholder in braces, or a <word words> shape with no space inside the brackets and not glued to an identifier (Promise<User>, p95<200ms, "a < b and c > d" are text)
       nb = lv; gsub(/`[^`]*`/, "", nb)
-      if (nb ~ /\{\{/ || nb ~ /\}\}/ || nb ~ /(^|[^A-Za-z0-9_])<[ ]*[A-Za-z_ -]+[ ]*>/) return "is not filled in: " substr(v, 1, 80)
+      if (nb ~ /\{\{/ || nb ~ /\}\}/ || nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z_]|[A-Za-z_][A-Za-z_ -]*[A-Za-z_])>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
     }
     {
-      line = $0; sub(/\r$/, "", line); probe = line; sub(/^[ \t>]*([-*+][ \t]+)?/, "", probe)   # CRLF; a fence inside a list item
+      line = $0; sub(/\r$/, "", line); probe = line; sub(/^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?/, "", probe)   # CRLF; a fence inside a list item
       if (probe ~ /^(```|~~~)/) {
         ch = substr(probe, 1, 1); n = 0
         while (substr(probe, n + 1, 1) == ch) n++
