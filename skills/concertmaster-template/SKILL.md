@@ -372,6 +372,7 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     `{{placeholder}}`; the Spawn recipe runs it before every send, and `scripts/test/brief-dod.sh` fails
     when a brief template drops the lines. Why: lanes stopped at "PR open", "pushed" or "idle" and the
     work counted as finished with no merge, no review and no follow-ups filed (owner rule, 12 Dec 2026).
+    Provenance: who: owner; when: 2026-12-12; link: https://github.com/stevengonsalvez/plugly-toolkit/issues/284
 
 **Practice rules.** How the concertmaster and its lanes behave where no script can enforce it: `references/practice-rules.md`, one line per rule with its provenance (`scripts/rules-lint.sh --strict --section Rules references/practice-rules.md`). Read it at boot with this file.
 
