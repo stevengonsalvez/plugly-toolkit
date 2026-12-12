@@ -27,7 +27,8 @@
 #       Definition-of-done lint (SKILL.md hard rule 31, references/lanes.md § Definition of done) for any
 #       text sent to a lane: a brief, a nudge, an instruction. It needs a line `DONE: <text>` and a line
 #       `NOT DONE: <text>` (at the start of a line, after optional spaces, `-`, `*` or `>`), each with real
-#       text: an empty value, a `{{placeholder}}`, `<...>` or TBD/TODO/XXX is refused. Exit 0 both present, exit 1
+#       text: an empty value, a `{{placeholder}}`, `<...>` or TBD/TODO/XXX/n/a is refused, on any such line (a valid pair then an
+#       unfilled duplicate fails), and lines inside a ``` fence are not read. Exit 0 both present, exit 1
 #       naming each missing or unfilled line, exit 2 on usage or an unreadable file. Runs for every target,
 #       local or remote. Send nothing on exit 1.
 #
@@ -202,14 +203,16 @@ cmd_check() {
   return "$rc"
 }
 
-# _dod_value <text> <label>: prints the value after `<label>:` of the first matching line, else nothing.
-# `DONE` must not match inside `NOT DONE`, so the label is anchored after only space, bullet and quote marks.
-_dod_value() {
-  printf '%s\n' "$1" | grep -E -m1 -- "^[[:space:]>*-]*$2:" | sed -E "s/^[[:space:]>*-]*$2:[[:space:]]*//"
+# _dod_values <text> <label>: the value after `<label>:` of EVERY matching line, one per line, text inside a ``` fence
+# ignored (a quoted example is not an instruction), both ends trimmed. `DONE` must not match inside `NOT DONE`, so the
+# label is anchored after only space, bullet and quote marks. An empty value prints as an empty line, so it still counts.
+_dod_values() {
+  printf '%s\n' "$1" | awk '/^[[:space:]]*```/ {f = !f; next} !f' |
+    grep -E -- "^[[:space:]>*-]*$2:" | sed -E "s/^[[:space:]>*-]*$2:[[:space:]]*//; s/[[:space:]]+\$//"
 }
 
 cmd_dod() {
-  local src="" text label val rc=0
+  local src="" text label val vals rc=0 lc
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) usage; exit 0 ;;
@@ -220,16 +223,23 @@ cmd_dod() {
     esac
   done
   [ -n "$src" ] || { usage; exit 2; }
-  if [ "$src" = "-" ]; then text="$(cat)"; else
+  if [ "$src" = "-" ]; then text="$(cat)" || { printf 'handoff: dod: cannot read stdin\n' >&2; exit 2; }; else
     { [ -f "$src" ] && [ -r "$src" ]; } || { printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; }
     text="$(cat -- "$src")" || { printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; }
   fi
   for label in 'DONE' 'NOT DONE'; do
-    val="$(_dod_value "$text" "$label")"
-    case "$val" in
-      "") printf 'handoff: dod: no "%s:" line with text\n' "$label" >&2; rc=1 ;;
-      *'{{'*|*'}}'*|'<'*'>'|TBD|TODO|XXX|tbd|todo|xxx) printf 'handoff: dod: "%s:" is not filled in: %s\n' "$label" "$(printf '%s' "$val" | cut -c1-80)" >&2; rc=1 ;;
-    esac
+    vals="$(_dod_values "$text" "$label")"
+    if [ -z "$vals" ] && ! printf '%s\n' "$text" | awk '/^[[:space:]]*```/ {f = !f; next} !f' | grep -qE -- "^[[:space:]>*-]*$label:"; then
+      printf 'handoff: dod: no "%s:" line outside a code fence\n' "$label" >&2; rc=1; continue
+    fi
+    # every such line must be filled, so a real pair followed by an unfilled duplicate is refused too
+    while IFS= read -r val; do
+      lc="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')"
+      case "$lc" in
+        "") printf 'handoff: dod: "%s:" line has no text\n' "$label" >&2; rc=1 ;;
+        *'{{'*|*'}}'*|'<'*'>'|tbd|todo|xxx|n/a|na) printf 'handoff: dod: "%s:" is not filled in: %s\n' "$label" "$(printf '%s' "$val" | cut -c1-80)" >&2; rc=1 ;;
+      esac
+    done <<<"$vals"
   done
   [ "$rc" -eq 0 ] || printf 'handoff: dod: every instruction to a lane carries a task-shaped DONE: line and NOT DONE: line (references/lanes.md § Definition of done); send nothing.\n' >&2
   return "$rc"

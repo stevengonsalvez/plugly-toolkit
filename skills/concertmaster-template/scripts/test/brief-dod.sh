@@ -17,12 +17,18 @@ LANES="$SK/references/lanes.md"; SKILLMD="$SK/SKILL.md"
 for f in "$LANES" "$SKILLMD" "$HF"; do [ -r "$f" ] || { echo "cannot read $f" >&2; exit 1; }; done
 sect() { awk -v h="$2" 'index($0, "## " h) == 1 {on=1; next} /^## / {on=0} on' "$1"; }
 
-# every brief template: one section per heading, each carrying both lines at the start of a line
-for h in 'pr-sweeper' 'dev-sweeper' 'ops-sweeper' 'research-sweeper' 'release-tester' 'epic:' 'single-task worker' 'deploy worker'; do
-  t="$(sect "$LANES" "$h")"
-  [ -n "$t" ] || { fail "brief $h" "section not found"; continue; }
-  grep -qE '^DONE: \{\{done' <<<"$t" && grep -qE '^NOT DONE: \{\{not_done' <<<"$t" \
-    && pass "lanes.md $h brief has DONE and NOT DONE placeholders" || fail "lanes.md $h" "DONE:/NOT DONE: placeholder line missing"
+# every brief template: each ```text block of lanes.md whose first line starts "You are " is a brief; it must END with the
+# pair (the last two lines before the closing fence), so a new brief template cannot ship without the lines
+BRIEFS="$(awk '/^```text$/ {getline n; if (n ~ /^You are /) {on=1; blk++; print "@@BRIEF " blk; print n; next}} on && /^```$/ {on=0; next} on' "$LANES")"
+NB="$(grep -c '^@@BRIEF' <<<"$BRIEFS")"
+[ "$NB" -ge 8 ] && pass "lanes.md has $NB brief templates (at least 8)" || fail "brief discovery" "found $NB, want at least 8"
+brief() { awk -v n="$1" '/^@@BRIEF /{on = ($2 == n); next} on' <<<"$BRIEFS"; }
+i=1
+while [ "$i" -le "$NB" ]; do
+  t="$(brief "$i")"; first="$(head -n1 <<<"$t" | cut -c1-48)"
+  tail -n2 <<<"$t" | head -n1 | grep -qE '^DONE: \{\{done' && tail -n1 <<<"$t" | grep -qE '^NOT DONE: \{\{not_done' \
+    && pass "brief $i ($first) ends with the DONE and NOT DONE placeholders" || fail "brief $i ($first)" "does not end with DONE:/NOT DONE: placeholder lines"
+  i=$((i + 1))
 done
 # the rule itself, and the places that point at it
 [ -n "$(sect "$LANES" 'Definition of done')" ] && pass "lanes.md has § Definition of done" || fail "lanes.md" "§ Definition of done missing"
@@ -64,14 +70,26 @@ printf 'We are DONE: sort of.\nNOT DONE: x\n' > "$T/mid.md"
 expect "DONE mid-line does not count" 1 "$T/mid.md"
 expect "stdin passes" 0 - $'DONE: merged at sha\nNOT DONE: PR open'
 expect "stdin missing line refused" 1 - 'just do it'
+expect "fenced example only is refused (not an instruction)" 1 - $'```\nDONE: x\nNOT DONE: y\n```'
+expect "real pair after a fenced example passes" 0 - $'```\nDONE: example\nNOT DONE: example\n```\nDONE: merged at sha\nNOT DONE: PR open'
+expect "valid pair then unfilled duplicate refused" 1 - $'DONE: merged\nNOT DONE: PR open\nDONE: {{done}}'
+expect "placeholder with trailing spaces refused" 1 - $'DONE: <placeholder>   \nNOT DONE: y'
+expect "sentinel words are case-insensitive" 1 - $'DONE: Tbd\nNOT DONE: y'
+expect "n/a refused" 1 - $'DONE: n/a\nNOT DONE: y'
+expect "empty stdin is refused" 1 - ""
+"$HF" dod - < "$T" >/dev/null 2>&1; [ "$?" -eq 2 ] && pass "stdin that cannot be read is exit 2" || fail "stdin read error" "want exit 2"
 expect "unreadable file is exit 2" 2 "$T/absent.md"
 "$HF" dod >/dev/null 2>&1; [ "$?" -eq 2 ] && pass "no argument is exit 2" || fail "usage" "want exit 2"
 
-# a filled-in copy of every brief template passes, a raw template does not
-raw="$(sect "$LANES" 'single-task worker')"
-expect "raw template (placeholders left) refused" 1 - "$raw"
-filled="$(sed -E 's/^DONE: .*/DONE: PR merged at a named sha/; s/^NOT DONE: .*/NOT DONE: PR open or unmerged/' <<<"$raw")"
-expect "template with the two lines filled passes" 0 - "$filled"
+# every brief template: the raw text (placeholders left) is refused, the same text with the two lines filled passes
+i=1
+while [ "$i" -le "$NB" ]; do
+  raw="$(brief "$i")"
+  expect "brief $i raw template refused" 1 - "$raw"
+  filled="$(sed -E 's/^DONE: .*/DONE: PR merged at a named sha/; s/^NOT DONE: .*/NOT DONE: PR open or unmerged/' <<<"$raw")"
+  expect "brief $i with the two lines filled passes" 0 - "$filled"
+  i=$((i + 1))
+done
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
