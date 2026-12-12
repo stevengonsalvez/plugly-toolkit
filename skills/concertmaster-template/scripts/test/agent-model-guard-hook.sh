@@ -79,8 +79,8 @@ want allow "same number, other repo, allowed"      code-reviewer opus "Review ac
 want deny  "acme/app#5 again"                      code-reviewer opus "Review acme/app#5"
 want deny  "acme/other#5 again"                    code-reviewer opus "Review acme/other#5"
 want deny  "acme/other PR #5 is the same key"      code-reviewer opus "Review acme/other PR #5"
-want allow "name#N form tracked"                   code-reviewer opus "Review ainb-toolkit#228"
-want deny  "name#N form again"                     code-reviewer opus "Review ainb-toolkit#228"
+want allow "name#N form tracked"                   code-reviewer opus "Review plugly-toolkit#228"
+want deny  "name#N form again"                     code-reviewer opus "Review plugly-toolkit#228"
 want allow "no repo named: unknown-repo PR #5"     code-reviewer opus "Review PR #5"
 GITDIR="$TMP/acme-app/lane"; mkdir -p "$GITDIR"; git -C "$GITDIR" init -q; git -C "$GITDIR" remote add origin https://github.com/acme/app.git
 want deny  "no repo named: cwd origin acme/app"    code-reviewer opus "Review PR #5" "$GITDIR"
