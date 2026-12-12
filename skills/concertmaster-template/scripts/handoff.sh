@@ -23,6 +23,15 @@
 #       reference plus one boundary character), not the whole line, so a second host-local path on the
 #       same line is still reported.
 #
+#   scripts/handoff.sh dod <file|->
+#       Definition-of-done lint (SKILL.md hard rule 31, references/lanes.md § Definition of done) for any
+#       text that gives a lane a task: a brief, a handed item, a task-changing instruction (a nudge that keeps the task is not linted). It needs a line `DONE: <text>` and a line
+#       `NOT DONE: <text>` (at the start of a line, after optional spaces, `-`, `*` or `>`), each with real
+#       text: an empty value, a `{{placeholder}}`, `<...>` anywhere in it, an `e.g.` example (also inside quotes), TBD/TODO/XXX/n/a or only punctuation is refused, on any such line (a valid pair then an
+#       unfilled duplicate fails), and lines inside a ``` or ~~~ fence are not read. Exit 0 both present, exit 1
+#       naming each missing or unfilled line, exit 2 on usage or an unreadable file. Runs for every target,
+#       local or remote. Send nothing on exit 1.
+#
 # The inbox and $CM_HOME stay local to the concertmaster's host by design: never tell a lane to
 # read them. Durable content (plans, specs, evidence kept after the task) goes to a GitHub issue
 # or Discussion instead of a shared file. Every CLI call goes through cm_cli, under cm_timeout.
@@ -194,11 +203,79 @@ cmd_check() {
   return "$rc"
 }
 
+# dod lint, one awk pass over the text so an empty value on the last line is seen. A fenced block (``` or ~~~, closed
+# only by the same character at least as long, after any `>` quote marks) is an example, not an instruction, and is
+# skipped. Prints one `label<TAB>reason` line per refusal. `DONE` must not match inside `NOT DONE`: the label is
+# anchored after only space, bullet and quote marks.
+_dod_awk() {
+  awk '
+    function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+    function judge(v,    lv, lc, uq, nb) {
+      lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
+      lc = lv; sub(/[[:space:][:punct:]]+$/, "", lc)
+      if (lc == "") return "line has no text"
+      uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
+      # a placeholder word is the WHOLE value (Todoist and "Todo list" are real text); e.g./eg lead an example
+      if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
+      # a placeholder in braces, or a <word words> shape not glued to an identifier (Promise<User>, p95<200ms are text)
+      nb = lv; gsub(/`[^`]*`/, "", nb)
+      if (nb ~ /\{\{/ || nb ~ /\}\}/ || nb ~ /(^|[^A-Za-z0-9_])<[ ]*[A-Za-z_ -]+[ ]*>/) return "is not filled in: " substr(v, 1, 80)
+      if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
+      return ""
+    }
+    {
+      line = $0; sub(/\r$/, "", line); probe = line; sub(/^[ \t>]*([-*+][ \t]+)?/, "", probe)   # CRLF; a fence inside a list item
+      if (probe ~ /^(```|~~~)/) {
+        ch = substr(probe, 1, 1); n = 0
+        while (substr(probe, n + 1, 1) == ch) n++
+        if (!fence) { fence = 1; fch = ch; flen = n; next }
+        if (ch == fch && n >= flen && substr(probe, n + 1) ~ /^[ \t]*$/) fence = 0
+        next
+      }
+      if (fence) next
+      if (match(line, /^[ \t>*-]*NOT DONE:/)) { seen["NOT DONE"] = 1; r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
+      if (match(line, /^[ \t>*-]*DONE:/))     { seen["DONE"] = 1;     r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
+    }
+    END { if (!seen["DONE"]) print "DONE\tno line outside a code fence"; if (!seen["NOT DONE"]) print "NOT DONE\tno line outside a code fence" }
+  '
+}
+
+cmd_dod() {
+  local src="" out res label reason rc=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help) usage; exit 0 ;;
+      -) [ -z "$src" ] || { usage; exit 2; }; src="-"; shift ;;
+      --) shift; [ $# -eq 1 ] && [ -z "$src" ] || { usage; exit 2; }; src="$1"; shift ;;
+      -*) usage; exit 2 ;;
+      *) [ -z "$src" ] || { usage; exit 2; }; src="$1"; shift ;;
+    esac
+  done
+  [ -n "$src" ] || { usage; exit 2; }
+  if [ "$src" != "-" ] && ! { [ -f "$src" ] && [ -r "$src" ]; }; then printf 'handoff: dod: cannot read %s\n' "$src" >&2; exit 2; fi
+  # the text plus a status line, so a read error is told from empty input and a trailing empty value survives
+  if [ "$src" = "-" ]; then out="$(cat; echo "@rc=$?")"; else out="$(cat -- "$src"; echo "@rc=$?")"; fi
+  case "$out" in
+    *"@rc=0") out="${out%@rc=0}" ;;
+    *) printf 'handoff: dod: cannot read %s\n' "$([ "$src" = "-" ] && echo stdin || echo "$src")" >&2; exit 2 ;;
+  esac
+  # the validator's own status is kept: a validator that fails is exit 2, never a pass
+  res="$(printf '%s' "$out" | _dod_awk; echo "@rc=$?")"
+  case "$res" in *"@rc=0") res="${res%@rc=0}" ;; *) printf 'handoff: dod: the validator failed; send nothing\n' >&2; exit 2 ;; esac
+  while IFS=$'\t' read -r label reason; do
+    [ -n "$label" ] || continue
+    printf 'handoff: dod: "%s:" %s\n' "$label" "$reason" >&2; rc=1
+  done <<<"$res"
+  [ "$rc" -eq 0 ] || printf 'handoff: dod: a brief, handed item or task-changing instruction to a lane carries a task-shaped DONE: line and NOT DONE: line (references/lanes.md § Definition of done); send nothing.\n' >&2
+  return "$rc"
+}
+
 verb="${1:-}"
 [ $# -eq 0 ] || shift
 case "$verb" in
   share) cmd_share "$@" ;;
   check) cmd_check "$@" ;;
+  dod) cmd_dod "$@" ;;
   -h|--help|help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac
