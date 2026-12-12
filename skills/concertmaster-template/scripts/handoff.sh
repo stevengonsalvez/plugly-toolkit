@@ -204,11 +204,12 @@ cmd_check() {
 }
 
 # dod lint, one awk pass over the text so an empty value on the last line is seen. A fenced block (``` or ~~~, closed
-# only by the same character at least as long, after any `>` quote marks) is an example, not an instruction, and is
+# only by the same character at least as long, after `>` quote marks; list markers only OPEN one) is an example, not an instruction, and is
 # skipped. Prints one `label<TAB>reason` line per refusal. `DONE` must not match inside `NOT DONE`: the label is
 # anchored after only space, bullet and quote marks.
 _dod_awk() {
   awk '
+    BEGIN { PFX = "^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)*" }   # quote marks, then any list markers: one prefix for fences and labels
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
     function judge(v,    lv, lc, uq, nb) {
       lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
@@ -217,14 +218,15 @@ _dod_awk() {
       uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
       # a placeholder word is the WHOLE value (Todoist and "Todo list" are real text); e.g./eg lead an example
       if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
-      # a placeholder in braces, or a <word words> shape with no space inside the brackets and not glued to an identifier (Promise<User>, p95<200ms, "a < b and c > d" are text)
+      # a placeholder: braces, a value that is one bracket pair, or an unspaced <word words> not glued to an identifier
       nb = lv; gsub(/`[^`]*`/, "", nb)
-      if (nb ~ /\{\{/ || nb ~ /\}\}/ || nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z_]|[A-Za-z_][A-Za-z_ -]*[A-Za-z_])>/) return "is not filled in: " substr(v, 1, 80)
+      if (nb ~ /\{\{/ || nb ~ /\}\}/ || nb ~ /^<[^<>]*>$/ || nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
     }
     {
-      line = $0; sub(/\r$/, "", line); probe = line; sub(/^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?/, "", probe)   # CRLF; a fence inside a list item
+      line = $0; sub(/\r$/, "", line); probe = line
+      if (fence) sub(/^[ \t>]*/, "", probe); else sub(PFX, "", probe)   # list markers open a fence, they never close one
       if (probe ~ /^(```|~~~)/) {
         ch = substr(probe, 1, 1); n = 0
         while (substr(probe, n + 1, 1) == ch) n++
@@ -233,8 +235,8 @@ _dod_awk() {
         next
       }
       if (fence) next
-      if (match(line, /^[ \t>*-]*NOT DONE:/)) { seen["NOT DONE"] = 1; r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
-      if (match(line, /^[ \t>*-]*DONE:/))     { seen["DONE"] = 1;     r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
+      if (match(line, PFX "NOT DONE:")) { seen["NOT DONE"] = 1; r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
+      if (match(line, PFX "DONE:"))     { seen["DONE"] = 1;     r = judge(trim(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
     }
     END { if (!seen["DONE"]) print "DONE\tno line outside a code fence"; if (!seen["NOT DONE"]) print "NOT DONE\tno line outside a code fence" }
   '
