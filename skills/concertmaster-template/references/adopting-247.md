@@ -9,27 +9,31 @@ body disagree, the source at main wins; this digest was checked against it.
 
 ## Before you adopt: changes that fail closed
 
-These used to pass and are now refused. Run `scripts/config-check.sh` against your `config.yaml` first. Rows marked
-(config-check) print a `FAIL` line there (the merge line as `FAIL merge line: <reason>`); the others show only at run time.
+These used to pass and are now refused. Your own copy of `scripts/config-check.sh` does not have the new checks until
+you apply the changes, so first run the toolkit's copy against your config: `<toolkit>/skills/concertmaster-template/scripts/config-check.sh
+--config <your skill dir>/config.yaml`. Rows marked (config-check) print a `FAIL` line there (the merge line as
+`FAIL merge line: <reason>`); the others show only at run time.
 
 | what fails now | why | what to change |
 |---|---|---|
-| `merge.command` with any word outside the allowlist: it must start `gh pr merge {pr}`, then hold only `--merge --squash --rebase -m -s -r --delete-branch -d --auto`, and name the repo exactly once as `-R {org}/{repo}` or `--repo {org}/{repo}` (#266, config-check) | the old refusal list could be walked round (`--body {pr} 99`, a trailing `-b` that swallows the pin, a wrapper, a glob); one allowlist in `scripts/lib.sh` `cm_merge_line_check`, run by both `merge.sh` and `config-check.sh` | rewrite the line to that shape; the example default is `gh pr merge {pr} -R {org}/{repo} --merge` |
+| `merge.command` with any word outside the allowlist: it must start `gh pr merge {pr}`, then hold only `--merge --squash --rebase -m -s -r --delete-branch -d --auto` (`--auto` is allowed at main and refused by #291, see Pending), and name the repo exactly once as `-R {org}/{repo}` or `--repo {org}/{repo}` (#266, config-check) | the old refusal list could be walked round (`--body {pr} 99`, a trailing `-b` that swallows the pin, a wrapper, a glob); one allowlist in `scripts/lib.sh` `cm_merge_line_check`, run by both `merge.sh` and `config-check.sh` | rewrite the line to that shape; the example default is `gh pr merge {pr} -R {org}/{repo} --merge` |
 | `--admin` in `merge.command`, under any key or variable (#266, config-check) | branch protection belongs to the owner; there is no admin merge path at all | drop it. There is no `merge.allow_admin` key and no `GH_MERGE_BYPASS` variable: if your copy or overlay added either, remove it. A merge that needs to pass protection stops and asks the owner |
 | `--match-head-commit` in `merge.command` or `merge.env_prefix` (#260, config-check) | `scripts/merge.sh` appends ` --match-head-commit <head>` itself, so a push after the gates fails the merge | remove the flag from config |
-| `merge.env_prefix` with any word but `GH_HOST=`, `GH_TOKEN=` or `GH_ENTERPRISE_TOKEN=`, or a value outside letters, digits and `. _ : / @ % + , = -` (#266, config-check) | the prefix runs in front of the merge command; nothing in it may expand, quote or hide the pin | keep only those names with plain values; set anything else in the environment that runs the tick |
+| `merge.env_prefix` with any word but `GH_HOST=` (allowed at main, refused by #291), `GH_TOKEN=` or `GH_ENTERPRISE_TOKEN=`, or a value outside letters, digits and `. _ : / @ % + , = -` (#266, config-check) | the prefix runs in front of the merge command; nothing in it may expand, quote or hide the pin | keep only those names with plain values; set anything else in the environment that runs the tick |
 | a CR or newline anywhere in `merge.command` or `merge.env_prefix` (#266, config-check) | it could split the line | write each as one line |
+| `merge.command` or `merge.env_prefix` written as a YAML list (config-check) | config-check reads it as not a string and fails it; `merge.sh` at main still joins it, and #291 makes it refuse too | write each as one string |
+| `merge.gates.evidence` or `merge.gates.review_verdict` without `{head}` (config-check; required before #247) | each gate is read at the pinned head | put `{head}` in both commands |
 | `merge.gates.ci_gate` empty or absent (#260, config-check) | a missing gate must not read as passed | set a command, or the literal `none` (merge.sh then says the step was skipped) |
 | `merge.gates.ready_value` set to a non-string or blank value (#262, config-check) | evidence is matched against it exactly | a non-blank string; default `MERGE_READY` |
 | evidence output that is not exactly the ready value (#260, #262) | `NOT_MERGE_READY` used to match as a substring | the evidence command must exit 0 and print ONE non-empty line that is the ready value (or `pr-evidence.sh`'s billing line), or JSON with exactly one `result` key equal to it and no reasons |
-| a merge with no journaled review entry (#258, #261, #262) | an author lane posts from the same login as the merging lane and could turn the gate READY | the merging lane appends, per head, exactly `review #<pr> <sha12> findings=<id> line=<id>` (optional ` unavailable=<id>`) with `scripts/lane-journal.sh append <journal_lane> "..."`. `merge.sh` runs `scripts/review-verdict.sh` always, also behind a custom evidence command; with no exact entry the verdict is `NONE codex=NONE` |
-| a merge command that exits 0 but leaves the PR open or merged at another head (#262) | an `--auto` or queue merge only enqueues; gh skips a PR someone else merged | nothing to configure; expect exit 3 and no journal line. Do not count an enqueued merge as merged |
-| `owner.asks: page` with an empty `owner.page_command`, or a page command that is not one executable plus plain arguments (#248, config-check) | every menu would be denied while no page can go out | keep `asks: menu` (the shipped default) until a pager exists |
-| a `state-check` tick step with no state file (#250) | the step refuses a state path that does not exist | run `scripts/state.sh init` once before adding the step |
-| `watch-check` exits 1 every tick until `lane-watch.sh` is armed (#259) | a dead watch looks like a quiet fleet | arm `scripts/lane-watch.sh` from the concertmaster session before adding the step |
+| a merge with no journaled review entry (#258, #261, #262) | an author lane posts from the same login as the merging lane and could turn the gate READY | the merging lane appends, per head, exactly `review #<pr> <sha12> findings=<id> line=<id>` (optional ` unavailable=<id>`) with `scripts/lane-journal.sh append <journal_lane> "..."`. `merge.sh` runs `scripts/review-verdict.sh` always, also behind a custom evidence command; with no exact entry the verdict is `NONE codex=NONE`. The comments the entry names must also pass the rules in the header of `scripts/review-verdict.sh` (an author in `merge.in_session_review_authors`, the full 40-hex head, not edited after posting, each id only in its own role), and only the last 500 journal entries are read |
+| a merge command that exits 0 but leaves the PR open or merged at another head (#262) | an `--auto` or queue merge only enqueues; gh skips a PR someone else merged | drop `--auto` from `merge.command`: at main `merge.sh` exits 3 on an enqueued merge, and the armed merge can still land later, unverified and unjournaled. Disarm a PR armed earlier with `gh pr merge <n> --disable-auto`. Do not count an enqueued merge as merged |
+| `owner.asks: page` with an empty `owner.page_command`; an `owner.page_command` that is not one executable plus plain arguments, even with `asks: menu`; an `owner.asks` other than `menu` or `page` (#248, config-check) | every menu would be denied while no page can go out | keep `asks: menu` (the shipped default) until a pager exists |
+| a `state-check` tick step with no state file, or one that is not a state file (#250) | the step refuses both | run `scripts/state.sh init` once before adding the step |
+| `watch-check` exits 1 every tick until `lane-watch.sh` is armed (#259) | a dead watch looks like a quiet fleet | arm `scripts/lane-watch.sh` from the concertmaster session, on the host the tick runs on (the pid must be live on that host), before adding the step |
 | `review.max_rounds` above 3 (#248) | the cap is at most 3 | `scripts/review-round.sh` exits 2; set 1, 2 or 3 |
-| a boolean as a `host-health.sh` threshold (#255, #259) | `false` used to fall back to the default | numbers only |
-| `spawn.expected_model` or `--model` / `--effort` in any other form (#273) | `check` must accept only what `read` parses | model as `sonnet-5.5` or `claude-sonnet-5-5` (minor version required); effort `low`, `med`, `medium`, `high`, `xhigh` or `max`; anything else exits 2 |
+| a boolean as a `host-health.sh` threshold (#255, #259) | `false` used to fall back to the default | numbers only. The `health.*` thresholds fail at run time; `hosts.min_free_disk_gb` as a boolean is also a config-check `FAIL` |
+| `spawn.expected_model` or `--model` / `--effort` in any other form (#273) | `check` must accept only what `read` parses | a family of `sonnet`, `opus`, `haiku` or `fable` (any case) and a version with a minor: `sonnet-5.5`, `sonnet-5-5`, `claude-sonnet-5-5` or `claude-sonnet-5.5`; effort `low`, `med`, `medium`, `high`, `xhigh` or `max`; anything else exits 2 |
 
 Only a warning: `merge.review_round_cap` is no longer read; config-check prints `WARN` and you move the value to
 `review.max_rounds` (#253).
@@ -44,8 +48,8 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 | The merging lane posts the gates line and sets `cm:merge-ready #<pr> <sha12>` for owner and collaborator PRs; the dev-sweeper uses `cm:merge-ready #a <sha12> #b <sha12>` (the `ready:` list is gone); at the cap the concertmaster rules the residual risk (#257) | review of #253 (M2, M3, M4) | `references/lanes.md`, `SKILL.md`, `companions/dev-flow.md` | copy the brief text |
 | A PR keeps its `cm:merge-ready` marker until merged, or until a CHANGES REQUESTED or BLOCK lands (#260) | binding item (f) | `references/lanes.md` | copy the brief text |
 | `review-verdict.sh` counts only comment ids the merging lane journaled for that PR and head (#258) | review of #253 (M1), binding item (a) | `scripts/review-verdict.sh`, `config.example.yaml` | set `review.journal_lane` if your merging lane is not `pr-sweeper`; make the lane append the journal entry (see the table above) |
-| Only a row in the exact entry form counts; the newest exact row for the PR and head decides; a near-miss row that names `#<pr>` and the head's first 7 hex prints a `WARNING:` line (#261) | binding item (h) | `scripts/review-verdict.sh`, `references/lanes.md` step 5 | nothing: automatic. After a typo, append the exact row at once |
-| A journal row holding a NUL byte is never an entry; the WARNING is one printable line cut at 120 bytes; `pr-evidence.sh` joins it to a failing review reason (#269, #273) | binding items (k), (l) | `scripts/review-verdict.sh`, `scripts/pr-evidence.sh` | nothing: automatic |
+| Only a row in the exact entry form counts; the newest exact row for the PR and head decides; any row that is not exact but names `#<pr>` and the head's first 7 hex prints a `WARNING:` line (#261) | binding item (h) | `scripts/review-verdict.sh`, `references/lanes.md` step 5 | nothing: automatic. After a typo, append the exact row at once |
+| A journal row holding a NUL byte is never an entry; the WARNING is one printable line, with the quoted newest row cut at 120 bytes; `pr-evidence.sh` joins it to a failing review reason, capped at 200 characters (#269, #273) | binding items (k), (l) | `scripts/review-verdict.sh`, `scripts/pr-evidence.sh` | nothing: automatic |
 | Review cap: at most `review.max_rounds` rounds per PR, one per head, recorded by `scripts/review-round.sh` with `--round N`; reviewer and author briefs (threat model and acceptance list in round 1, delta after) (#248) | a reviewer who lists only the next finding turns one PR into eight rounds | `scripts/review-round.sh`, `references/review-briefs.md` | the merging lane calls `review-round.sh <repo> <pr> <40-hex head> --round <N>` per round; paste the briefs |
 | `merge.review_round_cap` removed; `{{review_round_cap}}` reads `review.max_rounds` (#253) | one cap key | `config.example.yaml`, `references/lanes.md`, `scripts/config-check.sh` | move the value |
 
@@ -53,8 +57,8 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 
 | change | why | files | how to adopt |
 |---|---|---|---|
-| `scripts/merge.sh <pr> <40-hex head> [--dry-run]`: evidence, review of record, ci gate, the merge with the head pinned, the read and verify, one journal line, in one call. Exit 0 merged, 1 refused, 3 not merged at this head or outcome unknown, 4 merged but not verified, 2 usage (#260) | P-T12: the merge step was typed by hand each time | `scripts/merge.sh`, `SKILL.md` § Merge gate step 5, `references/lanes.md` pr-sweeper | the merging lane merges only through `merge.sh`. It is the merge step, not the whole gate: screenshots, the migration check, rails, approved-only classes, the freeze and an automated bot verdict (`merge.gates.review_verdict`) stay with the caller |
-| After every merge command, `merge.sh` reads the PR with `env_prefix` and goes on only when it is MERGED at the pinned head; an open PR is read 3 times; output masks tokens and credentials; `config-check.sh` refuses what `merge.sh` refuses (#262) | binding item (i) | `scripts/merge.sh`, `scripts/config-check.sh` | nothing: automatic |
+| `scripts/merge.sh <pr> <40-hex head> [--dry-run]`: evidence, review of record, ci gate, the merge with the head pinned, the read and verify, one journal line, in one call. Exit 0 merged (or `--dry-run` passed), 1 refused, 3 not merged at this head or outcome unknown, 4 merged but not verified, 2 usage. The last line is `journal: ok` or `journal: FAIL`: FAIL means merged but the line was not written. The line goes to the `pr-sweeper` journal whatever `review.journal_lane` says (#260) | P-T12: the merge step was typed by hand each time | `scripts/merge.sh`, `SKILL.md` § Merge gate step 5, `references/lanes.md` pr-sweeper | the merging lane merges only through `merge.sh`. It is the merge step, not the whole gate: screenshots, the migration check, rails, approved-only classes, the freeze and an automated bot verdict (`merge.gates.review_verdict`) stay with the caller |
+| After every merge command, `merge.sh` reads the PR with `env_prefix` and goes on only when it is MERGED at the pinned head; an open PR is read 3 times; output masks tokens and credentials; `config-check.sh` refuses the merge lines `merge.sh` refuses (#262) | binding item (i) | `scripts/merge.sh`, `scripts/config-check.sh` | nothing: automatic |
 | The merge line is one allowlist shared by `merge.sh` and `config-check.sh`; `--admin` always refused; every step runs under `CM_MERGE_STEP_TIMEOUT` seconds (default 600) and a timeout is named and refused (#266) | binding item (j) | `scripts/lib.sh`, `scripts/merge.sh`, `scripts/config-check.sh` | fix your `merge.*` lines (fail-closed table) |
 
 ### Lane wake and watches
@@ -79,7 +83,7 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 
 | change | why | files | how to adopt |
 |---|---|---|---|
-| `spawn-verify.sh` reads `eff med` as medium and compares an API model id in its display form; `CM_CLAUDE_SYSTEM_PATHS` replaces the two fixed system paths when set (#252) | P-T13a: valid labels were rejected | `scripts/spawn-verify.sh` | nothing: automatic |
+| `spawn-verify.sh` reads `eff med` as medium and compares an API model id in its display form; `CM_CLAUDE_SYSTEM_PATHS` (colon separated; set but empty means none) replaces the two fixed system paths when set (#252) | P-T13a: valid labels were rejected | `scripts/spawn-verify.sh` | nothing: automatic |
 | `spawn-verify.sh check` accepts only the forms `read` knows, else exit 2 (#273) | binding item (e) | `scripts/spawn-verify.sh`, `config.example.yaml` | check `spawn.expected_model` and `spawn.expected_effort` |
 | Hard rule 14 and `references/ledger.md` now say a lane handle comes from a live lookup or from `cm_lane_handle`, trusted only while at most `handles.max_age_s` old (default 900 s) (#273) | binding item (d): the text said live lookup only | `SKILL.md`, `references/ledger.md` | nothing: text only |
 | Edge case "Plugly restart": re-resolve the handle by path every time, never store the replacement (#254) | W-T18: it contradicted hard rule 14 | `SKILL.md` § Edge cases | nothing: text only |
@@ -88,10 +92,10 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 
 | change | why | files | how to adopt |
 |---|---|---|---|
-| `scripts/ready-gate.sh <step> --repo <r> --pr <n>` runs `preflight/<step>.yaml` and `scripts/parity.sh` and writes a receipt for that PR at its current head; `cm-post.sh ready` refuses without a fresh clean one. No parity pair configured is red (#250) | no ready call without a clean pre-flight and parity diff | `scripts/ready-gate.sh`, `scripts/parity.sh`, `preflight/example.yaml`, `references/ready-gate.md` | write `preflight/<step>.yaml`; fill `parity.pairs`; post ready calls only through `cm-post.sh ready --step <step>` |
+| `scripts/ready-gate.sh <step> --repo <r> --pr <n>` runs `preflight/<step>.yaml` and `scripts/parity.sh` and writes a receipt for that PR at its current head; `cm-post.sh ready` refuses without a fresh clean one. No parity pair configured is red (#250) | no ready call without a clean pre-flight and parity diff | `scripts/ready-gate.sh`, `scripts/parity.sh`, `preflight/example.yaml`, `references/ready-gate.md` | write `preflight/<step>.yaml`; fill `parity.pairs`; post ready calls only through `scripts/cm-post.sh ready <repo> <number> --step <step> <text>` |
 | `scripts/state.sh`: pins, budgets and threads in `state.json`, a log that rotates at `state.log_max_bytes` (#250) | one small state object, not a prose file | `scripts/state.sh` | `scripts/state.sh init`, then add tick step `state-check` |
 | Rule provenance: the rule format asks every hard rule to end with `Provenance: who: ...; when: ...; link: ...`; `scripts/rules-lint.sh` warns (`--strict` fails) (#250) | a rule nobody can trace cannot be retired | `SKILL.md` § Hard rules, `scripts/rules-lint.sh` | run it; most hard rules still lack provenance, and adding it is the owner's job |
-| Hooks: `go-line-hook.sh` (no agent-typed go line on the approval thread) and `ready-gate-hook.sh` (no `gh pr ready` without a receipt); both fail closed (#250) | rules that a hook can enforce | `scripts/hooks/`, `references/hooks-install.md` | install per `references/hooks-install.md`; set `go_line.thread` and `go_line.pattern` (both empty = off) |
+| Hooks: `go-line-hook.sh` (no agent-typed go line on the approval thread) and `ready-gate-hook.sh` (no `gh pr ready` without a receipt); both fail closed (#250) | rules that a hook can enforce | `scripts/hooks/`, `references/hooks-install.md` | install per `references/hooks-install.md`; set `go_line.thread` and `go_line.pattern` (both empty = off). Install `ready-gate-hook.sh` only after `preflight/<step>.yaml` and `parity.pairs` give a clean `ready-gate.sh` receipt: with `parity.pairs: []` (the default) every receipt is red and the hook denies every `gh pr ready` on that host |
 | `scripts/env-reviewer-check.sh` (read only): does the production environment have a human required reviewer, and could the agent's token approve (#250) | the go is the owner's act | `scripts/env-reviewer-check.sh`, `references/go-identity.md` | run it once; switching the reviewer is the owner's act |
 
 ### Owner asks and posting
@@ -100,8 +104,8 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 |---|---|---|---|
 | `scripts/owner-ask.sh add\|overdue\|list\|close`: a question with a safe default and a deadline, paged once; `overdue` prints `apply default` only for a paged ask, `NOT PAGED` otherwise (#248) | owner menus blocked sessions while the owner was away | `scripts/owner-ask.sh` | set `owner.page_command` and `owner.page_to`; add tick step `owner-asks-overdue` |
 | `scripts/hooks/no-menu-hook.sh` refuses the question menu when `owner.asks: page` (#248) | same | `scripts/hooks/`, `references/hooks-install.md` | install it, and set `asks: page` only with a working pager |
-| `scripts/cm-post.sh comment\|ready`: one posting helper; banned-character check before any call (`post.banned_chars`, default the em-dash), own prefix, optional send to a lane terminal, one line in `$CM_HOME/posts.log` (#248, #250) | the same checks every post | `scripts/cm-post.sh` | post through it; lanes pass `--no-prefix` for their own lines |
-| `scripts/comment-watch.sh <repo> <n>`: new lane comments only; skips a comment only when it starts with `post.own_prefix` AND comes from `post.own_login` (#248) | the watcher must not wake on its own posts | `scripts/comment-watch.sh` | set `post.own_login`; it is not a tick step, call it where you need it |
+| `scripts/cm-post.sh comment\|ready`: one posting helper; banned-character check before any call (`post.banned_chars`, default the em-dash), own prefix, optional send to a lane terminal, one line in `$CM_HOME/posts.log` (#248, #250) | the same checks every post | `scripts/cm-post.sh` | post through it; a lane passes `--no-prefix` for a line that must post exactly as given (the in-session review line) |
+| `scripts/comment-watch.sh <repo> <n>`: new lane comments only; skips a comment only when it starts with `post.own_prefix` AND comes from `post.own_login` (#248) | the watcher must not wake on its own posts | `scripts/comment-watch.sh` | set `post.own_login`; with it empty no post can be proven its own, so every comment is emitted with one warning. It is not a tick step, call it where you need it |
 
 ### Practice rules and briefs
 
@@ -133,19 +137,19 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 | `brief_limits.time_box_min` / `wait_cap_min` | `90` / `20` | time box and wait cap in every brief | #248 |
 | `parity.pairs` | `[]` | staging versus production pairs; none configured is red | #250 |
 | `ready_gate.dir` / `max_age_min` / `check_timeout_s` | `preflight` / `60` / `60` | pre-flight files, receipt age, per-check timeout | #250 |
-| `state.path` / `log_max_bytes` | `~/.concertmaster/state.json` / `65536` | state file and log rotation size; env `CM_STATE_FILE` wins | #250 |
+| `state.path` / `log_max_bytes` | example `~/.concertmaster/state.json` / `65536` | state file and log rotation size; env `CM_STATE_FILE` wins | #250 |
 | `go_line.thread` / `pattern` | `""` / `""` | approval thread and go-line regex; both set turns the hook on | #250 |
 | `go_identity.environment` | `production` | environment `env-reviewer-check.sh` reads | #250 |
 | `hosts.per_host.<h>.cli_only` | unset | fleet CLI reaches it, ssh never does | #255 |
 | `health.max_load_per_core` | `2.0` | `host-health.sh` load threshold | #255 |
 | `health.min_mem_available_pct` | `15` | `host-health.sh` memory threshold | #255 |
 | `health.terminal_mem_gb` | `4` | memory limit of one agent terminal, read by the brief footer | #255 |
-| `merge.command` | `gh pr merge {pr} -R {org}/{repo} --merge` | now an allowlist | #266 |
-| `merge.env_prefix` | `""` | only `GH_HOST`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`; applies to the merge and the PR read only | #266 |
-| `merge.gates.ci_gate` | `gh pr checks {pr} --required` | required: a command or `none` | #260 |
+| `merge.command` | none, required (example `gh pr merge {pr} -R {org}/{repo} --merge`) | now an allowlist; empty is refused | #266 |
+| `merge.env_prefix` | `""` | only `GH_HOST` (refused by #291), `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`; applies to the merge and the PR read only | #266 |
+| `merge.gates.ci_gate` | none, required (example `gh pr checks {pr} --required`) | a command or `none`; empty is refused | #260 |
 | `merge.gates.ready_value` | `MERGE_READY` | non-blank string, matched exactly | #262 |
 | `merge.review_round_cap` | removed | use `review.max_rounds` | #253 |
-| `spawn.expected_model` | `sonnet-5.5` | only `<family>-<n>.<m>` or `claude-<family>-<n>-<m>` | #273 |
+| `spawn.expected_model` | `sonnet-5.5` | a family (`sonnet`, `opus`, `haiku`, `fable`) and a version with a minor, in the forms listed in the fail-closed table | #273 |
 | `tick.steps` | new entries | `owner-asks-overdue` (#248), `state-check` (#250), `lane-wake-check` and `host-health` (#255), `watch-check` (#259) | as named |
 
 ## New scripts
@@ -167,7 +171,7 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 | `scripts/lane-wake-check.sh` | standing lanes with queued work gone quiet | tick step `lane-wake-check` | #255 |
 | `scripts/host-health.sh` | disk, load and memory per host | tick step `host-health` | #255 |
 | `scripts/lane-watch.sh` | event wake on new lane tags | background shell of the concertmaster session | #259 |
-| `scripts/pr-watch.sh` | waits on one PR at one head | background shell, per merge in flight | #259 |
+| `scripts/pr-watch.sh` | waits on one PR at one head; after `--max` seconds it prints `timeout` and exits 3 (re-arm or look) | background shell, per merge in flight | #259 |
 | `scripts/watch-check.sh` | dead or missing watches | tick step `watch-check` | #259 |
 | `scripts/merge.sh` | the merge step in one call, pinned to one head | merging lane (pr-sweeper) | #260 |
 
@@ -183,21 +187,24 @@ New references: `references/review-briefs.md` (#248), `references/ready-gate.md`
 |---|---|---|
 | `merge.env_prefix` holds `GH_HOST=...` | the gates read the PR on gh's own host; a prefix that moved only the merge could prove a PR on one host and merge it on another | drop it; set the host for the whole run (gh's host config, or `GH_HOST` in the tick's environment) |
 | `merge.command` holds `--auto` | an armed auto-merge can land later with no verify and no journal line | drop `--auto` |
-| `merge.command` or `merge.env_prefix` is a YAML list | merge.sh joined it while config-check refused it | write one string |
+| `merge.command` or `merge.env_prefix` is a YAML list | config-check already refuses it at main; `merge.sh` joined it, and #291 makes it refuse too | write one string |
 
-You can make these three changes now: each is valid at main too.
+You can make these three changes now: each is valid at main too. If you drop `--auto`, also disarm any PR armed earlier: `gh pr merge <n> --disable-auto`.
 
 ## Not built here
 
-The rows of the #247 PR plan not built in these PRs (scratch retention, tick card, the #251 edit path, delta-only reports, the handover block, the #249 pager allow-list, runner steps, menu defaults, the review tools), the open Minors from the #273 review and a `keep-tmp` marker fix are tracked in #293.
+The rows of the #247 PR plan not built in these PRs (scratch retention, tick card, the #251 edit path, delta-only reports, the handover block, the #249 pager allow-list, runner steps, menu defaults, the review tools), and a `keep-tmp` marker fix are tracked in #293. The open Minors from the #273 review are tracked in #290.
 
 ## Adopt checklist
 
-1. Diff your copy against the template: `scripts/sync-from-toolkit.sh --dry-run --source <toolkit>/skills/concertmaster-template <your skill dir>`. It changes nothing, lists what would change, and names config keys the example documents that your `config.yaml` lacks.
-2. Run `scripts/config-check.sh` and fix every `FAIL` from the fail-closed table. Move `merge.review_round_cap` to `review.max_rounds`.
-3. Run `scripts/state.sh init`. Then add the tick steps you take: `owner-asks-overdue`, `state-check`, `lane-wake-check`, `host-health`, `watch-check` (copy the lines from `config.example.yaml`).
-4. Arm `scripts/lane-watch.sh` in a background shell of the concertmaster session before `watch-check` runs. Re-arm it after each exit.
-5. Switch the merging lane to `scripts/merge.sh <pr> <40-hex head>`, and have it append the exact review entry to its journal per head.
-6. Install the hooks you take (`no-menu-hook.sh`, `go-line-hook.sh`, `ready-gate-hook.sh`) per `references/hooks-install.md`, then re-copy them to each host.
-7. Run the tests: `for t in scripts/test/*.sh; do bash "$t" || echo "FAIL $t"; done`. At least run `merge.sh`, `merge-gate.sh`, `config-check.sh`, `review-of-record.sh`, `practice-rules.sh`, `lane-wake-check.sh`, `host-health.sh`, `lane-watch.sh`, `pr-watch.sh` and `spawn-verify.sh` under `scripts/test/`.
-8. Post your take/skip table on #247: one row per change above, with the reason for each skip.
+1. See what would change: `scripts/sync-from-toolkit.sh --dry-run --source <toolkit>/skills/concertmaster-template <your skill dir>`. It changes nothing and lists the files to add and update.
+2. Preview the fail-closed rows with the toolkit's copy: `<toolkit>/skills/concertmaster-template/scripts/config-check.sh --config <your skill dir>/config.yaml`. Fix every `FAIL` from the fail-closed table, and move `merge.review_round_cap` to `review.max_rounds`.
+3. Apply your takes: run the sync without `--dry-run` (it then lists the config keys the example documents that your `config.yaml` lacks), or build each take through your own lane. The steps below need the new scripts, so they come after this one.
+4. Run your copy's `scripts/config-check.sh` again; it must pass.
+5. Run `scripts/state.sh init`.
+6. Arm `scripts/lane-watch.sh` in a background shell of the concertmaster session, on the host the tick runs on. Re-arm it after each exit.
+7. Add the tick steps you take: `owner-asks-overdue`, `state-check`, `lane-wake-check`, `host-health`, `watch-check` (copy the lines from `config.example.yaml`). `watch-check` reports every tick until step 6 is done.
+8. Switch the merging lane to `scripts/merge.sh <pr> <40-hex head>`, and have it append the exact review entry to its journal per head.
+9. Install the hooks you take (`no-menu-hook.sh`, `go-line-hook.sh`, `ready-gate-hook.sh`) per `references/hooks-install.md`, then re-copy them to each host. Install `ready-gate-hook.sh` only after `ready-gate.sh` gives a clean receipt (see Gates and state).
+10. Run the tests one at a time and count the failures: `f=0; for t in scripts/test/*.sh; do bash "$t" >/dev/null 2>&1 || { echo "FAIL $t"; f=$((f+1)); }; done; echo "failed: $f"`. At least run `merge.sh`, `merge-gate.sh`, `config-check.sh`, `review-of-record.sh`, `practice-rules.sh`, `lane-wake-check.sh`, `host-health.sh`, `lane-watch.sh`, `pr-watch.sh` and `spawn-verify.sh` under `scripts/test/`.
+11. Post your take/skip table on #247: one row per change above, with the reason for each skip.
