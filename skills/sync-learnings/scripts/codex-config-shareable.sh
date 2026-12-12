@@ -30,12 +30,17 @@ ALLOW_SECTIONS='^[[](tui|notice|features|desktop)[]]$'
 # Top-level (pre-first-section) keys safe to publish.
 ALLOW_TOPLEVEL='^(project_doc_fallback_filenames|project_doc_max_bytes|model|model_reasoning_effort|model_verbosity|model_reasoning_summary|hide_agent_reasoning|personality|approvals_reviewer|plan_mode_reasoning_effort)[[:space:]]*='
 
+# The update-check key may be written bare, indented, or with a quoted key (all valid TOML).
+UPDATE_KEY_RE="^[[:space:]]*(check_for_update_on_startup|\"check_for_update_on_startup\"|'check_for_update_on_startup')[[:space:]]*="
+
 shareable() {
     # Comments/blank lines are buffered and emitted only when what FOLLOWS them
     # is kept — a comment annotating a dropped [projects."/work/acme"] block is
     # itself machine-private and must not survive its section.
-    awk -v allow="$ALLOW_SECTIONS" -v allowtop="$ALLOW_TOPLEVEL" '
+    awk -v allow="$ALLOW_SECTIONS" -v allowtop="$ALLOW_TOPLEVEL" -v keyre="$UPDATE_KEY_RE" -v dq3='"""' -v sq3="'''" '
         function flush(  i) { for (i = 1; i <= nbuf; i++) print buf[i]; nbuf = 0 }
+        # Inside a dropped multiline string value: drop every line up to and including the closing delimiter.
+        skip != "" { if (index($0, skip) > 0) skip = ""; next }
         /^[[:space:]]*(#|$)/ { buf[++nbuf] = $0; next }
         /^\[/ {
             insection = 1
@@ -46,10 +51,15 @@ shareable() {
         {
             # A key line: kept only in the top-level block, and only if allowed.
             # check_for_update_on_startup is re-emitted as a bare boolean so a string value or trailing comment cannot carry private text.
-            if (insection == 0 && $0 ~ /^check_for_update_on_startup[[:space:]]*=/) {
-                if ($0 ~ /^check_for_update_on_startup[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*(#.*)?$/) {
-                    flush(); print "check_for_update_on_startup = " (($0 ~ /^check_for_update_on_startup[[:space:]]*=[[:space:]]*true/) ? "true" : "false")
-                } else nbuf = 0
+            if (insection == 0 && $0 ~ keyre) {
+                rest = $0; sub(keyre, "", rest)
+                if (rest ~ /^[[:space:]]*(true|false)[[:space:]]*(#.*)?$/) {
+                    flush(); print "check_for_update_on_startup = " ((rest ~ /^[[:space:]]*true/) ? "true" : "false")
+                } else {
+                    nbuf = 0
+                    d = (rest ~ ("^[[:space:]]*" dq3)) ? dq3 : ((rest ~ ("^[[:space:]]*" sq3)) ? sq3 : "")
+                    if (d != "") { sub("^[[:space:]]*" d, "", rest); if (index(rest, d) == 0) skip = d }
+                }
             }
             else if (keep == 0 && insection == 0 && $0 ~ allowtop) { flush(); print }
             else if (keep == 1) { flush(); print }
@@ -102,13 +112,24 @@ EOF
     for expected in 'model = "gpt-5.6-terra"' 'model_verbosity = "low"' 'model_reasoning_summary = "none"' 'hide_agent_reasoning = true' 'check_for_update_on_startup = false' '[tui]' 'notifications = false' '# explains the next section'; do
         grep -qxF -- "$expected" <<<"$got" || { echo "self-check FAILED: missing $expected"; exit 1; }
     done
-    # The update-check key leaves only as a bare boolean: no string value, no trailing comment.
-    for leaky in 'check_for_update_on_startup = "private text acme"' 'check_for_update_on_startup = false # private note acme' 'check_for_update_on_startup = true # private note acme' 'check_for_update_on_startup = false #= true'; do
-        printf '%s\n' "$leaky" > "$fixture"
+    # The update-check key leaves only as the canonical boolean line, whatever its spelling, and never a value, comment or multiline string.
+    update_key_case() {
+        printf '%s\n' "$1" > "$fixture"
         gotkey="$(shareable "$fixture")"
-        case "$leaky" in *'"private'*) want='' ;; 'check_for_update_on_startup = true #'*) want='check_for_update_on_startup = true' ;; *) want='check_for_update_on_startup = false' ;; esac
-        [ "$gotkey" = "$want" ] || { echo "self-check FAILED: update-check key not exported as a bare boolean"; exit 1; }
-    done
+        [ "$gotkey" = "$2" ] || { echo "self-check FAILED: update-check key case not exported as expected: $3"; exit 1; }
+    }
+    canon_false='check_for_update_on_startup = false'; canon_true='check_for_update_on_startup = true'
+    update_key_case 'check_for_update_on_startup = "private text acme"' '' string-value
+    update_key_case 'check_for_update_on_startup = false # private note acme' "$canon_false" comment
+    update_key_case 'check_for_update_on_startup = true # private note acme' "$canon_true" comment-true
+    update_key_case 'check_for_update_on_startup = false #= true' "$canon_false" comment-with-true
+    update_key_case '  check_for_update_on_startup = true' "$canon_true" indented
+    update_key_case $'\tcheck_for_update_on_startup=false' "$canon_false" tab-indented
+    update_key_case '"check_for_update_on_startup" = true' "$canon_true" double-quoted-key
+    update_key_case "'check_for_update_on_startup' = false # x" "$canon_false" single-quoted-key
+    update_key_case $'check_for_update_on_startup = """\nprivate text acme\nmodel = "leaked"\n"""' '' multiline-basic
+    update_key_case $'check_for_update_on_startup = \'\'\'\nprivate text acme\n[tui]\n\'\'\' # acme' '' multiline-literal
+    update_key_case $'check_for_update_on_startup = """one line private acme"""\nmodel = "gpt-5.6-terra"' 'model = "gpt-5.6-terra"' multiline-closed-same-line
     # Dropped sections, their keys, their comments, and any un-vetted section.
     for forbidden in 'projects' 'trust_level' 'model_verbosity = "high"' 'notify =' 'acme' 'model_providers' 'base_url' 'env_key'; do
         grep -qF -- "$forbidden" <<<"$got" && { echo "self-check FAILED: leaked $forbidden"; exit 1; }
