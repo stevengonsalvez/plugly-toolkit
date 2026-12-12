@@ -211,7 +211,7 @@ cmd_check() {
 _dod_awk() {
   awk '
     BEGIN { PFX = "^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+[ \t>]*)*" }   # quote marks, then any list markers: one prefix for fences and labels
-    function bare(x) { x = trim(x); sub(/^[*_]+[ \t]*/, "", x); return x }   # the label may close its bold: **DONE:** merged
+    function bare(x) { x = trim(x); sub(/^[*_]+[ \t]*/, "", x); return x }   # the label may close its bold before or after the colon: **DONE:** merged, **DONE**: merged
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
     function judge(v,    lv, lc, uq, nb) {
       lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
@@ -237,8 +237,8 @@ _dod_awk() {
         next
       }
       if (fence) next
-      if (match(line, PFX "[*_]*NOT DONE:")) { seen["NOT DONE"] = 1; r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
-      if (match(line, PFX "[*_]*DONE:"))     { seen["DONE"] = 1;     r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
+      if (match(line, PFX "[*_]*NOT DONE[*_]*:")) { seen["NOT DONE"] = 1; r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
+      if (match(line, PFX "[*_]*DONE[*_]*:"))     { seen["DONE"] = 1;     r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
     }
     END { if (!seen["DONE"]) print "DONE\tno line outside a code fence"; if (!seen["NOT DONE"]) print "NOT DONE\tno line outside a code fence" }
   '
