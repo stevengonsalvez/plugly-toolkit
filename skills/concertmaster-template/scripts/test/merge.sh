@@ -23,6 +23,11 @@ L="$ROOT/calls.log"
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/gh" <<GH
 #!/usr/bin/env bash
+if [ "\$1 \$2" = "api graphql" ]; then printf '%s\n' "\$*" >> "$ROOT/api.log"
+  case "\$*" in *dequeuePullRequest*) exit "\${GH_DEQ_RC:-0}" ;; esac
+  [ -z "\${GH_API_RC:-}" ] || exit "\$GH_API_RC"
+  if [ -r "$ROOT/q.json" ]; then cat "$ROOT/q.json"; else echo '{"data":{"repository":{"pullRequest":{"id":"PR_n1","autoMergeRequest":null,"mergeQueueEntry":null}}}}'; fi; exit 0
+fi
 if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_TOKEN:-}" > "$ROOT/view.env"; printf '%s|' "\$@" >> "$ROOT/view.args"; echo >> "$ROOT/view.args"
   # view.seq, when it has lines, answers one read per line (OPEN, then MERGED ...); else view.json answers every read
   if [ -s "$ROOT/view.seq" ]; then head -n 1 "$ROOT/view.seq"; sed -i 1d "$ROOT/view.seq"; exit 0; fi; [ -z "\${GH_NOTICE:-}" ] || echo "a notice from gh" >&2; [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
@@ -44,7 +49,7 @@ merge:
   env_prefix: "${5:-}"
   gates: { evidence: "$1", ready_value: "${READY_V-MERGE_READY}", ci_gate: "$2", verify_merged: "$4" }
 CFG
-  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; : > "$ROOT/view.seq"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
+  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/api.log"; rm -f -- "$ROOT/q.json"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; : > "$ROOT/view.seq"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
 }
 H=0123456789abcdef0123456789abcdef01234567
 TOK=ghp_abcdefghijklmnop0123456789   # a fake token, never real
@@ -116,7 +121,33 @@ J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'not merged at this head' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(wc -l < "$ROOT/view.args")" = 3 ] \
   && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
+  && grep -qx 'disarm: nothing armed or queued' <<<"$OUT" && [ "$(tail -n 1 <<<"$OUT")" = "REFUSED #12: merge (not merged at this head)" ] \
   && pass "a merge command that exits 0 but leaves the PR open (a merge queue) is read 3 times, then exit 3: no verify, nothing journaled" || fail "ok but open" "rc=$RC reads=$(wc -l < "$ROOT/view.args") $OUT"
+# an OPEN PR is disarmed before exit 3: taken out of a merge queue, auto-merge turned off, each failure said and still exit 3
+qj() { printf '{"data":{"repository":{"pullRequest":{"id":"%s","autoMergeRequest":%s,"mergeQueueEntry":%s}}}}\n' "$1" "$2" "$3" > "$ROOT/q.json"; }
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null '{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx 'disarm: removed from the merge queue' <<<"$OUT" && grep -q 'dequeuePullRequest.* -f id=PR_n1$' "$ROOT/api.log" && ! grep -q -- '--disable-auto' "$L" \
+  && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] && pass "a PR left in a merge queue is dequeued, then exit 3 and nothing journaled" || fail "dequeue" "rc=$RC $OUT $(cat "$ROOT/api.log")"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx 'disarm: auto-merge turned off' <<<"$OUT" && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+  && pass "a PR armed for auto-merge has it turned off, then exit 3" || fail "disable auto" "rc=$RC $OUT $(cat "$L")"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"
+OUT="$(GH_API_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL auto-merge and the merge queue could not be read' <<<"$OUT" && grep -q 'look now$' <<<"$(grep '^disarm:' <<<"$OUT")" \
+  && pass "a disarm query that fails is said (look now), still exit 3" || fail "disarm read" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null '{"id":"MQE_1"}'
+OUT="$(GH_DEQ_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL the PR is still in the merge queue' <<<"$OUT" && pass "a dequeue that fails is said, still exit 3" || fail "dequeue fail" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj 'PR n1;x' null '{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL the PR is in a merge queue and its id is unreadable' <<<"$OUT" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+  && pass "a queued PR whose id is not a plain node id is never sent to the dequeue call" || fail "bad node id" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ ! -s "$ROOT/api.log" ] && ! grep -q '^disarm' <<<"$OUT" && pass "a merged PR is never disarmed (no queue read)" || fail "no disarm when merged" "rc=$RC $OUT"
+J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; rm -f -- "$ROOT/view.json"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
@@ -332,6 +363,15 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i '.merge.env_prefix = ["GH_TOKEN=x1"]' "$ROOT/config.yaml"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -qx 'merge: FAIL merge.env_prefix is not a string' <<<"$OUT" && [ ! -s "$L" ] && pass "an env_prefix given as a list is refused" || fail "list prefix" "rc=$RC $OUT"
+for t in 'command|7' 'env_prefix|false' 'env_prefix|0' 'command|{"a": "b"}'; do
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i ".merge.${t%%|*} = ${t#*|}" "$ROOT/config.yaml"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -qx "merge: FAIL merge.${t%%|*} is not a string" <<<"$OUT" && [ ! -s "$L" ] && pass "merge.${t%%|*} given as ${t#*|} is refused, never read as a string" || fail "typed ${t}" "rc=$RC $OUT"
+done
+# a NUL byte inside the string (the YAML \0 escape): refused, never dropped to join the words around it
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; sed -i 's|^  command: .*|  command: "gh pr merge {pr} -R {org}/{repo} --mer\\0ge"|' "$ROOT/config.yaml"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -qx "merge: FAIL merge.command is not a string" <<<"$OUT" && [ ! -s "$L" ] && pass "a merge.command holding a NUL byte is refused" || fail "nul command" "rc=$RC $OUT $(grep command "$ROOT/config.yaml")"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i '.merge.command = "gh pr merge {pr} -R {org}/{repo}\n"' "$ROOT/config.yaml"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -qx "pr merge 12 -R Acme/app --match-head-commit $H" "$L" && pass "a trailing newline on merge.command (a YAML block scalar) is dropped, the line runs" || fail "trailing lf" "rc=$RC $OUT $(cat "$L")"
@@ -509,12 +549,21 @@ OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
 cfg "printf '%0250d' 0; sleep 5; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^evidence: FAIL timed out after 1s' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "evidence that printed 250 characters then timed out is named timed out first" || fail "timeout long" "rc=$RC $OUT"
-# 137 (killed after the grace) and 142 (cm_timeout's perl fallback dies of SIGALRM) are timeouts too, not plain failures
+# 137 (a step that ignored TERM, killed 10 s later) and 142 (cm_timeout's perl fallback dies of SIGALRM) are timeouts too, not
+# plain failures; the evidence step goes through run_out, the ci gate through run
 for c in 137 142; do
   cfg "$GOOD_E" "exit $c" "$GOOD_M" "$GOOD_V"
   OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
   [ "$RC" = 1 ] && grep -q '^ci gate: FAIL timed out after' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "a step that exits $c is named timed out" || fail "timeout $c" "rc=$RC $OUT"
+  cfg "exit $c" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q '^evidence: FAIL timed out after' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "an evidence step that exits $c is named timed out" || fail "evidence timeout $c" "rc=$RC $OUT"
 done
+# a step that ignores TERM is still bounded: SIGKILL 10 s after the timeout, named timed out
+cfg "$GOOD_E" "trap '' TERM; sleep 60" "$GOOD_M" "$GOOD_V"
+t0=$(date +%s); OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?; t1=$(date +%s)
+[ "$RC" = 1 ] && grep -q '^ci gate: FAIL timed out after 1s' <<<"$OUT" && [ $((t1 - t0)) -lt 40 ] && ! grep -q '^pr merge' "$L" \
+  && pass "a step that ignores TERM is killed after the grace and named timed out ($((t1 - t0))s)" || fail "term ignored" "rc=$RC $((t1 - t0))s $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^evidence: ok gh?_\*\*\*' <<<"$OUT" && pass "the evidence ok line prints the ready value cleaned" || fail "ready raw" "rc=$RC $OUT"
