@@ -11,6 +11,9 @@ const TOOL_CONFIG = JSON.parse(
     execSync('node bootstrap.js --dump-config', { cwd: __dirname }).toString()
 );
 
+// Windows resolves home from USERPROFILE, so pin every home a child could pick to one throwaway dir.
+const sandboxHomeEnv = (home) => ({ ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: home });
+
 const ALWAYS_COPY_RULES = [
     'rule-interpreter-rule.md',
     'rulestyle-rule.md',
@@ -202,7 +205,7 @@ printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","SPECS_DIR":"%s","BRANCH":"%s"}\n'
             expect(() => execSync(`node bootstrap.js --tool=${tool}`, {
                 cwd: __dirname,
                 stdio: 'pipe',
-                env: { ...process.env, HOME: sandboxHome, SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
+                env: { ...sandboxHomeEnv(sandboxHome), SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
             })).toThrow(/Remote bootstrap requires --homeDir/);
         } finally {
             fs.rmSync(sandboxHome, { recursive: true, force: true });
