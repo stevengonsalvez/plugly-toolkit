@@ -133,6 +133,7 @@ check "dry-run writes no inbox note" "$(find "$CM_HOME/inbox" -type f 2>/dev/nul
 OUT="$("$SCRIPT" --no-wait)"
 check "lane active since boot is skipped" "$(res active)" "skipped"
 check "lane with no turn since boot is nudged and confirmed" "$(res stale)" "nudged"
+check "a boot nudge to a lane points back to the brief's DONE lines (rule 31); the concertmaster's own loop line does not" "$(grep '^terminal send --terminal [^ ]*stale' "$STUB_DIR/calls.log" | grep -cF 'DONE and NOT DONE: as in your brief.')/$(grep -cE '/loop /concertmaster tick.*DONE and NOT DONE' "$STUB_DIR/calls.log" || true)" "1/0"
 check "question menu not typed into" "$(res menu)" "menu"
 check "mid-turn left alone" "$(res busy)" "busy"
 check "shell prompt reported only" "$(res shell)" "report"

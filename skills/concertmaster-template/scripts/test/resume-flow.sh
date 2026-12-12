@@ -234,7 +234,8 @@ check "two roster rows on one worktree: one decision, none acted"   'has_line "s
 check "matched by worktreeId when the roster path differs"          'has_line "byid-lane +dead +.*nudged \(#4721\)"'
 check "matched by id with a stale roster path: the process check uses Plugly's path" 'has_line "byid-live +live +left alone"'
 check "claude process inside a subdirectory counts as live"         'has_line "sub-lane +live +left alone"'
-check "nudge text has no shell metacharacter, quote or backtick"    'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "migrate a")"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]" && ! printf "%s" "$line" | grep -q "[$(printf "\047")]"'
+check "every resume nudge points back to the brief's DONE lines (rule 31)" 'n="$(printf "%s\n" "$CALLS" | grep -c "^terminal send")"; [ "$n" -ge 1 ] && [ "$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep -cF "DONE and NOT DONE: as in your brief.")" = "$n" ]'
+check "nudge text has no shell metacharacter, quote or backtick"    'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "migrate a")"; [ -n "$line" ] && tail=" DONE and NOT DONE: as in your brief. --enter --json"; [ "${line%"$tail"}" != "$line" ] && line="${line%"$tail"}" && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]" && ! printf "%s" "$line" | grep -q "[$(printf "\047")]"'
 check "one worktree id, two roster paths: duplicate, none acted" 'has_line "idshared-a +duplicate +roster rows resolve to one worktree" && has_line "idshared-b +duplicate +roster rows resolve to one worktree"'
 check "path variants of one worktree (/x/./variant/): duplicate"  'has_line "variant-a +duplicate" && has_line "variant-b +duplicate"'
 check "remote census lag, rows differing by path, one id: duplicate" 'has_line "lag-a +duplicate +roster rows resolve to one worktree" && has_line "lag-b +duplicate +roster rows resolve to one worktree"'
@@ -401,6 +402,7 @@ jrun() { # jrun <path>: one resume run for that worktree, clean stub state
 }
 jrun /x/dev-sweeper
 check "standing lane agent: the nudge carries the journal tail, oldest first, joined by //" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && printf "%s" "$line" | grep -q "relayed #12 to merge-ready" && printf "%s" "$line" | grep -q "decided to keep the report export behind a flag" && printf "%s" "$line" | grep -q " // "'
+check "the DONE pointer comes before the journal tail, which is data" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && printf "%s" "$line" | grep -qF "DONE and NOT DONE: as in your brief. Your lane journal"'
 check "journal text in the nudge is allow-listed: no metacharacter, quote, backtick or dollar" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]"'
 jrun /x/idle-lane
 check "a worker the lane spawned (same lane name, not standing) gets no journal" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'

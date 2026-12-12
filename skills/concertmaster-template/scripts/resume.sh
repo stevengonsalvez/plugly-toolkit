@@ -533,6 +533,7 @@ resume_dead() {
     *)
       nudge="Resumed after a restart. You were on: ${cur_s:-your last item}. Last status: ${state_s:-unknown}. Check git status and your worktree comment, then carry on from where you stopped and set cm:running with the next step." ;;
   esac
+  nudge="$(cm_with_dod_pointer "$nudge")"   # hard rule 31: the pointer comes before the journal tail, which is data and may be cut
   # The lane's own journal (scripts/lane-journal.sh) rides in the nudge: what it did, decided and relayed
   # before the restart. Only for the standing lane's own agent (the one ledger worker at this path with
   # standing: true): a worker the lane spawned shares the lane name but must not be handed the lane's notes

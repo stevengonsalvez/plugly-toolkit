@@ -72,8 +72,8 @@ every task (§ Definition of done); the `e.g.` text in a template is a starting 
 
 Every brief, handed item and `[cm-iN]` instruction that gives or changes a lane's task ends with two
 lines at the start of a line, filled for that task. A nudge or resume message that keeps the lane on
-its current task ends with the pointer `DONE and NOT DONE: as in your brief.` instead (scripted
-senders: issue #286):
+its current task ends with the pointer `DONE and NOT DONE: as in your brief.` instead (a resume puts it before the lane-journal tail, which is data) (scripted
+senders add it through `cm_with_dod_pointer` in `scripts/lib.sh`):
 
 ```text
 DONE: <the observable end state of this task: what exists, where, at which sha or link>
