@@ -95,7 +95,9 @@ expect "numbered lookalikes inside one outer fence do not close it" 1 - $'```\n1
 expect "a pair inside a nested 1. - list fence is an example" 1 - $'1. - ```\n     DONE: x\n     NOT DONE: y\n     ```'
 expect "a pair inside a quoted list fence is an example" 1 - $'- > ```\n  > DONE: x\n  > NOT DONE: y\n  > ```'
 expect "bold labels with the colon after the bold are read, both labels" 0 - $'**DONE**: merged at sha\n- **NOT DONE**: PR open'
-expect "a bold placeholder with the colon after the bold is refused" 1 - $'**DONE**: {{done}}\n**NOT DONE**: y'
+expect "a bold placeholder with the colon after the bold is refused as unfilled, not as a missing label" 1 - $'**DONE**: {{done}}\n**NOT DONE**: y'; grep -qF '"DONE:" is not filled in' <<<"$LAST" && ! grep -qF 'no line' <<<"$LAST" && pass "the diagnostic names the unfilled placeholder" || fail "diagnostic" "$LAST"
+expect "emphasis on one side only is not a label" 1 - $'DONE**: merged\nNOT DONE**: PR open'
+expect "__DONE__: and *NOT DONE*: paired emphasis are read" 0 - $'__DONE__: merged at sha\n*NOT DONE*: PR open'
 expect "bold labels are read" 0 - $'**DONE:** merged at sha\n- **NOT DONE:** PR open'
 expect "a bold placeholder is still refused" 1 - $'**DONE:** {{done}}\n**NOT DONE:** y'
 expect "angle brackets inside inline code are code, not a whole-value placeholder" 0 - $'DONE: merged\nNOT DONE: <`a>b`>'
