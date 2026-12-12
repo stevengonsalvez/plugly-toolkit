@@ -210,17 +210,21 @@ cmd_check() {
 _dod_awk() {
   awk '
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
-    function judge(v,    lv, lc) {
-      lv = tolower(v); lc = lv; sub(/[[:space:][:punct:]]+$/, "", lc)
+    function judge(v,    lv, lc, uq, nb) {
+      lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
+      lc = lv; sub(/[[:space:][:punct:]]+$/, "", lc)
       if (lc == "") return "line has no text"
       uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
-      if (lc ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg |tbd|todo|xxx)/) return "is not filled in: " substr(v, 1, 80)
-      if (lv ~ /\{\{/ || lv ~ /\}\}/ || lv ~ /<[^<> ][^<>]*>/) return "is not filled in: " substr(v, 1, 80)
+      # a placeholder word is the WHOLE value (Todoist and "Todo list" are real text); e.g./eg lead an example
+      if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
+      # a placeholder in braces, or a <word words> shape not glued to an identifier (Promise<User>, p95<200ms are text)
+      nb = lv; gsub(/`[^`]*`/, "", nb)
+      if (nb ~ /\{\{/ || nb ~ /\}\}/ || nb ~ /(^|[^A-Za-z0-9_])<[ ]*[A-Za-z_ -]+[ ]*>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
     }
     {
-      line = $0; probe = line; sub(/^[ \t>]*/, "", probe)
+      line = $0; sub(/\r$/, "", line); probe = line; sub(/^[ \t>]*([-*+][ \t]+)?/, "", probe)   # CRLF; a fence inside a list item
       if (probe ~ /^(```|~~~)/) {
         ch = substr(probe, 1, 1); n = 0
         while (substr(probe, n + 1, 1) == ch) n++
@@ -237,7 +241,7 @@ _dod_awk() {
 }
 
 cmd_dod() {
-  local src="" out label reason rc=0
+  local src="" out res label reason rc=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) usage; exit 0 ;;
@@ -255,10 +259,13 @@ cmd_dod() {
     *"@rc=0") out="${out%@rc=0}" ;;
     *) printf 'handoff: dod: cannot read %s\n' "$([ "$src" = "-" ] && echo stdin || echo "$src")" >&2; exit 2 ;;
   esac
+  # the validator's own status is kept: a validator that fails is exit 2, never a pass
+  res="$(printf '%s' "$out" | _dod_awk; echo "@rc=$?")"
+  case "$res" in *"@rc=0") res="${res%@rc=0}" ;; *) printf 'handoff: dod: the validator failed; send nothing\n' >&2; exit 2 ;; esac
   while IFS=$'\t' read -r label reason; do
     [ -n "$label" ] || continue
     printf 'handoff: dod: "%s:" %s\n' "$label" "$reason" >&2; rc=1
-  done < <(printf '%s' "$out" | _dod_awk)
+  done <<<"$res"
   [ "$rc" -eq 0 ] || printf 'handoff: dod: a brief, handed item or task-changing instruction to a lane carries a task-shaped DONE: line and NOT DONE: line (references/lanes.md § Definition of done); send nothing.\n' >&2
   return "$rc"
 }
