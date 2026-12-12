@@ -15,6 +15,7 @@ pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 LANES="$SK/references/lanes.md"; SKILLMD="$SK/SKILL.md"
 for f in "$LANES" "$SKILLMD" "$HF"; do [ -r "$f" ] || { echo "cannot read $f" >&2; exit 1; }; done
+range() { awk -v a="$2" -v b="$3" 'index($0, "## " a) == 1 {on=1; next} index($0, "## " b) == 1 {on=0} on' "$1"; }
 sect() { awk -v h="$2" 'index($0, "## " h) == 1 {on=1; next} /^## / {on=0} on' "$1"; }
 
 # every brief template: each ```text block of lanes.md whose first line starts "You are " is a brief; it must END with the
@@ -32,11 +33,11 @@ while [ "$i" -le "$NB" ]; do
 done
 # the rule itself, and the places that point at it
 [ -n "$(sect "$LANES" 'Definition of done')" ] && pass "lanes.md has § Definition of done" || fail "lanes.md" "§ Definition of done missing"
-for needle in 'idle with no task' 'PR open or unmerged' 'draft never reviewed' 'pushed but not reviewed' 'waiting' 'follow-ups are unfiled'; do
-  grep -qF -- "$needle" <<<"$(sect "$LANES" 'Definition of done')" && pass "standard NOT DONE set names: $needle" || fail "NOT DONE set" "missing: $needle"
+for needle in 'idle with no task' 'PR open or unmerged' 'draft never reviewed' 'pushed but not reviewed' 'waiting with no named event' 'follow-ups are unfiled'; do
+  grep -qF -- "$needle" <<<"$(sect "$LANES" 'Definition of done' | tr '\n' ' ' | sed 's/  */ /g')" && pass "standard NOT DONE set names: $needle" || fail "NOT DONE set" "missing: $needle"
 done
-grep -qF 'Definition of done:' <<<"$(sed -n '/^## Common footer/,/^## Lead charter/p' "$LANES")" && pass "common footer carries the rule" || fail "common footer" "missing"
-grep -qF 'Definition of done:' <<<"$(sed -n '/^## Standing lead footer/,/^## pr-sweeper/p' "$LANES")" && pass "standing lead footer carries the rule" || fail "standing lead footer" "missing"
+grep -qF 'Definition of done:' <<<"$(range "$LANES" 'Common footer' 'Lead charter')" && pass "common footer carries the rule" || fail "common footer" "missing"
+grep -qF 'Definition of done:' <<<"$(range "$LANES" 'Standing lead footer' 'pr-sweeper')" && pass "standing lead footer carries the rule" || fail "standing lead footer" "missing"
 grep -qE '^31\. \*\*Every instruction to a lane carries' "$SKILLMD" && pass "SKILL.md hard rule 31" || fail "SKILL.md" "hard rule 31 missing"
 grep -qF 'scripts/handoff.sh dod $CM_HOME/briefs/$ID.md || exit 1' <<<"$(sect "$SKILLMD" 'Spawn recipe')" && pass "Spawn recipe runs handoff.sh dod" || fail "Spawn recipe" "dod step missing"
 grep -qF 'never the bare word' <<<"$(sect "$SKILLMD" 'Reporting')" && pass "Reporting format bans bare idle/waiting" || fail "Reporting" "bare idle/waiting rule missing"
@@ -76,6 +77,11 @@ expect "valid pair then unfilled duplicate refused" 1 - $'DONE: merged\nNOT DONE
 expect "placeholder with trailing spaces refused" 1 - $'DONE: <placeholder>   \nNOT DONE: y'
 expect "sentinel words are case-insensitive" 1 - $'DONE: Tbd\nNOT DONE: y'
 expect "n/a refused" 1 - $'DONE: n/a\nNOT DONE: y'
+expect "TBD. with a full stop refused" 1 - $'DONE: TBD.\nNOT DONE: y'
+expect "punctuation only refused" 1 - $'DONE: .\nNOT DONE: -'
+expect "e.g. example text refused" 1 - $'DONE: e.g. "every PR merged"\nNOT DONE: y'
+expect "placeholder inside the text refused" 1 - $'DONE: PR merged at <sha>\nNOT DONE: y'
+expect "tilde-fenced example is not a pair" 1 - $'~~~\nDONE: x\nNOT DONE: y\n~~~'
 expect "empty stdin is refused" 1 - ""
 "$HF" dod - < "$T" >/dev/null 2>&1; [ "$?" -eq 2 ] && pass "stdin that cannot be read is exit 2" || fail "stdin read error" "want exit 2"
 expect "unreadable file is exit 2" 2 "$T/absent.md"
