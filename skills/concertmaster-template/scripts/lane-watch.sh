@@ -67,32 +67,19 @@ SEEN="$DIR/lane-watch.seen.json"; ALIVE="$DIR/lane-watch.alive"
 # replaces anything, unlike a rename onto an empty directory), and it carries its pid from the start. No flock, so it
 # works on a host without one, and a child process never inherits it.
 LOCK="$DIR/lane-watch.lock"
-# alive_watch <pid>: 0 a live lane-watch, 1 not one, 2 cannot tell. Matched on the script argument: the first argument
-# after the interpreter that is not an option (`bash -x .../lane-watch.sh`) must end in lane-watch.sh, so a reused pid or
-# a command line that only mentions lane-watch is not one. The arguments come NUL-split from /proc (a newline inside one
-# stays in it); with no /proc entry, from `ps -o args=` (split on blanks); with neither, a pid kill -0 finds is 2.
-# shortcut: an option that takes a value (`bash -o pipefail x.sh`) is not skipped, so that watch reads as not one; the
-# launcher runs the script directly, so this never arises there.
-alive_watch() {
-  local -a a=(); local i=1 args e
-  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
-  if [ -r "${CM_PROC:-/proc}/$1/cmdline" ]; then mapfile -d '' -t a < "${CM_PROC:-/proc}/$1/cmdline" 2>/dev/null
-  elif args="$(ps -o args= -p "$1" 2>/dev/null)" && [ -n "$args" ]; then read -r -a a <<<"$args"
-  else
-    e="$(kill -0 "$1" 2>&1)" && return 2
-    grep -qi 'not permitted' <<<"$e" && return 2
-    return 1
-  fi
-  while [ "$i" -lt "${#a[@]}" ] && [[ "${a[i]}" == -* ]]; do i=$((i + 1)); done
-  [[ "${a[i]:-}" =~ (^|/)lane-watch\.sh$ ]]
-}
+# alive_watch <pid>: 0 a live lane-watch, 1 not one, 2 cannot tell (scripts/lib.sh cm_watch_pid: the script argument after
+# a shell and its options must end in lane-watch.sh, so a reused pid or a command line that only mentions it is not one)
+alive_watch() { cm_watch_pid "${1:-}" '(^|/)lane-watch\.sh$'; }
+# GNU ln and mv take -T (never into a directory); without it (BSD) a name that exists is checked first. Probed in the C
+# locale, and every failure below is judged by the filesystem, never by the text of a message (it may be translated).
+GNU_T=1; LC_ALL=C ln -sT -- 1 /nonexistent-cm-1/x 2>&1 | LC_ALL=C grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' && GNU_T=0
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
 # mklock <pid> <path>: 0 created; 1 the name exists; 2 another failure (no space, no permission), already warned.
-# ln -T never makes a link inside a directory; a ln without -T (BSD) gets plain -s after the not-a-symlink check.
 mklock() {
   local e
-  e="$(ln -sT -- "$1" "$2" 2>&1)" && return 0
-  if grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' <<<"$e"; then e="$(ln -s -- "$1" "$2" 2>&1)" && return 0; fi
-  grep -qi 'exists' <<<"$e" && return 1
+  if [ "$GNU_T" = 1 ]; then e="$(LC_ALL=C ln -sT -- "$1" "$2" 2>&1)" && return 0
+  else exists "$2" && return 1; e="$(LC_ALL=C ln -s -- "$1" "$2" 2>&1)" && return 0; fi
+  exists "$2" && return 1
   cm_warn "lane-watch.sh: cannot create $2: ${e##*: }"; return 2
 }
 # judge <pid> <what>: exit 4 when <pid> is a live lane-watch, exit 1 when it cannot be judged, else return
@@ -104,9 +91,19 @@ judge() {
 }
 # take the lock. One held by a live lane-watch is left alone (exit 4). A stale one is removed only by the holder of the
 # break lock, after it reads the same stale pid again: nothing else can change the lock in between (it cannot be created
-# while it exists, and its dead owner never removes it), so a live lock is never moved or removed.
+# while it exists, and its dead owner never removes it).
 # A break lock left by a crashed breaker is renamed to a name of this pid and removed only when the renamed link still
 # reads the dead pid; one that reads another pid (a live breaker's, renamed in a race) is put back.
+# shortcut: that rename and put-back is not atomic. With a crashed breaker and three starters at once, two can hold the
+# break and one can remove a lock another just took; the loser stops at its next held check (before every pass and before
+# every print), so the cost is at most one duplicate pass, never two printing watches. A kill right after the rename
+# leaves lane-watch.lock.break.<pid>, which nothing reads. A real fix needs an atomic compare-and-rename the shell lacks.
+# tpause <where>: tests only, widens a race window and says where it is (CM_LANE_WATCH_TEST_MARK)
+tpause() {
+  [ -n "${CM_LANE_WATCH_TEST_PAUSE:-}" ] || return 0
+  [ -z "${CM_LANE_WATCH_TEST_MARK:-}" ] || echo "$1" >> "$CM_LANE_WATCH_TEST_MARK"
+  sleep "$CM_LANE_WATCH_TEST_PAUSE"
+}
 BRK="$LOCK.break"; got=0
 for f in "$LOCK" "$BRK"; do
   if { [ -e "$f" ] || [ -L "$f" ]; } && [ ! -L "$f" ]; then cm_warn "lane-watch.sh: $f is not a symlink: remove it by hand"; exit 1; fi
@@ -115,15 +112,17 @@ for _ in 1 2 3; do
   mklock "$$" "$LOCK"; case $? in 0) got=1; break ;; 2) exit 1 ;; esac
   holder="$(readlink -- "$LOCK" 2>/dev/null)" || continue   # gone between the two calls: try again
   judge "$holder" "holds $LOCK"
-  [ -z "${CM_LANE_WATCH_TEST_PAUSE:-}" ] || sleep "$CM_LANE_WATCH_TEST_PAUSE"   # tests only: widens the read-to-break window
+  tpause break
   mklock "$$" "$BRK"; case $? in
     0) [ "$(readlink -- "$LOCK" 2>/dev/null)" != "$holder" ] || rm -f -- "$LOCK"
        [ "$(readlink -- "$BRK" 2>/dev/null)" != "$$" ] || rm -f -- "$BRK" ;;
     2) exit 1 ;;
     *) b="$(readlink -- "$BRK" 2>/dev/null)" || continue   # the breaker finished between the two calls: try again
        judge "$b" "is taking $LOCK"
-       [ -z "${CM_LANE_WATCH_TEST_PAUSE:-}" ] || sleep "$CM_LANE_WATCH_TEST_PAUSE"   # tests only: widens the read-to-rename window
-       mv -fT -- "$BRK" "$BRK.$$" 2>/dev/null || mv -f -- "$BRK" "$BRK.$$" 2>/dev/null || continue
+       tpause rename
+       # renamed to a name of this pid, never onto one that exists (a plain mv would move it into a directory)
+       exists "$BRK.$$" && { cm_warn "lane-watch.sh: $BRK.$$ exists: remove it by hand"; exit 1; }
+       if [ "$GNU_T" = 1 ]; then mv -fT -- "$BRK" "$BRK.$$" 2>/dev/null || continue; else mv -f -- "$BRK" "$BRK.$$" 2>/dev/null || continue; fi
        r="$(readlink -- "$BRK.$$" 2>/dev/null)"
        [ "$r" = "$b" ] || mklock "$r" "$BRK" >/dev/null 2>&1   # a live breaker's link, renamed in a race: put back
        rm -f -- "$BRK.$$" ;;
@@ -131,14 +130,25 @@ for _ in 1 2 3; do
 done
 [ "$got" = 1 ] || { echo "lane-watch: already armed (could not take $LOCK)"; exit 4; }
 held() { [ "$(readlink -- "$LOCK" 2>/dev/null)" = "$$" ]; }
+lost() { held || { echo "lane-watch: the lock was taken by another watch: this one stops"; exit 4; }; }
+# the trap first: a failed mktemp below must still release the lock
+TMP=""; trap '[ -z "$TMP" ] || rm -rf -- "$TMP"; held && rm -f -- "$LOCK"' EXIT
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-watch.XXXXXX")" || { cm_warn "lane-watch.sh: cannot create a temp dir"; exit 1; }
-trap 'rm -rf -- "${TMP:?}"; held && rm -f -- "$LOCK"' EXIT
 # the names never read: this concertmaster and never_touch (a list in the config, or a space-separated env override)
 { printf '%s\n' "${CM_SELF_WORKTREE:-}"
   if [ -n "${CM_NEVER_TOUCH:-}" ]; then tr ' ' '\n' <<<"$CM_NEVER_TOUCH"
   else cm_cfg_json '.worktrees.never_touch | if type == "array" then .[] elif type == "string" then split(" ")[] else empty end' '""' | jq -r 'strings' 2>/dev/null; fi
 } | grep . | tr '[:upper:]' '[:lower:]' | jq -R . | jq -sc . > "$TMP/skip.json" 2>/dev/null || printf '[]\n' > "$TMP/skip.json"
-stamp() { local t; t="$(mktemp "$DIR/.lane-watch.alive.XXXXXX")" && printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$t" && mv -f -- "$t" "$ALIVE"; }
+# the stamp: a new file renamed over the name (a symlink there is replaced, never followed); a directory there is refused
+stamp() {
+  local t
+  if [ -d "$ALIVE" ]; then cm_warn "lane-watch.sh: $ALIVE is a directory: no stamp written"; return 1; fi
+  t="$(mktemp "$DIR/.lane-watch.alive.XXXXXX")" || return 1
+  if printf '%s %s %s\n' "$(date +%s)" "$INTERVAL" "$$" > "$t"; then
+    if [ "$GNU_T" = 1 ]; then mv -fT -- "$t" "$ALIVE" && return 0; else mv -f -- "$t" "$ALIVE" && return 0; fi
+  fi
+  rm -f -- "$t"; return 1
+}
 
 # pass <dir>: read every host, write the current lines to <dir>/cur.json and the hosts read in full to <dir>/read.json
 pass() {
@@ -186,13 +196,13 @@ start="$(date +%s)"; n=0
 while :; do
   [ $(( $(date +%s) - start )) -le "$MAX" ] || { echo "lane-watch: no event in ${MAX}s: re-arm"; exit 3; }
   n=$((n + 1)); d="$TMP/p$n"
-  held || { echo "lane-watch: the lock was taken by another watch: this one stops"; exit 4; }
+  lost
   stamp; pass "$d"; stamp
   if [ ! -e "$SEEN" ] || ! jq -e 'type == "object"' "$SEEN" >/dev/null 2>&1; then
     # no usable seen file (a first run, an install, a torn write): every current line is printed BEFORE anything moves, so a
     # crash here repeats the lines next start rather than losing them
     [ ! -e "$SEEN" ] || cm_warn "lane-watch.sh: $SEEN did not parse: every current line is printed (kept as $SEEN.bak)"
-    events "$d/cur.json" || { cm_warn "lane-watch.sh: the events could not be printed: nothing committed"; exit 1; }
+    lost; events "$d/cur.json" || { cm_warn "lane-watch.sh: the events could not be printed: nothing committed"; exit 1; }
     [ ! -e "$SEEN" ] || mv -f "$SEEN" "$SEEN.bak"
     commit_seen "$d" all || { cm_warn "lane-watch.sh: cannot write $SEEN"; exit 1; }
     [ "$(jq 'length' "$d/cur.json")" = 0 ] || exit 0
@@ -200,7 +210,7 @@ while :; do
     jq -c --slurpfile s "$SEEN" '[.[] | select(($s[0][.key] // null) == null)]' "$d/cur.json" > "$d/new.json"
     if [ "$(jq 'length' "$d/new.json")" -gt 0 ]; then
       # printed first: a print that fails (a closed or full output) commits nothing, so the event comes again
-      events "$d/new.json" || { cm_warn "lane-watch.sh: the events could not be printed: nothing committed"; exit 1; }
+      lost; events "$d/new.json" || { cm_warn "lane-watch.sh: the events could not be printed: nothing committed"; exit 1; }
       commit_seen "$d" || { cm_warn "lane-watch.sh: cannot write $SEEN"; exit 1; }
       exit 0
     fi

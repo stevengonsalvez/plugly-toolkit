@@ -1743,3 +1743,43 @@ cm_input_live() {
   printf '%s\n' "$out"
   [ "$(printf '%s' "$out" | jq -r '.complete' 2>/dev/null)" = true ]
 }
+
+# cm_watch_pid <pid> <ERE the script argument must match>: 0 a live process running such a script, 1 not one, 2 cannot
+# tell. Shared by scripts/lane-watch.sh and scripts/watch-check.sh. The arguments come NUL-split from /proc (a newline
+# inside one stays in it); with no /proc entry, from `ps -o args=`, split on blanks (a line that holds the name but does not
+# split into a match, such as a path with a space, is 2, never 1); with neither, a pid kill -0 finds is 2. argv[0] must be
+# a shell (bash, sh, dash, zsh, ksh; an env wrapper and its options and NAME=value words are skipped). Options before the
+# script are skipped, with the value of -o, -O, +o, +O, --rcfile and --init-file; a -c (alone or in a cluster) runs a
+# command string, never a script: 1. So `tail -f x/lane-watch.sh` or `bash -c '...' lane-watch.sh` is not a watch.
+cm_watch_pid() {
+  local -a a=(); local i=0 args="" e src=proc w
+  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [ -r "${CM_PROC:-/proc}/$1/cmdline" ]; then mapfile -d '' -t a < "${CM_PROC:-/proc}/$1/cmdline" 2>/dev/null
+  elif args="$(LC_ALL=C ps -o args= -p "$1" 2>/dev/null)" && [ -n "$args" ]; then read -r -a a <<<"$args"; src=ps
+  else
+    e="$(LC_ALL=C kill -0 "$1" 2>&1)" && return 2
+    LC_ALL=C grep -qi 'not permitted' <<<"$e" && return 2
+    return 1
+  fi
+  if [ "${a[0]##*/}" = env ]; then
+    i=1; while [ "$i" -lt "${#a[@]}" ] && [[ "${a[i]}" == -* || "${a[i]}" == *=* ]]; do i=$((i + 1)); done
+  fi
+  case "${a[i]:-}" in
+    bash|sh|dash|zsh|ksh|*/bash|*/sh|*/dash|*/zsh|*/ksh) i=$((i + 1)) ;;
+    *) [ "$src" = ps ] && [[ "$args" =~ ${2%\$} ]] && return 2; return 1 ;;
+  esac
+  while [ "$i" -lt "${#a[@]}" ]; do
+    w="${a[i]}"
+    case "$w" in
+      --) i=$((i + 1)); break ;;
+      --rcfile|--init-file|-o|-O|+o|+O) i=$((i + 2)) ;;
+      --*) i=$((i + 1)) ;;
+      -c|-[!-]*c*) return 1 ;;
+      -*|+*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  [[ "${a[i]:-}" =~ $2 ]] && return 0
+  [ "$src" = ps ] && [[ "$args" =~ ${2%\$} ]] && return 2
+  return 1
+}

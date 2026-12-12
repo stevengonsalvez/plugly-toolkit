@@ -23,17 +23,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 [ $# -eq 0 ] || { case "$1" in -h|--help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;; *) cm_warn "watch-check.sh: no arguments"; exit 2 ;; esac; }
 DIR="$CM_HOME/watch"; now="${CM_NOW_EPOCH:-$(date +%s)}"; bad=0
-# alive_watch <pid>: 0 a live watch process, 1 not one, 2 cannot tell. Its script argument (the first argument after the
-# interpreter that is not an option) ends in lane-watch.sh or pr-watch.sh (a reused pid, or a command line that only
-# mentions one, is not). Arguments NUL-split from /proc, else from `ps -o args=`; with neither, a pid kill -0 finds is 2.
-alive_watch() {
-  local -a a=(); local i=1 args e
-  if [ -r "${CM_PROC:-/proc}/$1/cmdline" ]; then mapfile -d '' -t a < "${CM_PROC:-/proc}/$1/cmdline" 2>/dev/null
-  elif args="$(ps -o args= -p "$1" 2>/dev/null)" && [ -n "$args" ]; then read -r -a a <<<"$args"
-  else e="$(kill -0 "$1" 2>&1)" && return 2; grep -qi 'not permitted' <<<"$e" && return 2; return 1; fi
-  while [ "$i" -lt "${#a[@]}" ] && [[ "${a[i]}" == -* ]]; do i=$((i + 1)); done
-  [[ "${a[i]:-}" =~ (^|/)(lane|pr)-watch\.sh$ ]]
-}
+# alive_watch <pid>: 0 a live watch process, 1 not one, 2 cannot tell (scripts/lib.sh cm_watch_pid: the script argument
+# after a shell and its options ends in lane-watch.sh or pr-watch.sh; a reused pid or a mention is not one)
+alive_watch() { cm_watch_pid "$1" '(^|/)(lane|pr)-watch\.sh$'; }
 if [ ! -s "$DIR/lane-watch.alive" ]; then echo "WATCH MISSING lane-watch: arm it (scripts/lane-watch.sh in a background shell)"; bad=1; fi
 for f in "$DIR"/*.alive; do
   [ -e "$f" ] || continue
