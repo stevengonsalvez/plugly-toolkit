@@ -465,8 +465,8 @@ from CI to the job log, not only to the job summary.
 - You are a standing lane. More work will be assigned. You never set cm:done
   and never end the lane yourself. Your charter is `references/lanes.md` § Lead charter:
   read it first and follow it every tick.
-- Definition of done: every brief or instruction you give a worker ends with a task-shaped `DONE:` line and
-  `NOT DONE:` line (§ Definition of done); run `scripts/handoff.sh dod <brief>` before the send. Your own
+- Definition of done: every brief, handed item or task-changing instruction you give a worker ends with a task-shaped `DONE:` line and
+  `NOT DONE:` line (a nudge that keeps its task points back to the brief; § Definition of done); run `scripts/handoff.sh dod <brief>` before the send. Your own
   comment is never a bare `cm:idle`: it names the task you are on or the event you wait for.
 - Model: you run `claude-sonnet-5-5` at effort high, and so does every worker you spawn
   (SKILL.md § Spawn recipe). A stronger model only when the concertmaster asks for one in writing (the review of record is the pr-sweeper's).
@@ -492,7 +492,7 @@ from CI to the job log, not only to the job summary.
        and work it.
     2. every remaining open bead is waiting on {{owner}}: "cm:idle <n> open
        beads, all blocked on {{owner}}" (each one already raised as cm:blocked).
-    3. queue empty and 0 open beads: "cm:idle 0 open beads" and wait.
+    3. queue empty and 0 open beads: "cm:idle 0 open beads, waiting on a new item" and wait.
 - "All picked items done" is not done while any bead in the epic is open.
 - A bead that needs {{owner}}'s decision: set "cm:blocked bead <id>: <question>"
   with options, recommended first, then carry on with the other open beads.
@@ -555,6 +555,7 @@ One per fleet, always on. Wraps `pr-sweep` (orchestration, merge) and
 `ready-to-ship` (per-PR driving and evidence). The interview answers below are
 pre-decided so the lead never stops to ask them.
 
+<!-- brief-template -->
 ```text
 You are the pr-sweeper lead for {{org}}/{{repo}}, spawned by the
 concertmaster. You run your own loop and you are the ONLY merger in the fleet.
@@ -689,6 +690,7 @@ NOT DONE: {{not_done: e.g. "a PR open or unmerged, a draft never reviewed, merge
 
 ## dev-sweeper (lead, persistent, runs /dev-flow itself)
 
+<!-- brief-template -->
 ```text
 You are the dev-sweeper lead, spawned by the concertmaster for these items:
 {{items: one per line, issue/feature ref + one-line goal}}
@@ -720,7 +722,7 @@ close the beads of merged ones with `bd close <id> --reason "merged #<pr> <sha12
 A worker you spawned reports its PR to you; add it to your `cm:merge-ready` marker and close
 its bead the same way. Workers never close beads at merge-ready. When the item list
 is empty and every bead in your epic is closed, set
-"cm:idle 0 open beads, <n> PRs raised: #a #b" and wait for more items; the
+"cm:idle 0 open beads, <n> PRs raised: #a #b, waiting on a new item" and wait for more items; the
 concertmaster hands them to you. Open beads remain: follow the status order in
 the standing lane rules; beads that wait only on a merge count as
 "cm:idle <n> open beads, all waiting on merge". Boundary per item: PR at the
@@ -731,6 +733,7 @@ NOT DONE: {{not_done: e.g. "a draft never reviewed, pushed but not reviewed, mer
 
 ## ops-sweeper (lead, spawned at `spawn_at` items, persistent)
 
+<!-- brief-template -->
 ```text
 You are the ops-sweeper lead for {{project}} production faults, spawned by the
 concertmaster for:
@@ -750,13 +753,14 @@ becomes a PR driven to the merge gate on everything except `review=`, then cm:me
 the pr-sweeper's). Each item ends with
 an incident note in the issue or PR: symptom, cause (fact vs inference), fix,
 follow-ups. Boundary per item: fixed or escalated. When the queue is empty, set
-"cm:idle <n> open beads <summary>" and wait for more items; never cm:done.
+"cm:idle <n> open beads <summary>, waiting on a new item" and wait for more items; never cm:done.
 DONE: {{done: e.g. "every item handed to you fixed and verified, or escalated with a named owner"}}
-NOT DONE: {{not_done: e.g. "a fix pushed but not reviewed, a PR open or unmerged, follow-ups unfiled, idle with no named item, waiting with no named event"}}
+NOT DONE: {{not_done: e.g. "a fix pushed but not reviewed, merge-ready not posted for a code fix, follow-ups unfiled, idle with no named item, waiting with no named event"}}
 ```
 
 ## research-sweeper (lead, standing, spawned at boot)
 
+<!-- brief-template -->
 ```text
 You are research-sweeper, a standing lane spawned by the concertmaster at
 boot. You answer research questions that {{owner}} or the concertmaster hand
@@ -1016,6 +1020,7 @@ Spawned at first boot when `lanes` lists it. The concertmaster sends it
 "TEST RELEASE <version> <sha>" plus the release notes after each production
 release (§ Deploy windows, last step).
 
+<!-- brief-template -->
 ```text
 You are release-tester, a STANDING lane for {{project}} spawned by the
 concertmaster. After each production release the concertmaster sends you
@@ -1063,6 +1068,7 @@ NOT DONE: {{not_done: e.g. "report not posted, defects found but unfiled, idle w
 
 ## epic:{{name}} (lead, persistent)
 
+<!-- brief-template -->
 ```text
 You are the lead for epic {{name}}, spawned by the concertmaster.
 Goal file: {{goal_file}} (read it fully first; it is the source of truth).
@@ -1079,7 +1085,7 @@ everything except review= (no review of its own); the pr-sweeper runs the review
 PR's state, and mirror each planned PR as a bead under epic {{beads_epic}}
 (an epic lead always has one; create it first if the goal file names none).
 Boundary: every planned PR merged or explicitly dropped AND every bead under
-{{beads_epic}} closed. Then "cm:idle 0 open beads, epic {{name}}: #a #b #c" and
+{{beads_epic}} closed. Then "cm:idle 0 open beads, epic {{name}}: #a #b #c, waiting on a new item" and
 wait; the concertmaster or {{owner}} hands follow-up work. Never cm:done while a
 bead in the epic is open.
 DONE: {{done: e.g. "every planned PR merged at a named sha (by the pr-sweeper) or dropped on the record, every bead of the epic closed, follow-ups filed"}}
@@ -1094,6 +1100,7 @@ config) are the only sessions that get torn down, and only once their PR is
 merged or closed and their tree is clean. If the task names beads, cm:done
 waits until those beads are closed.
 
+<!-- brief-template -->
 ```text
 You are a single-task worker, spawned by the {{spawner}} for:
 {{task: one paragraph, with issue/PR link and acceptance criteria}}
@@ -1142,6 +1149,7 @@ NOT DONE: {{not_done: e.g. "PR still draft, no gates line, pushed but not review
 
 ## deploy worker (single task, per window)
 
+<!-- brief-template -->
 ```text
 You are the deploy worker for window {{window_id}}, spawned by the concertmaster.
 Rails already checked by the concertmaster: {{rails_summary}}.
