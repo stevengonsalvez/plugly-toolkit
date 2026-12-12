@@ -2,7 +2,7 @@
 
 Schema name `cm.input/v1`. Code: `scripts/input-view.jq` (the typed view and the decisions), `scripts/jdupkeys` (the repeated-key scan), the `cm_input_*` and
 `cm_ledger_schema_version` functions in `scripts/lib.sh`, the state lists and the closed type table (`CM_STATES_*`, `CM_JQ_NAME_DEFS`) in `scripts/lib.sh`, and the
-dry-run manifest `scripts/input-migrate-manifest.sh`. Tracking issue: ainb-toolkit#209.
+dry-run manifest `scripts/input-migrate-manifest.sh`. Tracking issue: plugly-toolkit#209.
 
 This is a precursor. It carries the boundary, this contract and the tests that prove it. It changes no existing program: the readers in `teardown.sh`,
 `resume.sh`, `roster.sh`, `lane-health.sh` and the rest still read the ledger with their own jq idioms. Moving them onto the boundary is a later change, one program at a time.

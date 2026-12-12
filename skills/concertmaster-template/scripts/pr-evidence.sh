@@ -85,7 +85,9 @@
 # review=<reason> unless that script exits 0 AND its first line is exactly
 # "CLEAN|MINOR codex=APPROVED|DEGRADED head=<this head>". Fail closed on a missing or non-executable
 # script, no output, any other exit code (usage, API error, head-moved, config, scope, timeout after
-# $CM_REVIEW_VERDICT_TIMEOUT seconds, default 60), a different head or any other first line. --json
+# $CM_REVIEW_VERDICT_TIMEOUT seconds, default 60), a different head or any other first line. Its WARNING
+# line, when there is one, is added to a review reason that already fails ("review=<why> [WARNING: ...]"); reason
+# text is for people (a damaged journal row can put any text in it), the JSON fields are the interface. --json
 # adds the first line as the "review" field. The grammar lives in review-verdict.sh.
 # MERGE_READY needs all of: open, non-draft, mergeable, base as above, the repo in
 # github.only_repos, the config readable, a policy for the repo, the guard as above, every required
@@ -479,7 +481,9 @@ else
   fi
   # its WARNING line (journal rows about this PR and head that are not an exact entry) joins a reason that already
   # fails, so the lane sees why its entry did not count; a passing verdict is never turned into a failing one by it
-  RVWARN="$(grep -m1 '^WARNING: ' <<<"$RVOUT" | cut -c1-200 | LC_ALL=C tr -c '[:print:]\n' '?')" || RVWARN=""
+  # the reason text is for people: a damaged row can carry any text into it; the JSON fields are the interface
+  RVWARN="$(grep -m1 '^WARNING: ' <<<"$RVOUT" | LC_ALL=C tr -c '[:print:]\n' '?')" || RVWARN=""
+  [ "${#RVWARN}" -le 200 ] || RVWARN="${RVWARN:0:198} )"
   [ -z "$RVWHY" ] || [ -z "$RVWARN" ] || RVWHY="$RVWHY [$RVWARN]"
 fi
 

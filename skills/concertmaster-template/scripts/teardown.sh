@@ -10,7 +10,7 @@
 #   add --research-push (or set CM_RESEARCH_PUSH=1 for the fleet) to also FILE those notes into the
 #     private repo plugly-research (scripts/research-salvage.sh: secret scan, signed commit, push
 #     to main); the removal then waits for that push, and a secret-shaped file or a failed push
-#     keeps the worktree. OFF by default: the filing is still being hardened (ainb-toolkit#233).
+#     keeps the worktree. OFF by default: the filing is still being hardened (plugly-toolkit#233).
 #   add --no-research-salvage <reason> to skip that filing (the reason is printed)
 #   add --close-handle <h> (repeatable) to allow closing that agent terminal
 #   add --force-standing <ask-id> ONLY for a standing-lane removal the owner

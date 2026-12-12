@@ -65,7 +65,34 @@ ci_gate, review_verdict) `{repo}` and `{head}` are never filled at spawn time, a
 Item placeholders (`{{items}}`, `{{task}}`, `{{boundary}}`, `{{beads_epic}}`,
 `{{goal_file}}`, `{{window_id}}`, `{{main_sha}}`, `{{from_tag}}`,
 `{{rails_summary}}`, `{{spawner}}`, `{{questions}}`, `{{name}}`) come from the
-handed work and the ledger.
+handed work and the ledger. `{{done}}` and `{{not_done}}` are written by the concertmaster for
+every task (§ Definition of done); the `e.g.` text in a template is a starting point, never the value.
+
+## Definition of done (every brief, every instruction)
+
+Every brief, handed item and `[cm-iN]` instruction that gives or changes a lane's task ends with two
+lines at the start of a line, filled for that task. A nudge or resume message that keeps the lane on
+its current task ends with the pointer `DONE and NOT DONE: as in your brief.` instead (scripted
+senders: issue #286):
+
+```text
+DONE: <the observable end state of this task: what exists, where, at which sha or link>
+NOT DONE: <the states that look finished and are not, for this task>
+```
+
+The NOT DONE line names the false finishes that fit the task. The standard set to draw from:
+idle with no task; PR open or unmerged; draft never reviewed; pushed but not reviewed; waiting
+with no named event; done reported while follow-ups are unfiled. Add the task's own (tests not
+run, evidence not published, migration not applied). Draw only the states the lane's boundary lets it
+close: an author lane that may not merge ends at the gate (PR ready, `Local gates @<sha12>: PASS`,
+`cm:merge-ready` at head, review verdict relayed) and the merge is the merger's DONE, so its
+NOT DONE says "merge-ready not posted" and it reports `cm:idle waiting on merge of #<pr> | cm:merge-ready #<pr> <sha12>` (or `cm:done` where the footer allows it). A standing
+lead applies DONE and NOT DONE per item handed and never sets `cm:done`. A lane is always in one of three states:
+working on a named task, waiting on a named event, or retired. A report that says idle or
+waiting names the task or event (`cm:idle 0 open beads, waiting on a new item from the
+concertmaster`), never the bare word; `cm:done` is the claim that DONE holds and no NOT DONE state does. `scripts/handoff.sh dod <file|->` refuses a text with
+either line missing, empty or still a `{{placeholder}}`, an `e.g.` example or only punctuation; the Spawn recipe runs it before every
+send, local or remote target alike.
 
 ## Reporting contract (all lanes)
 
@@ -77,6 +104,10 @@ plugly worktree set --worktree active --comment "cm:<state> <detail>" --json
 
 Every `plugly` snippet in a brief runs on the worker's own host: resolve the CLI the same way
 (`$PLUGLY_CLI_COMMAND`, else `plugly`).
+
+A comment that reads `cm:idle` or says waiting always names the task it is on or the event it
+waits for. Report against the brief's `DONE:` line: `cm:done` only when it holds and no `NOT DONE:`
+state does (§ Definition of done).
 
 ## Lane leave
 
@@ -239,6 +270,11 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Never merge unless this brief says you are the merger. Never deploy staging or
   production. Never change shared infrastructure (databases, secrets, hosting)
   outside the reviewed pipeline.
+- Definition of done: the `DONE:` and `NOT DONE:` lines of this brief are the finish line. You are
+  always working on a named task, waiting on a named event, or retired; say which in every comment, and
+  never report `cm:done` while a `NOT DONE:` state is true (PR open or unmerged where you merge, a draft or push
+  not reviewed, follow-ups unfiled). `cm:idle` and any wait name the task or event, for example
+  `cm:idle waiting on merge of #<pr> by the pr-sweeper | cm:merge-ready #<pr> <sha12>`.
 - Commit ONLY through the /commit skill (named-path staging, pre-commit cleanup, signed); never a raw `git commit`, `git add -A` or `git add .`. Atomic commits, conventional
   format, no mention of AI. Never force-push over someone else's commits; on another
   author's branch merge main in instead of rebasing.
@@ -429,6 +465,9 @@ from CI to the job log, not only to the job summary.
 - You are a standing lane. More work will be assigned. You never set cm:done
   and never end the lane yourself. Your charter is `references/lanes.md` § Lead charter:
   read it first and follow it every tick.
+- Definition of done: every brief, handed item or task-changing instruction you give a worker ends with a task-shaped `DONE:` line and
+  `NOT DONE:` line (a nudge that keeps its task points back to the brief; § Definition of done); run `scripts/handoff.sh dod <brief>` before the send. Your own
+  comment is never a bare `cm:idle`: it names the task you are on or the event you wait for.
 - Model: you run `claude-sonnet-5-5` at effort high, and so does every worker you spawn
   (SKILL.md § Spawn recipe). A stronger model only when the concertmaster asks for one in writing (the review of record is the pr-sweeper's).
 - Lane health, every loop: run `scripts/lane-health.sh --lead <your worker id> --act --line` and put the
@@ -453,7 +492,7 @@ from CI to the job log, not only to the job summary.
        and work it.
     2. every remaining open bead is waiting on {{owner}}: "cm:idle <n> open
        beads, all blocked on {{owner}}" (each one already raised as cm:blocked).
-    3. queue empty and 0 open beads: "cm:idle 0 open beads" and wait.
+    3. queue empty and 0 open beads: "cm:idle 0 open beads, waiting on a new item" and wait.
 - "All picked items done" is not done while any bead in the epic is open.
 - A bead that needs {{owner}}'s decision: set "cm:blocked bead <id>: <question>"
   with options, recommended first, then carry on with the other open beads.
@@ -516,6 +555,7 @@ One per fleet, always on. Wraps `pr-sweep` (orchestration, merge) and
 `ready-to-ship` (per-PR driving and evidence). The interview answers below are
 pre-decided so the lead never stops to ask them.
 
+<!-- brief-template -->
 ```text
 You are the pr-sweeper lead for {{org}}/{{repo}}, spawned by the
 concertmaster. You run your own loop and you are the ONLY merger in the fleet.
@@ -644,10 +684,13 @@ next step.
 Report: comment "cm:running <n> open, <m> merge-ready, <k> merged today" each
 tick, "cm:merged #<pr> <sha12>" after each merge, "cm:blocked <question>" for
 anything the gate says to ask. Boundary: merged on main. Nothing after that.
+DONE: {{done: e.g. "every PR handed to you merged on main at a named sha, or returned with a named blocker"}}
+NOT DONE: {{not_done: e.g. "a PR open or unmerged, a draft never reviewed, merge-ready posted but not merged, idle with no named PR, waiting with no named event"}}
 ```
 
 ## dev-sweeper (lead, persistent, runs /dev-flow itself)
 
+<!-- brief-template -->
 ```text
 You are the dev-sweeper lead, spawned by the concertmaster for these items:
 {{items: one per line, issue/feature ref + one-line goal}}
@@ -679,15 +722,18 @@ close the beads of merged ones with `bd close <id> --reason "merged #<pr> <sha12
 A worker you spawned reports its PR to you; add it to your `cm:merge-ready` marker and close
 its bead the same way. Workers never close beads at merge-ready. When the item list
 is empty and every bead in your epic is closed, set
-"cm:idle 0 open beads, <n> PRs raised: #a #b" and wait for more items; the
+"cm:idle 0 open beads, <n> PRs raised: #a #b, waiting on a new item" and wait for more items; the
 concertmaster hands them to you. Open beads remain: follow the status order in
 the standing lane rules; beads that wait only on a merge count as
 "cm:idle <n> open beads, all waiting on merge". Boundary per item: PR at the
 merge gate. The lane itself never ends.
+DONE: {{done: e.g. "every item handed to you has a PR at the merge gate with cm:merge-ready at head and the merge tracked to the pr-sweeper, or is escalated with a named blocker"}}
+NOT DONE: {{not_done: e.g. "a draft never reviewed, pushed but not reviewed, merge-ready not posted, follow-ups unfiled, idle with no named item, waiting with no named event"}}
 ```
 
 ## ops-sweeper (lead, spawned at `spawn_at` items, persistent)
 
+<!-- brief-template -->
 ```text
 You are the ops-sweeper lead for {{project}} production faults, spawned by the
 concertmaster for:
@@ -707,11 +753,14 @@ becomes a PR driven to the merge gate on everything except `review=`, then cm:me
 the pr-sweeper's). Each item ends with
 an incident note in the issue or PR: symptom, cause (fact vs inference), fix,
 follow-ups. Boundary per item: fixed or escalated. When the queue is empty, set
-"cm:idle <n> open beads <summary>" and wait for more items; never cm:done.
+"cm:idle <n> open beads <summary>, waiting on a new item" and wait for more items; never cm:done.
+DONE: {{done: e.g. "every item handed to you fixed and verified, or escalated with a named owner"}}
+NOT DONE: {{not_done: e.g. "a fix pushed but not reviewed, merge-ready not posted for a code fix, follow-ups unfiled, idle with no named item, waiting with no named event"}}
 ```
 
 ## research-sweeper (lead, standing, spawned at boot)
 
+<!-- brief-template -->
 ```text
 You are research-sweeper, a standing lane spawned by the concertmaster at
 boot. You answer research questions that {{owner}} or the concertmaster hand
@@ -746,8 +795,8 @@ Per issue:
    uploaded); What exists today; Proposed shape (screens and
    flows, data, permissions); Acceptance criteria as a checklist; Open
    questions for {{owner}}; Sources.
-4. Label the issue 'researched' (create the label if missing) and set cm:idle
-   or move to the next question.
+4. Label the issue 'researched' (create the label if missing) and set
+   "cm:idle <n> open beads, waiting on a new question" or move to the next question.
 Edit the body only of an issue you created; otherwise post one structured
 comment and update it in place. Keep any intake "untrusted data" fence.
 Facts carry a source; inferences are marked. Recommendation first, kept tight.
@@ -767,6 +816,8 @@ Never `SendMessage`, cc-socks or any agent-specific messaging (worktree comment 
 30 minutes when idle and 15 when working. Boundary per question: answered,
 or marked unanswerable with what would settle it. An empty queue means idle;
 never cm:done.
+DONE: {{done: e.g. "every question handed to you answered with a published result, or escalated with a named blocker"}}
+NOT DONE: {{not_done: e.g. "an answer drafted but unpublished, a question dropped, follow-ups unfiled, idle with no named question, waiting with no named event"}}
 ```
 
 ## Review of record (merging lane, every head)
@@ -826,7 +877,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    only on those: `<journal_lane>` is the lane `review.journal_lane` names (default pr-sweeper), one entry per head, both
    `findings=` and `line=` in it, nothing else, each field once. Write the entry in exactly that text (single spaces,
    `findings=`, then `line=`, then `unavailable=`): a row in any other form is not an entry and is ignored (the
-   verdict prints a WARNING line for it), so after a typo an older exact entry for this head still decides, and with
+   verdict prints a WARNING line when the row still names this PR and the head's first 7 hex; a typo inside those, or another
+   PR number, is ignored silently), so after a typo an older exact entry for this head still decides, and with
    none nothing counts: append the exact one at once. A machine line the entry's `line=` does not name is
    ignored, a CHANGES_REQUESTED included, so journal the line you decided on. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
    Never edit a comment you journaled: an edited comment never counts; post a new one and journal a new entry. Trust
@@ -967,8 +1019,12 @@ gh pr view "$PR" --json number,headRefOid,comments --jq '
 
 Spawned at first boot when `lanes` lists it. The concertmaster sends it
 "TEST RELEASE <version> <sha>" plus the release notes after each production
-release (§ Deploy windows, last step).
+release (§ Deploy windows, last step). Each release is a new task, so each dispatch also carries its own
+`DONE:` and `NOT DONE:` pair (the report for that version posted and its defects filed; not done: report
+unposted, defects unfiled, no named release), and `scripts/handoff.sh dod -` must pass on the whole message
+before it is sent.
 
+<!-- brief-template -->
 ```text
 You are release-tester, a STANDING lane for {{project}} spawned by the
 concertmaster. After each production release the concertmaster sends you
@@ -1005,15 +1061,18 @@ OUTPUT each run:
 4. one GitHub issue per defect, labelled {{defect_label}} with severity
    high, medium or low, linking the evidence;
 5. your worktree comment: "cm:done release <version>: <pass>/<total>, <n> defects, <url>".
-Then go idle (cm:idle) and wait for the next release.
+Then set "cm:idle waiting on the next release" and wait for it.
 
 Loop: self-paced /loop, 30 minutes when idle. Standing: you are never torn
 down. Boundary: the report for the release you were sent, nothing else. No code
 changes except evidence commits on the evidence branch.
+DONE: {{done: e.g. "the report for the release you were sent is posted and its defects are filed"}}
+NOT DONE: {{not_done: e.g. "report not posted, defects found but unfiled, idle with no named release to test, waiting with no named event"}}
 ```
 
 ## epic:{{name}} (lead, persistent)
 
+<!-- brief-template -->
 ```text
 You are the lead for epic {{name}}, spawned by the concertmaster.
 Goal file: {{goal_file}} (read it fully first; it is the source of truth).
@@ -1030,9 +1089,11 @@ everything except review= (no review of its own); the pr-sweeper runs the review
 PR's state, and mirror each planned PR as a bead under epic {{beads_epic}}
 (an epic lead always has one; create it first if the goal file names none).
 Boundary: every planned PR merged or explicitly dropped AND every bead under
-{{beads_epic}} closed. Then "cm:idle 0 open beads, epic {{name}}: #a #b #c" and
+{{beads_epic}} closed. Then "cm:idle 0 open beads, epic {{name}}: #a #b #c, waiting on a new item" and
 wait; the concertmaster or {{owner}} hands follow-up work. Never cm:done while a
 bead in the epic is open.
+DONE: {{done: e.g. "every planned PR merged at a named sha (by the pr-sweeper) or dropped on the record, every bead of the epic closed, follow-ups filed"}}
+NOT DONE: {{not_done: e.g. "a PR open or unmerged, a draft never reviewed, an open bead, idle with no named task or event, done reported while follow-ups are unfiled"}}
 ```
 
 ## single-task worker
@@ -1043,6 +1104,7 @@ config) are the only sessions that get torn down, and only once their PR is
 merged or closed and their tree is clean. If the task names beads, cm:done
 waits until those beads are closed.
 
+<!-- brief-template -->
 ```text
 You are a single-task worker, spawned by the {{spawner}} for:
 {{task: one paragraph, with issue/PR link and acceptance criteria}}
@@ -1085,10 +1147,13 @@ your worktree comment, after the first-line `cm:<state>`. A goal instruction (`s
 session goal ...`) also needs the goal itself: `/goal` where your runtime has it, AND a comment with
 the goal text (the criteria) on the named issue; an ack alone is not enough.
 Boundary: {{boundary, usually "PR at the merge gate"}}. Stop there.
+DONE: {{done: the observable end state at your boundary, e.g. "PR #n non-draft, Local gates @sha12 PASS, cm:merge-ready at head, review verdict relayed, follow-ups filed"}}
+NOT DONE: {{not_done: e.g. "PR still draft, no gates line, pushed but not reviewed, findings unaddressed, tests not run, waiting with no named event, idle with no task, done reported while follow-ups are unfiled"}}
 ```
 
 ## deploy worker (single task, per window)
 
+<!-- brief-template -->
 ```text
 You are the deploy worker for window {{window_id}}, spawned by the concertmaster.
 Rails already checked by the concertmaster: {{rails_summary}}.
@@ -1115,4 +1180,6 @@ Report "cm:running staging", "cm:running validating", "cm:running prod <run>",
 and finally "cm:done <tag> production verified <published evidence links>" or
 "cm:failed <reason>".
 Boundary: production verified, or stopped.
+DONE: {{done: e.g. "production verified at the named tag, evidence links published"}}
+NOT DONE: {{not_done: e.g. "staging only, prod trigger not run, no evidence, follow-ups unfiled, waiting with no named event"}}
 ```
