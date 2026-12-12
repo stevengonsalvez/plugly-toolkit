@@ -83,7 +83,7 @@ doctor "a deploy window that is not HH:MM fails"                "$ROOT/bad-windo
 variant bad-strategy 's/^  strategy: merge .*/  strategy: fast-forward/'
 doctor "an unknown merge.strategy fails"                        "$ROOT/bad-strategy.yaml" 1 'FAIL merge.strategy'
 variant bad-merge-cmd 's/^  command: .*/  command: "gh pr merge --merge"/'
-doctor "a merge.command without {pr} fails"                     "$ROOT/bad-merge-cmd.yaml" 1 'FAIL merge.command'
+doctor "a merge.command without {pr} fails"                     "$ROOT/bad-merge-cmd.yaml" 1 'FAIL merge line: merge.command must start: gh pr merge {pr}'
 variant bad-migdir 's/^  migrations_dir: .*/  migrations_dir: ..\/etc/'
 doctor "a deploy.migrations_dir with .. fails"                  "$ROOT/bad-migdir.yaml" 1 'FAIL deploy.migrations_dir'
 variant abs-migdir 's/^  migrations_dir: .*/  migrations_dir: \/var\/migrations/'
