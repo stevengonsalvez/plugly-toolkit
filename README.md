@@ -156,7 +156,10 @@ node bootstrap.js --tool=gemini
 
 # Remote SSH target: bootstrap refuses to guess the runtime user's home.
 # Resolve process owner first, then pass that user's home explicitly.
-sudo -iu claude node bootstrap.js --tool=codex --homeDir=/home/claude
+# Use an absolute script path: `sudo -i` starts in the target user's home, so a
+# relative bootstrap.js is not found. env_reset also drops SSH_CONNECTION, so the
+# guard cannot see the SSH session there; always pass --homeDir explicitly.
+sudo -iu claude node "$PWD/bootstrap.js" --tool=codex --homeDir=/home/claude
 
 # Verify everything landed (read-only)
 node bootstrap.js --tool=claude-code-4.5 --verify

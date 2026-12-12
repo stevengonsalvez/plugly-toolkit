@@ -2978,7 +2978,11 @@ async function main() {
     // target instead of silently writing to the wrong agent account.
     const defaultsToHome = (config.usePackagesStructure || config.copyEntireFolder) &&
         (!targetFolder || config.forceHomeInstall);
-    if ((process.env.SSH_CONNECTION || process.env.SSH_TTY) && defaultsToHome && !overrideHomeDir) {
+    // Same user at their own passwd home is safe; only a mismatched home or sudo hop needs the flag.
+    const currentUser = os.userInfo();
+    const homeMayBeWrongUser = os.homedir() !== currentUser.homedir ||
+        (!!process.env.SUDO_USER && process.env.SUDO_USER !== currentUser.username);
+    if ((process.env.SSH_CONNECTION || process.env.SSH_TTY) && defaultsToHome && !overrideHomeDir && homeMayBeWrongUser) {
         throw new Error(
             `Remote bootstrap requires --homeDir=<agent-home> for ${tool}. ` +
             'Resolve the active runtime user first, then target its home explicitly.'

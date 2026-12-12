@@ -197,11 +197,16 @@ printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","SPECS_DIR":"%s","BRANCH":"%s"}\n'
     });
 
     it.each(['codex', 'claude-code-4.5'])('rejects remote %s bootstrap without an explicit target home', (tool) => {
-        expect(() => execSync(`node bootstrap.js --tool=${tool}`, {
-            cwd: __dirname,
-            stdio: 'pipe',
-            env: { ...process.env, SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
-        })).toThrow(/Remote bootstrap requires --homeDir/);
+        const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-guard-'));
+        try {
+            expect(() => execSync(`node bootstrap.js --tool=${tool}`, {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: { ...process.env, HOME: sandboxHome, SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
+            })).toThrow(/Remote bootstrap requires --homeDir/);
+        } finally {
+            fs.rmSync(sandboxHome, { recursive: true, force: true });
+        }
     });
 
     it('preserves equals signs in --homeDir', () => {
