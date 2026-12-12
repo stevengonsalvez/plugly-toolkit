@@ -48,7 +48,7 @@ shareable() {
             # check_for_update_on_startup is re-emitted as a bare boolean so a string value or trailing comment cannot carry private text.
             if (insection == 0 && $0 ~ /^check_for_update_on_startup[[:space:]]*=/) {
                 if ($0 ~ /^check_for_update_on_startup[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*(#.*)?$/) {
-                    flush(); print "check_for_update_on_startup = " (($0 ~ /=[[:space:]]*true/) ? "true" : "false")
+                    flush(); print "check_for_update_on_startup = " (($0 ~ /^check_for_update_on_startup[[:space:]]*=[[:space:]]*true/) ? "true" : "false")
                 } else nbuf = 0
             }
             else if (keep == 0 && insection == 0 && $0 ~ allowtop) { flush(); print }
@@ -103,10 +103,10 @@ EOF
         grep -qxF -- "$expected" <<<"$got" || { echo "self-check FAILED: missing $expected"; exit 1; }
     done
     # The update-check key leaves only as a bare boolean: no string value, no trailing comment.
-    for leaky in 'check_for_update_on_startup = "private text acme"' 'check_for_update_on_startup = false # private note acme' 'check_for_update_on_startup = true # private note acme'; do
+    for leaky in 'check_for_update_on_startup = "private text acme"' 'check_for_update_on_startup = false # private note acme' 'check_for_update_on_startup = true # private note acme' 'check_for_update_on_startup = false #= true'; do
         printf '%s\n' "$leaky" > "$fixture"
         gotkey="$(shareable "$fixture")"
-        case "$leaky" in *'"private'*) want='' ;; *true*) want='check_for_update_on_startup = true' ;; *) want='check_for_update_on_startup = false' ;; esac
+        case "$leaky" in *'"private'*) want='' ;; 'check_for_update_on_startup = true #'*) want='check_for_update_on_startup = true' ;; *) want='check_for_update_on_startup = false' ;; esac
         [ "$gotkey" = "$want" ] || { echo "self-check FAILED: update-check key not exported as a bare boolean"; exit 1; }
     done
     # Dropped sections, their keys, their comments, and any un-vetted section.
