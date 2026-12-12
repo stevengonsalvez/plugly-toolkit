@@ -70,8 +70,10 @@ every task (§ Definition of done); the `e.g.` text in a template is a starting 
 
 ## Definition of done (every brief, every instruction)
 
-Every text the concertmaster sends a lane (a brief, a nudge, a `[cm-iN]` instruction, a handed
-item, a resume message) ends with two lines at the start of a line, filled for that task:
+Every brief, handed item and `[cm-iN]` instruction that gives or changes a lane's task ends with two
+lines at the start of a line, filled for that task. A nudge or resume message that keeps the lane on
+its current task ends with the pointer `DONE and NOT DONE: as in your brief.` instead (scripted
+senders: issue #286):
 
 ```text
 DONE: <the observable end state of this task: what exists, where, at which sha or link>
@@ -81,11 +83,15 @@ NOT DONE: <the states that look finished and are not, for this task>
 The NOT DONE line names the false finishes that fit the task. The standard set to draw from:
 idle with no task; PR open or unmerged; draft never reviewed; pushed but not reviewed; waiting
 with no named event; done reported while follow-ups are unfiled. Add the task's own (tests not
-run, evidence not published, migration not applied). A lane is always in one of three states:
+run, evidence not published, migration not applied). Draw only the states the lane's boundary lets it
+close: an author lane that may not merge ends at the gate (PR ready, `Local gates @<sha12>: PASS`,
+`cm:merge-ready` at head, review verdict relayed) and the merge is the merger's DONE, so its
+NOT DONE says "merge-ready not posted" and it reports `cm:idle waiting on merge of #<pr>`. A standing
+lead applies DONE and NOT DONE per item handed and never sets `cm:done`. A lane is always in one of three states:
 working on a named task, waiting on a named event, or retired. A report that says idle or
 waiting names the task or event (`cm:idle 0 open beads, waiting on a new item from the
-concertmaster`), never the bare word. `scripts/handoff.sh dod <file|->` refuses a text with
-either line missing, empty or still a `{{placeholder}}`; the Spawn recipe runs it before every
+concertmaster`), never the bare word; `cm:done` is the claim that DONE holds and no NOT DONE state does. `scripts/handoff.sh dod <file|->` refuses a text with
+either line missing, empty or still a `{{placeholder}}`, an `e.g.` example or only punctuation; the Spawn recipe runs it before every
 send, local or remote target alike.
 
 ## Reporting contract (all lanes)
@@ -266,8 +272,9 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   outside the reviewed pipeline.
 - Definition of done: the `DONE:` and `NOT DONE:` lines of this brief are the finish line. You are
   always working on a named task, waiting on a named event, or retired; say which in every comment, and
-  never report idle, waiting or done while a `NOT DONE:` state is true (PR open or unmerged, a draft or push
-  not reviewed, follow-ups unfiled).
+  never report `cm:done` while a `NOT DONE:` state is true (PR open or unmerged where you merge, a draft or push
+  not reviewed, follow-ups unfiled). `cm:idle` and any wait name the task or event, for example
+  `cm:idle waiting on merge of #<pr> by the pr-sweeper | cm:merge-ready #<pr> <sha12>`.
 - Commit ONLY through the /commit skill (named-path staging, pre-commit cleanup, signed); never a raw `git commit`, `git add -A` or `git add .`. Atomic commits, conventional
   format, no mention of AI. Never force-push over someone else's commits; on another
   author's branch merge main in instead of rebasing.
@@ -718,8 +725,8 @@ concertmaster hands them to you. Open beads remain: follow the status order in
 the standing lane rules; beads that wait only on a merge count as
 "cm:idle <n> open beads, all waiting on merge". Boundary per item: PR at the
 merge gate. The lane itself never ends.
-DONE: {{done: e.g. "every item handed to you has a PR merged at a named sha, or is escalated with a named blocker"}}
-NOT DONE: {{not_done: e.g. "a PR open or unmerged, a draft never reviewed, pushed but not reviewed, follow-ups unfiled, idle with no named item, waiting with no named event"}}
+DONE: {{done: e.g. "every item handed to you has a PR at the merge gate with cm:merge-ready at head and the merge tracked to the pr-sweeper, or is escalated with a named blocker"}}
+NOT DONE: {{not_done: e.g. "a draft never reviewed, pushed but not reviewed, merge-ready not posted, follow-ups unfiled, idle with no named item, waiting with no named event"}}
 ```
 
 ## ops-sweeper (lead, spawned at `spawn_at` items, persistent)
@@ -1075,7 +1082,7 @@ Boundary: every planned PR merged or explicitly dropped AND every bead under
 {{beads_epic}} closed. Then "cm:idle 0 open beads, epic {{name}}: #a #b #c" and
 wait; the concertmaster or {{owner}} hands follow-up work. Never cm:done while a
 bead in the epic is open.
-DONE: {{done: e.g. "every planned PR merged at a named sha or dropped on the record, every bead of the epic closed, follow-ups filed"}}
+DONE: {{done: e.g. "every planned PR merged at a named sha (by the pr-sweeper) or dropped on the record, every bead of the epic closed, follow-ups filed"}}
 NOT DONE: {{not_done: e.g. "a PR open or unmerged, a draft never reviewed, an open bead, idle with no named task or event, done reported while follow-ups are unfiled"}}
 ```
 
@@ -1129,8 +1136,8 @@ your worktree comment, after the first-line `cm:<state>`. A goal instruction (`s
 session goal ...`) also needs the goal itself: `/goal` where your runtime has it, AND a comment with
 the goal text (the criteria) on the named issue; an ack alone is not enough.
 Boundary: {{boundary, usually "PR at the merge gate"}}. Stop there.
-DONE: {{done: the observable end state, e.g. "PR merged to main at a named sha after review, the issue closed by it, follow-ups filed"}}
-NOT DONE: {{not_done: e.g. "PR open or draft, review findings unaddressed, pushed but not reviewed, tests not run, waiting with no named event, idle with no task, done reported while follow-ups are unfiled"}}
+DONE: {{done: the observable end state at your boundary, e.g. "PR #n non-draft, Local gates @sha12 PASS, cm:merge-ready at head, review verdict relayed, follow-ups filed"}}
+NOT DONE: {{not_done: e.g. "PR still draft, no gates line, pushed but not reviewed, findings unaddressed, tests not run, waiting with no named event, idle with no task, done reported while follow-ups are unfiled"}}
 ```
 
 ## deploy worker (single task, per window)

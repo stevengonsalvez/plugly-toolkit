@@ -361,11 +361,12 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     Why: work started with no ticket was duplicated and could not be traced to its issue, and a
     stale lock left the concertmaster's own worktree far behind for days with nothing said.
 31. **Every instruction to a lane carries a task-shaped `DONE:` line and `NOT DONE:` line, and a lane is
-    never bare idle or waiting.** Every brief, nudge, `[cm-iN]` instruction, handed item and resume message
+    never bare idle or waiting.** Every brief, handed item and `[cm-iN]` instruction that gives or changes a task
     ends with `DONE: <the observable end state of this task>` and `NOT DONE: <the states that look finished
     and are not>`. NOT DONE names the false finishes that fit the task: idle with no task; PR open or
     unmerged; draft never reviewed; pushed but not reviewed; waiting with no named event; done reported
-    while follow-ups are unfiled. A lane is always working on a named task, waiting on a named event, or
+    while follow-ups are unfiled. A nudge or resume that keeps the lane on its task ends with `DONE and NOT DONE: as in your brief.`
+    (scripted senders: issue #286). A lane is always working on a named task, waiting on a named event, or
     retired: a report (a `cm:` comment, a tick row, a digest line) never says idle or waiting without the
     named task or event. Templates and the standard NOT DONE set: `references/lanes.md` § Definition of
     done. `scripts/handoff.sh dod <file|->` exits 1 on a text missing either line, empty or still a
