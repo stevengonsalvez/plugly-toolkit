@@ -191,6 +191,9 @@ OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
 fakeargv /bin/bash --rcfile "$FAKE/lane-watch.sh" /x/other.sh
 OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "a lane-watch.sh given as the value of --rcfile is not the script" || fail "rcfile" "rc=$RC $OUT"
+fakeargv; : > "$ROOT/fp/777001/cmdline"   # a kernel thread: its cmdline is empty
+OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>&1)"; RC=$?
+[ "$RC" != 4 ] && [ "$RC" != 1 ] && ! grep -q 'unbound' <<<"$OUT" && pass "a lock pid with an empty cmdline (a kernel thread) is not a watch: the lock is taken" || fail "empty cmdline" "rc=$RC $OUT"
 rm -f -- "$LK"
 # a failed temp dir after the lock is taken still releases the lock
 OUT="$(TMPDIR="$ROOT/no-such-dir" "$W" --once 2>&1)"; RC=$?

@@ -1804,6 +1804,7 @@ cm_watch_pid() {
     LC_ALL=C grep -qi 'not permitted' <<<"$e" && return 2
     return 1
   fi
+  [ "${#a[@]}" -gt 0 ] || return 1   # an empty cmdline (a kernel thread) runs no script
   if [ "${a[0]##*/}" = env ]; then
     i=1; while [ "$i" -lt "${#a[@]}" ] && [[ "${a[i]}" == -* || "${a[i]}" == *=* ]]; do i=$((i + 1)); done
   fi
