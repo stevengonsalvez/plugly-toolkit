@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 // De-dup: read the SINGLE source-of-truth TOOL_CONFIG straight from
 // bootstrap.js (`--dump-config` prints it as JSON), instead of a hand-copied
@@ -421,8 +421,6 @@ printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","SPECS_DIR":"%s","BRANCH":"%s"}\n'
 // --- SDD (Spec-Driven Development) tests ---
 describe('Spec-Driven Development (SDD) Setup', () => {
     const tempDir = path.join(__dirname, 'tmp-test-folder-sdd');
-    const specKitRoot = process.env.SPEC_KIT_PATH || '/Users/stevengonsalvez/d/git/spec-kit';
-
     beforeEach(() => {
         if (fs.existsSync(tempDir)) {
             fs.rmSync(tempDir, { recursive: true, force: true });
@@ -674,10 +672,76 @@ describe('Migrated plugin skills (godmode)', () => {
         const scriptPath = path.join(mockHomeDir, config.targetSubdir, 'setup-external.sh');
         expect(fs.existsSync(scriptPath)).toBe(true);
         const script = fs.readFileSync(scriptPath, 'utf8');
-        expect(script).toContain('claude plugin install godmode@ainb-toolkit');
-        expect(script).toContain('claude plugin update godmode@ainb-toolkit');
+        // own plugins are installed under the new id, scoped (never a bare name)
+        expect(script).toContain('claude plugin install "$1@plugly-toolkit"');
+        expect(script).toContain('update_registered godmode 1');
         // own-plugin skills are never flat-copied into ~/.claude/skills
-        expect(script).not.toContain('cache/ainb-toolkit/godmode');
+        expect(script).not.toContain('cache/plugly-toolkit/godmode');
+    });
+
+    it('generates a registry-driven, failure-reporting upgrade for the pre-rename marketplace id', () => {
+        const mockHomeDir = path.join(tempDir, 'home-legacy-marketplace');
+        fs.mkdirSync(mockHomeDir, { recursive: true });
+        runBootstrap(mockHomeDir);
+        const scriptPath = path.join(mockHomeDir, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh');
+        const script = fs.readFileSync(scriptPath, 'utf8');
+        // reads the active registry, validates its shape, never a hardcoded file
+        expect(script).toContain('claude plugin list --json');
+        expect(script).not.toContain('installed_plugins.json');
+        expect(script).toContain('scopes.includes(p.scope)');   // ids and scopes are checked against supported values
+        // refresh the registered marketplace, then update in place; the old id and the new id both
+        expect(script).toContain('claude plugin marketplace update "$2"');
+        expect(script).toContain('claude plugin update "$1@$2"');
+        expect(script).toContain('refresh_update "$1" ainb-toolkit');
+        expect(script).toContain('refresh_update "$1" plugly-toolkit');
+        // every plugin the marketplace ships is handled; only the listed three may be installed
+        for (const name of ['godmode', 'caveman-stats', 'illustration']) expect(script).toContain(`update_registered ${name} 1`);
+        for (const name of ['orchestrate', 'demo', 'brag']) expect(script).toContain(`update_registered ${name} 0`);
+        // failures are counted and fail the script instead of being swallowed
+        expect(script).toContain('PLUGIN_FAILURES');
+        expect(script).toMatch(/exit 1/);
+        // recovery advice never tells anyone to uninstall first
+        expect(script).not.toMatch(/claude plugin uninstall/);
+        // the renamed marketplace is not pre-added for plugins that use the legacy branch
+        expect(script).not.toMatch(/^claude plugin marketplace add stevengonsalvez\/plugly-toolkit 2>/m);
+        // an empty id or scope is not a valid entry, and only an explicit "absent" (3) may lead to a fresh install
+        expect(script).toContain('0:0|0:3|3:0|3:3');
+        // the probe must PRINT its answer and exit cleanly; an exit code alone (a launcher that returns 3) is not "absent"
+        expect(script).toContain('case "$out" in present) return 0 ;; absent) return 3 ;; *) return 2 ;; esac');
+        // the real-CLI behaviour is proven by tests/plugin/e2e-legacy-upgrade.sh
+        execSync(`bash -n ${JSON.stringify(scriptPath)}`);
+    });
+
+    it('fails generation instead of silently dropping plugins when the marketplace manifest is unreadable', () => {
+        // An isolated fixture tree of symlinks to the real repo, so the shared source manifest is never touched.
+        const fixture = (withManifest) => {
+            const root = fs.mkdtempSync(path.join(tempDir, 'fixture dir-'));
+            for (const entry of fs.readdirSync(__dirname)) {
+                if (entry === '.git' || entry === '.claude-plugin') continue;
+                fs.symlinkSync(path.join(__dirname, entry), path.join(root, entry));
+            }
+            fs.mkdirSync(path.join(root, '.claude-plugin'));
+            for (const entry of fs.readdirSync(path.join(__dirname, '.claude-plugin'))) {
+                if (entry === 'marketplace.json' && !withManifest) continue;
+                fs.symlinkSync(path.join(__dirname, '.claude-plugin', entry), path.join(root, '.claude-plugin', entry));
+            }
+            return root;
+        };
+        // An argument array, never a shell string: the temp path may contain spaces or quotes.
+        const run = (root, home) => execFileSync(process.execPath,
+            ['--preserve-symlinks', '--preserve-symlinks-main', path.join(root, 'bootstrap.js'), `--tool=${tool}`, `--homeDir=${home}`],
+            { stdio: 'pipe', env: { ...process.env } });
+        const withHome = path.join(tempDir, 'home fixture with manifest');
+        fs.mkdirSync(withHome, { recursive: true });
+        run(fixture(true), withHome);                          // control: the isolation itself works
+        expect(fs.existsSync(path.join(withHome, TOOL_CONFIG[tool].targetSubdir, 'setup-external.sh'))).toBe(true);
+        const withoutHome = path.join(tempDir, 'home fixture no manifest');
+        fs.mkdirSync(withoutHome, { recursive: true });
+        let error;
+        try { run(fixture(false), withoutHome); } catch (e) { error = e; }
+        expect(error).toBeDefined();
+        expect(String(error.stderr || error.message)).toMatch(/marketplace\.json is missing or unreadable/);
+        expect(fs.existsSync(path.join(__dirname, '.claude-plugin', 'marketplace.json'))).toBe(true);
     });
 });
 
@@ -806,5 +870,195 @@ describe('Ainb scoped Codex home (~/.agents-in-a-box/codex-home)', () => {
         runBootstrap(mockHomeDir);
 
         expect(fs.existsSync(path.join(mockHomeDir, '.agents-in-a-box'))).toBe(false);
+    });
+});
+
+describe('setup-external.sh npx install list', () => {
+    const tempDir = path.join(__dirname, 'tmp-npx-install-test');
+    const yaml = require('js-yaml');
+
+    beforeEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        fs.mkdirSync(tempDir, { recursive: true });
+    });
+
+    afterEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const generate = () => {
+        const mockHomeDir = path.join(tempDir, 'home');
+        fs.mkdirSync(mockHomeDir, { recursive: true });
+        execSync(`node bootstrap.js --tool=claude-code-4.5 --homeDir=${mockHomeDir}`, {
+            cwd: __dirname,
+            stdio: 'pipe',
+            env: { ...process.env },
+        });
+        const script = fs.readFileSync(
+            path.join(mockHomeDir, '.claude', 'setup-external.sh'), 'utf8');
+        return script.split('\n').filter(l => l.startsWith('npx '));
+    };
+
+    const npxEntries = () => yaml.load(
+        fs.readFileSync(path.join(__dirname, 'external-dependencies.yaml'), 'utf8')
+    )['npx-skills'].filter(e => !e['catalog-only']);
+
+    it('never interpolates a missing repo into the command', () => {
+        // Regression: entries with no `repo:` used to render as
+        // `npx skills add undefined` on the project path.
+        expect(generate().join('\n')).not.toContain('undefined');
+    });
+
+    it('installs add-skill-only entries instead of dropping them', () => {
+        // Regression: an `install || repo` filter silently skipped every entry
+        // that documents only a `source:`, so those packs never installed.
+        const lines = generate();
+        const addSkillOnly = npxEntries()
+            .filter(e => !e.install && !e.repo && /^npx add-skill\b/.test(e.source || ''));
+        expect(addSkillOnly.length).toBeGreaterThan(0);
+        for (const e of addSkillOnly) {
+            expect(lines).toContain(`npx add-skill ${e.name}`);
+        }
+    });
+
+    it('emits exactly one command per installable manifest entry', () => {
+        expect(generate()).toHaveLength(npxEntries().length);
+    });
+
+    it('keeps every generated command non-interactive', () => {
+        // A command that prompts blocks setup-external.sh under ssh/CI, where
+        // the surrounding `|| true` hides the failure.
+        for (const line of generate().filter(l => l.startsWith('npx skills add'))) {
+            expect(line).toContain('--yes');
+        }
+    });
+});
+
+describe('Third-party plugin skill flattening (flatten-skills)', () => {
+    const tempDir = path.join(__dirname, 'tmp-flatten-skills-test');
+    const yaml = require('js-yaml');
+
+    beforeEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        fs.mkdirSync(tempDir, { recursive: true });
+    });
+
+    afterEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const setupScript = (tool, subdir) => {
+        const home = path.join(tempDir, tool);
+        fs.mkdirSync(home, { recursive: true });
+        execSync(`node bootstrap.js --tool=${tool} --homeDir=${home}`,
+            { cwd: __dirname, stdio: 'pipe', env: { ...process.env } });
+        return fs.readFileSync(path.join(home, subdir, 'setup-external.sh'), 'utf8');
+    };
+
+    const plugins = () => yaml.load(fs.readFileSync(
+        path.join(__dirname, 'external-dependencies.yaml'), 'utf8'))['claude-plugins'];
+
+    it('installs an opted-out plugin but never copies its skills flat', () => {
+        const optedOut = plugins().filter(p => p['flatten-skills'] === false);
+        expect(optedOut.length).toBeGreaterThan(0);
+        const script = setupScript('claude-code-4.5', '.claude');
+        for (const p of optedOut) {
+            const id = p.marketplace_id || `${p.name}-marketplace`;
+            expect(script).toContain(`claude plugin install ${p.name}@${id}`);
+            expect(script).not.toContain(`plugins/cache/${id}/${p.name}"/*/skills/*/`);
+        }
+    });
+
+    it('still flattens third-party plugins that did not opt out', () => {
+        const flattened = plugins().filter(p => !p['own-plugin'] && p['flatten-skills'] !== false);
+        const script = setupScript('claude-code-4.5', '.claude');
+        for (const p of flattened) {
+            const id = p.marketplace_id || `${p.name}-marketplace`;
+            expect(script).toContain(`plugins/cache/${id}/${p.name}"/*/skills/*/`);
+        }
+    });
+
+    it('emits codex-skills install lines into the codex setup script', () => {
+        const codexSkills = yaml.load(fs.readFileSync(
+            path.join(__dirname, 'external-dependencies.yaml'), 'utf8'))['codex-skills'] || [];
+        const script = setupScript('codex', '.codex');
+        for (const s of codexSkills.filter(e => e.install)) {
+            for (const line of s.install.trim().split('\n')) {
+                expect(script).toContain(line.trim());
+            }
+        }
+    });
+});
+
+describe('Antigravity CLI skills registration (config/skills.json)', () => {
+    const tempDir = path.join(__dirname, 'tmp-agy-skills-test');
+
+    beforeEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        fs.mkdirSync(tempDir, { recursive: true });
+    });
+
+    afterEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const run = (tool, mockHomeDir) => execSync(
+        `node bootstrap.js --tool=${tool} --homeDir=${mockHomeDir}`,
+        { cwd: __dirname, stdio: 'pipe', env: { ...process.env } });
+
+    const configPath = (mockHomeDir) =>
+        path.join(mockHomeDir, '.gemini', 'config', 'skills.json');
+
+    it('registers the deployed skills tree, which agy does not discover on its own', () => {
+        const home = path.join(tempDir, 'home');
+        fs.mkdirSync(home, { recursive: true });
+        run('antigravity', home);
+
+        const cfg = JSON.parse(fs.readFileSync(configPath(home), 'utf8'));
+        expect(cfg.entries.map(e => e.path))
+            .toContain(path.join(home, '.gemini', 'skills'));
+    });
+
+    it('does not register ~/.agents/skills, which crowds out core skills in agy', () => {
+        const home = path.join(tempDir, 'home-agents');
+        fs.mkdirSync(path.join(home, '.agents', 'skills'), { recursive: true });
+        run('antigravity', home);
+
+        const paths = JSON.parse(fs.readFileSync(configPath(home), 'utf8'))
+            .entries.map(e => e.path);
+        expect(paths).toEqual([path.join(home, '.gemini', 'skills')]);
+    });
+
+    it('lists no directory that does not exist', () => {
+        const home = path.join(tempDir, 'home-no-agents');
+        fs.mkdirSync(home, { recursive: true });
+        run('antigravity', home);
+
+        for (const e of JSON.parse(fs.readFileSync(configPath(home), 'utf8')).entries) {
+            expect(fs.existsSync(e.path)).toBe(true);
+        }
+    });
+
+    it('never overwrites a user-authored skills.json', () => {
+        const home = path.join(tempDir, 'home-existing');
+        fs.mkdirSync(path.join(home, '.gemini', 'config'), { recursive: true });
+        const mine = { entries: [{ path: '/somewhere/of/my/own' }] };
+        fs.writeFileSync(configPath(home), JSON.stringify(mine));
+
+        run('antigravity', home);
+
+        expect(JSON.parse(fs.readFileSync(configPath(home), 'utf8'))).toEqual(mine);
+    });
+
+    it('applies to the gemini alias but not to claude-code-4.5', () => {
+        const geminiHome = path.join(tempDir, 'home-gemini');
+        fs.mkdirSync(geminiHome, { recursive: true });
+        run('gemini', geminiHome);
+        expect(fs.existsSync(configPath(geminiHome))).toBe(true);
+
+        const claudeHome = path.join(tempDir, 'home-claude');
+        fs.mkdirSync(claudeHome, { recursive: true });
+        run('claude-code-4.5', claudeHome);
+        expect(fs.existsSync(path.join(claudeHome, '.claude', 'config', 'skills.json'))).toBe(false);
     });
 });

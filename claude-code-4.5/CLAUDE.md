@@ -66,6 +66,22 @@ When diagnosing problems, separate observations from inferences. Reserve "confir
 Caveman mode is mandatory default for all responses. Use caveman-full: drop articles, filler, pleasantries, and hedging; keep technical terms exact. Resume caveman after any necessary safety/clarity exception. Stop only if Stevie explicitly says "normal mode" or "stop caveman".
 </caveman_default>
 
+<brevity>
+Default to ~1/10th the prose. Lead with a flow or table, not paragraphs.
+
+- `A ──▶ B ✗` beats a sentence describing A and B. Use it.
+- Explanations: 3 lines max per point. Over budget: cut the point, do not reword it smaller.
+- Boxes/diagrams only when two things differ or a sequence matters. Never one box.
+- Complex? Draw it, mark the hard region in red, name why in one line.
+- No preamble, no restating the question, no "it is worth noting".
+
+Exempt: content Stevie asked for in full (a report, a walkthrough), code, commit messages,
+bead/PR bodies read later without context.
+
+Why: Stevie 2026-09-09, on an explainer item that ran ~500 words where ~50 carried the
+same information. "too much of text is no point. Just make it simple."
+</brevity>
+
 <no_emdash>
 NEVER use em-dashes (—) in any output: responses, docs, commit messages, code comments, generated files. Use a comma, colon, period, or parentheses instead. Stevie is annoyed by them. This file must also stay em-dash free.
 </no_emdash>
@@ -212,6 +228,18 @@ Same shape for `gh run watch "$RUN_ID" --exit-status` (single run) and for merge
 
 Enforced mechanically in Claude Code by the `ainb-hooks` plugin (`hooks/stall_guard.py`, a Stop hook): if a turn ends with in-flight work and no wake armed, the stop is blocked once with a pointer back to this rule.
 </never_idle_while_waiting>
+
+# Cross-Session Messaging
+
+<cross_session_messaging>
+Sessions talk to each other ONLY through the Plugly CLI, never through Claude's native cross-session messaging.
+
+- Send text to another session: `plugly terminal send --terminal <handle> --text "<message>" --enter` (add `--environment <name>` for a remote host). Read a reply with `plugly terminal read --terminal <handle> --screen`.
+- Report up or broadcast state: a worktree comment, `plugly worktree set --worktree active --comment "cm:<state> <detail>"`.
+- NEVER use `SendMessage` to a named session, a `uds:` / cc-socks socket (`/run/user/<uid>/cc-socks/*.sock`) or a broadcast. `SendMessage` to an agent id (continuing your own subagent) is fine.
+- Why: Plugly send/comment is logged, survives a reboot or resume, and is what the concertmaster and `plugly terminal read` can see. A `SendMessage` leaves no trace, and a resumed session loses it.
+- Owner rule, 31 Oct 2026: leads and the concertmaster coordinate ONLY through the fleet CLI. Enforced mechanically by `skills/concertmaster-template/scripts/hooks/msg-guard-hook.sh` (a PreToolUse hook on `SendMessage`) on hosts where it is installed.
+</cross_session_messaging>
 
 # Screenshot & Image Manipulation
 

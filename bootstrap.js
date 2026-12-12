@@ -394,6 +394,10 @@ const TOOL_CONFIG = {
         targetSubdir: '.gemini',
         usePackagesStructure: true,
         forceHomeInstall: true,
+        // The Antigravity CLI (`agy`) reads global customizations from
+        // ~/.gemini/config/, NOT from the ~/.gemini/skills tree deployed here,
+        // so without this pointer it loads none of them. See writeAgySkillsConfig.
+        agySkillsConfig: 'config/skills.json',
         copyClaudeMd: false,
         copySettings: false,
         externalDepTypes: ['claude-plugins', 'npx-skills', 'agent-skills'],
@@ -461,6 +465,10 @@ const TOOL_CONFIG = {
         targetSubdir: '.gemini',
         usePackagesStructure: true,
         forceHomeInstall: true,
+        // The Antigravity CLI (`agy`) reads global customizations from
+        // ~/.gemini/config/, NOT from the ~/.gemini/skills tree deployed here,
+        // so without this pointer it loads none of them. See writeAgySkillsConfig.
+        agySkillsConfig: 'config/skills.json',
         copyClaudeMd: false,
         copySettings: false,
         externalDepTypes: ['claude-plugins', 'npx-skills', 'agent-skills'],
@@ -592,6 +600,48 @@ const ALWAYS_COPY_RULES = [
     'rulestyle-rule.md',
 ];
 
+// Point the Antigravity CLI (`agy`) at the skills this installer just deployed.
+//
+// `agy` discovers global customizations under ~/.gemini/config/ only, so the
+// ~/.gemini/skills tree written here is invisible to it: a clean install still
+// loads zero skills. Rather than relocate the tree (the Gemini CLI reads the
+// default location, and a moved tree would break it), register the paths via
+// the documented skills.json, which takes a list of directories to scan.
+//
+// Never overwrites an existing file; that one is the user's, and it may inherit
+// from or exclude paths we know nothing about. Only the deployed tree is listed:
+// adding ~/.agents/skills (npx global installs) as well pushed agy past its skill
+// budget and it silently dropped core toolkit skills.
+function writeAgySkillsConfig(destDir, relConfigPath) {
+    const candidates = [path.join(destDir, 'skills')];
+    const entries = candidates.filter(p => fs.existsSync(p)).map(p => ({ path: p }));
+    if (entries.length === 0) return { written: false, reason: 'no skills directories to register' };
+
+    const configPath = path.join(destDir, relConfigPath);
+    if (fs.existsSync(configPath)) {
+        return { written: false, reason: `kept existing ${relConfigPath}`, configPath };
+    }
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ entries }, null, 2) + '\n');
+    return { written: true, configPath, entries };
+}
+
+// Build the install command for one npx-skills manifest entry, or null when the
+// entry cannot be installed. Resolution order matches scripts/update-externals.sh:
+// explicit `install:`, else the modern non-interactive `npx skills add <repo> --yes`,
+// else the legacy `npx add-skill <name>` for entries that only carry a `source:`.
+// Returning null (rather than interpolating an absent field) is what keeps
+// `npx skills add undefined` out of the generated setup-external.sh.
+function npxInstallCommand(skill) {
+    if (!skill || skill['catalog-only']) return null;
+    if (skill.install) return skill.install;
+    if (skill.repo) return `npx skills add ${skill.repo} --yes`;
+    if (typeof skill.source === 'string' && /^npx add-skill\b/.test(skill.source)) {
+        return `npx add-skill ${skill.name}`;
+    }
+    return null;
+}
+
 // Discover available packages for interactive selection
 function discoverPackages(packagesDir) {
     const packages = {
@@ -629,7 +679,9 @@ function discoverPackages(packagesDir) {
                         name: skill.name,
                         repo: skill.repo,
                         purpose: skill.purpose || skill.name,
-                        install: skill.install
+                        install: skill.install,
+                        source: skill.source,
+                        'catalog-only': skill['catalog-only']
                     });
                 }
             }
@@ -1244,7 +1296,7 @@ async function installReflectKb(tool, options = {}) {
         return result;
     }
     // The reflect plugin stays in the agents-in-a-box monorepo at
-    // plugins/reflect/ — it is NOT mirrored into ainb-toolkit (this repo).
+    // plugins/reflect/ — it is NOT mirrored into plugly-toolkit (this repo).
     // resolveReflectKbSource() already clones the monorepo to fetch reflect-kb,
     // so source the adapter from that same checkout. For an env-path override,
     // the monorepo root is the parent of the supplied reflect-kb dir.
@@ -1480,7 +1532,7 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
     }
 
     // Flattened layout: skills/agents/utilities/workflows live at the repo
-    // root in ainb-toolkit (the standalone home), so the package base IS
+    // root in plugly-toolkit (the standalone home), so the package base IS
     // __dirname — there is no nested `packages/` directory anymore.
     const packagesDir = __dirname;
     let totalFilesCopied = 0;
@@ -1573,11 +1625,12 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                 scriptLines.push('');
             }
 
-            if (npxSkills.length > 0) {
+            const npxCommands = npxSkills.map(npxInstallCommand).filter(Boolean);
+            if (npxCommands.length > 0) {
                 scriptLines.push('echo "Installing npx skills..."');
                 scriptLines.push('');
-                for (const skill of npxSkills) {
-                    scriptLines.push(skill.install || `npx skills add ${skill.repo}`);
+                for (const cmd of npxCommands) {
+                    scriptLines.push(cmd);
                 }
                 scriptLines.push('');
             }
@@ -1630,12 +1683,78 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                     if (claudePlugins.length > 0) {
                         scriptLines.push('echo "Installing Claude plugins..."');
                         scriptLines.push('');
-                        const marketplaces = new Set(claudePlugins.map(p => p.marketplace).filter(Boolean));
+                        // Plugins whose marketplace was renamed are handled per plugin below, so a
+                        // machine registered under the old id is not given a second registration.
+                        const renamed = claudePlugins.filter(p => p.legacy_marketplace_id && p.legacy_marketplace_id !== p.marketplace_id);
+                        const marketplaces = new Set(claudePlugins.filter(p => !renamed.includes(p)).map(p => p.marketplace).filter(Boolean));
                         for (const m of marketplaces) {
                             scriptLines.push(`claude plugin marketplace add ${m} 2>/dev/null || true`);
                         }
+                        if (renamed.length > 0) {
+                            const legacyId = renamed[0].legacy_marketplace_id;
+                            const newId = renamed[0].marketplace_id;
+                            // Every other plugin this marketplace ships is updated in place when it is
+                            // already registered, and never installed by this script.
+                            let shipped;
+                            const manifestPath = path.join(__dirname, '.claude-plugin', 'marketplace.json');
+                            try {
+                                shipped = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+                                    .plugins.map(x => x.name).filter(n => !renamed.some(p => p.name === n));
+                            } catch (e) {
+                                // Dropping the update-only plugins silently would leave them stale forever.
+                                throw Object.assign(new Error(`Cannot generate setup-external.sh: ${manifestPath} is missing or unreadable (${e.message})`), { generationFailure: true });
+                            }
+                            // The active registry (honours CLAUDE_CONFIG_DIR, lists every scope). An
+                            // unreadable or unrecognised registry is a failure, never "not installed".
+                            scriptLines.push('PLUGIN_FAILURES=0');
+                            scriptLines.push('if ! PLUGIN_REGISTRY="$(claude plugin list --json)"; then');
+                            scriptLines.push('  echo "ERROR: cannot read the Claude plugin registry; renamed plugins left unchanged" >&2');
+                            scriptLines.push('  PLUGIN_REGISTRY=""; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1))');
+                            scriptLines.push('fi');
+                            scriptLines.push('# Prints exactly "present" or "absent" and exits 0 only after validating every registry entry;');
+                            scriptLines.push('# returns 0 = installed (any non-session scope), 3 = absent, 2 = anything else (unreadable or malformed registry,');
+                            scriptLines.push('# a probe that crashed, a launcher that exited without running it, unexpected output).');
+                            scriptLines.push('plugin_registered() {');
+                            scriptLines.push('  local out');
+                            scriptLines.push('  [ -n "$PLUGIN_REGISTRY" ] || return 2');
+                            scriptLines.push('  out="$(printf \'%s\' "$PLUGIN_REGISTRY" | node -e \'try{const l=JSON.parse(require("fs").readFileSync(0,"utf8"));const scopes=["user","project","local","managed","session"];const ok=p=>p&&typeof p.id==="string"&&/^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.id)&&scopes.includes(p.scope);if(!Array.isArray(l)||!l.every(ok))process.exit(2);console.log(l.some(p=>p.id===process.argv[1]&&p.scope!=="session")?"present":"absent")}catch(e){process.exit(2)}\' "$1")" || return 2');
+                            scriptLines.push('  case "$out" in present) return 0 ;; absent) return 3 ;; *) return 2 ;; esac');
+                            scriptLines.push('}');
+                            scriptLines.push('# refresh each marketplace once, then update the plugin registered under it in place');
+                            scriptLines.push('REFRESHED=" "');
+                            scriptLines.push('refresh_update() {');
+                            scriptLines.push('  case "$REFRESHED" in');
+                            scriptLines.push('    *" $2 "*) ;;');
+                            scriptLines.push('    *) claude plugin marketplace update "$2" \\');
+                            scriptLines.push('         || { echo "ERROR: marketplace $2 did not refresh; $1 left unchanged. Rerun this script to retry (see README: Renamed from ainb-toolkit)" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0; }');
+                            scriptLines.push('       REFRESHED="$REFRESHED$2 " ;;');
+                            scriptLines.push('  esac');
+                            scriptLines.push('  claude plugin update "$1@$2" \\');
+                            scriptLines.push('    || { echo "ERROR: $1@$2 did not update; your existing copy is untouched. Rerun this script to retry (see README: Renamed from ainb-toolkit)" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }');
+                            scriptLines.push('}');
+                            scriptLines.push('# update_registered <plugin> <install-if-absent 0|1>');
+                            scriptLines.push('update_registered() {');
+                            scriptLines.push(`  local old=0 new=0 handled=0`);
+                            scriptLines.push(`  plugin_registered "$1@${legacyId}" || old=$?`);
+                            scriptLines.push(`  plugin_registered "$1@${newId}" || new=$?`);
+                            scriptLines.push('  # only an explicit "absent" (3) on BOTH ids may lead to a fresh install');
+                            scriptLines.push('  case "$old:$new" in');
+                            scriptLines.push('    0:0|0:3|3:0|3:3) ;;');
+                            scriptLines.push('    *) echo "ERROR: cannot tell whether $1 is installed (probe exit $old/$new); left unchanged" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); return 0 ;;');
+                            scriptLines.push('  esac');
+                            scriptLines.push(`  [ "$old" = 0 ] && { handled=1; refresh_update "$1" ${legacyId}; }`);
+                            scriptLines.push(`  [ "$new" = 0 ] && { handled=1; refresh_update "$1" ${newId}; }`);
+                            scriptLines.push('  if [ "$handled" = 0 ] && [ "$2" = 1 ]; then');
+                            scriptLines.push(`    claude plugin marketplace add ${renamed[0].marketplace} && claude plugin install "$1@${newId}" && claude plugin update "$1@${newId}" \\`);
+                            scriptLines.push(`      || { echo "ERROR: $1@${newId} did not install; rerun this script" >&2; PLUGIN_FAILURES=$((PLUGIN_FAILURES + 1)); }`);
+                            scriptLines.push('  fi');
+                            scriptLines.push('}');
+                            for (const p of renamed) scriptLines.push(`update_registered ${p.name} 1`);
+                            for (const name of shipped) scriptLines.push(`update_registered ${name} 0`);
+                        }
                         scriptLines.push('');
                         for (const p of claudePlugins) {
+                            if (renamed.includes(p)) continue;
                             // Scoped install: bare `plugin install <name>` is ambiguous across
                             // many registered marketplaces; update refreshes already-installed
                             // machines (install alone no-ops when present).
@@ -1649,9 +1768,12 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                         // but Claude Code only looks in ~/.claude/skills/ for user-invocable skills.
                         // Own plugins (own-plugin: true) are exempt: their skills live ONLY in the
                         // plugin install; a flat copy would resurrect the pre-plugin sync drift.
+                        // `flatten-skills: false` opts a third-party plugin out too, for plugins
+                        // whose skill names are generic (ask, reviewer) and would crowd the
+                        // global namespace; they stay reachable as <plugin>:<skill>.
                         scriptLines.push('echo "Copying plugin skills to skills directory..."');
                         scriptLines.push(`mkdir -p "\${HOME}/${config.targetSubdir}/skills"`);
-                        for (const p of claudePlugins.filter(x => !x['own-plugin'])) {
+                        for (const p of claudePlugins.filter(x => !x['own-plugin'] && x['flatten-skills'] !== false)) {
                             const marketplaceId = p.marketplace_id || `${p.name}-marketplace`;
                             scriptLines.push(`for skill_dir in "\${HOME}/.claude/plugins/cache/${marketplaceId}/${p.name}"/*/skills/*/; do`);
                             scriptLines.push(`  if [ -d "$skill_dir" ] && [ -f "$skill_dir/SKILL.md" ]; then`);
@@ -1670,15 +1792,15 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                         // Filter out catalog-only entries (aggregate bundles with
                         // no install command or repo — e.g. gws-skills, browserbase-skills).
                         // These live in the manifest for discoverability only.
-                        const installable = npxSkills.filter(s => s.install || s.repo);
-                        if (installable.length > 0) {
+                        // Entries with no install/repo/source resolve to null and are
+                        // skipped; previously they were dropped by an install||repo
+                        // filter, so add-skill-only packs never installed at all.
+                        const installCommands = npxSkills.map(npxInstallCommand).filter(Boolean);
+                        if (installCommands.length > 0) {
                             scriptLines.push('echo "Installing npx agent skills..."');
                             scriptLines.push('');
-                            for (const s of installable) {
-                                // Prefer explicit install command; fall back to modern
-                                // `npx skills add ... --yes` (non-interactive) rather than
-                                // the deprecated interactive `npx add-skill`.
-                                scriptLines.push(s.install || `npx skills add ${s.repo} --yes`);
+                            for (const cmd of installCommands) {
+                                scriptLines.push(cmd);
                             }
                             scriptLines.push('');
                         }
@@ -1784,11 +1906,16 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
                         scriptLines.push('');
                     }
 
+                    scriptLines.push('if [ "${PLUGIN_FAILURES:-0}" -ne 0 ]; then');
+                    scriptLines.push('  echo "ERROR: ${PLUGIN_FAILURES} plugin step(s) failed; rerun this script to retry" >&2');
+                    scriptLines.push('  exit 1');
+                    scriptLines.push('fi');
                     scriptLines.push('echo "✓ External dependencies installed!"');
                     config._externalDepsScript = scriptLines.join('\n');
                     config._externalDepsCount = applicableDeps.length;
                 }
             } catch (err) {
+                if (err && err.generationFailure) throw err;   // never ship a script that silently omits plugins
                 // Silently ignore manifest parse errors
             }
         }
@@ -2080,6 +2207,17 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
         fs.writeFileSync(scriptPath, config._externalDepsScript);
         fs.chmodSync(scriptPath, 0o755);
         completeProgress(`Generated setup-external.sh (${config._externalDepsCount} external deps)`);
+    }
+
+    // Register the deployed skills with the Antigravity CLI, which does not
+    // read the default tree (see writeAgySkillsConfig).
+    if (shouldUseHome && config.agySkillsConfig) {
+        const result = writeAgySkillsConfig(destDir, config.agySkillsConfig);
+        if (result.written) {
+            console.log(`\x1b[32m✓\x1b[0m  Registered ${result.entries.length} skills path(s) for the Antigravity CLI in ${config.agySkillsConfig}`);
+        } else if (result.configPath) {
+            console.log(`\x1b[33m⚠\x1b[0m  ${result.reason}; verify it lists this install's skills directory`);
+        }
     }
 
     // Deploy the reflect-kb package + per-harness adapter so ai-coder-rules

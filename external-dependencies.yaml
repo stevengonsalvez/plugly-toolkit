@@ -50,6 +50,51 @@ external-packages:
       env: REFLECT_KB_SOURCE  # local path or git URL — overrides default repo for dev iteration
     docs: "https://github.com/stevengonsalvez/reflect-kb"
 
+  - name: cua-driver
+    source: https://github.com/trycua/cua
+    install: "/bin/bash -c \"$(curl -fsSL https://cua.ai/driver/install.sh)\" && cua-driver skills install --from=main"
+    cli: cua-driver
+    version-pin: latest
+    platforms: [macos, linux-desktop, windows]
+    purpose: "Drive native GUI apps through the accessibility tree (snapshot, element tokens, menus, geometry), as CLI or stdio MCP server"
+    features:
+      - "Installer puts the CLI in ~/.local/bin and never touches agent skill dirs"
+      - "`cua-driver skills install --from=main` fetches the skill pack (libs/cua-driver/rust/Skills/cua-driver) and symlinks it into Claude, Codex/~/.agents, agy, Gemini, OpenCode and Hermes"
+      - "Pin a release with CUA_DRIVER_RS_VERSION=X.Y.Z (the stable channel can lag the newest release)"
+    notes: >-
+      Needs a graphical session; skip on headless Linux servers. Use either the CLI's
+      `skills install` links or the apm.yml entry for the skill, not both: they target the same
+      ~/.claude/skills/cua-driver path.
+    docs: "https://github.com/trycua/cua/tree/main/libs/cua-driver"
+
+  - name: oracle-cli
+    source: https://github.com/steipete/oracle
+    install: "npm install -g @steipete/oracle@latest"
+    cli: oracle
+    version-pin: latest
+    requires:
+      - "node (>=22) and npm; on a root-owned npm prefix use --prefix ~/.npm-global"
+    purpose: "oracle CLI: one-shot second-model requests with repo files attached (ChatGPT browser engine or provider APIs); also ships oracle-mcp"
+    features:
+      - "--engine browser drives a logged-in ChatGPT in Chrome; --engine api needs OPENAI_API_KEY (or Gemini/Anthropic keys)"
+      - "--remote-chrome lets a headless server use another machine's logged-in Chrome"
+      - "--dry-run previews the bundle without calling a model"
+    docs: "https://askoracle.dev"
+
+  - name: apm-cli
+    source: https://github.com/microsoft/apm
+    install: "uv tool install --force 'apm-cli==0.29.0'"
+    cli: apm
+    version-pin: "0.29.0"  # keep in step with APM_VERSION in .github/workflows and packages/qe-agent-pack
+    requires:
+      - "uv (https://github.com/astral-sh/uv)"
+    purpose: "Microsoft Agent Package Manager; installs packages/qe-agent-pack into a project for Claude Code or Copilot"
+    features:
+      - "apm install <ref>/packages/qe-agent-pack --target claude|copilot"
+      - Lockfile (apm.lock.yaml) with resolved commit and content hash
+      - Policy audit used by the CI apm-audit job
+    docs: "https://github.com/microsoft/apm"
+
 # =============================================================================
 # BUNDLED SKILLS (included in skills/)
 # =============================================================================
@@ -69,12 +114,24 @@ bundled-skills:
 
   - name: agentmail
     path: skills/agentmail
-    purpose: "Disposable email inboxes via myagentinbox.com for tests, signup/OTP/magic-link capture (REST-first, no MCP)"
+    purpose: "Disposable email inboxes via agents-inbox.com (inboxapi.ai fallback) for signup, OTP and magic-link capture"
     features:
-      - 24h-lifetime disposable inboxes via plain REST
+      - No-signup REST inboxes, InboxAPI CLI fallback
       - Polling helpers with timeout
       - Verification-code and magic-link extractors
       - Tool-neutral state file under .agents/agentmail/
+
+  - name: concertmaster-template
+    path: skills/concertmaster-template
+    purpose: "Project-agnostic fleet-orchestrator template: copy into a project as .agents/skills/concertmaster, fill config.yaml, and it runs one GitHub org's agents across every Orca host"
+    requires:
+      - "orca CLI, bd (beads), Claude Code /loop; optional wacli, codex, agy"
+    features:
+      - Adopts and classifies every in-scope worktree, session and agent across Orca hosts
+      - Spawns standing lane leads and single-task workers on claude, codex or agy
+      - Drives PRs to merge under a configured gate and ships in deploy windows
+      - Teardown of merged single-task work; standing lanes and open beads are never torn down
+      - Turn-end table plus scheduled digest to the owner; never writes code
 
   - name: webapp-testing
     path: skills/webapp-testing
@@ -154,6 +211,17 @@ bundled-skills:
 # These follow the SKILL.md standard and work across Claude, Codex, Copilot.
 # Reference is committed here; actual files pulled at bootstrap time.
 agent-skills:
+  - name: oracle
+    repo: https://github.com/steipete/oracle
+    multi-subpath: skills
+    applies-to: [claude, codex, copilot, gemini, antigravity]
+    purpose: "Upstream skills for the oracle CLI: browser-first second-model review, plus the oracle-advisor transport/provenance variant"
+    requires:
+      - "oracle CLI (see external-packages: oracle-cli)"
+    skills:
+      - oracle: "Bundle prompt + files into one-shot second-model review, debug, refactor or design (browser-first)"
+      - oracle-advisor: "Second-model consultation with explicit API, browser or render transport and per-run provenance"
+
   - name: ui-ux-pro-max
     repo: https://github.com/nextlevelbuilder/ui-ux-pro-max-skill
     version: "2.2.1"
@@ -336,20 +404,21 @@ agent-skills:
 claude-plugins:
   - name: godmode
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
-    marketplace: stevengonsalvez/ainb-toolkit
-    marketplace_id: ainb-toolkit
+    marketplace: stevengonsalvez/plugly-toolkit
+    marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/godmode/.claude-plugin/plugin.json"
     install: |
-      claude plugin marketplace add stevengonsalvez/ainb-toolkit
-      claude plugin install godmode@ainb-toolkit
+      claude plugin marketplace add stevengonsalvez/plugly-toolkit
+      claude plugin install godmode@plugly-toolkit
     purpose: "Autonomous product factory (own plugin; hook-enforced status, sidecar sync, single-driver lease)"
     has_skills: true
 
   - name: beads
     marketplace: steveyegge/beads
     marketplace_id: beads-marketplace
-    version: "0.49.0"
+    version: "1.2.2"
     install: |
       claude plugin marketplace add steveyegge/beads
       claude plugin install beads
@@ -364,7 +433,7 @@ claude-plugins:
   - name: debug-bridge
     marketplace: stevengonsalvez/agent-bridge
     marketplace_id: agent-bridge-marketplace
-    version: "0.2.0"
+    version: "0.3.1"
     install: |
       claude plugin marketplace add stevengonsalvez/agent-bridge
       claude plugin install debug-bridge
@@ -374,10 +443,35 @@ claude-plugins:
       - Element inspection
       - Screenshot capture
 
+  - name: egm
+    marketplace: google/elephant-goldfish-model
+    marketplace_id: egm
+    version: "0.1.0"
+    applies-to: [claude, codex, antigravity]
+    install: |
+      claude plugin marketplace add google/elephant-goldfish-model
+      claude plugin install egm@egm
+    codex-install: |
+      codex plugin marketplace add google/elephant-goldfish-model
+      codex plugin add egm@egm
+    antigravity-install: |
+      agy plugin install https://github.com/google/elephant-goldfish-model
+    purpose: "Elephant-Goldfish Model: draft specs and design docs, review them with fresh-context reviewer agents, resolve findings, check implementation drift"
+    has_skills: true
+    has_agents: true
+    features:
+      - "7 skills: egm-bootstrap, egm-brainstorm, egm-draft, egm-drift-report, egm-resolve, egm-review, egm-review-loop"
+      - "9 reviewer personas (design, structural, style, comprehension, zoom-out, synthesizer, ...)"
+    notes: >-
+      Install as a whole plugin, never as skills alone: the skills read agents/ and
+      resources/document_standards/ at run time. Not in apm/apm.yml for the same reason: apm
+      deploys the skills and agents but leaves resources/ behind in apm_modules.
+    docs: "https://github.com/google/elephant-goldfish-model"
+
   - name: ralph-loop
     marketplace: anthropics/claude-plugins-official
     marketplace_id: claude-plugins-official
-    version: "55b58ec6e564"
+    version: "1.0.0"
     install: |
       claude plugin marketplace add anthropics/claude-plugins-official
       claude plugin install ralph-loop
@@ -421,7 +515,7 @@ claude-plugins:
   - name: reflect
     marketplace: stevengonsalvez/agents-in-a-box
     marketplace_id: agents-in-a-box
-    version: "3.1.0"
+    version: "5.2.5"
     install: |
       claude plugin marketplace add stevengonsalvez/agents-in-a-box
       claude plugin install reflect@agents-in-a-box
@@ -442,49 +536,64 @@ claude-plugins:
   - name: ainb-fleet
     marketplace: stevengonsalvez/agents-in-a-box
     marketplace_id: agents-in-a-box
-    version: "0.2.0"
+    version: "0.3.0"
     install: |
       claude plugin marketplace add stevengonsalvez/agents-in-a-box
       claude plugin install ainb-fleet@agents-in-a-box
     purpose: "Fleet orchestration over every local claude session (standup / broadcast / needs / ATC)"
     has_skills: true
 
-  - name: ainb-hooks
-    marketplace: stevengonsalvez/agents-in-a-box
-    marketplace_id: agents-in-a-box
-    version: "0.4.4"
-    install: |
-      claude plugin marketplace add stevengonsalvez/agents-in-a-box
-      claude plugin install ainb-hooks@agents-in-a-box
-    purpose: "Shared hook pack; includes stall_guard.py, the Stop hook enforcing never-idle-while-waiting"
-
   - name: caveman-stats
-    marketplace: stevengonsalvez/agents-in-a-box
-    marketplace_id: agents-in-a-box
+    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    marketplace: stevengonsalvez/plugly-toolkit
+    marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
+    plugin-source: "plugins/caveman-stats/.claude-plugin/plugin.json"
     version: "1.0.0"
     install: |
-      claude plugin marketplace add stevengonsalvez/agents-in-a-box
-      claude plugin install caveman-stats@agents-in-a-box
-    purpose: "Statusline token-savings badge for caveman mode"
+      claude plugin marketplace add stevengonsalvez/plugly-toolkit
+      claude plugin install caveman-stats@plugly-toolkit
+    purpose: "Statusline token-savings badge for caveman mode (own plugin)"
 
   - name: illustration
-    marketplace: stevengonsalvez/agents-in-a-box
-    marketplace_id: agents-in-a-box
+    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    marketplace: stevengonsalvez/plugly-toolkit
+    marketplace_id: plugly-toolkit
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
+    plugin-source: "plugins/illustration/.claude-plugin/plugin.json"
     version: "1.0.0"
     install: |
-      claude plugin marketplace add stevengonsalvez/agents-in-a-box
-      claude plugin install illustration@agents-in-a-box
-    purpose: "Explanatory + brand illustration (Popa mascot) as hand-drawn sketchnotes"
+      claude plugin marketplace add stevengonsalvez/plugly-toolkit
+      claude plugin install illustration@plugly-toolkit
+    purpose: "Explanatory + brand illustration (Popa mascot) as hand-drawn sketchnotes (own plugin)"
     has_skills: true  # ships skills/illustration and skills/popa
     requires:
-      - "an image backend that accepts reference images (nano-banana-pro / Gemini 3 Pro Image, or image_gen) — the mascot cannot be produced from text alone"
+      - "an image backend that accepts reference images (nano-banana-pro / Gemini 3 Pro Image, or image_gen): the mascot cannot be produced from text alone"
+  - name: agy
+    marketplace: keli-wen/agy-staff
+    marketplace_id: agy-staff
+    version: "0.7.3"
+    install: |
+      claude plugin marketplace add keli-wen/agy-staff
+      claude plugin install agy@agy-staff
+    purpose: "Delegate work to the Antigravity CLI (agy, fast Gemini): staffer, researcher, reviewer, implementer and ask personas, plus background jobs"
+    # Skills are generic (ask, reviewer, lead, jobs...). Keep them namespaced as
+    # agy:<skill> inside the plugin; a flat copy into ~/.claude/skills would put
+    # bare "reviewer"/"ask" in the global namespace competing with other skills.
+    flatten-skills: false
+    requires:
+      - "agy (Antigravity CLI) on PATH; the skills shell out to it"
+      - "node, for the plugin's companion/agy-companion.mjs"
+
   - name: dev-browser
     marketplace: sawyerhood/dev-browser
-    marketplace_id: sawyerhood-dev-browser
+    marketplace_id: dev-browser-marketplace
     version: "66682fb0513a"
     install: |
       claude plugin marketplace add sawyerhood/dev-browser
-      claude plugin install dev-browser@sawyerhood/dev-browser
+      claude plugin install dev-browser@dev-browser-marketplace
     purpose: "Browser automation skill for web testing and verification"
     features:
       - Persistent Chromium browser control (maintains cookies, localStorage, page state)
@@ -510,11 +619,11 @@ claude-plugins:
       - Eval-driven skill improvement
 
   - name: open-prose
-    marketplace: anthropics/prose
-    marketplace_id: prose
-    version: "0.8.1"
+    marketplace: openprose/prose
+    marketplace_id: openprose
+    version: "0.17.0"
     install: |
-      claude plugin marketplace add anthropics/prose
+      claude plugin marketplace add openprose/prose
       claude plugin install open-prose
     purpose: "OpenProse programming language for AI sessions and multi-agent workflows"
     features:
@@ -523,15 +632,27 @@ claude-plugins:
       - Variable binding and context passing
       - Parallel and sequential execution blocks
       - Skills and imports composition
-    docs: "https://github.com/anthropics/prose"
+    docs: "https://github.com/openprose/prose"
 
   - name: codex
     marketplace: openai/codex-plugin-cc
     marketplace_id: openai-codex
-    version: "1.0.3"
+    version: "1.0.6"
+    applies-to: [claude, antigravity]
     install: |
       claude plugin marketplace add openai/codex-plugin-cc
       claude plugin install codex
+    antigravity-install: |
+      # Needs the Claude plugin installed first. agy converts the /codex:* commands
+      # (setup, review, adversarial-review, rescue, status, result, cancel, transfer)
+      # into skills, but leaves ${CLAUDE_PLUGIN_ROOT} unresolved (agy expands
+      # ${PLUGIN_ROOT} instead), so pin it to the installed path. Re-run after
+      # every Claude plugin update.
+      P=$(ls -d ~/.claude/plugins/cache/openai-codex/codex/*/ | sort -V | tail -1)
+      agy plugin import "$P"
+      D="$HOME/.gemini/config/plugins/codex"
+      rm -rf "$D/.in_use"
+      grep -rlF '${CLAUDE_PLUGIN_ROOT}' "$D" | while read -r f; do D="$D" perl -pi -e 's/\$\{CLAUDE_PLUGIN_ROOT\}/$ENV{D}/g' "$f"; done
     purpose: "Delegate tasks to OpenAI Codex CLI from Claude Code"
     has_skills: true
     features:
@@ -575,12 +696,56 @@ claude-plugins:
       - Native Gemini extension support via gemini-extension.json (loads GEMINI.md)
     docs: "https://github.com/JuliusBrussee/caveman"
 
+  - name: ponytail
+    marketplace: DietrichGebert/ponytail
+    marketplace_id: ponytail
+    version: "4.7.0"
+    repo: "https://github.com/DietrichGebert/ponytail"
+    applies-to: [claude, codex]
+    install: |
+      claude plugin marketplace add DietrichGebert/ponytail
+      claude plugin install ponytail@ponytail
+    purpose: "Lazy senior dev mode: forces the simplest, shortest working solution (YAGNI, stdlib first)"
+
+  - name: higgsfield
+    marketplace: higgsfield-ai/skills
+    marketplace_id: higgsfield
+    version: "0.13.0"
+    repo: "https://github.com/higgsfield-ai/skills"
+    applies-to: [claude, codex]
+    install: |
+      claude plugin marketplace add higgsfield-ai/skills
+      claude plugin install higgsfield@higgsfield
+    purpose: "Higgsfield AI skills for images, videos, brand systems and narrated content"
+
+  - name: cloudflare
+    marketplace: cloudflare/skills
+    marketplace_id: cloudflare
+    version: "1.0.2"
+    repo: "https://github.com/cloudflare/skills"
+    applies-to: [claude, codex]
+    install: |
+      claude plugin marketplace add cloudflare/skills
+      claude plugin install cloudflare@cloudflare
+    purpose: "Build, test and deploy on Cloudflare: Workers, Durable Objects, Wrangler, Zero Trust and more"
+
+  - name: browser-harness
+    marketplace: browser-use/browser-harness
+    marketplace_id: browser-harness
+    version: "0.1.0"
+    repo: "https://github.com/browser-use/browser-harness"
+    install: |
+      claude plugin marketplace add browser-use/browser-harness
+      claude plugin install browser-harness@browser-harness
+    purpose: "Direct browser control over CDP in the user's real Chrome or a Browser Use cloud browser"
+
 # =============================================================================
 # NPX SKILLS (agent skills from npm/GitHub)
 # =============================================================================
 # Installed via `npx skills add`. These follow the agentskills.io specification.
 # See: https://github.com/vercel-labs/add-skill
 npx-skills:
+
   - name: agent-browser
     repo: vercel-labs/agent-browser
     install: "npx skills add vercel-labs/agent-browser --yes"
@@ -694,6 +859,59 @@ npx-skills:
       - Works across any frontend framework
       - Accessibility and WCAG compliance auditing
       - Design system extraction and normalization
+
+  - name: ego-browser
+    repo: citrolabs/ego-lite
+    install: "npx skills add citrolabs/ego-lite -g -y -s ego-browser -a claude-code codex github-copilot antigravity gemini-cli"
+    version: "2.1.0"
+    purpose: "Browser automation through the ego lite Chromium app, reusing the user's logged-in sites and profile"
+    requires:
+      - "ego lite desktop app (macOS DMG or Windows installer) with first-run GUI onboarding; it puts ego-browser on PATH"
+    features:
+      - "`ego-browser skill` prints the usage guide for the installed app version"
+      - Sign-in reuse, form filling, screenshots, data extraction, web app QA
+    notes: >-
+      Installs to ~/.agents/skills (Codex, Copilot, Gemini read it natively; Claude gets a symlink).
+      agy only sees it where ~/.gemini/config/skills.json lists ~/.agents/skills, otherwise symlink it
+      into ~/.gemini/skills. No Linux app: on servers the skill is present but ego-browser is not, and
+      its description tells agents to prefer it for every browser task.
+
+  - name: archify
+    repo: tt-a1i/archify
+    install: "npx skills add tt-a1i/archify -g --yes"
+    version: "2.17"
+    purpose: "Architecture, workflow, sequence, data-flow and state diagrams as standalone explorable HTML with inline SVG, dark/light themes and PNG/SVG/WebM export; also converts pasted Mermaid"
+    features:
+      - Accepts plain-language requirements or pasted Mermaid (flowchart, sequenceDiagram, stateDiagram)
+      - Inspects repository evidence when the diagram must reflect real code
+      - Standalone HTML output, no runtime deps
+    notes: >-
+      Fork/successor of Cocoon-AI/architecture-diagram-generator (see the
+      catalog-only `architecture-diagram` entry under agent-skills), so it
+      overlaps that entry and fireworks-tech-graph. Installs globally to
+      ~/.agents/skills/archify and symlinks into ~/.claude/skills.
+      The `-g` install reports one failure for the PromptScript harness,
+      which does not support global installs; harmless for claude/codex.
+
+  - name: security-audit
+    repo: cloudflare/security-audit-skill
+    install: "npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli"
+    version: "c1c8a8c"
+    purpose: "Multi-phase security audit: reconnaissance, coverage-led hunting, adversarial candidate validation, schema-validated findings, independent verification, target-neutral report"
+    features:
+      - Six phases run by isolated agents, each candidate given to a fresh verifier that tries to disprove it
+      - confirmed / needs_validation / rejected verdicts written to findings.json and checked by validate-findings.cjs
+      - Coverage ledger (validate-coverage-ledger.cjs); repeat runs are additive
+      - Hunting classes for memory safety, AI/LLM, web auth, client side, supply chain, cloud, RPC, tenancy, desktop/mobile
+      - MIT licensed, zero-dependency Node validators
+    notes: >-
+      Replaced the toolkit's own skills/security-audit (a single-file red/blue/auditor
+      pipeline imported 2026-03-11 from ECC research with no upstream link), removed 2026-11-19.
+      Same /security-audit trigger name. Installs globally to ~/.agents/skills/security-audit
+      and symlinks into ~/.claude/skills. Pinned to commit c1c8a8c1471069fb0e188eeaff69b8e8db6564a8 in both channels: the `#<sha>` suffix on
+      the install URL above (npx skills honours it; a bogus ref fails) and apm/apm.yml. Re-pin both to
+      upgrade. Removed /security-audit --quick, --scope, --report and fix: see the README migration note.
+    docs: "https://github.com/cloudflare/security-audit-skill"
 
   - name: summarize
     source: "npx add-skill"
@@ -995,12 +1213,34 @@ security-skills:
 # CODEX SKILLS (from developers.openai.com/codex/skills)
 # =============================================================================
 # Installed via $skill-installer in Codex. Stored in $CODEX_HOME/skills/
-codex-skills: []
+codex-skills:
+  - name: agy-staff
+    install: |
+      codex plugin marketplace add https://github.com/keli-wen/agy-staff || true
+      codex plugin add agy@agy-staff || true
+    purpose: "Codex half of the agy plugin (see claude-plugins: agy)"
+    requires:
+      - "codex-cli >= 0.148; 0.141 rejects this marketplace (plugin declared at the repo root, path '.')"
   # Example entry:
   # - name: linear
   #   source: ".experimental"
   #   install: "Use $skill-installer in Codex"
   #   purpose: "Linear issue management"
+  - name: cc-sendbird
+    install: |
+      codex plugin marketplace add sendbird/codex-marketplace || true
+      codex plugin add cc@sendbird || true
+    purpose: "Codex only. Claude Code from inside Codex: read-only review, adversarial review, and tracked rescue tasks run through the local claude CLI"
+    license: "Apache-2.0 (Sendbird; adapted from openai/codex-plugin-cc, the reverse of the codex Claude plugin)"
+    requires:
+      - "claude CLI installed and authenticated"
+      - "node"
+      - "codex-cli >= 0.148 (installed and verified on 0.148, 0.151, 0.154, 0.159)"
+    notes: >-
+      Ships Codex hooks: a SessionStart/SessionEnd bridge, an unread-result
+      check on UserPromptSubmit, and a Stop review gate that is off by default
+      (stopReviewGate false per workspace until $cc:setup enables it), so it
+      does not change how Codex ends a turn unless opted in.
 
 # =============================================================================
 # COPILOT SKILLS (GitHub Copilot CLI skills)
@@ -1091,6 +1331,10 @@ mcporter-servers:
 # =============================================================================
 # Claude plugin marketplaces that have been added
 marketplaces:
+  - id: egm
+    repo: google/elephant-goldfish-model
+    description: "Elephant-Goldfish Model: spec drafting and design review plugin"
+
   - id: claude-plugins-official
     repo: anthropics/claude-plugins-official
     description: "Official Anthropic plugins"
@@ -1116,7 +1360,7 @@ marketplaces:
     description: "Browser DevTools integration"
 
   - id: prose
-    repo: anthropics/prose
+    repo: openprose/prose
     description: "OpenProse AI workflow language"
 
   - id: openai-codex

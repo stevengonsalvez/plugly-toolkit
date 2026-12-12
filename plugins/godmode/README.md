@@ -8,7 +8,7 @@ creates the next progression until hard safety, budget, or deadline limits fire.
 
 ![Godmode perpetual progression](assets/perpetual-loop.svg)
 
-**Ideate → create goal → execute → regress and repair → create next goal.**
+**Research → ideate → create goal → execute → regress and repair → next goal.**
 Planning and regression overlap. Mutation stays single-lane. Every creative
 decision carries independent model views, evidence, dissent, and synthesis.
 
@@ -30,31 +30,31 @@ sidecar inspection remain available.
 
 ## Install
 
-All three CLIs read the marketplace at the ainb-toolkit repo root and install
+All three CLIs read the marketplace at the plugly-toolkit repo root and install
 godmode from `plugins/godmode/`. Verified end-to-end: skill + hooks land in each
 CLI's plugin cache.
 
 **Claude Code**
 
 ```bash
-claude plugin marketplace add stevengonsalvez/ainb-toolkit
-claude plugin install godmode@ainb-toolkit
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install godmode@plugly-toolkit
 ```
 
 **Codex** (reads the same `.claude-plugin/marketplace.json`; shares the
 Claude-format `hooks/hooks.json` by convention)
 
 ```bash
-codex plugin marketplace add stevengonsalvez/ainb-toolkit
-codex plugin add godmode@ainb-toolkit
+codex plugin marketplace add stevengonsalvez/plugly-toolkit
+codex plugin add godmode@plugly-toolkit
 ```
 
 **Copilot CLI** (reads `.github/plugin/marketplace.json`; uses the
 Copilot-format `hooks/copilot-hooks.json`)
 
 ```bash
-copilot plugin marketplace add stevengonsalvez/ainb-toolkit
-copilot plugin install godmode@ainb-toolkit
+copilot plugin marketplace add stevengonsalvez/plugly-toolkit
+copilot plugin install godmode@plugly-toolkit
 ```
 
 Each `marketplace add` also accepts a local path instead of `owner/repo` for
@@ -65,6 +65,9 @@ manifests).
 ### Prerequisites
 
 - `git`, `jq`, `python3`, and `bd` (beads) on `PATH`.
+- **External research** (optional, for the Signal stage): the `/research` skill,
+  or WebSearch + WebFetch. Without either, or with `External research: forbidden`
+  in the charter, Signal reports unavailable and discovery runs repo-only.
 - **Publishing** (Claude, for the live dashboard + explainers): the sibling
   `here-now` and `explain-to-me` skills and a `~/.herenow/credentials` file
   (mode 0600). If any are missing, `/godmode status` prints
@@ -118,7 +121,12 @@ and the cross-machine sidecar + lease.
 /godmode "<north-star>"  --budget --deadline --fable
         │
         ▼
-   DISCOVER ......... brainstorm the nirvana landscape → feature REGISTRY
+   SIGNAL ........... cited external evidence (products, gaps, standards),
+        │               charter-gated, TTL-cached, degrades to repo-only
+        │
+        ▼
+   DISCOVER ......... brainstorm the nirvana landscape, informed by SIGNAL
+        │               → feature REGISTRY (provenance: repo | signal | user)
         │
         ▼
    FEASIBILITY COURT  every idea → feasible | downgrade | park+blocker
