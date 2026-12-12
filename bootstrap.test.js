@@ -206,10 +206,58 @@ printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","SPECS_DIR":"%s","BRANCH":"%s"}\n'
                 cwd: __dirname,
                 stdio: 'pipe',
                 env: { ...sandboxHomeEnv(sandboxHome), SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' },
-            })).toThrow(/Remote bootstrap requires --homeDir/);
+            })).toThrow(/Remote bootstrap requires --homeDir=<agent-home>[\s\S]*--runtimeUser=<name>/);
         } finally {
             fs.rmSync(sandboxHome, { recursive: true, force: true });
         }
+    });
+
+    describe('remote bootstrap with a declared runtime owner', () => {
+        let sandboxHome;
+        // An unclonable reflect-kb source fails fast instead of fetching from the network.
+        const remoteEnv = (extra) => ({
+            ...sandboxHomeEnv(sandboxHome),
+            REFLECT_KB_SOURCE: 'offline-reflect-kb',
+            SUDO_USER: undefined,
+            SSH_TTY: undefined,
+            SSH_CONNECTION: undefined,
+            ...extra,
+        });
+        const installedSkill = () => path.join(sandboxHome, '.codex', 'skills', 'make-a-goal', 'SKILL.md');
+
+        beforeEach(() => {
+            sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-owner-'));
+        });
+        afterEach(() => {
+            fs.rmSync(sandboxHome, { recursive: true, force: true });
+        });
+
+        it('rejects an SSH install whose declared owner is not the current user', () => {
+            expect(() => execFileSync('node', ['bootstrap.js', '--tool=codex', '--runtimeUser=not-the-runtime-owner'], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv({ SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' }),
+            })).toThrow(/Remote bootstrap requires --homeDir/);
+            expect(fs.existsSync(path.join(sandboxHome, '.codex'))).toBe(false);
+        });
+
+        it('installs into the current home over SSH when the declared owner is the current user', () => {
+            execFileSync('node', ['bootstrap.js', '--tool=codex', `--runtimeUser=${os.userInfo().username}`], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv({ SSH_TTY: '/dev/pts/0' }),
+            });
+            expect(fs.existsSync(installedSkill())).toBe(true);
+        });
+
+        it('installs into the current home without SSH and without a declared owner', () => {
+            execFileSync('node', ['bootstrap.js', '--tool=codex'], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv(),
+            });
+            expect(fs.existsSync(installedSkill())).toBe(true);
+        });
     });
 
     it('preserves equals signs in --homeDir', () => {

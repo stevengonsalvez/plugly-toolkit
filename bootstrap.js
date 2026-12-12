@@ -2914,6 +2914,7 @@ async function main() {
     const toolArg = optionValue(args, '--tool=');
     const targetFolderArg = optionValue(args, '--targetFolder=');
     const homeDirArg = optionValue(args, '--homeDir=');
+    const runtimeUserArg = optionValue(args, '--runtimeUser=');
     const packagesArg = optionValue(args, '--packages=');
     const selectPackagesFlag = args.includes('--selectPackages');
     const verifyFlag = args.includes('--verify');
@@ -2978,21 +2979,22 @@ async function main() {
     // target instead of silently writing to the wrong agent account.
     const defaultsToHome = (config.usePackagesStructure || config.copyEntireFolder) &&
         (!targetFolder || config.forceHomeInstall);
-    // Same user at their own passwd home is safe; only a mismatched home or sudo hop needs the flag.
-    // A uid with no passwd entry makes os.userInfo() throw, so it counts as a mismatch.
-    const homeMayBeWrongUser = () => {
+    // A login's own home proves nothing about who owns the runtime, so the default home needs a declared owner.
+    // A uid with no passwd entry makes os.userInfo() throw, so it counts as not established.
+    const runtimeOwnerIsCurrentUser = () => {
         try {
             const currentUser = os.userInfo();
-            return os.homedir() !== currentUser.homedir ||
-                (!!process.env.SUDO_USER && process.env.SUDO_USER !== currentUser.username);
+            return runtimeUserArg === currentUser.username &&
+                (!process.env.SUDO_USER || process.env.SUDO_USER === currentUser.username);
         } catch (_) {
-            return true;
+            return false;
         }
     };
-    if ((process.env.SSH_CONNECTION || process.env.SSH_TTY) && defaultsToHome && !overrideHomeDir && homeMayBeWrongUser()) {
+    if ((process.env.SSH_CONNECTION || process.env.SSH_TTY) && defaultsToHome && !overrideHomeDir && !runtimeOwnerIsCurrentUser()) {
         throw new Error(
             `Remote bootstrap requires --homeDir=<agent-home> for ${tool}. ` +
-            'Resolve the active runtime user first, then target its home explicitly.'
+            'Resolve the active runtime user first, then target its home explicitly, ' +
+            'or pass --runtimeUser=<name> when logged in as that user to install into this home.'
         );
     }
 
