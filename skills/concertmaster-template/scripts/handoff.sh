@@ -215,7 +215,7 @@ _dod_awk() {
       if (lc == "") return "line has no text"
       uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
       if (lc ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg |tbd|todo|xxx)/) return "is not filled in: " substr(v, 1, 80)
-      if (lv ~ /\{\{/ || lv ~ /\}\}/ || lv ~ /<.*>/) return "is not filled in: " substr(v, 1, 80)
+      if (lv ~ /\{\{/ || lv ~ /\}\}/ || lv ~ /<[^<> ][^<>]*>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
     }

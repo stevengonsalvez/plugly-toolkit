@@ -87,6 +87,7 @@ expect "a ~~~ line inside a backtick fence does not close it" 1 - $'```\n~~~\nDO
 expect "a quoted fenced pair is an example" 1 - $'> ```\n> DONE: x\n> NOT DONE: y\n> ```'
 expect "a quoted pair outside a fence passes" 0 - $'> DONE: merged at sha\n> NOT DONE: PR open'
 big="$T/big.txt"; head -c 300000 /dev/zero | tr '\0' a > "$big"; "$HF" dod - < "$big" >/dev/null 2>&1; [ "$?" -eq 1 ] && pass "a large body without the lines is refused, not passed" || fail "large body" "want exit 1"
+expect "a comparison in real text passes" 0 - $'DONE: p95 < 200ms and errors > 0 on the named run\nNOT DONE: PR open'
 expect "tilde-fenced example is not a pair" 1 - $'~~~\nDONE: x\nNOT DONE: y\n~~~'
 expect "empty stdin is refused" 1 - ""
 "$HF" dod - < "$T" >/dev/null 2>&1; [ "$?" -eq 2 ] && pass "stdin that cannot be read is exit 2" || fail "stdin read error" "want exit 2"
