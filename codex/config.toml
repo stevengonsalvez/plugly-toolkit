@@ -30,7 +30,6 @@ status_line_use_colors = true
 [notice]
 hide_full_access_warning = true
 hide_rate_limit_model_nudge = true
-hide_world_writable_warning = true
 hide_gpt5_1_migration_prompt = true
 
 [features]
