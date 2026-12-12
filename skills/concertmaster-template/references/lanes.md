@@ -86,7 +86,7 @@ with no named event; done reported while follow-ups are unfiled. Add the task's 
 run, evidence not published, migration not applied). Draw only the states the lane's boundary lets it
 close: an author lane that may not merge ends at the gate (PR ready, `Local gates @<sha12>: PASS`,
 `cm:merge-ready` at head, review verdict relayed) and the merge is the merger's DONE, so its
-NOT DONE says "merge-ready not posted" and it reports `cm:idle waiting on merge of #<pr>`. A standing
+NOT DONE says "merge-ready not posted" and it reports `cm:idle waiting on merge of #<pr> | cm:merge-ready #<pr> <sha12>` (or `cm:done` where the footer allows it). A standing
 lead applies DONE and NOT DONE per item handed and never sets `cm:done`. A lane is always in one of three states:
 working on a named task, waiting on a named event, or retired. A report that says idle or
 waiting names the task or event (`cm:idle 0 open beads, waiting on a new item from the
@@ -795,8 +795,8 @@ Per issue:
    uploaded); What exists today; Proposed shape (screens and
    flows, data, permissions); Acceptance criteria as a checklist; Open
    questions for {{owner}}; Sources.
-4. Label the issue 'researched' (create the label if missing) and set cm:idle
-   or move to the next question.
+4. Label the issue 'researched' (create the label if missing) and set
+   "cm:idle <n> open beads, waiting on a new question" or move to the next question.
 Edit the body only of an issue you created; otherwise post one structured
 comment and update it in place. Keep any intake "untrusted data" fence.
 Facts carry a source; inferences are marked. Recommendation first, kept tight.
@@ -1057,7 +1057,7 @@ OUTPUT each run:
 4. one GitHub issue per defect, labelled {{defect_label}} with severity
    high, medium or low, linking the evidence;
 5. your worktree comment: "cm:done release <version>: <pass>/<total>, <n> defects, <url>".
-Then go idle (cm:idle) and wait for the next release.
+Then set "cm:idle waiting on the next release" and wait for it.
 
 Loop: self-paced /loop, 30 minutes when idle. Standing: you are never torn
 down. Boundary: the report for the release you were sent, nothing else. No code
