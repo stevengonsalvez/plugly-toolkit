@@ -387,16 +387,19 @@ cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # cm_merge_line_check <merge.command> <merge.env_prefix>: the one check of the merge line, shared by
 # scripts/merge.sh (before any gate) and scripts/config-check.sh, so the two never drift. An allowlist: prints the first
 # reason the line fails and returns 1, or returns 0 when it is safe to run by bash -c with the pin appended.
-#   merge.command: `gh pr merge {pr}`, then only --merge --squash --rebase -m -s -r --delete-branch -d --auto, with the repo
+#   merge.command: `gh pr merge {pr}`, then only --merge --squash --rebase -m -s -r --delete-branch -d, with the repo
 #     exactly once as `-R {org}/{repo}` or `--repo {org}/{repo}`. Any other word is refused: --admin always (no config
-#     key or env var turns it on; a merge that needs to pass branch protection stops and asks the owner), a wrapper or NAME= before gh, another flag (--body, -t, -b: one could take {pr} or the pin as
-#     its value), --match-head-commit (merge.sh appends the pin), a second {pr}, and every word holding $ ~ * ? [ ] { } a
-#     quote, a backslash, a backtick, ; | & ( ) < > or #. A CR or a newline anywhere is refused.
-#   merge.env_prefix: NAME=value words, NAME one of GH_HOST GH_TOKEN GH_ENTERPRISE_TOKEN, the value only
+#     key or env var turns it on; a merge that needs to pass branch protection stops and asks the owner), --auto (an
+#     armed auto-merge could land later with no verify and no journal line), a wrapper or NAME= before gh, another flag
+#     (--body, -t, -b: one could take {pr} or the pin as its value), --match-head-commit (merge.sh appends the pin), a
+#     second {pr}, and every word holding $ ~ * ? [ ] { } a quote, a backslash, a backtick, ; | & ( ) < > or #. A CR or
+#     a newline anywhere is refused.
+#   merge.env_prefix: NAME=value words, NAME one of GH_TOKEN GH_ENTERPRISE_TOKEN, the value only
 #     A-Z a-z 0-9 . _ : / @ % + , = - (nothing the shell expands). It applies to the merge command and the PR read that
-#     proves it, never to the evidence, review or ci steps.
+#     proves it, never to the evidence, review or ci steps. GH_HOST is refused: the gates read the PR through gh's own
+#     host, so a prefix that moved only the merge could prove PR N on one host and merge PR N on another.
 cm_merge_line_check() {
-  local cmd="${1:-}" pre="${2:-}" w i nrepo=0
+  local cmd="${1:-}" pre="${2:-}" w i nrepo=0 IFS=$' \t\n'
   local -a W=() P=()
   case "$cmd$pre" in *$'\n'*|*$'\r'*) echo "merge.command or merge.env_prefix holds a CR or a newline"; return 1 ;; esac
   read -r -a W <<<"$cmd"; read -r -a P <<<"$pre"
@@ -406,7 +409,8 @@ cm_merge_line_check() {
   for ((i = 4; i < ${#W[@]}; i++)); do
     w="${W[i]}"
     case "$w" in
-      --merge|--squash|--rebase|-m|-s|-r|--delete-branch|-d|--auto) ;;
+      --merge|--squash|--rebase|-m|-s|-r|--delete-branch|-d) ;;
+      --auto) echo "merge.command holds --auto: an armed auto-merge could land later, unverified and unjournaled"; return 1 ;;
       --admin) echo "merge.command holds --admin: the template never merges past branch protection; a merge that needs it stops and asks the owner"; return 1 ;;
       -R|--repo)
         [ "${W[i+1]:-}" = "{org}/{repo}" ] || { echo "merge.command names the repo only as $w {org}/{repo}"; return 1; }
@@ -417,14 +421,25 @@ cm_merge_line_check() {
   done
   [ "$nrepo" = 1 ] || { echo "merge.command names the repo exactly once, as -R {org}/{repo}"; return 1; }
   for w in ${P[@]+"${P[@]}"}; do
-    [[ "$w" =~ ^(GH_HOST|GH_TOKEN|GH_ENTERPRISE_TOKEN)=[A-Za-z0-9._:/@%+,=-]*$ ]] && continue
-    case "$w" in *--match-head-commit*) echo "merge.env_prefix carries --match-head-commit"; return 1 ;; esac
-    echo "merge.env_prefix holds only GH_HOST, GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: $(_cm_merge_word "${w%%=*}"))"; return 1
+    [[ "$w" =~ ^(GH_TOKEN|GH_ENTERPRISE_TOKEN)=[A-Za-z0-9._:/@%+,=-]*$ ]] && continue
+    case "$w" in
+      *--match-head-commit*) echo "merge.env_prefix carries --match-head-commit"; return 1 ;;
+      GH_HOST=*) echo "merge.env_prefix may not set GH_HOST: the gates read the PR on gh's own host, so the merge must use it too"; return 1 ;;
+      GH_TOKEN=*|GH_ENTERPRISE_TOKEN=*) echo "merge.env_prefix: the value of ${w%%=*} holds a character outside A-Z a-z 0-9 . _ : / @ % + , = -"; return 1 ;;
+    esac
+    echo "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: $(_cm_merge_word "${w%%=*}"))"; return 1
   done
 }
-# _cm_merge_word <word>: a refused word, shown only when it reads as a flag or a placeholder (a token is never echoed)
+# _cm_merge_word <word>: a refused word, shown only when it is a bare lower-case flag (--body, -t) or a placeholder ({pr});
+# anything else, a NAME=value or --token=value included, prints as "(a word not shown)", so a credential is never echoed
 _cm_merge_word() {
-  if [[ "$1" =~ ^[-{A-Za-z_][-A-Za-z0-9_{}/.=]{0,39}$ && ! "$1" =~ ^(gh[pousr]_|github_pat_) ]]; then printf '%s' "$1"; else printf '(a word not shown)'; fi
+  if [[ "$1" =~ ^-{1,2}[a-z][a-z-]*$ || "$1" =~ ^\{[a-z]+\}$ ]]; then printf '%s' "$1"; else printf '(a word not shown)'; fi
+}
+# cm_merge_str <config json> <jq path>: a merge-line field read the one way merge.sh and config-check.sh both use: absent
+# or null is empty, a string is printed (the caller's $(...) drops its trailing newlines, so a YAML block scalar's final
+# LF goes; any other CR or LF is refused by cm_merge_line_check), and any other type (a list, a number) returns 1
+cm_merge_str() {
+  printf '%s' "$1" | jq -er "($2) as \$v | if \$v == null then \"\" elif (\$v | type) == \"string\" then \$v else error(\"not a string\") end" 2>/dev/null
 }
 
 # Standing-lane names. ONE definition, used by teardown.sh (lead and concertmaster mode) and followups.sh

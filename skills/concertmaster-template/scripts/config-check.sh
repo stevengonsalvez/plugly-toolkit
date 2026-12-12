@@ -11,8 +11,8 @@
 # next to SKILL.md, else $CM_HOME/config.yaml (config.example.yaml is never read
 # unless named with --config).
 # Required: schema, project.name, project.owner.name and id, github.org, main_repo and
-# only_repos (names, no globs), worktrees.plugly_repo and self_name, hosts.home, backup.host, merge.command without
-# --match-head-commit (scripts/merge.sh appends it) and, like merge.env_prefix, without the characters merge.sh refuses,
+# only_repos (names, no globs), worktrees.plugly_repo and self_name, hosts.home, backup.host, merge.command and
+# merge.env_prefix as strings that pass the allowlist merge.sh runs (scripts/lib.sh cm_merge_line_check),
 # merge.gates.ci_gate (a command or none), merge.gates.ready_value a string when set, and {head} in
 # merge.gates.evidence and merge.gates.review_verdict. Optional keys are
 # checked only when set: the shape of the schedule, merge, messaging, lanes,
@@ -77,9 +77,9 @@ req "github.only_repos is a non-empty list of strings" '.github.only_repos | typ
 req "github.only_repos holds names, no glob characters" '(.github.only_repos // []) | all(.[]; type == "string" and (test("[*?\\[\\]]") | not))'
 # the merge line: the same allowlist merge.sh runs before any gate (scripts/lib.sh cm_merge_line_check), so a line
 # merge.sh would refuse fails here first and the two never drift
-ML_CMD="$(printf '%s' "$JSON" | jq -r '.merge.command // "" | if type == "string" then . else "(not a string)" end' 2>/dev/null)"
-ML_PRE="$(printf '%s' "$JSON" | jq -r '.merge.env_prefix // "" | if type == "string" then . else "(not a string)" end' 2>/dev/null)"
-if ML_WHY="$(cm_merge_line_check "$ML_CMD" "$ML_PRE")"; then
+if ! ML_CMD="$(cm_merge_str "$JSON" .merge.command)"; then bad "merge line: merge.command is not a string"
+elif ! ML_PRE="$(cm_merge_str "$JSON" .merge.env_prefix)"; then bad "merge line: merge.env_prefix is not a string"
+elif ML_WHY="$(cm_merge_line_check "$ML_CMD" "$ML_PRE")"; then
   ok "merge line: merge.command and merge.env_prefix pass the allowlist merge.sh uses"
 else bad "merge line: $ML_WHY"; fi
 req "merge.gates.ready_value is a non-blank string when set" '.merge.gates.ready_value | . == null or (type == "string" and (gsub("\\s"; "") | length > 0))'
@@ -125,7 +125,6 @@ opt "schedule.deploy_windows are HH:MM"                 '.schedule.deploy_window
 opt "schedule.digest_times are HH:MM"                   '.schedule.digest_times' "$hhmm"
 opt "schedule.tick_delays_s are positive numbers"       '.schedule.tick_delays_s' 'type == "object" and all(.[]; type == "number" and . > 0)'
 opt "merge.strategy is merge, squash or rebase"         '.merge.strategy' 'IN("merge", "squash", "rebase")'
-opt "merge.command names the PR ({pr})"                 '.merge.command' 'type == "string" and contains("{pr}")'
 opt "deploy.migrations_dir is a plain relative path"      '.deploy.migrations_dir' 'type == "string" and test("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$") and (test("(^|/)\\.(/|$)") | not) and (contains("..") | not)'
 opt "deploy.caps_workflows is a list of plain relative paths" '.deploy.caps_workflows' 'type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$") and (test("(^|/)\\.(/|$)") | not) and (contains("..") | not))'
 opt "merge.migration_check.bases is a list of branch names" '.merge.migration_check.bases' 'type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$") and (contains("..") | not) and (endswith(".lock") | not))'
