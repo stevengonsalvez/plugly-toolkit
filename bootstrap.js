@@ -2979,10 +2979,17 @@ async function main() {
     const defaultsToHome = (config.usePackagesStructure || config.copyEntireFolder) &&
         (!targetFolder || config.forceHomeInstall);
     // Same user at their own passwd home is safe; only a mismatched home or sudo hop needs the flag.
-    const currentUser = os.userInfo();
-    const homeMayBeWrongUser = os.homedir() !== currentUser.homedir ||
-        (!!process.env.SUDO_USER && process.env.SUDO_USER !== currentUser.username);
-    if ((process.env.SSH_CONNECTION || process.env.SSH_TTY) && defaultsToHome && !overrideHomeDir && homeMayBeWrongUser) {
+    // A uid with no passwd entry makes os.userInfo() throw, so it counts as a mismatch.
+    const homeMayBeWrongUser = () => {
+        try {
+            const currentUser = os.userInfo();
+            return os.homedir() !== currentUser.homedir ||
+                (!!process.env.SUDO_USER && process.env.SUDO_USER !== currentUser.username);
+        } catch (_) {
+            return true;
+        }
+    };
+    if ((process.env.SSH_CONNECTION || process.env.SSH_TTY) && defaultsToHome && !overrideHomeDir && homeMayBeWrongUser()) {
         throw new Error(
             `Remote bootstrap requires --homeDir=<agent-home> for ${tool}. ` +
             'Resolve the active runtime user first, then target its home explicitly.'

@@ -154,7 +154,7 @@ node bootstrap.js --tool=codex
 node bootstrap.js --tool=copilot
 node bootstrap.js --tool=gemini
 
-# Remote SSH target: bootstrap refuses to guess the runtime user's home.
+# Remote SSH target: when the login home may not be the runtime user's, bootstrap refuses to guess.
 # Resolve process owner first, then pass that user's home explicitly.
 # Use an absolute script path: `sudo -i` starts in the target user's home, so a
 # relative bootstrap.js is not found. env_reset also drops SSH_CONNECTION, so the
