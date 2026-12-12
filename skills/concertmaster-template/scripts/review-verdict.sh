@@ -12,9 +12,10 @@
 #    of quota: the single Opus review stands in). A machine line the entry does not name never counts, a
 #    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
 # Prints "<opus severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
-# That first line is the verdict and the contract: callers parse it and the exit code, nothing else
-# (a moved head adds a "head-moved: ..." line after it; journal rows that mention this PR and head but are not an exact
-# entry add one "WARNING: ..." line after it, which never changes the verdict). Canonical Opus words: CLEAN or MINOR,
+# That first line is the verdict and the contract: callers parse it and the exit code (a moved head adds a
+# "head-moved: ..." line after it; journal rows that mention this PR and head but are not an exact entry add one
+# "WARNING: ..." line after it, which never changes the verdict; scripts/pr-evidence.sh copies that line into a review
+# reason that already fails, for people to read). Canonical Opus words: CLEAN or MINOR,
 # no synonyms. When the newest Opus line for the head uses a near miss (APPROVE, APPROVED, LGTM, OK, PASS,
 # PASSED, GOOD, SHIP, any case) it stays a failure and a "hint: ..." line on STDERR says to repost it
 # with CLEAN or MINOR. The hint is printed only then (never for CLEAN or MINOR, or when the expected
@@ -33,9 +34,11 @@
 #    PR at this head decides; a row in any other form (a tab, an NBSP, a typo, upper case, a short sha, fields out of
 #    order, a status line) is not an entry and is ignored. So a typo means "no entry" (nothing counts, fail closed),
 #    and an older exact row for the same head still decides after a mistyped newer one: the lane journals one entry
-#    per head, in the exact text (references/lanes.md § Review of record step 5). A row that mentions this PR and
-#    the head's first 7 hex but is not exact adds one "WARNING: ..." line after the verdict (and after the
-#    head-moved line, or the gh-failed verdict, on those paths); it never voids and never decides. A NUL byte in a
+#    per head, in the exact text (references/lanes.md § Review of record step 5). A row that still names this PR
+#    (#<pr>, any leading zeros) and the head's first 7 hex (contiguous, any case) but is not exact adds one
+#    "WARNING: ..." line after the verdict (and after the head-moved line, or the gh-failed verdict, on those
+#    paths); it never voids and never decides. Any other ignored row (another PR number, a typo or a NUL inside
+#    those 7 hex) is ignored silently. A NUL byte in a
 #    row makes it not exact (it is read as a control byte, never dropped). Each id counts only for its own role: findings= only as the "Review verdict" line, line= only
 #    as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
@@ -80,7 +83,8 @@ else
     JHINT="no exact review entry for #$PRN at $H12 in the $JLANE journal (only \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\", in that order, single spaces, counts; a row in any other form is ignored)"
   fi
 fi
-# warn_nonc: the one WARNING line, printable bytes only, the newest row cut at 120 bytes; on every path after the verdict
+# warn_nonc: the one WARNING line, printable bytes only, the newest row cut at 120 bytes; on every path after the journal
+# read (the usage, config and scope exits come before it)
 warn_nonc() {
   [ -n "${NONC:-}" ] || return 0
   printf '%s\n' "WARNING: $(grep -c '' <<<"$NONC") journal row(s) mention #$PRN at ${WANT:0:7} but are not an exact review entry, so they are ignored (newest: $(tail -n 1 <<<"$NONC" | LC_ALL=C tr -c '[:print:]\n' '?' | cut -c1-120))"

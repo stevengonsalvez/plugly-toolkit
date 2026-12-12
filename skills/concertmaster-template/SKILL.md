@@ -132,8 +132,13 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     agent-specific messaging, lead to concertmaster or concertmaster to lead
     (`scripts/hooks/msg-guard-hook.sh` denies it on sight). A
     lane is identified by repo + worktree name + the host Plugly reports, never by a
-    socket, PID, agent name or terminal handle; re-resolve the terminal handle from
-    `plugly terminal list --json` by worktree path every time, never cache it. Why:
+    socket, PID, agent name or terminal handle. The terminal handle for a send is a
+    live `plugly terminal list --json` lookup by worktree path, or the lane handle
+    file `cm_lane_handle` (`scripts/lib.sh`) returns, written by
+    `scripts/lane-handles.sh` from the live agent process, and trusted only while
+    at most `handles.max_age_s` old (default 900 s); any other file is re-checked
+    live, and if it is still not fresh nothing is sent. Never a handle held in
+    memory or from any other source. Why:
     a "concertmaster" message name once resolved to another project's concertmaster
     on another host, and handles go stale on every restart; Plugly and the ledger are
     the only transport that behaves the same for any agent on any host. Lead

@@ -877,7 +877,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    only on those: `<journal_lane>` is the lane `review.journal_lane` names (default pr-sweeper), one entry per head, both
    `findings=` and `line=` in it, nothing else, each field once. Write the entry in exactly that text (single spaces,
    `findings=`, then `line=`, then `unavailable=`): a row in any other form is not an entry and is ignored (the
-   verdict prints a WARNING line for it), so after a typo an older exact entry for this head still decides, and with
+   verdict prints a WARNING line when the row still names this PR and the head's first 7 hex; a typo inside those, or another
+   PR number, is ignored silently), so after a typo an older exact entry for this head still decides, and with
    none nothing counts: append the exact one at once. A machine line the entry's `line=` does not name is
    ignored, a CHANGES_REQUESTED included, so journal the line you decided on. Your group worker that reviews a collaborator's PR posts under the fleet account and you journal its ids.
    Never edit a comment you journaled: an edited comment never counts; post a new one and journal a new entry. Trust
