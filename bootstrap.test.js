@@ -241,6 +241,44 @@ printf '{"FEATURE_SPEC":"%s","IMPL_PLAN":"%s","SPECS_DIR":"%s","BRANCH":"%s"}\n'
             expect(fs.existsSync(path.join(sandboxHome, '.codex'))).toBe(false);
         });
 
+        // A preloaded stub reproduces a login whose HOME equals its passwd home, which the old guard trusted.
+        const writeUserInfoStub = (body) => {
+            const stub = path.join(sandboxHome, 'user-info-stub.cjs');
+            fs.writeFileSync(stub, `const os = require('os'); const real = os.userInfo; ${body}`);
+            return stub;
+        };
+        const expectRefused = (stub, args, env) => {
+            expect(() => execFileSync('node', ['--require', stub, 'bootstrap.js', '--tool=codex', ...args], {
+                cwd: __dirname,
+                stdio: 'pipe',
+                env: remoteEnv(env),
+            })).toThrow(/Remote bootstrap requires --homeDir/);
+            expect(fs.existsSync(path.join(sandboxHome, '.codex'))).toBe(false);
+        };
+
+        it('rejects an SSH install when HOME equals the passwd home but no owner is declared', () => {
+            const stub = writeUserInfoStub('os.userInfo = (...a) => ({ ...real(...a), homedir: process.env.HOME });');
+            expectRefused(stub, [], { SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' });
+        });
+
+        it('rejects an SSH_TTY-only login with no declared owner', () => {
+            const stub = writeUserInfoStub('os.userInfo = (...a) => ({ ...real(...a), homedir: process.env.HOME });');
+            expectRefused(stub, [], { SSH_TTY: '/dev/pts/0' });
+        });
+
+        it('rejects a declared owner that sudo has switched away from', () => {
+            const stub = writeUserInfoStub('os.userInfo = (...a) => real(...a);');
+            expectRefused(stub, [`--runtimeUser=${os.userInfo().username}`], {
+                SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22',
+                SUDO_USER: 'someone-else',
+            });
+        });
+
+        it('treats a uid with no passwd entry as an owner that is not established', () => {
+            const stub = writeUserInfoStub("os.userInfo = () => { throw new Error('uv_os_get_passwd returned ENOENT'); };");
+            expectRefused(stub, [`--runtimeUser=${os.userInfo().username}`], { SSH_CONNECTION: '100.0.0.1 22 100.0.0.2 22' });
+        });
+
         it('installs into the current home over SSH when the declared owner is the current user', () => {
             execFileSync('node', ['bootstrap.js', '--tool=codex', `--runtimeUser=${os.userInfo().username}`], {
                 cwd: __dirname,
