@@ -207,7 +207,7 @@ cat > "$FX/own/epic-x.comment" <<<"cm:running"
 echo '{"ok":true,"result":{"terminals":[{"handle":"term_pr","agentIdentity":"claude"},{"handle":"term_shell","agentIdentity":""}]}}' > "$FX/term/pr-sweeper.json"
 : > "$FX/sent.log"
 OUT="$("$F" write --freeze on --push 2>&1)"
-[ "$(wc -l < "$FX/sent.log" | tr -d ' ')" = 1 ] && grep -q '^term_pr	\[cm-freeze-' "$FX/sent.log" && grep -q 'merge freeze is ON' "$FX/sent.log" \
+[ "$(wc -l < "$FX/sent.log" | tr -d ' ')" = 1 ] && grep -q '^term_pr	\[cm-freeze-' "$FX/sent.log" && grep -q 'merge freeze is ON' "$FX/sent.log" && grep -qF 'DONE and NOT DONE: as in your brief.' "$FX/sent.log" \
   && pass "--push with freeze on: ONE terminal send, to the Claude terminal of pr-sweeper" || fail "push" "$(cat "$FX/sent.log") / $OUT"
 grep -q 'push: dev-sweeper@local no Claude terminal, skipped' <<<"$OUT" && ! grep -q 'lane-a\|epic-x' <<<"$OUT" \
   && pass "a sweeper without a Claude terminal is skipped and reported; a non-sweeper lane is not messaged" || fail "push skip" "$OUT"

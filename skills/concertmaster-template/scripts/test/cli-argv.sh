@@ -138,9 +138,9 @@ host list --json
 worktree list --json --limit 500 --repo name:app
 worktree list --json --limit 500 --repo name:app --environment host-a
 terminal list --worktree path:/w/acme/lane-sweeper --json
-terminal send --terminal t-1 --text [cm-freeze-HHMM] merge freeze is ON until prod verifies (window 2030-01-01T15:00Z). No merge ask, no deploy; read cm:state in the concertmaster worktree comment each tick. --enter --json
+terminal send --terminal t-1 --text [cm-freeze-HHMM] merge freeze is ON until prod verifies (window 2030-01-01T15:00Z). No merge ask, no deploy; read cm:state in the concertmaster worktree comment each tick. DONE and NOT DONE: as in your brief. --enter --json
 terminal list --worktree path:/w/acme/lane-sweeper --environment host-a --json
-terminal send --terminal t-1 --text [cm-freeze-HHMM] merge freeze is ON until prod verifies (window 2030-01-01T15:00Z). No merge ask, no deploy; read cm:state in the concertmaster worktree comment each tick. --enter --environment host-a --json
+terminal send --terminal t-1 --text [cm-freeze-HHMM] merge freeze is ON until prod verifies (window 2030-01-01T15:00Z). No merge ask, no deploy; read cm:state in the concertmaster worktree comment each tick. DONE and NOT DONE: as in your brief. --enter --environment host-a --json
 ## automations-audit
 host list --json
 automations list --json
