@@ -28,7 +28,7 @@ set -euo pipefail
 # endpoint, path, credential or machine identifier.
 ALLOW_SECTIONS='^[[](tui|notice|features|desktop)[]]$'
 # Top-level (pre-first-section) keys safe to publish.
-ALLOW_TOPLEVEL='^(project_doc_fallback_filenames|project_doc_max_bytes|model|model_reasoning_effort|model_verbosity|model_reasoning_summary|hide_agent_reasoning|personality|approvals_reviewer|plan_mode_reasoning_effort|check_for_update_on_startup)[[:space:]]*='
+ALLOW_TOPLEVEL='^(project_doc_fallback_filenames|project_doc_max_bytes|model|model_reasoning_effort|model_verbosity|model_reasoning_summary|hide_agent_reasoning|personality|approvals_reviewer|plan_mode_reasoning_effort)[[:space:]]*='
 
 shareable() {
     # Comments/blank lines are buffered and emitted only when what FOLLOWS them
@@ -45,7 +45,13 @@ shareable() {
         }
         {
             # A key line: kept only in the top-level block, and only if allowed.
-            if (keep == 0 && insection == 0 && $0 ~ allowtop) { flush(); print }
+            # check_for_update_on_startup is re-emitted as a bare boolean so a string value or trailing comment cannot carry private text.
+            if (insection == 0 && $0 ~ /^check_for_update_on_startup[[:space:]]*=/) {
+                if ($0 ~ /^check_for_update_on_startup[[:space:]]*=[[:space:]]*(true|false)[[:space:]]*(#.*)?$/) {
+                    flush(); print "check_for_update_on_startup = " (($0 ~ /=[[:space:]]*true/) ? "true" : "false")
+                } else nbuf = 0
+            }
+            else if (keep == 0 && insection == 0 && $0 ~ allowtop) { flush(); print }
             else if (keep == 1) { flush(); print }
             else nbuf = 0
         }
@@ -94,7 +100,14 @@ env_key = "ACME_LLM_KEY"
 EOF
     got="$(shareable "$fixture")"
     for expected in 'model = "gpt-5.6-terra"' 'model_verbosity = "low"' 'model_reasoning_summary = "none"' 'hide_agent_reasoning = true' 'check_for_update_on_startup = false' '[tui]' 'notifications = false' '# explains the next section'; do
-        grep -qF -- "$expected" <<<"$got" || { echo "self-check FAILED: missing $expected"; exit 1; }
+        grep -qxF -- "$expected" <<<"$got" || { echo "self-check FAILED: missing $expected"; exit 1; }
+    done
+    # The update-check key leaves only as a bare boolean: no string value, no trailing comment.
+    for leaky in 'check_for_update_on_startup = "private text acme"' 'check_for_update_on_startup = false # private note acme' 'check_for_update_on_startup = true # private note acme'; do
+        printf '%s\n' "$leaky" > "$fixture"
+        gotkey="$(shareable "$fixture")"
+        case "$leaky" in *'"private'*) want='' ;; *true*) want='check_for_update_on_startup = true' ;; *) want='check_for_update_on_startup = false' ;; esac
+        [ "$gotkey" = "$want" ] || { echo "self-check FAILED: update-check key not exported as a bare boolean"; exit 1; }
     done
     # Dropped sections, their keys, their comments, and any un-vetted section.
     for forbidden in 'projects' 'trust_level' 'model_verbosity = "high"' 'notify =' 'acme' 'model_providers' 'base_url' 'env_key'; do
