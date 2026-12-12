@@ -207,11 +207,13 @@ cmd_check() {
 # example, not an instruction, and is skipped: any quote marks and list markers before the opener are allowed, but only
 # quote marks before a closer, and it must be the same character at least as long. Prints one `label<TAB>reason`
 # line per refusal. `DONE` must not match inside `NOT DONE`: a label is anchored after the same prefix (quote and list
-# markers), may be bold (`**DONE:**`), and its value is what follows.
+# markers), may be bold or italic with the colon inside (`**DONE:**`) or after PAIRED markers (`**DONE**:`, `__DONE__:`;
+# `DONE**:` is not a label), and its value is what follows.
 _dod_awk() {
   awk '
     BEGIN { PFX = "^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+[ \t>]*)*" }   # quote marks, then any list markers: one prefix for fences and labels
-    function bare(x) { x = trim(x); sub(/^[*_]+[ \t]*/, "", x); return x }   # the label may close its bold: **DONE:** merged
+    function LBL(w) { return "([*_]*" w ":|\\*\\*" w "\\*\\*:|\\*" w "\\*:|__" w "__:|_" w "_:)" }   # colon inside, or paired emphasis around the label
+    function bare(x) { x = trim(x); sub(/^[*_]+[ \t]*/, "", x); return x }   # the value may follow a closing bold: **DONE:** merged
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
     function judge(v,    lv, lc, uq, nb) {
       lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
@@ -237,8 +239,8 @@ _dod_awk() {
         next
       }
       if (fence) next
-      if (match(line, PFX "[*_]*NOT DONE:")) { seen["NOT DONE"] = 1; r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
-      if (match(line, PFX "[*_]*DONE:"))     { seen["DONE"] = 1;     r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
+      if (match(line, PFX LBL("NOT DONE"))) { seen["NOT DONE"] = 1; r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "NOT DONE\t" r; next }
+      if (match(line, PFX LBL("DONE")))     { seen["DONE"] = 1;     r = judge(bare(substr(line, RLENGTH + 1))); if (r != "") print "DONE\t" r }
     }
     END { if (!seen["DONE"]) print "DONE\tno line outside a code fence"; if (!seen["NOT DONE"]) print "NOT DONE\tno line outside a code fence" }
   '
