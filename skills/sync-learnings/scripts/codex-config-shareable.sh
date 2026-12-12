@@ -39,8 +39,10 @@ shareable() {
     # itself machine-private and must not survive its section.
     awk -v allow="$ALLOW_SECTIONS" -v allowtop="$ALLOW_TOPLEVEL" -v keyre="$UPDATE_KEY_RE" -v dq3='"""' -v sq3="'''" '
         function flush(  i) { for (i = 1; i <= nbuf; i++) print buf[i]; nbuf = 0 }
+        # In a basic multiline string a backslash-escaped quote or backslash must not count as a delimiter.
+        function unesc(s) { gsub(/\\\\/, "", s); gsub(/\\"/, "", s); return s }
         # Inside a dropped multiline string value: drop every line up to and including the closing delimiter.
-        skip != "" { if (index($0, skip) > 0) skip = ""; next }
+        skip != "" { if (index((skip == dq3) ? unesc($0) : $0, skip) > 0) skip = ""; next }
         /^[[:space:]]*(#|$)/ { buf[++nbuf] = $0; next }
         /^\[/ {
             insection = 1
@@ -58,7 +60,7 @@ shareable() {
                 } else {
                     nbuf = 0
                     d = (rest ~ ("^[[:space:]]*" dq3)) ? dq3 : ((rest ~ ("^[[:space:]]*" sq3)) ? sq3 : "")
-                    if (d != "") { sub("^[[:space:]]*" d, "", rest); if (index(rest, d) == 0) skip = d }
+                    if (d != "") { sub("^[[:space:]]*" d, "", rest); if (index((d == dq3) ? unesc(rest) : rest, d) == 0) skip = d }
                 }
             }
             else if (keep == 0 && insection == 0 && $0 ~ allowtop) { flush(); print }
@@ -130,6 +132,8 @@ EOF
     update_key_case $'check_for_update_on_startup = """\nprivate text acme\nmodel = "leaked"\n"""' '' multiline-basic
     update_key_case $'check_for_update_on_startup = \'\'\'\nprivate text acme\n[tui]\n\'\'\' # acme' '' multiline-literal
     update_key_case $'check_for_update_on_startup = """one line private acme"""\nmodel = "gpt-5.6-terra"' 'model = "gpt-5.6-terra"' multiline-closed-same-line
+    update_key_case $'check_for_update_on_startup = """\nprivate \\"""\nmodel = "leak"\n"""' '' multiline-escaped-delimiter
+    update_key_case $'check_for_update_on_startup = """x \\"""\nmodel = "leak"\n"""' '' multiline-escaped-delimiter-on-opener
     # Dropped sections, their keys, their comments, and any un-vetted section.
     for forbidden in 'projects' 'trust_level' 'model_verbosity = "high"' 'notify =' 'acme' 'model_providers' 'base_url' 'env_key'; do
         grep -qF -- "$forbidden" <<<"$got" && { echo "self-check FAILED: leaked $forbidden"; exit 1; }
