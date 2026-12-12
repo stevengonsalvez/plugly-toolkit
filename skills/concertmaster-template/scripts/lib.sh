@@ -385,10 +385,11 @@ cm_timeout() {
 cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # cm_with_dod_pointer <text>: hard rule 31 for a message that keeps a lane on its current task (a resume, boot, tick or
 # freeze nudge). It is not a new task, so it carries no new DONE/NOT DONE pair, only this one-line pointer back to the
-# brief's pair. Added once: text that already holds it is printed unchanged.
+# brief's pair. Appended once: text that already ENDS with it is printed unchanged (a lane-written status that merely
+# quotes it does not suppress the real one).
 CM_DOD_POINTER='DONE and NOT DONE: as in your brief.'
 cm_with_dod_pointer() {
-  case "$1" in *"$CM_DOD_POINTER"*) printf '%s' "$1" ;; *) printf '%s %s' "$1" "$CM_DOD_POINTER" ;; esac
+  case "$1" in *"$CM_DOD_POINTER") printf '%s' "$1" ;; *) printf '%s %s' "$1" "$CM_DOD_POINTER" ;; esac
 }
 
 # cm_merge_line_check <merge.command> <merge.env_prefix>: the one check of the merge line, shared by

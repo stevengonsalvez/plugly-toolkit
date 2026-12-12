@@ -402,6 +402,7 @@ jrun() { # jrun <path>: one resume run for that worktree, clean stub state
 }
 jrun /x/dev-sweeper
 check "standing lane agent: the nudge carries the journal tail, oldest first, joined by //" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && printf "%s" "$line" | grep -q "relayed #12 to merge-ready" && printf "%s" "$line" | grep -q "decided to keep the report export behind a flag" && printf "%s" "$line" | grep -q " // "'
+check "the DONE pointer comes before the journal tail, which is data" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && printf "%s" "$line" | grep -qF "DONE and NOT DONE: as in your brief. Your lane journal"'
 check "journal text in the nudge is allow-listed: no metacharacter, quote, backtick or dollar" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]"'
 jrun /x/idle-lane
 check "a worker the lane spawned (same lane name, not standing) gets no journal" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'

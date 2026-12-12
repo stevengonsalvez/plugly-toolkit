@@ -223,7 +223,7 @@ push_freeze() {
   local msg f h n=0 sent=0 skipped=0 row path name env handles hn pushre
   pushre="${CM_FREEZE_PUSH_MATCH:-$(cm_cfg .fleet_state.push_match "-sweeper")}"
   [ -n "$pushre" ] || pushre="-sweeper"
-  msg="[cm-freeze-$(date -u +%H%M)] merge freeze is ON until prod verifies (window $1). No merge ask, no deploy; read cm:state in the concertmaster worktree comment each tick. $CM_DOD_POINTER"
+  msg="$(cm_with_dod_pointer "[cm-freeze-$(date -u +%H%M)] merge freeze is ON until prod verifies (window $1). No merge ask, no deploy; read cm:state in the concertmaster worktree comment each tick.")"
   mkdir -p "$TMP/push"; cm_fleet_worktrees "$TMP/push"
   while IFS= read -r row; do
     [ -n "$row" ] || continue
