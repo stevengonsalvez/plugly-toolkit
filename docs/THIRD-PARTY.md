@@ -2,7 +2,7 @@
 
 Reviewed: 2026-10-13
 
-The root [MIT license](../LICENSE) covers original ainb-toolkit contributions
+The root [MIT license](../LICENSE) covers original plugly-toolkit contributions
 only. It does not change the license of third-party material. Retain the
 licenses, copyright notices, and attribution below when redistributing a
 listed component.
@@ -56,6 +56,7 @@ consumer environment.
 | `impeccable` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Apache-2.0 |
 | `archify` | [tt-a1i/archify](https://github.com/tt-a1i/archify) | MIT |
 | `cloudflare-skills` | [cloudflare/skills](https://github.com/cloudflare/skills) | Apache-2.0 |
+| `security-audit` | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | MIT |
 | `higgsfield-skills` | [higgsfield-ai/skills](https://github.com/higgsfield-ai/skills) | MIT |
 | `gogcli-skills` | [openclaw/gogcli](https://github.com/openclaw/gogcli) | MIT |
 | `claude-peers` | [louislva/claude-peers-mcp](https://github.com/louislva/claude-peers-mcp) | MIT |
