@@ -171,6 +171,11 @@ OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 kill "$LV" 2>/dev/null; wait "$LV" 2>/dev/null; ln -sfn 999999 "$LK"
 OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "with a translated ln message a stale lock is still taken" || fail "locale stale" "rc=$RC $OUT"
+# ln fails with EEXIST, then the name is gone before the check (another starter removed it): tried again, not exit 1
+printf '#!/usr/bin/env bash\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK" ] || { : > "$LNMARK"; echo "ln: File exists" >&2; exit 1; } ;; esac\nexec /bin/ln "$@"\n' > "$LNB/ln"
+rm -f -- "$LK" "$ROOT/ln.mark"
+OUT="$(LNMARK="$ROOT/ln.mark" PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
+[ -e "$ROOT/ln.mark" ] && [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "a lock name that vanished after ln failed is tried again: the lock is taken" || fail "vanished name" "rc=$RC $OUT"
 # argv[0] must be a shell; an option's value is not the script
 tail -f "$FAKE/lane-watch.sh" >/dev/null 2>&1 & TL=$!; ln -sfn "$TL" "$LK"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?

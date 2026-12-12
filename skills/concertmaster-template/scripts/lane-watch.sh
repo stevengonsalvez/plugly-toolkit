@@ -75,11 +75,14 @@ alive_watch() { cm_watch_pid "${1:-}" '(^|/)lane-watch\.sh$'; }
 GNU_T=1; LC_ALL=C ln -sT -- 1 /nonexistent-cm-1/x 2>&1 | LC_ALL=C grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' && GNU_T=0
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 # mklock <pid> <path>: 0 created; 1 the name exists; 2 another failure (no space, no permission), already warned.
+# A name that existed when ln failed and was removed before the check (another starter broke it) is tried again.
 mklock() {
-  local e
-  if [ "$GNU_T" = 1 ]; then e="$(LC_ALL=C ln -sT -- "$1" "$2" 2>&1)" && return 0
-  else exists "$2" && return 1; e="$(LC_ALL=C ln -s -- "$1" "$2" 2>&1)" && return 0; fi
-  exists "$2" && return 1
+  local e _
+  for _ in 1 2 3; do
+    if [ "$GNU_T" = 1 ]; then e="$(LC_ALL=C ln -sT -- "$1" "$2" 2>&1)" && return 0
+    else exists "$2" && return 1; e="$(LC_ALL=C ln -s -- "$1" "$2" 2>&1)" && return 0; fi
+    exists "$2" && return 1
+  done
   cm_warn "lane-watch.sh: cannot create $2: ${e##*: }"; return 2
 }
 # judge <pid> <what>: exit 4 when <pid> is a live lane-watch, exit 1 when it cannot be judged, else return
