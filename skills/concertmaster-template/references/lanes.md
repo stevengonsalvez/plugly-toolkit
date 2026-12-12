@@ -1018,7 +1018,10 @@ gh pr view "$PR" --json number,headRefOid,comments --jq '
 
 Spawned at first boot when `lanes` lists it. The concertmaster sends it
 "TEST RELEASE <version> <sha>" plus the release notes after each production
-release (§ Deploy windows, last step).
+release (§ Deploy windows, last step). Each release is a new task, so each dispatch also carries its own
+`DONE:` and `NOT DONE:` pair (the report for that version posted and its defects filed; not done: report
+unposted, defects unfiled, no named release), and `scripts/handoff.sh dod -` must pass on the whole message
+before it is sent.
 
 <!-- brief-template -->
 ```text
