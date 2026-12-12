@@ -86,6 +86,7 @@ done
 [ -n "$TERM_H" ] && [ -n "$LANE" ] && [ "$HAVE_TEXT" = 1 ] || { cm_warn "codemode-recover.sh: --terminal, --lane and --text are all required"; usage >&2; exit 2; }
 if [[ "$TEXT" == *[[:cntrl:]]* ]]; then printf 'send-failed\t--text holds a control byte (one line of plain text is the contract): nothing was read or sent\n'; exit 0; fi
 [ -n "${TEXT//[[:space:]]/}" ] || { cm_warn "codemode-recover.sh: --text must not be empty"; exit 2; }
+TEXT="$(cm_with_dod_pointer "$TEXT")"   # hard rule 31: a nudge points back to the brief's DONE and NOT DONE
 cm_handle_ok "$TERM_H" || { cm_warn "codemode-recover.sh: bad terminal handle"; exit 2; }
 # An environment name may hold a space (cm_cli_host_into keeps it one argument), so it is not validated as a terminal handle.
 host_name_ok() { [[ -n "$1" && ${#1} -le 128 && "$1" != -* && "$1" != *[[:cntrl:]]* ]]; }
