@@ -171,6 +171,12 @@ OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 kill "$LV" 2>/dev/null; wait "$LV" 2>/dev/null; ln -sfn 999999 "$LK"
 OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "with a translated ln message a stale lock is still taken" || fail "locale stale" "rc=$RC $OUT"
+# a BSD ln (stock macOS) that refuses -T: read as BSD, so the lock is taken with a plain ln -s (#300; the probe was piped
+# into grep under pipefail and read BSD as GNU, so every lock create failed)
+printf '#!/usr/bin/env bash\nfor a; do case "$a" in --) break ;; -*T*) echo "ln: illegal option -- T" >&2; echo "usage: ln [-Ffhinsv] source_file [target_file]" >&2; exit 64 ;; esac; done\nexec /bin/ln "$@"\n' > "$LNB/ln"
+rm -f -- "$LK"
+OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
+[ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && ! grep -q "cannot create" <<<"$OUT" && pass "with a BSD ln that refuses -T the lock is still taken" || fail "BSD ln" "rc=$RC $OUT"
 # ln fails with EEXIST, then the name is gone before the check (another starter removed it): tried again, not exit 1
 printf '#!/usr/bin/env bash\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK" ] || { : > "$LNMARK"; echo "ln: File exists" >&2; exit 1; } ;; esac\nexec /bin/ln "$@"\n' > "$LNB/ln"
 rm -f -- "$LK" "$ROOT/ln.mark"

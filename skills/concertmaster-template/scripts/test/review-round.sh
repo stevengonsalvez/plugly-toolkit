@@ -163,5 +163,10 @@ CM_REVIEW_MAX_ROUNDS=0 "$R" acme-app 1 >/dev/null 2>&1; E=$?
 check "a bad repo, pr, head, a missing argument, a zero cap and --round without a head all exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$D" = 2 ] && [ "$E" = 2 ] && [ "$G" = 2 ]'
 check "none of them wrote a line" '[ "$(lines)" = "$N3" ]'
 
+echo "--- a BSD mv (stock macOS) that refuses -T: the lock falls back to a plain rename (#300)"
+mkdir -p "$ROOT/bsdbin"; BSDMV="$(command -v mv)"; export BSDMV
+printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/bsdbin/mv"; chmod +x "$ROOT/bsdbin/mv"
+check "with a BSD mv a round is recorded and the lock is gone (probe captured, not piped under pipefail)" 'N="$(lines)"; PATH="$ROOT/bsdbin:$PATH" "$R" acme-app 30 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
