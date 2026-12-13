@@ -1,3 +1,7 @@
+# NOTE: the workflows/ entries and the utilities/output-styles entries below name files that no longer
+# exist on main. workflows/ now lives under tag archive/pre-apm-cleanup; the output styles live under baselines/claude-code-4.5/output-styles/.
+# Every entry is kept as is because an external reader fetches this file from main.
+#
 # FROZEN SNAPSHOT. Its generator (bin/generate-catalog.sh) was retired with the
 # legacy installers; the last generator lives at tag archive/pre-apm-cleanup.
 #

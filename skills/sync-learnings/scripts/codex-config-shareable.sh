@@ -16,7 +16,7 @@
 # preference gets noticed and added here deliberately.
 #
 # Usage:
-#   codex-config-shareable.sh --out codex/config.toml [path/to/config.toml]
+#   codex-config-shareable.sh --out baselines/codex/config.toml [path/to/config.toml]
 #   codex-config-shareable.sh --self-check
 #
 # Use --out, never `> file`: the shell truncates a redirect target before this

@@ -20,7 +20,7 @@ without weakening what they check.
 
 | Agent | What it does | Source |
 |---|---|---|
-| `test-writer-fixer` | The same job as a delegated agent, for harnesses that route work to subagents | `gemini/agents/engineering/test-writer-fixer.md` |
+| `test-writer-fixer` | The same job as a delegated agent, for harnesses that route work to subagents | `gemini/agents/engineering/test-writer-fixer.md` (tag `archive/pre-apm-cleanup`) |
 
 ## Install
 
