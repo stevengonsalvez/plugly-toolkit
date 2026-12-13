@@ -163,6 +163,19 @@ jobs:
           fi
           echo "assert-opencode-agents correctly rejected a Claude-format agent"
 
+      - name: Prove the OpenCode check fails when a read-only agent can edit
+        if: matrix.target == 'opencode'
+        run: |
+          bad="$(mktemp -d)"
+          mkdir -p "$bad/.config/opencode"
+          cp -R "$RUNNER_TEMP/home-opencode/.config/opencode/agents" "$bad/.config/opencode/agents"
+          sed -i '/^  edit: deny$/d' "$bad/.config/opencode/agents/code-reviewer.md"
+          if scripts/assert-opencode-agents "$bad" "$RUNNER_TEMP/opencode/node_modules/.bin/opencode" 2>/dev/null; then
+            echo "assert-opencode-agents passed a read-only agent that can edit" >&2
+            exit 1
+          fi
+          echo "assert-opencode-agents correctly rejected a read-only agent that can edit"
+
   apm-pins:
     name: APM manifest pins
     runs-on: ubuntu-latest
