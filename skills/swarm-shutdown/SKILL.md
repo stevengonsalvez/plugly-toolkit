@@ -6,7 +6,7 @@ user-invocable: true
 
 # /swarm-shutdown
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Gracefully shutdown a swarm team with optional force flag.
 
@@ -31,8 +31,9 @@ When you receive this command:
 
 1. **Broadcast Shutdown Message**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
-   source $AGENT_HOME/utils/swarm-lib.sh
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   source "$AGENT_HOME/utils/swarm-lib.sh"
 
    echo "Initiating graceful shutdown of $TEAM_ID..."
 
@@ -51,7 +52,8 @@ When you receive this command:
 
 3. **Verify Agent Status**
    ```bash
-   # Check if agents have acknowledged
+   # Check if agents have acknowledged (same default as the swarm-create writer)
+   SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
    TEAM_DIR="$SWARM_BASE_DIR/$TEAM_ID"
 
    for inbox in "$TEAM_DIR"/inbox/*.jsonl; do
@@ -211,12 +213,6 @@ When agents receive a shutdown message, they should:
 ```bash
 # Move team to .archive/ directory
 swarm-lib.sh archive swarm-1738585396
-```
-
-### Delete Team
-```bash
-# Permanently remove team data
-rm -rf "$SWARM_BASE_DIR/swarm-1738585396"
 ```
 
 ### Restart Team
