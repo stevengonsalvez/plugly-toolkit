@@ -1,4 +1,4 @@
-"""Shipped content must not depend on bootstrap.js placeholder substitution.
+"""Shipped content must not depend on placeholder substitution (the archived bootstrap.js did it).
 
 APM installs skills, agents, utilities and the CLAUDE.md template verbatim, so a
 literal TOOL_DIR token reaches the user as broken text. Content uses paths

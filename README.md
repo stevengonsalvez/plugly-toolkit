@@ -4,8 +4,9 @@ One canonical source. Many AI tools. Write a skill once, install it into
 Claude Code, Codex, Copilot, Gemini, Hermes, nanoclaw, Amazon Q, Cursor,
 Cline, Roo, or Clawdhub.
 
-This repository is the **sole canonical home** for the skills, the legacy
-`bootstrap.js` installer, and the catalog. It is consumed as an external
+This repository is the **sole canonical home** for the skills, agents and
+plugins, installed through `apm` (see below). The legacy `bootstrap.js` installer
+is archived at tag and branch `archive/pre-apm-cleanup`. It is consumed as an external
 source by [`ainb`](https://github.com/stevengonsalvez/agents-in-a-box)
 (the Rust unit manager) and is installable directly by any SKILL.md-aware
 agent harness.
@@ -18,17 +19,13 @@ URL, and the old names keep working:
 | Old | New | What keeps working |
 |---|---|---|
 | `stevengonsalvez/ainb-toolkit` | `stevengonsalvez/plugly-toolkit` | old clone, apm and raw URLs redirect |
-| marketplace id `ainb-toolkit` | `plugly-toolkit` | `bootstrap.js` keeps updating plugins already registered as `<plugin>@ainb-toolkit`; fresh machines install `<plugin>@plugly-toolkit` |
+| marketplace id `ainb-toolkit` | `plugly-toolkit` | plugins already registered as `<plugin>@ainb-toolkit` keep updating in place; fresh machines install `<plugin>@plugly-toolkit` |
 | `AINB_TOOLKIT_DIR` | `PLUGLY_TOOLKIT_DIR` | the old variable is still read; the checkout probe also tries `~/d/git/ainb-toolkit` |
 
-`bootstrap.js` needs no action: a plugin registered as `<plugin>@ainb-toolkit` is
-refreshed (`claude plugin marketplace update ainb-toolkit`) and updated in place,
-and a failure exits non-zero so a rerun retries it. The script reads the plugin
-registry first; one malformed registry entry (an odd id or scope) makes that read
-fail, so the script cannot tell what is installed, installs and updates nothing,
-and exits non-zero.
-That fails safe: fix or remove the entry and rerun. To move a machine to the new
-marketplace id yourself, keep the working copy until the new one is confirmed:
+A plugin registered as `<plugin>@ainb-toolkit` needs no action: refresh it with
+`claude plugin marketplace update ainb-toolkit` and update it in place. To move a
+machine to the new marketplace id yourself, keep the working copy until the new one
+is confirmed:
 
 Run it as one chain, so a failure stops before anything is removed:
 
@@ -67,7 +64,7 @@ listed in [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change.
 
 | Repo | What it holds |
 |---|---|
-| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`.apm/agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
+| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`.apm/agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, and the frozen `catalog.yaml` snapshot. The legacy `bootstrap.js` installer is archived at tag `archive/pre-apm-cleanup`. |
 | [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) | The `ainb` TUI/CLI unit manager (Rust). Installs/browses skills from this repo as a pinned external source, generates the enriched `catalog-index.json` release asset, and ships the `reflect` plugin + `reflect-kb` retrieval CLI. |
 
 ---
@@ -141,50 +138,11 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 
 ---
 
-## Nix
+## Legacy installer (archived)
 
-The flattened `skills/` and `.apm/agents/` trees are exposed as Nix packages:
-
-```nix
-inputs.plugly-toolkit.url = "github:stevengonsalvez/plugly-toolkit";
-# ...
-skillsPkg = plugly-toolkit.packages.${system}.skills;   # $out/skills/<name>/...
-agentsPkg = plugly-toolkit.packages.${system}.agents;   # $out/agents/<cat>/...
-```
-
-```bash
-nix build github:stevengonsalvez/plugly-toolkit#skills
-```
-
----
-
-## Quick start (legacy `bootstrap.js`)
-
-The node installer still works and deploys the full tree to a tool home:
-
-```bash
-npm install
-
-# Interactive (picks tool from menu)
-node bootstrap.js
-
-# Non-interactive (one tool)
-node bootstrap.js --tool=claude-code-4.5
-node bootstrap.js --tool=codex
-node bootstrap.js --tool=copilot
-node bootstrap.js --tool=gemini
-
-# Verify everything landed (read-only)
-node bootstrap.js --tool=claude-code-4.5 --verify
-
-# Install external deps (git-cloned skills, npx-skills, claude plugins)
-bash ~/.claude/setup-external.sh
-```
-
-**Repeat for each target tool.** Each tool gets its own home directory
-population (`~/.claude/`, `~/.codex/`, …). Hermes is special: it reads
-from `~/.claude/skills/` via `skills.external_dirs`, so installing for
-Claude transitively covers Hermes.
+The `bootstrap.js` node installer, the Nix flake, the catalog generator and the manifest
+scripts are no longer on `main`. They are kept at tag and branch `archive/pre-apm-cleanup`; check
+that ref out if you need one. Install through `apm` or `ainb` (above).
 
 ---
 
@@ -192,9 +150,8 @@ Claude transitively covers Hermes.
 
 This repo is also a Claude Code plugin **marketplace**
 (`.claude-plugin/marketplace.json`). Plugins live under `plugins/<name>/` and
-install via the plugin CLI instead of the bootstrap skill sync (strangler
-pattern: `skills/` stays bootstrap-synced; families migrate to plugins when
-touched):
+install via the plugin CLI or `apm` (strangler pattern: families migrate from
+`skills/` to plugins when touched):
 
 ```bash
 claude plugin marketplace add stevengonsalvez/plugly-toolkit
@@ -243,9 +200,7 @@ the shared `general-rules/` also live at the repo root.
 > The **reflect** Claude Code plugin and the **reflect-kb** retrieval CLI
 > are NOT in this repo: they live in the
 > [agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box)
-> monorepo (`plugins/reflect/` and `reflect-kb/`). `bootstrap.js` installs
-> reflect-kb via `uv tool install` by cloning that monorepo; see the
-> `installReflectKb()` function for details.
+> monorepo (`plugins/reflect/` and `reflect-kb/`); install them from there.
 
 ### Skills at a glance (91 total, grouped by purpose)
 
@@ -346,14 +301,12 @@ tool's home dir. Sections in the manifest:
 
 - **`applies-to: [claude, codex, copilot, gemini, hermes-agent, nanoclaw]`**: controls which tools install this entry
 - **`catalog-only: true`**: listed for discoverability, never installed (useful for documenting alternatives)
-- **`subpath: <dir>`**: repo has `SKILL.md` under a subdirectory; bootstrap extracts just that
-- **`multi-subpath: <dir>`**: repo bundles multiple skills under `<dir>/<name>/SKILL.md`; bootstrap flattens each as a sibling install
+- **`subpath: <dir>`**: repo has `SKILL.md` under a subdirectory; the installer extracts just that
+- **`multi-subpath: <dir>`**: repo bundles multiple skills under `<dir>/<name>/SKILL.md`; the installer flattens each as a sibling install
 
-### How bootstrap uses it
+### How the manifest is used
 
-1. `node bootstrap.js --tool=X`: writes tool-specific files to `~/.TOOL/` and generates `~/.TOOL/setup-external.sh`
-2. `bash ~/.TOOL/setup-external.sh`: executes the external-install commands (git clones, npx installs, plugin marketplace adds)
-3. `--verify`: checks every applicable manifest entry has its `SKILL.md` at the expected path, reports per-tool parity and orphans
+`scripts/fleet-install.sh` reads the entries carrying an `apm_dependency` and installs them through apm. Other entries document external sources. The legacy installer that generated per-tool `setup-external.sh` scripts from this manifest is archived at tag `archive/pre-apm-cleanup`.
 
 ### Migrating `security-audit` (bundled to external)
 
@@ -366,7 +319,7 @@ tool's home dir. Sections in the manifest:
 | `--report` (report from last audit) | Every full run writes `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md` and `findings.json`; read those |
 | `fix`, `fix critical` (apply verified patches) | No equivalent: source inspection is read-only. Apply fixes yourself from the report |
 
-Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced, and the install replaces it with no backup of its own. Do not rerun the full `node bootstrap.js` for this: on a home install it rewrites `~/.claude/CLAUDE.md` and can overwrite custom instructions. The blocks below need bash or zsh (process substitution) and GNU `find` (`-printf`) and `diff` (`--no-dereference`).
+Machines that still have the old real directory at `~/.claude/skills/security-audit/` (a plain directory, not a symlink) keep running the old skill until it is replaced, and the install replaces it with no backup of its own. Do not use the archived `bootstrap.js` (tag `archive/pre-apm-cleanup`) for this: on a home install it rewrote `~/.claude/CLAUDE.md` and can overwrite custom instructions. The blocks below need bash or zsh (process substitution) and GNU `find` (`-printf`) and `diff` (`--no-dereference`).
 
 **1. Back up once, outside `skills/`** (a copy inside `skills/` would load as a second `security-audit`):
 
@@ -420,7 +373,7 @@ fi
 
 ## Supported tools
 
-Run `bootstrap.js` with `--tool=<X>`:
+Tool keys of the archived installer (tag `archive/pre-apm-cleanup`). Current installs go through `apm` targets `claude`, `codex`, `copilot`, `gemini`, `antigravity` and `agent-skills`:
 
 | Tool key | Home dir | Notes |
 |---|---|---|
@@ -438,16 +391,14 @@ Run `bootstrap.js` with `--tool=<X>`:
 ## Workflow: add a new skill end-to-end
 
 1. **Author**: create `skills/<name>/SKILL.md` with frontmatter `name`, `description`, and a matching body.
-2. **Test locally**: copy to `~/.claude/skills/<name>/` and invoke via the skill harness. (Or just run `node bootstrap.js --tool=claude-code-4.5 --homeDir=$HOME` to reinstall.)
-3. **Propagate**: `node bootstrap.js --tool=<each-target>` for every tool you care about. Or use `ainb skill install` per tool.
-4. **Verify**: `node bootstrap.js --tool=<X> --verify` should report the skill present on every tool in its applies-to.
-5. **Regenerate the catalog**: `bash bin/generate-catalog.sh` to refresh `catalog.yaml`.
-6. **Commit**: canonical changes go in `skills/<name>/`.
+2. **Test locally**: copy to `~/.claude/skills/<name>/` and invoke via the skill harness. (Or run `scripts/fleet-install.sh --dry-run` to see what apm would deploy.)
+3. **Propagate**: `scripts/fleet-install.sh` for apm targets, or `ainb skill install` per tool.
+4. **Verify**: `scripts/check-agentskills-conformance skills` and `python -m pytest tests/e2e -m "not heavy"` from `tests/`.
+5. **Commit**: canonical changes go in `skills/<name>/`.
 
 For **externally-authored** skills (git clones), add an entry to
 `external-dependencies.yaml` under `agent-skills:` and set `applies-to`
-appropriately. Bootstrap will generate the `git clone` in each tool's
-`setup-external.sh`.
+appropriately; add an `apm_dependency` for `scripts/fleet-install.sh` to install it.
 
 ---
 
@@ -457,16 +408,13 @@ Spec Kit integration drives a spec → plan → tasks workflow via slash
 commands in Claude Code.
 
 ```bash
-# Install SDD assets into a project (clones Spec Kit to a temp folder)
-node bootstrap.js --sdd --targetFolder=<project>
-
-# Then in Claude Code within the project:
+# The `--sdd` installer step went away with `bootstrap.js` (tag `archive/pre-apm-cleanup`).
+# Install Spec Kit assets into the project from its own repository, then in Claude Code:
 /specify "Your feature"
 /plan
 /tasks
 ```
 
-- `SPEC_KIT_REPO` / `SPEC_KIT_REF` env vars point to a fork/branch
 - Artifacts land under `specs/<feature-branch>/` (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md, tasks.md)
 - Works on any `^[0-9]{3}-` feature branch
 
@@ -475,6 +423,6 @@ node bootstrap.js --sdd --targetFolder=<project>
 ## References
 
 - **Manifest**: [`external-dependencies.yaml`](external-dependencies.yaml)
-- **Internal catalog**: [`catalog.yaml`](catalog.yaml), auto-generated filesystem-derived manifest of every skill, agent, workflow, and utility this repo owns (the "internal" set; anything installed but not listed here is external). Regenerate with `bash bin/generate-catalog.sh`.
-- **Bootstrap source**: [`bootstrap.js`](bootstrap.js)
+- **Internal catalog**: [`catalog.yaml`](catalog.yaml), auto-generated filesystem-derived manifest of every skill, agent, workflow, and utility this repo owns (the "internal" set; anything installed but not listed here is external). Frozen: its generator is archived at tag `archive/pre-apm-cleanup`.
+- **Legacy installer source**: tag `archive/pre-apm-cleanup` (`bootstrap.js`)
 - **Unit manager (`ainb`)**: [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box)

@@ -165,7 +165,7 @@ A skill appearing in `external-dependencies.yaml` does NOT mean "don't sync". Th
 | Manifest shape | Meaning | Sync? |
 |----------------|---------|-------|
 | `bundled-skills:` with `path: skills/<name>` | committed in repo, deployed FROM repo | **YES — both directions** |
-| `agent-skills:` with `repo:` + `multi-subpath:` | git-cloned into `~/.{tool}/skills` at bootstrap | NO — external; use update-externals |
+| `agent-skills:` with `repo:` + `multi-subpath:` | installed from its own repo (apm or git clone) | NO — external; bump its pin in `external-dependencies.yaml` |
 | `nanoclaw-skills:` | synced from nanoclaw fork (`container/skills/`) | NO — edit in the fork |
 
 Discriminator = **`path:` → bundled → sync** vs **`repo:`/`multi-subpath:` → cloned → skip**. `source:` is provenance ONLY, never an exclusion marker (e.g. `media-processing` has both `source:` and `path:` — it IS bundled and DOES sync). Before dropping a skill that exists in BOTH `~/.claude` and repo `skills/`, grep its manifest entry: if it has `path:`, sync it.
