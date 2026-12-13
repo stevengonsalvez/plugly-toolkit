@@ -67,7 +67,7 @@ listed in [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change.
 
 | Repo | What it holds |
 |---|---|
-| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`.apm/agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
+| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`packages/toolkit-agents/.apm/agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
 | [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) | The `ainb` TUI/CLI unit manager (Rust). Installs/browses skills from this repo as a pinned external source, generates the enriched `catalog-index.json` release asset, and ships the `reflect` plugin + `reflect-kb` retrieval CLI. |
 
 ---
@@ -143,7 +143,7 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 
 ## Nix
 
-The flattened `skills/` and `.apm/agents/` trees are exposed as Nix packages:
+The flattened `skills/` and `packages/toolkit-agents/.apm/agents/` trees are exposed as Nix packages:
 
 ```nix
 inputs.plugly-toolkit.url = "github:stevengonsalvez/plugly-toolkit";
@@ -217,7 +217,7 @@ by `ainb`).
 
 ```
 skills/                 91 skills: agent-invokable SKILL.md bundles
-.apm/agents/            16 agents across 5 categories
+packages/toolkit-agents/.apm/agents/   16 agents across 5 categories
 ├── (root)              distinguished-engineer, web-search-researcher
 ├── engineering/        code-archaeologist, code-reviewer, docs, perf, security, test-engineer
 ├── meta/               agentmaker (create new agents)

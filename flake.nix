@@ -6,7 +6,7 @@
 #   agentsPkg = plugly-toolkit.packages.${system}.agents;
 #
 # The skills/agents live flattened at the repo root, so the derivations use
-# local `./skills` / `./.apm/agents` sources — no fetchFromGitHub hash needed.
+# local `./skills` / `./packages/toolkit-agents/.apm/agents` sources — no fetchFromGitHub hash needed.
 
 {
   description = "plugly-toolkit — portable AI-agent skills & configs";
@@ -35,7 +35,7 @@
           agents = pkgs.stdenvNoCC.mkDerivation {
             pname = "plugly-toolkit-agents";
             version = "1.6.1";
-            src = ./.apm/agents;
+            src = ./packages/toolkit-agents/.apm/agents;
             phases = [ "installPhase" ];
             installPhase = ''
               mkdir -p $out/agents

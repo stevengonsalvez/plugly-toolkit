@@ -118,7 +118,7 @@ const TOOL_CONFIG = {
         externalDepTypes: ['claude-plugins', 'npx-skills', 'agent-skills'],
         packageMappings: {
             'skills': 'skills',
-            '.apm/agents': 'agents',
+            'packages/toolkit-agents/.apm/agents': 'agents',
             'utilities/utils': 'utils',
             'utilities/hooks': 'hooks',
             'utilities/output-styles': 'output-styles',
@@ -317,7 +317,7 @@ const TOOL_CONFIG = {
         externalDepTypes: ['npx-skills', 'agent-skills'],  // skip claude-plugins (nanoclaw syncs from container/)
         packageMappings: {
             'skills': 'skills',
-            '.apm/agents': 'agents',
+            'packages/toolkit-agents/.apm/agents': 'agents',
             'utilities/utils': 'utils',
             'utilities/hooks': 'hooks',
             'utilities/output-styles': 'output-styles',
@@ -342,7 +342,7 @@ const TOOL_CONFIG = {
         usePackagesStructure: true,
         packageMappings: {
             'skills': 'skills',
-            '.apm/agents': 'agents',
+            'packages/toolkit-agents/.apm/agents': 'agents',
             'utilities/utils': 'utils',
             'utilities/hooks': 'hooks',
             'utilities/output-styles': 'output-styles',
@@ -403,7 +403,7 @@ const TOOL_CONFIG = {
         externalDepTypes: ['claude-plugins', 'npx-skills', 'agent-skills'],
         packageMappings: {
             'skills': 'skills',
-            '.apm/agents': 'agents',
+            'packages/toolkit-agents/.apm/agents': 'agents',
             'utilities/utils': 'utils',
             'utilities/hooks': 'hooks',
             'utilities/output-styles': 'output-styles',
@@ -474,7 +474,7 @@ const TOOL_CONFIG = {
         externalDepTypes: ['claude-plugins', 'npx-skills', 'agent-skills'],
         packageMappings: {
             'skills': 'skills',
-            '.apm/agents': 'agents',
+            'packages/toolkit-agents/.apm/agents': 'agents',
             'utilities/utils': 'utils',
             'utilities/hooks': 'hooks',
             'utilities/output-styles': 'output-styles',
@@ -539,7 +539,7 @@ const TOOL_CONFIG = {
         usePackagesStructure: true,
         packageMappings: {
             'skills': 'skills',
-            '.apm/agents': 'agents',
+            'packages/toolkit-agents/.apm/agents': 'agents',
             'utilities/hooks': 'hooks',
             'utilities/output-styles': 'output-styles',
             'utilities/reflections': 'reflections'
@@ -710,7 +710,7 @@ function discoverPackages(packagesDir) {
     }
 
     // Discover agent categories
-    const agentsDir = path.join(packagesDir, '.apm', 'agents');
+    const agentsDir = path.join(packagesDir, 'packages', 'toolkit-agents', '.apm', 'agents');
     if (fs.existsSync(agentsDir)) {
         const categories = readdirSync(agentsDir).filter(f =>
             statSync(path.join(agentsDir, f)).isDirectory()
@@ -1974,11 +1974,11 @@ async function handlePackagesStructureCopy(tool, config, overrideHomeDir = null,
             }
 
             // Special handling for agents - copy individual agent categories
-            if (source === '.apm/agents') {
+            if (source === 'packages/toolkit-agents/.apm/agents') {
                 const agentsSelected = [...selectedPackagePaths].filter(p => p.startsWith('agents/'));
                 if (agentsSelected.length > 0) {
                     for (const agentPath of agentsSelected) {
-                        const sourceDir = path.join(packagesDir, '.apm', agentPath);
+                        const sourceDir = path.join(packagesDir, 'packages', 'toolkit-agents', '.apm', agentPath);
                         const categoryName = agentPath.split('/')[1];
                         const targetDir = path.join(destDir, 'agents', categoryName);
                         if (fs.existsSync(sourceDir)) {

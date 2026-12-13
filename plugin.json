@@ -10,5 +10,5 @@
   "repository": "https://github.com/stevengonsalvez/plugly-toolkit",
   "license": "MIT",
   "skills": "./skills/",
-  "agents": "./.apm/agents/"
+  "agents": "./packages/toolkit-agents/.apm/agents/"
 }

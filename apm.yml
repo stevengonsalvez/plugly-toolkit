@@ -1,6 +1,6 @@
 # Root manifest: `apm install -g stevengonsalvez/plugly-toolkit` installs the whole toolkit.
 #   skills  : skills/ (root bundle, read natively by apm)
-#   agents  : .apm/agents/
+#   agents  : packages/toolkit-agents (Claude format, for claude/codex/copilot) and packages/toolkit-agents-opencode (generated)
 #   hooks   : godmode, through the plugins/godmode dependency below
 #   MCP     : context7 lives in apm/apm.yml, not here: a package that declares MCP makes apm exit 1 for
 #             targets with no MCP client (opencode, agent-skills) when they are the only target
@@ -190,6 +190,8 @@ dependencies:
     - stevengonsalvez/plugly-toolkit/plugins/illustration#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/demo#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/agytoggle#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    # agents: one package per format, each declaring the targets that can load it
+    - stevengonsalvez/plugly-toolkit/packages/toolkit-agents
     # third-party plugins, flat (skills, commands and hooks)
     - anthropics/claude-plugins-official/plugins/ralph-loop#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
     - anthropics/claude-plugins-official/plugins/code-review#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
