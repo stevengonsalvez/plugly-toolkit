@@ -108,6 +108,12 @@ expect "a pair inside a numbered-list fence is an example" 1 - $'1. ```\n   DONE
 expect "a pair inside a 1) list fence is an example" 1 - $'1) ~~~\n   DONE: x\n   NOT DONE: y\n   ~~~'
 expect "p95<200ms and throughput>10/s is real text" 0 - $'DONE: p95<200ms and throughput>10/s\nNOT DONE: PR open'
 expect "Promise<User> and a backticked <sha> are real text" 0 - $'DONE: Promise<User> resolves\nNOT DONE: `<sha>` still printed'
+# a marker template the lane fills in when it reports is instruction, not a placeholder (#302); angle prose elsewhere still is
+expect "a cm: marker template with <PR url> <full head sha> is accepted" 0 - $'DONE: post cm:review-ready <PR url> <full head sha> on the PR\nNOT DONE: PR open'
+expect "a cm: marker template in NOT DONE is accepted too" 0 - $'DONE: merged\nNOT DONE: cm:blocked <reason>'
+expect "angle prose before a cm: marker is still refused" 1 - $'DONE: <what done looks like>, then post cm:done <PR url>\nNOT DONE: PR open'
+expect "a <sha> with no cm: marker is still refused" 1 - $'DONE: merged at <sha>, reported on the PR\nNOT DONE: y'
+expect "the whole value as one bracket pair is still refused, cm: inside or not" 1 - $'DONE: <post cm:done here>\nNOT DONE: y'
 expect "a pair inside a list-item fence is an example" 1 - $'- ```\n  DONE: x\n  NOT DONE: y\n  ```'
 expect "CRLF brief: fence closer matches, real pair after it passes" 0 - $'```\r\nDONE: example\r\nNOT DONE: example\r\n```\r\nDONE: real\r\nNOT DONE: also real\r\n'
 # a validator that fails is exit 2, never a pass: a broken awk first on PATH
