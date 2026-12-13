@@ -72,7 +72,7 @@ listed in [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change.
 
 | Repo | What it holds |
 |---|---|
-| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`.apm/agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, and the frozen `catalog.yaml` snapshot. The legacy `bootstrap.js` installer is archived at tag `archive/pre-apm-cleanup`. |
+| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`.apm/agents/`), utilities, home baselines (`baselines/`), the `external-dependencies.yaml` manifest, and the frozen `catalog.yaml` snapshot. The legacy `bootstrap.js` installer is archived at tag `archive/pre-apm-cleanup`. |
 | [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) | The `ainb` TUI/CLI unit manager (Rust). Installs/browses skills from this repo as a pinned external source, generates the enriched `catalog-index.json` release asset, and ships the `reflect` plugin + `reflect-kb` retrieval CLI. |
 
 ---
@@ -214,7 +214,7 @@ utilities/
 └── utils/              Shell utility libraries
 ```
 
-Home config baselines for Claude Code, Codex, Copilot and Gemini live in `baselines/` (reference copies, not installed by apm; see `baselines/README.md`).
+Home config baselines for Claude Code, Codex, Copilot, Gemini and Antigravity live in `baselines/` (reference copies, not installed by apm; see `baselines/README.md`).
 
 > The **plugly-memory** Claude Code plugin and its retrieval CLI are NOT in
 > this repo: they live in
@@ -405,7 +405,7 @@ fi
 | `antigravity` | `~/.gemini/antigravity-cli/` | Antigravity CLI |
 | `agent-skills` | `~/.agents/skills/` | Skills only |
 
-Not served by the current installer, archived at tag `archive/pre-apm-cleanup` (the rule directories `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, `general-rules/`, `claude-desktop/`, `ccstatusline/`, `otel/`, `knowledge/` and `workflows/` were removed from main and live in that tag): Amazon Q, Cursor, Cline, Roo and Clawdhub. Copy their rule files by hand, or check out the tag and run its `bootstrap.js`.
+Not served by the current installer, archived at tag `archive/pre-apm-cleanup` (the directories `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, `general-rules/`, `claude-desktop/`, `ccstatusline/`, `otel/`, `knowledge/` and `workflows/` were removed from main and live in that tag): Amazon Q, Cursor, Cline, Roo and Clawdhub. Copy their rule files by hand, or check out the tag and run its `bootstrap.js`.
 
 ---
 
@@ -444,6 +444,6 @@ commands in Claude Code.
 ## References
 
 - **Manifest**: [`external-dependencies.yaml`](external-dependencies.yaml)
-- **Internal catalog**: [`catalog.yaml`](catalog.yaml), auto-generated filesystem-derived manifest of every skill, agent, workflow, and utility this repo owns (the "internal" set; anything installed but not listed here is external). Frozen: its generator is archived at tag `archive/pre-apm-cleanup`.
+- **Internal catalog**: [`catalog.yaml`](catalog.yaml), auto-generated filesystem-derived manifest of every skill, agent and utility this repo owned (the "internal" set; anything installed but not listed here is external). Frozen: its generator is archived at tag `archive/pre-apm-cleanup`, and its `workflows` and `output-styles` entries now live in that tag and in `baselines/`.
 - **Legacy installer source**: tag `archive/pre-apm-cleanup` (`bootstrap.js`)
 - **Unit manager (`ainb`)**: [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box)
