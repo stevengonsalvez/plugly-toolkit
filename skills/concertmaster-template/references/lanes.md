@@ -649,12 +649,16 @@ Merge gate, ALL at the current head sha:
   mergeable: do not merge, send the worker back (the same rule as a missing review of record).
 - CI gates run locally where Actions did not run; {{ci_gate_cmd}} passes.
 - Review loop ends only when a round reports ONLY Minor findings. Any Critical
-  or Major finding pertinent to the diff blocks the merge until fixed. Rounds
-  capped at {{review_round_cap}}; at the cap the concertmaster rules
+  or Major finding pertinent to the diff blocks the merge until fixed. TWO
+  rounds: round 1 is one Opus and one Codex review of the full diff, round 2 is
+  ONE review of the fix delta by a Sonnet code-reviewer, /agy:reviewer or Codex,
+  the concertmaster's pick, and the last. Only one Opus review per PR, ever.
+  After round 2 the concertmaster rules the residual risk. Rounds
+  capped at {{review_round_cap}} (the counter's ceiling, which two rounds never reach); at the cap the concertmaster rules
   (references/review-briefs.md § The cap): it may take one independent Opus
   code-reviewer verdict on the whole diff to reclassify a finding as out of
   scope (pre-existing on main or outside the PR's goal), recorded on the PR and
-  filed as an issue. Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor that verdict waives a
+  filed as an issue (that verdict is the round 1 Opus review: the PR gets no other). Only that independent Opus verdict reclassifies a finding out of scope, and never a finding inside the diff. Neither the concertmaster nor that verdict waives a
   pertinent Critical or Major: still blocked, set cm:blocked.
 - Every review subagent brief you write (the Opus adversarial review, a verdict subagent) says:
   "never run rm; mktemp -d under the scratchpad and leave it". Why: a test harness `rm` raised a
@@ -848,13 +852,18 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    from the owner or a collaborator has no lane and no gates line: you (or your group worker) run the gates at its head
    and post the gates line yourself, then, only on a PASS gates line, set `cm:merge-ready #<pr> <sha12>` for it in your own worktree comment (the
    merge gate reads that marker; on a new head you post the gates line at that head and set it again), then start. The
-   merging lane owns the round record: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). Rounds are
-   capped at `review.max_rounds` (3); at the cap the concertmaster rules the residual risk (`references/review-briefs.md`).
-2. A FRESH reviewer of each family per round (never a resumed one: a resume re-reads the whole history for a small
-   delta). Round 1 gets the full diff, the threat model and the acceptance list; rounds 2 and 3 get the previous verdict
-   and the delta only (`references/review-briefs.md`, reviewer brief). Opus is one family; Codex (`/codex:review`)
-   is the other where it works on the host.
-3. Post ONE findings comment per head, after both families returned (or Codex is noted unavailable, step 4): first line
+   merging lane owns the round record: `scripts/review-round.sh <repo> <pr> <head-sha> --round <N>` (full 40 character head). The counter's ceiling is
+   `review.max_rounds` (3), a ceiling the two-round rule below does not use; at it the concertmaster rules the residual risk (`references/review-briefs.md`).
+2. TWO rounds, a FRESH reviewer each (never a resumed one: a resume re-reads the whole history for a small
+   delta). Round 1: one Opus review and one Codex review (`/codex:review`, where it works on the host), both on the full diff,
+   the threat model and the acceptance list. Round 2, after the author fixed every Critical and Major finding (and the cheap
+   Minors) in one push: ONE review of the fix delta, the concertmaster's pick of a Sonnet `code-reviewer` (`model sonnet`),
+   `/agy:reviewer` or `/codex:review`, by risk (Codex for security-sensitive or tricky logic, Sonnet or agy for docs and simple
+   fixes); it gets the previous verdict and the delta only (`references/review-briefs.md`, reviewer brief). **Only one Opus
+   review per PR, ever**; the owner may ask for another. After round 2 the concertmaster rules each remaining point from the
+   code and a security Critical goes to the owner (`scripts/owner-ask.sh`). A tests-only or docs-only delta after a review gets
+   a compare read by the concertmaster and no review.
+3. Post ONE findings comment per head, after the round's reviewers returned (round 1: both families, or Codex is noted unavailable, step 4; round 2: the one reviewer): first line
    `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass), then
    every finding of both families, each tagged with its family and severity. When the two families disagree on a
    finding, the comment carries the ruling on its own line, `ruling: <finding>: stands|dropped, <the evidence read in
@@ -866,7 +875,8 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    ```
 
    `<tool>` is `/codex:review` (or `/review` when Codex is out, beside a comment starting
-   `Codex review unavailable @<sha12>:` with the reason). `<verdict>` is `APPROVED` (no finding left open) or
+   `Codex review unavailable @<sha12>:` with the reason; a round 2 reviewed by a Sonnet or agy reviewer is that case, reason
+   `round 2 is one review`). `<verdict>` is `APPROVED` (no finding left open) or
    `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
    Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
    source of this grammar.

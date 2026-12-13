@@ -419,7 +419,9 @@ owner:
 
 # The review cap (scripts/review-round.sh, references/review-briefs.md). One round is one review of one head. Round 1 has
 # the threat model and the full acceptance list; later rounds read the delta only. At the cap the concertmaster writes
-# the residual risk on the PR and proceeds, or stops; it never opens another round. [script]
+# the residual risk on the PR and proceeds, or stops; it never opens another round. The rule the template runs is TWO
+# rounds (round 1: Opus and Codex on the full diff; round 2: one review of the fix delta by Sonnet, agy or Codex; only one
+# Opus review per PR, ever), so max_rounds is the counter's ceiling and the rule does not reach it. [script]
 review:
   max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
   journal_lane: pr-sweeper         # [script] the merging lane whose journal holds the review ids review-verdict.sh counts

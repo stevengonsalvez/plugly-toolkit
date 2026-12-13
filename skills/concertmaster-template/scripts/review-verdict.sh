@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # review-verdict.sh <pr> <head sha>: the two-review gate for the PR's current head. This file is the
 # single source of the verdict grammar; docs point here.
-# 1. Opus review: the newest comment from a login in cfg.merge.in_session_review_authors whose first line is
+# 1. In-session review (round 1: the Opus review; a later round: a Sonnet, agy or Codex reviewer; the gate does not tell them
+#    apart): the newest comment from a login in cfg.merge.in_session_review_authors whose first line is
 #    "Review verdict @<sha>: <severity>" for this head (posted after /code-review; findings may
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
 #    only CLEAN or MINOR with at least 12 hex passes. The word ends at a space, "(", ":" or the line end (LF, CRLF or
@@ -14,7 +15,7 @@
 #    note the entry's unavailable= names, a comment starting "Codex review unavailable @<sha12>:" (codex out
 #    of quota: the single Opus review stands in). A machine line the entry does not name never counts, a
 #    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
-# Prints "<opus severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
+# Prints "<severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
 # That first line is the verdict and the contract: callers parse it and the exit code (a moved head adds a
 # "head-moved: ..." line after it; journal rows that mention this PR and head but are not an exact entry add one
 # "WARNING: ..." line after it, which never changes the verdict; scripts/pr-evidence.sh copies that line into a review
