@@ -130,7 +130,7 @@ SHIM
 @test "a missing source fails loud before any write, dry run included" {
   fake="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$fake/scripts"
-  cp -R "$REPO_ROOT/claude-code-4.5" "$REPO_ROOT/utilities" "$REPO_ROOT/codex" "$fake/"
+  cp -R "$REPO_ROOT/baselines" "$REPO_ROOT/utilities" "$fake/"
   cp "$REPO_ROOT/scripts/install-home-config" "$fake/scripts/"
   rm "$fake/baselines/claude-code-4.5/statusline.sh"
   run "$fake/scripts/install-home-config"
