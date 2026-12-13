@@ -716,6 +716,7 @@ claude-plugins:
   - name: higgsfield
     marketplace: higgsfield-ai/skills
     marketplace_id: higgsfield
+    apm_skills_only: true  # apm installs its skill folders (apm.yml); the plugin is not installed natively, it brings no hooks or MCP we need
     version: "0.13.0"
     repo: "https://github.com/higgsfield-ai/skills"
     applies-to: [claude, codex]
@@ -727,6 +728,7 @@ claude-plugins:
   - name: cloudflare
     marketplace: cloudflare/skills
     marketplace_id: cloudflare
+    apm_skills_only: true  # apm installs its skill folders (apm.yml); the plugin is not installed natively, it brings no hooks or MCP we need
     version: "1.0.2"
     repo: "https://github.com/cloudflare/skills"
     applies-to: [claude, codex]
@@ -738,6 +740,7 @@ claude-plugins:
   - name: browser-harness
     marketplace: browser-use/browser-harness
     marketplace_id: browser-harness
+    apm_skills_only: true  # apm installs its skill folders (apm.yml); the plugin is not installed natively, it brings no hooks or MCP we need
     version: "0.1.0"
     repo: "https://github.com/browser-use/browser-harness"
     install: |

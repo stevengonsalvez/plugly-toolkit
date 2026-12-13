@@ -75,11 +75,11 @@ grep -q "^    - stevengonsalvez/plugly-toolkit#$REF\$" "$work/wrapper.yml" || di
 yq -o=json '.dependencies.apm // []' "$work/apm.yml" >"$work/deps.json" && jq -e 'type=="array"' "$work/deps.json" >/dev/null \
   || die "cannot read dependencies.apm from apm.yml at $REF"
 jq -r '.[]|strings|sub("#.*$";"")|ascii_downcase' "$work/deps.json" >"$work/covered.txt" || die "cannot parse dependencies.apm"
-# Claude plugins: name, marketplace repo, marketplace id, legacy marketplace id, apm dependency that installs the plugin
-# ("-" = none: the plugin is native). Only an explicit apm_dependency counts; a sibling skill dependency never does.
+# Claude plugins: name, marketplace repo, marketplace id, legacy marketplace id, "skills" when apm_skills_only (apm installs
+# the skill folders and the plugin is not installed), apm dependency that installs the plugin ("-" = none: native). Only an explicit apm_dependency counts; a sibling skill dependency never does.
 yq -o=json '."claude-plugins"' "$work/external-dependencies.yaml" >"$work/plugins.json" && jq -e 'type=="array"' "$work/plugins.json" >/dev/null \
   || die "cannot read claude-plugins from external-dependencies.yaml at $REF"
-jq -r '.[]|select(.marketplace_id!=null)|[.name,.marketplace,.marketplace_id,(.legacy_marketplace_id//"-"),((.apm_dependency//"-")|ascii_downcase)]|@tsv' "$work/plugins.json" >"$work/plugins.tsv" \
+jq -r '.[]|select(.marketplace_id!=null)|[.name,.marketplace,.marketplace_id,(.legacy_marketplace_id//"-"),(if .apm_skills_only then "skills" else "-" end),((.apm_dependency//"-")|ascii_downcase)]|@tsv' "$work/plugins.json" >"$work/plugins.tsv" \
   || die "cannot parse claude-plugins"
 apm_has() { [ "$1" != "-" ] && grep -qxF -- "$1" "$work/covered.txt"; }
 
@@ -89,7 +89,7 @@ if [ "$HAVE_CLAUDE" = 1 ]; then
   listing="$(claude plugin list --json 2>/dev/null)" || die "claude plugin list --json failed: cannot tell whether native plugins would double the apm hooks"
   jq -e 'type=="array" and all(.[]; type=="object" and (.id|type=="string") and (.scope|type=="string"))' <<<"$listing" >/dev/null \
     || die "claude plugin list --json returned something unexpected: cannot check for duplicate hooks"
-  while IFS=$'\t' read -r pname _ pid plid pdep; do
+  while IFS=$'\t' read -r pname _ pid plid _ pdep; do
     apm_has "$pdep" || continue
     ids="$pname@$pid"; [ "$plid" = "-" ] || ids="$ids $pname@$plid"
     for id in $ids; do
@@ -165,8 +165,9 @@ fi
 [ "$NATIVE" = 1 ] || exit 0
 if [ "$HAVE_CLAUDE" = 0 ]; then echo "fleet-install: claude not installed, skipping native plugins" >&2; exit 0; fi
 fail=0
-while IFS=$'\t' read -r name mkt id _ dep; do
+while IFS=$'\t' read -r name mkt id _ skills dep; do
   apm_has "$dep" && continue
+  [ "$skills" = skills ] && continue   # apm installs its skill folders; the plugin adds no hooks or MCP we need
   if [ "$DRY" = 1 ]; then echo "+ claude plugin marketplace add $mkt"; echo "+ claude plugin install $name@$id"; continue; fi
   claude plugin marketplace add "$mkt" >/dev/null 2>&1 || true   # already added is fine
   claude plugin install "$name@$id" || { echo "fleet-install: $name@$id failed" >&2; fail=$((fail+1)); }
