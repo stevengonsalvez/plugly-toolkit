@@ -334,20 +334,30 @@ SHIM
 
 @test "the removed rule trees and old baseline locations stay gone" {
   # Archived at tag archive/pre-apm-cleanup; baselines now live only under baselines/.
+  # Tracked files, not directories: an empty leftover directory is not on main.
+  local p tracked
   for p in cursor cline roo amazonq claude-desktop general-rules clawdhub ccstatusline otel knowledge workflows \
-           claude-code-4.5 codex gemini gemini/agents copilot antigravity utilities/output-styles; do
-    if [ -n "$(git -C "$REPO_ROOT" ls-files -- "$p")" ]; then echo "$p is back on main" >&2; return 1; fi
+           claude-code-4.5 codex gemini copilot antigravity utilities/output-styles; do
+    tracked="$(git -C "$REPO_ROOT" ls-files -- "$p")" || { echo "git ls-files failed for $p" >&2; return 1; }
+    [ -z "$tracked" ] || { echo "$p is back on main" >&2; return 1; }
   done
 }
 
-@test "baselines hold the reference home files and no apm manifest lists them" {
+@test "baselines hold the reference home files and no apm manifest or apm-readable file lists or shapes them" {
+  local f found
   for f in claude-code-4.5/CLAUDE.md claude-code-4.5/settings.json claude-code-4.5/statusline.sh \
            claude-code-4.5/output-styles/direct-objective.md codex/AGENTS.md codex/config.toml \
            copilot/AGENTS.md copilot/statusline.sh copilot/test_statusline.sh antigravity/statusline.sh \
            antigravity/test_statusline.sh gemini/GEMINI.md gemini/settings.json README.md; do
     [ -f "$REPO_ROOT/baselines/$f" ] || { echo "baselines/$f missing" >&2; return 1; }
   done
-  mapfile -t FILES < <(find "$REPO_ROOT" -path "$REPO_ROOT/.git" -prune -o -path "$REPO_ROOT/node_modules" -prune -o \
+  # Nothing apm reads as a skill, agent, instruction or package may sit under baselines/.
+  found="$(find "$REPO_ROOT/baselines" \( -name SKILL.md -o -name .apm -o -name '*.agent.md' -o -name '*.instructions.md' \) -print)" \
+    || { echo "find failed under baselines" >&2; return 1; }
+  [ -z "$found" ] || { echo "apm-readable files under baselines/: $found" >&2; return 1; }
+  # bash 3.2 (macOS) has no mapfile
+  local FILES=()
+  while IFS= read -r f; do FILES[${#FILES[@]}]="$f"; done < <(find "$REPO_ROOT" -path "$REPO_ROOT/.git" -prune -o -path "$REPO_ROOT/node_modules" -prune -o \
     \( -name apm.yml -o -name apm.yaml -o -name plugin.json -o -name marketplace.json \) -print)
   [ "${#FILES[@]}" -ge 2 ]
   run grep -nE 'baselines' "${FILES[@]}"
