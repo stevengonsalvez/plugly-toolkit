@@ -16,9 +16,9 @@ version: "1.0.0"
 updated: "2026-08-02"
 
 # Internal toolkit components (skills, plugins, agents, workflows, utilities)
-# are catalogued in catalog.yaml — auto-generated from filesystem
-# by `bash bin/generate-catalog.sh`. This file tracks ONLY external
-# dependencies (plugins, npx skills, nanoclaw skills, MCP servers).
+# are catalogued in catalog.yaml (frozen; its generator was retired with the
+# legacy installers, see tag archive/pre-apm-cleanup). This file tracks ONLY
+# external dependencies (plugins, npx skills, nanoclaw skills, MCP servers).
 # The legacy `bundled-skills:` section below is kept as install metadata
 # for skills with non-trivial setup (e.g. media-processing's apt deps);
 # the canonical "what we ship" list is catalog.yaml.
@@ -26,29 +26,28 @@ updated: "2026-08-02"
 # =============================================================================
 # EXTERNAL PACKAGES (Python/Node packages installed globally per machine)
 # =============================================================================
-# Packages bootstrap installs once per machine (not per-project / per-harness).
-# These are CLI-level dependencies that multiple harnesses share. Bootstrap
-# detects an existing install via `<cli> --version` and skips reinstall when
-# present, unless --force is set.
+# Packages installed once per machine (not per-project / per-harness).
+# These are CLI-level dependencies that multiple harnesses share. The archived
+# installer (tag archive/pre-apm-cleanup) skipped reinstall when `<cli> --version`
+# succeeded; install them by hand or with scripts/fleet-install.sh.
 external-packages:
-  - name: reflect-kb
-    source: https://github.com/stevengonsalvez/reflect-kb.git
-    install: "uv tool install --force '{source}[graph]'"
-    cli: reflect
+  - name: plugly-memory
+    source: git+https://github.com/stevengonsalvez/plugly-memory.git
+    install: "uv tool install --upgrade --python 3.13 'git+https://github.com/stevengonsalvez/plugly-memory.git[graph]'"
+    cli: plugly-memory  # `reflect` is kept as an alias of the same entry point
     version-pin: main
     requires:
       - "uv (https://github.com/astral-sh/uv) — required, no fallback"
-      - "python3 (>=3.11)"
-    purpose: "Universal cross-harness retrieval + learning KB for AI coding agents"
+      - "python3 (>=3.11); the install line pins 3.13"
+    purpose: "Cross-harness retrieval + learning KB for AI coding agents (engine behind the plugly-memory plugin; replaces the retired reflect-kb)"
     features:
       - Vector + GraphRAG hybrid retrieval over the global learnings cache
-      - Cross-harness CLI (Claude / Codex / Copilot share the same `reflect` binary)
-      - Per-harness adapters (plugins/reflect/adapters/) wire
-        pointer SKILL.md files into ~/.{claude,codex,copilot}/skills/
-      - SessionStart hook integration on Claude (reflect-kb/adapters/claude)
-    overrides:
-      env: REFLECT_KB_SOURCE  # local path or git URL — overrides default repo for dev iteration
-    docs: "https://github.com/stevengonsalvez/reflect-kb"
+      - Cross-harness CLI (Claude / Codex / Copilot share the same `plugly-memory` binary, `reflect` alias)
+      - SessionStart hook integration on Claude through the plugly-memory plugin
+    notes: >-
+      Intel macOS needs Python 3.12 plus the constraints llvmlite<0.45 numba<0.62 transformers<4.48 numpy<2.
+      Exact commands: platform install notes in docs/rename-migration.md of the plugly-memory repo.
+    docs: "https://github.com/stevengonsalvez/plugly-memory"
 
   - name: cua-driver
     source: https://github.com/trycua/cua
@@ -207,9 +206,9 @@ bundled-skills:
 # =============================================================================
 # AGENT SKILLS (cross-agent git repos — agentskills.io standard)
 # =============================================================================
-# Installed by bootstrap via git clone to ~/.{tool}/skills/{name}/
+# Installed as pinned apm git dependencies (root apm.yml) into ~/.{tool}/skills/{name}/
 # These follow the SKILL.md standard and work across Claude, Codex, Copilot.
-# Reference is committed here; actual files pulled at bootstrap time.
+# Reference is committed here; actual files pulled at apm install time.
 agent-skills:
   - name: oracle
     repo: https://github.com/steipete/oracle
@@ -307,7 +306,7 @@ agent-skills:
 
   # ---------------------------------------------------------------------------
   # Catalog-only entries below — listed for discoverability / alternatives
-  # consideration but NOT installed by bootstrap. Flip `catalog-only: true` to
+  # consideration but NOT installed. Flip `catalog-only: true` to
   # a proper `applies-to` list if you want to start installing one.
   # ---------------------------------------------------------------------------
   - name: architecture-diagram
@@ -403,11 +402,11 @@ agent-skills:
 # Installed via `claude plugin install`. Tracked in ~/.claude/plugins/
 claude-plugins:
   - name: godmode
-    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    own-plugin: true  # source of truth is THIS repo; never copy its skills flat into ~/.claude/skills
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
     apm_dependency: stevengonsalvez/plugly-toolkit/plugins/godmode  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
-    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; machines still registered under it update in place, see README 'Renamed from ainb-toolkit'
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/godmode/.claude-plugin/plugin.json"
     install: |
@@ -425,7 +424,7 @@ claude-plugins:
       claude plugin marketplace add steveyegge/beads
       claude plugin install beads
     purpose: "Git-backed issue tracking for multi-session work"
-    has_skills: true  # Plugin includes skills/ dir that bootstrap copies to ~/.claude/skills/
+    has_skills: true  # Plugin includes skills/ dir that its install deploys to ~/.claude/skills/
     features:
       - Persistent issue tracking across sessions
       - Dependency management between issues
@@ -515,25 +514,26 @@ claude-plugins:
       - document-critique: "Document review (suggestions with approve/reject/comment workflow)"
     docs: "https://github.com/anthropics/claude-plugins-official/tree/main/plugins/playground"
 
-  - name: reflect
-    marketplace: stevengonsalvez/agents-in-a-box
-    marketplace_id: agents-in-a-box
-    version: "5.2.5"
+  - name: plugly-memory
+    marketplace: stevengonsalvez/plugly-memory
+    marketplace_id: plugly-memory
+    version: "6.0.0"
     install: |
-      claude plugin marketplace add stevengonsalvez/agents-in-a-box
-      claude plugin install reflect@agents-in-a-box
-    purpose: "Agent self-improvement + retrieval (GraphRAG-backed learnings KB)"
-    has_skills: true  # Plugin ships skills/ tree (reflect, recall, consolidate, ingest, reflect-status)
+      claude plugin marketplace add stevengonsalvez/plugly-memory
+      claude plugin install plugly-memory@plugly-memory
+    purpose: "Agent self-improvement + retrieval (GraphRAG-backed learnings KB); replaces the retired reflect plugin"
+    has_skills: true  # Plugin ships skills/ tree (plugly-memory, reflect, recall, consolidate, ingest, status, errors-ack, cost, corpus, export, slots)
     requires:
-      - "uv tool install --force --upgrade 'git+https://github.com/stevengonsalvez/reflect-kb.git[graph]' (see external-packages: reflect-kb — provides the `reflect` CLI the hooks shell out to)"
+      - "uv tool install --upgrade --python 3.13 'git+https://github.com/stevengonsalvez/plugly-memory.git[graph]' (see external-packages: plugly-memory — provides the `plugly-memory` CLI (alias `reflect`) the hooks shell out to)"
     features:
       - Captures behavioral corrections and success patterns into permanent agent updates
       - SessionStart hook auto-injects relevant prior learnings into new sessions
       - PreCompact hook queues a reflection on every conversation compaction
       - Background drainer processes queued reflections without blocking the agent
-      - Sub-skills: reflect, reflect:consolidate, reflect:ingest, reflect:recall, reflect-status
-    in-repo-marketplace: ".claude-plugin/marketplace.json (at the root of stevengonsalvez/agents-in-a-box)"
-    plugin-source: "plugins/reflect/.claude-plugin/plugin.json"
+      - Sub-skills: reflect, plugly-memory:consolidate, plugly-memory:ingest, plugly-memory:recall, plugly-memory:status
+    in-repo-marketplace: ".claude-plugin/marketplace.json (at the root of stevengonsalvez/plugly-memory)"
+    plugin-source: "plugin/.claude-plugin/plugin.json"
+    notes: "Never enable together with the retired reflect plugin from the old marketplace: both register the same memory hooks."
 
 
   - name: ainb-fleet
@@ -547,10 +547,10 @@ claude-plugins:
     has_skills: true
 
   - name: caveman-stats
-    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    own-plugin: true  # source of truth is THIS repo; never copy its skills flat into ~/.claude/skills
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
-    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; machines still registered under it update in place, see README 'Renamed from ainb-toolkit'
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/caveman-stats/.claude-plugin/plugin.json"
     version: "1.0.0"
@@ -560,11 +560,11 @@ claude-plugins:
     purpose: "Statusline token-savings badge for caveman mode (own plugin)"
 
   - name: illustration
-    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    own-plugin: true  # source of truth is THIS repo; never copy its skills flat into ~/.claude/skills
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
     apm_dependency: stevengonsalvez/plugly-toolkit/plugins/illustration  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
-    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; machines still registered under it update in place, see README 'Renamed from ainb-toolkit'
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/illustration/.claude-plugin/plugin.json"
     version: "1.0.0"

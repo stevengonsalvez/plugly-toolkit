@@ -1,6 +1,6 @@
 # general-rules
 
-**Cross-tool source-of-truth rules.** Generic guidance shared across every supported AI coding assistant (Cursor, Cline, Roo, Copilot, Amazon Q, Claude, Codex). When a user runs `node bootstrap.js`, these rules get deployed into the per-tool target directory in addition to the tool-specific rule from `../<tool>/`.
+**Cross-tool source-of-truth rules.** Generic guidance shared across every supported AI coding assistant (Cursor, Cline, Roo, Copilot, Amazon Q, Claude, Codex). When a user ran the archived `bootstrap.js` (tag `archive/pre-apm-cleanup`), these rules were deployed into the per-tool target directory in addition to the tool-specific rule from `../<tool>/`.
 
 | Rule | Purpose |
 |------|---------|
@@ -19,7 +19,7 @@
 
 1. Drop a `*.md` (or `*.mdc`) file here.
 2. Use cross-tool language — don't reference Cursor-only or Cline-only behaviours.
-3. Test that `node bootstrap.js` picks it up by selecting any tool — the rule should land in the target project.
+3. Check the file reads correctly for every tool listed above.
 
 ## Why a separate dir
 

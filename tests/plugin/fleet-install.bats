@@ -65,7 +65,7 @@ native_plugin() {
   [ "$status" -eq 0 ]
   grep -q "^apm install -g$" "$CALLS"
   grep -q "plugly-toolkit#$SHA" "$HOME/.apm/apm.yml"
-  for p in caveman@caveman ponytail@ponytail egm@egm reflect@agents-in-a-box caveman-stats@plugly-toolkit \
+  for p in caveman@caveman ponytail@ponytail egm@egm plugly-memory@plugly-memory caveman-stats@plugly-toolkit \
            ralph-loop@claude-plugins-official; do grep -q "claude plugin install $p" "$CALLS"; done
   # skill-only through apm: no native plugin install
   for p in higgsfield cloudflare browser-harness; do absent "claude plugin install $p"; done

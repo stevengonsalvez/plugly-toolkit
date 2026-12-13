@@ -223,7 +223,7 @@
   "enabledPlugins": {
     "warp@claude-code-warp": true,
     "security-guidance@claude-plugins-official": true,
-    "reflect@agents-in-a-box": true,
+    "plugly-memory@plugly-memory": true,
     "ainb-fleet@agents-in-a-box": true,
     "caveman-stats@agents-in-a-box": true,
     "caveman-stats@plugly-toolkit": true,

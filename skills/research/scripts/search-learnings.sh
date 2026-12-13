@@ -333,7 +333,7 @@ main() {
         fi
     fi
 
-    # Also search global learnings via reflect-kb CLI if available
+    # Also search global learnings via plugly-memory CLI if available
     local REFLECT_CLI
     if command -v reflect >/dev/null 2>&1; then
         REFLECT_CLI="$(command -v reflect)"

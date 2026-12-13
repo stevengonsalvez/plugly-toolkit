@@ -7,7 +7,7 @@
 #   scripts : shared bash libs live inside the skills that source them (see skills/*/scripts/)
 # Every entry is pinned to a commit. Own plugins and packages (plugins/*, packages/*) are pinned to the last commit that touched them, so the
 # pinned content equals the content CI tests; CI runs scripts/apm-pin.py --check. scripts/apm-pin.py refreshes the pins.
-# Not resolvable by apm, installed natively: reflect (agents-in-a-box), mcporter, graphify, claude-peers; caveman-stats (hook-only) also stays native. scripts/fleet-install.sh installs the Claude plugins apm does not cover (caveman, ponytail, egm, reflect, ainb-fleet, codex, caveman-stats) through `claude plugin install`.
+# Not resolvable by apm, installed natively: plugly-memory (plugly-memory marketplace), mcporter, graphify, claude-peers; caveman-stats (hook-only) also stays native. scripts/fleet-install.sh installs the Claude plugins apm does not cover (caveman, ponytail, egm, plugly-memory, ainb-fleet, codex, caveman-stats) through `claude plugin install`.
 # Left out on purpose: egm (apm leaves its resources/ behind, which its skills read at run time), and ponytail and caveman (their hooks use ${CLAUDE_PLUGIN_ROOT}, which Claude Code rejects once apm merges them into settings.json).
 # opencode is a default target. apm copies agent files as they are, and OpenCode refuses to load an agent whose tools is
 # not a name-to-boolean mapping, which Claude Code would read as "all tools". So the agents ship as two packages that each

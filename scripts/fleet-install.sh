@@ -161,7 +161,7 @@ else
   committed=1
 fi
 
-# --- 3. Claude plugins apm does not install, natively (caveman, ponytail, egm, reflect, ...) --------------------------
+# --- 3. Claude plugins apm does not install, natively (caveman, ponytail, egm, plugly-memory, ...) --------------------------
 [ "$NATIVE" = 1 ] || exit 0
 if [ "$HAVE_CLAUDE" = 0 ]; then echo "fleet-install: claude not installed, skipping native plugins" >&2; exit 0; fi
 fail=0

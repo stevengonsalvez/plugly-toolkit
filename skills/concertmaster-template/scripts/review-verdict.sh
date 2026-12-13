@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # review-verdict.sh <pr> <head sha>: the two-review gate for the PR's current head. This file is the
 # single source of the verdict grammar; docs point here.
-# 1. Opus review: the newest comment from a login in cfg.merge.in_session_review_authors whose first line is
+# 1. In-session review (round 1: the Opus review; a later round: a Sonnet, agy or Codex reviewer; the gate does not tell them
+#    apart): the newest comment from a login in cfg.merge.in_session_review_authors whose first line is
 #    "Review verdict @<sha>: <severity>" for this head (posted after /code-review; findings may
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
 #    only CLEAN or MINOR with at least 12 hex passes. The word ends at a space, "(", ":" or the line end (LF, CRLF or
@@ -14,7 +15,18 @@
 #    note the entry's unavailable= names, a comment starting "Codex review unavailable @<sha12>:" (codex out
 #    of quota: the single Opus review stands in). A machine line the entry does not name never counts, a
 #    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
-# Prints "<opus severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
+# A COMPARE READ (a delta of tests or docs only, after a review: read by the merging lane, never a review): the findings comment
+#    Review verdict @<head>: CLEAN
+#    reviewer: compare-read
+#    compared: <reviewed head, 40 hex>..<head>
+# and the journaled machine line `in-session review: compare-read APPROVED at <the 40 hex head>`, both journaled like any review.
+# It passes only when: the word is CLEAN; there is exactly one `reviewer:` line (compare-read) and exactly one `compared:` line,
+# both outside code fences (scripts/fence-lines.jq, the scanner review-plan.sh uses too); the right side is this head; and the left
+# side is another head with an exact journal entry of its own whose findings comment is a real review of it (a verdict line with at
+# least 12 hex of it, not itself a compare read) and whose machine line is a /codex:review or /review receipt of it. Anything else
+# is the word COMPARE-INVALID (a failure, with a "hint: " line). A valid compare read gives codex=DEGRADED (the contract callers
+# pin; a distinct word is a follow-up). A `compare-read` machine line never counts beside a findings comment that is not one.
+# Prints "<severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
 # That first line is the verdict and the contract: callers parse it and the exit code (a moved head adds a
 # "head-moved: ..." line after it; journal rows that mention this PR and head but are not an exact entry add one
 # "WARNING: ..." line after it, which never changes the verdict; scripts/pr-evidence.sh copies that line into a review
@@ -65,7 +77,7 @@ AUTHORS="$(cm_cfg_json '.merge.in_session_review_authors | arrays' '[]')"
 JLANE="$(cm_cfg .review.journal_lane pr-sweeper)"
 PRN=$((10#$PR)); H12="${WANT:0:12}"
 # the journal is data: the newest exact entry for this PR at this head; nothing else in it counts
-JHINT=""; F='[]'; LI='[]'; U='[]'
+JHINT=""; F='[]'; LI='[]'; U='[]'; BASES='[]'
 # a NUL byte becomes \001 before the capture (bash would drop it and join the row into an exact one), so such a row is
 # never exact and is warned like any damaged row
 if ! JRAW="$("$HERE/lane-journal.sh" tail "$JLANE" 500 2>/dev/null | LC_ALL=C tr '\000' '\001')"; then
@@ -76,6 +88,10 @@ else
   TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
   canon="^$TS review #$PRN $H12 findings=([1-9][0-9]*) line=([1-9][0-9]*)( unavailable=([1-9][0-9]*))?\$"
   ENTRY="$(LC_ALL=C grep -E -- "$canon" <<<"$JRAW" | tail -n 1 || true)"
+  # every exact entry of this PR (any head): [{s: sha12, f: findings id}], the reviewed heads a compare read may name
+  BASES="$({ LC_ALL=C grep -E -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" <<<"$JRAW" || true; } \
+    | sed -E 's/^[^ ]+ review #[0-9]+ ([0-9a-f]{12}) findings=([1-9][0-9]*) line=([1-9][0-9]*).*/\1 \2 \3/' | jq -Rn '[inputs | split(" ") | {s: .[0], f: .[1], l: .[2]}]' 2>/dev/null)" || BASES='[]'
+  [ -n "$BASES" ] || BASES='[]'
   # rows that mention this PR (#<n>, any leading zeros) and the head's first 7 hex but are not exact: never an entry, never
   # a decision, but reported, so a damaged real entry is seen by the merging lane
   NONC="$(LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iF -- "${WANT:0:7}" | LC_ALL=C grep -vE -- "$canon" || true)"
@@ -94,7 +110,10 @@ warn_nonc() {
   printf '%s\n' "WARNING: $(grep -c '' <<<"$NONC") journal row(s) mention #$PRN at ${WANT:0:7} but are not an exact review entry, so they are ignored (newest: $(tail -n 1 <<<"$NONC" | LC_ALL=C tr -c '[:print:]\n' '?' | cut -c1-120))"
 }
 VIEW="$(gh pr view "$PR" -R "$SLUG" --json headRefOid,comments)" || { echo "NONE codex=NONE gh-failed"; warn_nonc; exit 1; }
-RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$LI" --argjson uids "$U" '
+RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$LI" --argjson uids "$U" --argjson bases "$BASES" --arg vre "$CM_VERDICT_LINE_RE" '
+  include "fence-lines";
+  def ulines: split("\n") | map(sub("\r$"; "")) | unfenced;
+  def first1(f): [f] | .[0];
   .headRefOid as $head | ($head[0:12]) as $h
   | ($authors | map(ascii_downcase)) as $who
   # a fleet comment with its journal id; an edited one never counts
@@ -107,24 +126,55 @@ RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$L
   | [$all[] | select(.cid as $n | $fids | index($n))] as $fv
   | [$all[] | select(.cid as $n | $lids | index($n))] as $lv
   | [$all[] | select(.cid as $n | $uids | index($n))] as $uv
-  | ([$fv[] | .body | capture("^Review verdict @(?<s>[0-9a-fA-F]{7,40}): *(?<v>[^ (:\r\n]+)(?<r>\r?)(?<x>[^\n]?)")?
+  | ([$fv[] | . as $cm | (.body | capture($vre + " *(?<v>[^ (:\r\n]+)(?<r>\r?)(?<x>[^\n]?)")?) | . + {b: $cm.body}
       | select(.s as $s | $head | startswith($s | ascii_downcase))] | last) as $ov
-  | (if $ov == null then "NONE"
-     elif ($ov.v | test("^[A-Za-z]+$") | not) or (($ov.r // "") == "\r" and ($ov.x // "") != "") then "MALFORMED"
-     else ($ov.v | ascii_upcase) as $v
-       | if ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
-  | [$lv[] | .body | capture("\\Ain-session review: (?<tool>/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
+  | [$lv[] | .body | capture("\\Ain-session review: (?<tool>/codex:review|/review|compare-read) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
       | select(.s as $s | if .v == "APPROVED" then $s == $head else ($head | startswith($s)) end)] as $ins
   | ([$ins[] | select(.tool == "/codex:review")] | last) as $cx
   | ([$ins[] | select(.tool == "/review")] | last) as $rv
+  | ([$ins[] | select(.tool == "compare-read")] | last) as $cr
+  # a compare read (a delta that holds only tests or docs, read by the merging lane, no review). The findings comment: the verdict
+  # word CLEAN, exactly one reviewer line (reviewer: compare-read) and exactly one compared line (compared: <reviewed head, 40
+  # hex>..<this head, 12 to 40 hex>), all outside code fences, and the journaled machine line is exactly "in-session review:
+  # compare-read APPROVED at <this head, 40 hex>". The reviewed head must have an exact journal entry of its own: its findings
+  # comment is a real review of that head (a verdict line at least 12 hex of it, not a compare read) and its machine line a
+  # /codex:review or /review receipt of that head. So a compare read is never a CLEAN with no read behind it.
+  # null: not a compare read; false: a damaged one (COMPARE-INVALID)
+  | (if $ov == null then [] else ($ov.b | ulines) end) as $ul
+  | (any($ul[]; test("^reviewer: compare-read[ \t]*$"; "i"))) as $cmark
+  | ([$ul[] | select(test("^reviewer:"; "i"))] | length) as $nrev
+  | ([$ul[] | select(test("^compared:"; "i"))] | length) as $nany
+  | ([$ul[] | capture("^compared: (?<a>[0-9a-fA-F]{40})\\.\\.(?<b>[0-9a-fA-F]{12,40})[ \t]*$")?]) as $cl
+  | (if ($cmark | not) then null
+     elif $nrev != 1 or $nany != 1 or ($cl | length) != 1 then false
+     elif (($ov.v | ascii_upcase) != "CLEAN") or $cr == null or $cr.v != "APPROVED" then false
+     else ($cl[0].a | ascii_downcase) as $ca | ($cl[0].b | ascii_downcase) as $cb
+       | ($head | startswith($cb)) and (($head | startswith($ca)) | not)
+         and any($bases[] | select(.s == $ca[0:12]); . as $e
+              | any($all[]; .cid == $e.f
+                  and (first1(.body | split("\n") | .[0] | sub("\r$"; "") | capture($vre)?) as $bv
+                       | $bv != null and ($bv.s | length) >= 12 and ($ca | startswith($bv.s | ascii_downcase)))
+                  and ((.body | ulines | any(test("^reviewer: compare-read[ \t]*$"; "i"))) | not))
+              and any($all[]; .cid == $e.l
+                  and (first1(.body | capture("\\Ain-session review: (?<t>/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?) as $bl
+                       | $bl != null and (if $bl.v == "APPROVED" then $bl.s == $ca else ($ca | startswith($bl.s)) end))))
+     end) as $cmpok
+  | (if $ov == null then "NONE"
+     elif ($ov.v | test("^[A-Za-z]+$") | not) or (($ov.r // "") == "\r" and ($ov.x // "") != "") then "MALFORMED"
+     else ($ov.v | ascii_upcase) as $v
+       | if $cmpok == false then "COMPARE-INVALID"
+         elif ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
   | ([$uv[] | .body | select(test("^Codex review unavailable @" + $h + ":"))] | length > 0) as $noted
   | (if $cx != null then (if $cx.v == "APPROVED" then "APPROVED" else "CHANGES_REQUESTED" end)
+     elif $cmpok == true then "DEGRADED"
      elif $rv == null then "NONE"
      elif $rv.v != "APPROVED" then "CHANGES_REQUESTED"
      elif $noted then "DEGRADED"
      else "UNNOTED" end) as $codex
   | (if $ov != null and (($ov.v | ascii_upcase) | IN("APPROVE", "APPROVED", "LGTM", "OK", "PASS", "PASSED", "GOOD", "SHIP"))
      then "\nhint: the Opus line for this head used a non-canonical word (\($ov.v | ascii_upcase)); repost it with the word CLEAN (no findings) or MINOR (nits only)."
+     elif $opus == "COMPARE-INVALID"
+     then "\nhint: a compare read needs the word CLEAN, one line reviewer: compare-read, one line compared: <reviewed head, 40 hex>..<this head>, the machine line in-session review: compare-read APPROVED at <this head>, and a reviewed head with a journal entry, a real review and its receipt (not a compare read); repost it, or take a review."
      elif $opus == "MALFORMED"
      then "\nhint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end; repost it with the word CLEAN (no findings) or MINOR (nits only)."
      else "" end) as $hint
