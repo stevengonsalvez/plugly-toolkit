@@ -13,10 +13,10 @@ Bidirectionally sync `$AGENT_HOME/` (deployed user-level config) with the **plug
 
 ```
 $AGENT_HOME/  <--sync-->  plugly-toolkit repo  --apm install deploys-->  $AGENT_HOME/
- (deployed copy)     (canonical: skills/ agents/ utilities/ + claude-code-4.5/)
+ (deployed copy)     (canonical: skills/ agents/ utilities/ + baselines/claude-code-4.5/)
 ```
 
-`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the legacy `bootstrap.js` flow is superseded; its pre-cleanup copy is kept at tag and branch `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
+`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the legacy `bootstrap.js` flow is superseded; its pre-cleanup copy is kept at tag and branch `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `baselines/claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
 
 ## When NOT to use
 
@@ -77,13 +77,13 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 | `$AGENT_HOME/skills/` | `skills/` |
 | `$AGENT_HOME/utils/` | `utilities/utils/` |
 | `$AGENT_HOME/hooks/` | `utilities/hooks/` |
-| `$AGENT_HOME/output-styles/` | `utilities/output-styles/` |
-| `$AGENT_HOME/CLAUDE.md` | `claude-code-4.5/CLAUDE.md` (neutralize paths, Step 7) |
-| `$AGENT_HOME/settings.json` | `claude-code-4.5/settings.json` (neutralize paths) |
-| `$AGENT_HOME/statusline.sh` | `claude-code-4.5/statusline.sh` (+x preserved) |
+| `$AGENT_HOME/output-styles/` | `baselines/claude-code-4.5/output-styles/` |
+| `$AGENT_HOME/CLAUDE.md` | `baselines/claude-code-4.5/CLAUDE.md` (neutralize paths, Step 7) |
+| `$AGENT_HOME/settings.json` | `baselines/claude-code-4.5/settings.json` (neutralize paths) |
+| `$AGENT_HOME/statusline.sh` | `baselines/claude-code-4.5/statusline.sh` (+x preserved) |
 | `~/.gemini/settings.json` | `gemini/settings.json` (neutralize paths) |
 | `~/.gemini/GEMINI.md` | `gemini/GEMINI.md` (symlink/neutralize paths) |
-| `~/.codex/config.toml` | `codex/config.toml` — sole Codex preferences file; repo-ward only through the filter below |
+| `~/.codex/config.toml` | `baselines/codex/config.toml` — sole Codex preferences file; repo-ward only through the filter below |
 
 Notes:
 - **Commands are NOT synced.** No `commands/` in the repo: they migrated to skills. The old `workflows/` tree is archived at tag `archive/pre-apm-cleanup` and is not synced.
@@ -135,11 +135,11 @@ state, and `[mcp_servers.*]` + `[shell_environment_policy]` injected by the Chat
 absolute `/Applications` paths and build SHAs. **This repo is public.** Never copy the whole file.
 
 ```bash
-bash skills/sync-learnings/scripts/codex-config-shareable.sh --out codex/config.toml   # then review the diff
+bash skills/sync-learnings/scripts/codex-config-shareable.sh --out baselines/codex/config.toml   # then review the diff
 bash skills/sync-learnings/scripts/codex-config-shareable.sh --self-check              # verify the filter
 ```
 
-Use `--out`, never `> codex/config.toml`: the shell truncates a redirect target *before* the script
+Use `--out`, never `> baselines/codex/config.toml`: the shell truncates a redirect target *before* the script
 runs, so a fail-closed refusal would leave the baseline empty and look like a clean sync. `--out`
 writes a temp file and moves it into place only on success.
 
@@ -267,9 +267,9 @@ only_home=$(diff <(canon REPO_FILE) <(canon HOME_FILE) | grep -c '^>')
 
 ```bash
 # Tool-specific config files (use canon() to hide false path diffs)
-diff <(canon claude-code-4.5/CLAUDE.md) <(canon "$HOME/.claude/CLAUDE.md")
-diff claude-code-4.5/settings.json "$HOME/.claude/settings.json"
-diff claude-code-4.5/statusline.sh "$HOME/.claude/statusline.sh"
+diff <(canon baselines/claude-code-4.5/CLAUDE.md) <(canon "$HOME/.claude/CLAUDE.md")
+diff baselines/claude-code-4.5/settings.json "$HOME/.claude/settings.json"
+diff baselines/claude-code-4.5/statusline.sh "$HOME/.claude/statusline.sh"
 
 # Directory diffs
 diff -rq "$HOME/.claude/agents/" agents/ 2>/dev/null
@@ -334,7 +334,7 @@ Repo files carry no deploy-time placeholders. Home paths in repo files are writt
 
 User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harness dirs). Convert them to `$AGENT_HOME` before writing to the repo.
 
-**Two files are EXEMPT and keep literal paths: `claude-code-4.5/statusline.sh` and `claude-code-4.5/settings.json`.** They are copied verbatim and read by one harness only.
+**Two files are EXEMPT and keep literal paths: `baselines/claude-code-4.5/statusline.sh` and `baselines/claude-code-4.5/settings.json`.** They are copied verbatim and read by one harness only.
 
 ```bash
 # .md docs and skill scripts (home forms only). Run from this skill's directory, or give the script's full path.
