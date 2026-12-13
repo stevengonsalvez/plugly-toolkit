@@ -136,6 +136,23 @@ jobs:
           fi
           echo "assert-apm-install correctly rejected an empty HOME"
 
+      # Codex gets skills only (interim, issue #330): the same assert must fail once an agent reaches it.
+      - name: Prove the assertion fails when an agent is deployed to codex
+        if: matrix.target == 'codex'
+        run: |
+          bad="$(mktemp -d)"
+          cp -R "$RUNNER_TEMP/home-codex/." "$bad/"
+          # the copy of the real install must pass first, so the failure below can only come from the injected file
+          scripts/assert-apm-install codex "$bad" "$RUNNER_TEMP/apm-codex.log"
+          mkdir -p "$bad/.codex/agents"
+          cp packages/toolkit-agents/.apm/agents/engineering/code-reviewer.md "$bad/.codex/agents/code-reviewer.toml"
+          if out="$(scripts/assert-apm-install codex "$bad" 2>&1)"; then
+            echo "assert-apm-install passed an agent deployed to codex" >&2
+            exit 1
+          fi
+          grep -q 'code-reviewer.toml' <<<"$out" || { echo "diagnostic does not name the injected file: $out" >&2; exit 1; }
+          echo "assert-apm-install correctly rejected an agent deployed to codex and named it"
+
       # OpenCode runs headless, so the check is the real CLI: it aborts on one agent that fails its schema.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: matrix.target == 'opencode'

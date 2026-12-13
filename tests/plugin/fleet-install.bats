@@ -15,13 +15,38 @@ setup() {
   cat >"$STUBS/apm" <<'EOF'
 #!/usr/bin/env bash
 echo "apm $*" >>"$CALLS"
+[ "$*" = "install -g" ] && echo "apm-env COLUMNS=$COLUMNS TERM=$TERM NO_COLOR=$NO_COLOR" >>"$CALLS"
 case "${APM_MODE:-ok}" in
   ok) exit 0 ;;
   fail) echo "[x] boom"; exit 1 ;;
   hang) echo $$ >"$APM_PID"; exec sleep 30 ;;
   mismatch-root)
     case "$*" in *--update*) exit 0 ;; esac
-    echo "[x] Failed to install APM dependencies: Content hash mismatch for"; echo "stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
+    echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
+  mismatch-subpath)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b."; exit 1 ;;
+  mismatch-wrapped)
+    case "$*" in *--update*) exit 0 ;; esac
+    printf '%s\n' "[x] Failed to install APM dependencies: Content hash mismatch for" "stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
+  mismatch-split-lookalike)
+    case "$*" in *--update*) exit 0 ;; esac
+    printf '%s\n' "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit" "-evil/x: expected a, got b."; exit 1 ;;
+  mismatch-split-own)
+    case "$*" in *--update*) exit 0 ;; esac
+    printf '%s\n' "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit: expected a, got b. Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agy" "toggle: expected c, got d."; exit 1 ;;
+  mismatch-mixed)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b. Content hash mismatch for steveyegge/beads: expected c, got d."; exit 1 ;;
+  mismatch-lookalike-repo)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit-evil/x: expected a, got b."; exit 1 ;;
+  mismatch-lookalike-owner)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for evil/plugly-toolkit: expected a, got b."; exit 1 ;;
+  mismatch-case)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for Stevengonsalvez/Plugly-Toolkit/plugins/x: expected a, got b."; exit 1 ;;
   mismatch-other)
     case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for steveyegge/beads: expected a, got b."; exit 1 ;;
@@ -56,6 +81,7 @@ EOF
   git -C "$FIX" init -q
   cp "$ROOT/scripts/fleet-install.sh" "$FIX/scripts/"; cp "$ROOT/apm.yml" "$ROOT/external-dependencies.yaml" "$FIX/"; cp "$ROOT/apm/apm.yml" "$FIX/apm/"
   for ps in orchestrate/spawn demo/export illustration/illustration; do mkdir -p "$FIX/plugins/${ps%/*}/skills/${ps#*/}"; echo "# ${ps#*/}" >"$FIX/plugins/${ps%/*}/skills/${ps#*/}/SKILL.md"; done
+  mkdir -p "$FIX/packages/toolkit-agents"; cp -R "$ROOT/packages/toolkit-agents/.apm" "$FIX/packages/toolkit-agents/"
   git -C "$FIX" add -A
   SHA="$(commit_fix base)"
   FI="$FIX/scripts/fleet-install.sh"
@@ -104,20 +130,20 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   [ -z "$output" ]
 }
 
-@test "no plugin apm.yml installs from a plugins/<name> path is also in the native install loop" {
-  # every plugin dependency apm installs, any repo: owner/repo/plugins/<name>
-  yq -o=json '.dependencies.apm' "$ROOT/apm.yml" | jq -r '.[]|strings|sub("#.*$";"")|select(test("^[^/]+/[^/]+/plugins/[^/]+$"))|[.,sub("^.*/";"")]|@tsv' >"$BATS_TEST_TMPDIR/apm-plugins"
-  [ -s "$BATS_TEST_TMPDIR/apm-plugins" ]
+@test "no plugin apm.yml installs, as a whole-repo or plugins/<name> dependency, is also in the native install loop" {
+  # a native entry collides when apm installs its whole marketplace repo (owner/repo) or any owner/repo/plugins/<name> of that name
   yq -o=json '."claude-plugins"' "$ROOT/external-dependencies.yaml" >"$BATS_TEST_TMPDIR/native.json"
   yq -o=json '.dependencies.apm' "$ROOT/apm.yml" | jq -r '.[]|strings|sub("#.*$";"")|ascii_downcase' >"$BATS_TEST_TMPDIR/covered"
-  local dep name bad=""
-  while IFS=$'\t' read -r dep name; do
-    # the native loop installs an entry with a marketplace_id, no apm_skills_only and no apm_dependency apm.yml carries
-    jq -e --arg n "$name" --arg d "$(tr 'A-Z' 'a-z' <<<"$dep")" --rawfile c "$BATS_TEST_TMPDIR/covered" \
-      '.[]|select(.name==$n and .marketplace_id!=null and (.apm_skills_only|not) and (((.apm_dependency//"-")|ascii_downcase) as $a|($c|split("\n")|index($a))==null))' \
-      "$BATS_TEST_TMPDIR/native.json" >/dev/null && bad="$bad $name ($dep)"
-  done <"$BATS_TEST_TMPDIR/apm-plugins"
-  [ -z "$bad" ] || { echo "installed by apm.yml AND natively (add apm_dependency in external-dependencies.yaml):$bad" >&2; return 1; }
+  [ -s "$BATS_TEST_TMPDIR/covered" ]
+  # the native loop installs an entry with a marketplace_id, no apm_skills_only and no apm_dependency apm.yml carries
+  run jq -r --rawfile c "$BATS_TEST_TMPDIR/covered" '
+    ($c|split("\n")) as $cov
+    | .[]|select(.marketplace_id!=null and (.apm_skills_only|not))
+    | select(((.apm_dependency//"-")|ascii_downcase) as $a|($cov|index($a))==null)
+    | select((.marketplace|ascii_downcase) as $m|(.name|ascii_downcase) as $n|($cov|index($m))!=null or ($cov|map(select(test("^[^/]+/[^/]+/plugins/"+$n+"$")))|length)>0)
+    | "\(.name) (\(.marketplace))"' "$BATS_TEST_TMPDIR/native.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "installed by apm.yml AND natively (add apm_dependency in external-dependencies.yaml): $output" >&2; return 1; }
 }
 
 @test "--migrate-native dry run lists a native ralph-loop for removal as a hooks duplicate and never reinstalls it natively" {
@@ -127,6 +153,15 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   [[ "$output" == *"would run, in this order"*"claude plugin uninstall ralph-loop@claude-plugins-official --scope user   # hooks"* ]]
   [[ "$output" != *"+ claude plugin install ralph-loop"* ]]
   absent "claude plugin install ralph-loop"; absent "claude plugin uninstall"
+}
+
+@test "--migrate-native dry run lists a native open-prose for removal as a skills duplicate and never reinstalls it natively" {
+  add_native open-prose@openprose user 0   # ships only skills/open-prose, no hooks (whole-repo openprose/prose dependency)
+  run "$FI" --ref $SHA --dry-run --migrate-native
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"would run, in this order"*"claude plugin uninstall open-prose@openprose --scope user   # skills"* ]]
+  [[ "$output" != *"+ claude plugin install open-prose"* ]]
+  absent "claude plugin install open-prose"; absent "claude plugin uninstall"
 }
 
 @test "native godmode with hooks aborts before touching apm, naming the uninstall command" {
@@ -228,6 +263,44 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   APM_MODE=mismatch-root run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   grep -q "^apm install -g --update$" "$CALLS"
+}
+
+@test "a hash mismatch on one of our own subpath packages retries with --update" {
+  APM_MODE=mismatch-subpath run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q "^apm install -g --update$" "$CALLS"
+}
+
+@test "apm runs unwrapped so its message stays on one line" {
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q "^apm-env COLUMNS=1000 TERM=dumb NO_COLOR=1$" "$CALLS"
+}
+
+@test "a wrapped mismatch message is refused, never joined" {
+  for m in mismatch-wrapped mismatch-split-lookalike mismatch-split-own; do
+    : >"$CALLS"
+    APM_MODE=$m run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    absent "--update"
+  done
+}
+
+@test "own and third-party mismatches together refuse, no --update, manifest restored" {
+  mkdir -p "$HOME/.apm"; echo "name: previous" >"$HOME/.apm/apm.yml"
+  APM_MODE=mismatch-mixed run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "--update"
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+}
+
+@test "lookalike or differently-cased owner/repo mismatches refuse" {
+  for m in mismatch-lookalike-repo mismatch-lookalike-owner mismatch-case; do
+    : >"$CALLS"
+    APM_MODE=$m run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    absent "--update"
+  done
 }
 
 @test "a hash mismatch on any other package fails, no --update, manifest restored" {
@@ -561,4 +634,72 @@ SKILL_ONLY="illustration@plugly-toolkit beads@beads-marketplace debug-bridge@age
   [ "$status" -eq 0 ]
   [[ "$output" == *"would run, in this order"*"claude plugin uninstall cloudflare@cloudflare --scope user   # skills only"*"kept, never removed"*"claude plugin uninstall higgsfield@higgsfield --scope user   # ships skills apm does not install"* ]]
   [[ "$output" == *"install the wrapper"* ]]
+}
+
+codex_agents_dir() { echo "$HOME/.codex/agents"; }
+toolkit_codex_names() { find "$ROOT/packages/toolkit-agents/.apm/agents" -name '*.md' | while IFS= read -r f; do echo "$(basename "$f" .md).toml"; done | sort; }
+
+@test "codex: toolkit agents left by an earlier run are moved to a dated backup, foreign agents stay" {
+  d="$(codex_agents_dir)"; mkdir -p "$d"
+  [ "$(toolkit_codex_names | wc -l)" -eq 16 ]
+  while IFS= read -r n; do echo "toolkit $n" >"$d/$n"; done < <(toolkit_codex_names)
+  echo "mine" >"$d/my-own-agent.toml"; echo "mine too" >"$d/code-reviewer.toml.bak"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  # no toolkit name left, foreign files untouched
+  while IFS= read -r n; do [ ! -e "$d/$n" ] || { echo "$n still in $d" >&2; return 1; }; done < <(toolkit_codex_names)
+  [ "$(cat "$d/my-own-agent.toml")" = mine ]
+  [ "$(cat "$d/code-reviewer.toml.bak")" = "mine too" ]
+  [ "$(ls "$d" | wc -l)" -eq 2 ]
+  # moved, not removed: one dated backup dir holds all 16 with their content
+  bk=("$HOME"/.codex/agents.toolkit-removed-"$(date +%Y%m%d)".*)
+  [ "${#bk[@]}" -eq 1 ] && [ -d "${bk[0]}" ]
+  [ "$(ls "${bk[0]}" | wc -l)" -eq 16 ]
+  [ "$(cat "${bk[0]}/code-reviewer.toml")" = "toolkit code-reviewer.toml" ]
+  # the backup is outside the agents dir, so Codex never loads it
+  [[ "${bk[0]}" != "$d"/* ]]
+  # a second run finds nothing to move
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  bk2=("$HOME"/.codex/agents.toolkit-removed-"$(date +%Y%m%d)".*)
+  [ "${#bk2[@]}" -eq 1 ]
+}
+
+@test "codex: a host with only foreign agents, no agents dir, or no .codex is left alone" {
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  d="$(codex_agents_dir)"; mkdir -p "$d"; echo mine >"$d/reviewer.toml"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [ "$(cat "$d/reviewer.toml")" = mine ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ ! -e "${bk[0]}" ]
+}
+
+@test "codex: a toolkit agent that is a symlink moves as the link, its target stays, a symlinked agents dir is not followed" {
+  d="$(codex_agents_dir)"; mkdir -p "$d" "$BATS_TEST_TMPDIR/elsewhere"
+  echo keep >"$BATS_TEST_TMPDIR/elsewhere/real.toml"; ln -s "$BATS_TEST_TMPDIR/elsewhere/real.toml" "$d/deep-reasoner.toml"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [ ! -e "$d/deep-reasoner.toml" ] && [ ! -L "$d/deep-reasoner.toml" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/elsewhere/real.toml")" = keep ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ -L "${bk[0]}/deep-reasoner.toml" ]
+  rm -rf "$HOME/.codex"; mkdir -p "$BATS_TEST_TMPDIR/linked"; echo x >"$BATS_TEST_TMPDIR/linked/code-reviewer.toml"
+  mkdir -p "$HOME/.codex"; ln -s "$BATS_TEST_TMPDIR/linked" "$HOME/.codex/agents"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [ -f "$BATS_TEST_TMPDIR/linked/code-reviewer.toml" ]
+  [[ "$output" == *"behind a symlink"* ]]
+}
+
+@test "codex: --dry-run names the toolkit agents it would move and moves nothing" {
+  d="$(codex_agents_dir)"; mkdir -p "$d"; echo x >"$d/code-reviewer.toml"; echo y >"$d/foreign.toml"
+  run "$FI" --ref $SHA --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"+ move 1 toolkit agent(s)"*"code-reviewer.toml"* ]]
+  [[ "$output" != *"foreign.toml"* ]]
+  [ -f "$d/code-reviewer.toml" ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ ! -e "${bk[0]}" ]
 }
