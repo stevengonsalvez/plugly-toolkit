@@ -112,14 +112,20 @@ ainb-fleet, codex, caveman-stats):
 ```bash
 scripts/fleet-install.sh                    # apm install -g at this checkout's commit, then native plugins
 scripts/fleet-install.sh --ref <sha>        # a specific full 40-hex commit of this checkout; its manifests decide what is installed
-scripts/fleet-install.sh --migrate-native   # first uninstall native copies of plugins apm now installs
+scripts/fleet-install.sh --migrate-native   # first uninstall user-scope native copies of plugins apm now installs (hooks and skill-only)
 scripts/fleet-install.sh --dry-run          # print what would run
 ```
 
 It refuses to run while a native copy of a plugin apm installs (godmode, beads, ...) still ships hooks, in any scope,
-because both copies would register them; `--migrate-native` removes user-scope copies (project and local scope copies
-are listed with the command to remove them) and puts them back if apm fails. Only plugins named by an `apm_dependency`
-in `external-dependencies.yaml` count as installed by apm; a skill-only dependency never hides a plugin. One run at a
+because both copies would register them. Native copies that only duplicate skills (illustration, beads, debug-bridge,
+dev-browser, agy, browser-harness, cloudflare, higgsfield, the toolkit's own orchestrate and demo) only warn, listing the
+uninstall commands. `--migrate-native` removes the user-scope copies of both kinds (project and local scope copies are
+listed with the command to remove them), after copying `~/.claude/plugins/installed_plugins.json`, and puts them back,
+and that file, if apm fails or the run is interrupted. Duplicates are matched by full plugin id (`name@marketplace`, and
+the pre-rename marketplace id), read from the selected ref's manifests: a same-name plugin from another marketplace is
+never touched. `--dry-run` prints every duplicate, labelled, with the exact uninstall commands. Only plugins named by an
+`apm_dependency` or `apm_skills_only` in `external-dependencies.yaml`, or by a `plugins/<name>` entry of this repo in
+`apm.yml`, count as installed by apm. One run at a
 time (`flock`); a failed or interrupted run restores the previous `~/.apm/apm.yml`. `--plugins native|apm` is deprecated and
 ignored; `--plugins none` still skips the native plugins. Every entry in `apm.yml` is pinned to a commit
 (`scripts/apm-pin.py` refreshes the pins from `~/.apm/apm.lock.yaml` after an `apm install -g`, and CI runs
