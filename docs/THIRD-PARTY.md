@@ -63,7 +63,7 @@ consumer environment.
 | `brag` | [latent-spaces/brag](https://github.com/latent-spaces/brag) | MIT |
 
 The following catalogue entries have no public source URL or license pin in
-`external-dependencies.yaml`: `reflect-kb`, `browserbase-skills`, `gws-skills`,
+`external-dependencies.yaml`: `plugly-memory`, `browserbase-skills`, `gws-skills`,
 `here-now`, `find-skills`, `summarize`, `agent-skills`, `claude-in-mobile`, and
 the registry-only Claude plugin entries. They are not copied into this
 repository. Their source and license must be verified before an installer is

@@ -1,18 +1,18 @@
 ---
 name: reflect
 description: |
-  DEPRECATED: Use the portable skill at the reflect plugin (plugins/reflect/) in the agents-in-a-box repo instead.
+  DEPRECATED: Use the portable skill at the plugly-memory plugin (stevengonsalvez/plugly-memory) instead.
   This agent file is retained for backwards compatibility during transition.
   See /reflect command for skill-based implementation.
 tools: read_file, grep_search, glob, replace, write_file, run_shell_command
 deprecated: true
-superseded_by: the reflect plugin (plugins/reflect/) in the agents-in-a-box repo
+superseded_by: the plugly-memory plugin (stevengonsalvez/plugly-memory)
 ---
 
 # Reflect - Self-Improvement Agent
 
 > **DEPRECATED**: This agent has been consolidated into a portable skill.
-> Use the skill at `the reflect plugin (plugins/reflect/) in the agents-in-a-box repo` instead.
+> Use the skill at `the plugly-memory plugin (stevengonsalvez/plugly-memory)` instead.
 > This file is retained for backwards compatibility during the transition period.
 
 ## Mission

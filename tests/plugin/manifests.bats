@@ -322,3 +322,12 @@ SHIM
     [ "$(yq --front-matter=extract -r '.tools | type' "$f")" = "!!map" ] || { echo "$f: tools is not a mapping" >&2; return 1; }
   done < <(find "$REPO_ROOT/.apm/agents" -name '*.md')
 }
+
+@test "external-dependencies.yaml and apm manifests carry no retired memory id" {
+  # plugly-memory replaced reflect + reflect-kb; a leftover entry would install a second set of memory hooks.
+  mapfile -t FILES < <(find "$REPO_ROOT" -path "$REPO_ROOT/.git" -prune -o \( -name apm.yml -o -name apm.yaml -o -name external-dependencies.yaml \) -print)
+  [ "${#FILES[@]}" -ge 2 ]
+  run grep -nE 'reflect@agents-in-a-box|reflect-learning@agents-in-a-box|@ainb-reflect-memory|@ainb-toolkit|stevengonsalvez/reflect-kb' "${FILES[@]}"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}

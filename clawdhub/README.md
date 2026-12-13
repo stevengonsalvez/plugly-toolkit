@@ -6,7 +6,7 @@ The archived `bootstrap.js` (tag `archive/pre-apm-cleanup`) read this dir when t
 
 | Skill | Purpose |
 |-------|---------|
-| `reflect/` | The reflect plugin packaged for ClawdHub distribution (mirror of the agents-in-a-box repo's `plugins/reflect/`) |
+| `reflect/` | The reflect skill packaged for ClawdHub distribution (legacy name of plugly-memory, see stevengonsalvez/plugly-memory) |
 
 ## Adding a skill
 

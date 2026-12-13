@@ -98,9 +98,9 @@ _to() {
 # Ladder, fastest → installed CLI. Replaces the old bare
 # `python3 -m reflect_kb.errors count`, which only worked when reflect_kb was
 # importable by *system* python3 — it usually isn't (it lives in the uv tool
-# venv from `uv tool install reflect-kb`), so the badge was dead on every box.
+# venv from `uv tool install plugly-memory`), so the badge was dead on every box.
 #   1. jq-direct read of the sink       — no python, no reflect_kb needed (hot path)
-#   2. installed `reflect errors count`  — from `uv tool install reflect-kb`
+#   2. installed `reflect errors count`  — from `uv tool install plugly-memory`
 #   3. give up → 0
 _reflect_err_count() {
   local f="$HOME/.reflect/errors.json"
@@ -662,7 +662,7 @@ if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
   TIMELINE_HELPER="$(_find_timeline "$CLAUDE_PLUGIN_ROOT")"
 fi
 if [[ -z "$TIMELINE_HELPER" ]]; then
-  _REFLECT_CACHE="$HOME/.claude/plugins/cache/agents-in-a-box/reflect"
+  _REFLECT_CACHE="$HOME/.claude/plugins/cache/plugly-memory/plugly-memory"
   # newest version first; fall back to older ones that still ship the helper
   while IFS= read -r _v; do
     TIMELINE_HELPER="$(_find_timeline "${_v%/}")" && break

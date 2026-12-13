@@ -180,7 +180,7 @@ A lingering `~/.claude/skills/<name>` copy of an own-plugin skill is a MIGRATION
 
 ## Step 2 — Reverse scan (orphan detection)
 
-Enumerate `$AGENT_HOME/` items not owned by this repo, surface ONLY genuine orphans. Internal set = `skills/*/` (dirs) ∪ `agents/**/*.md`. The **reflect** plugin sub-skills (`reflect`, `recall`, `consolidate`, `ingest`, `reflect-status`) live in agents-in-a-box `plugins/reflect/`, deploy via that plugin → treat as external (in `REFLECT_SUBSKILLS`).
+Enumerate `$AGENT_HOME/` items not owned by this repo, surface ONLY genuine orphans. Internal set = `skills/*/` (dirs) ∪ `agents/**/*.md`. The **reflect** plugin sub-skills (`reflect`, `recall`, `consolidate`, `ingest`, `reflect-status`) live in the `plugly-memory` plugin (stevengonsalvez/plugly-memory), deploy via that plugin → treat as external (in `REFLECT_SUBSKILLS`).
 
 Build the internal set from the checkout first, then:
 
