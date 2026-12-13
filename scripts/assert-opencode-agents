@@ -65,7 +65,12 @@ def main():
     def opencode(h, *args):
         cwd = h / "project"
         cwd.mkdir(exist_ok=True)
-        return subprocess.run([cmd, *args], env=env_for(h), cwd=cwd, capture_output=True, text=True, timeout=180)
+        # Files, not pipes: the CLI calls process.exit() right after printing, which cuts a large output short on a pipe.
+        with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
+            done = subprocess.run([cmd, *args], env=env_for(h), cwd=cwd, stdout=so, stderr=se, text=True, timeout=180)
+            so.seek(0)
+            se.seek(0)
+            return subprocess.CompletedProcess(done.args, done.returncode, so.read(), se.read())
 
     def listed(out):
         return dict(re.findall(r"^(\S+) \((primary|subagent|all)\)$", ANSI.sub("", out.stdout + out.stderr), re.M))
