@@ -29,7 +29,8 @@ Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` 
 |--------|--------|
 | Learning names a relevant constraint / anti-pattern / prior decision | Surface it to the user BEFORE Step 1 |
 | Nothing relevant | Proceed silently; don't mention the check |
-| Skill unavailable, empty output, or error | Treat as "no prior art", NOT an error. Never block on it |
+| Skill unavailable or empty output | Treat as "no prior art". Never block on it |
+| Recall call errors | Report "recall failed: <reason>" in one line, continue without prior art |
 
 <!-- recall:end -->
 

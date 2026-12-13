@@ -6,7 +6,7 @@ user-invocable: true
 
 # Critique Command
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Brutally honest, constructive Distinguished-Engineer critique of an approach/implementation. Output: a structured JSON verdict in one `<output>` block, then saved to disk.
 
@@ -31,7 +31,8 @@ Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` 
 |--------|---------|
 | Names a constraint / anti-pattern / prior decision relevant to the task | Surface it to the user BEFORE the main critique |
 | Nothing relevant | Proceed silently, don't mention the check |
-| Skill unavailable, empty output, or error | Treat as "no prior art", never block, never call it an error (KB may be absent) |
+| Skill unavailable or empty output | Treat as "no prior art", never block (KB may be absent) |
+| Recall call errors | Report "recall failed: <reason>" in one line, continue without prior art |
 
 <!-- recall:end -->
 

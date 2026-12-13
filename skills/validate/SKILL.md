@@ -32,7 +32,7 @@ Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` 
 
 - If a returned learning names a constraint, anti-pattern, or prior decision directly relevant to the task — surface it to the user BEFORE proceeding with this skill's main flow.
 - If nothing relevant returns — proceed silently, no need to mention the check.
-- Never block on recall failure. Skill unavailable / empty output / error is expected when the KB is absent or the recall call errors; treat it as "no prior art found", not as an error.
+- Never block on recall. Skill unavailable or empty output means "no prior art found" (KB absent). A recall call that errors is reported in one line ("recall failed: <reason>"), then continue without prior art.
 
 <!-- recall:end -->
 

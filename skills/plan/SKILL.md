@@ -23,7 +23,7 @@ Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` 
 
 - `<QUERY>` = user task description + any file paths + domain keywords (e.g. `"user auth OAuth migration"`).
 - Result names a constraint / anti-pattern / prior decision relevant to the task → surface it to the user BEFORE the main flow.
-- Skill unavailable, empty output, or error → treat as "no prior art", proceed silently. Never block on recall failure.
+- Never block on recall. Skill unavailable or empty output means "no prior art found" (KB absent). A recall call that errors is reported in one line ("recall failed: <reason>"), then continue without prior art.
 
 <!-- recall:end -->
 
