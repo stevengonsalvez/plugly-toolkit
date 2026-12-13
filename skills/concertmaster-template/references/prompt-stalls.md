@@ -127,7 +127,7 @@ It takes effect for sessions started after the change; running standing lanes ne
 it up. Rollback: restore `settings.json.bak-msgguard`.
 
 ## The Agent model guard
-Owner rule: no working session or helper runs on Opus; Opus is for the final code review, once per PR head. A
+Owner rule: no working session or helper runs on Opus; Opus reviews a pull request ONCE, at the first review, never again for a later head. A
 seven-day log scan of one fleet showed 72 percent of the Opus spend came from Opus subagents spawned by sessions that
 were themselves on Sonnet: review round after review round on one PR, plus general-purpose, Plan and engineer
 subagents started with `model=opus`. Moving a session to Sonnet does not change what it spawns.
@@ -137,15 +137,15 @@ subagents started with `model=opus`. Moving a session to Sonnet does not change 
 |---|---|
 | Opus subagent that is not a reviewer (`code-reviewer`, `review-opus`, `security-agent`) | denied, says to use `model sonnet` |
 | a type pinned to Opus in its definition (`deep-reasoner`, `distinguished-engineer`) with no model | denied the same way |
-| Opus review of a PR, or a reviewer subagent with no model (its definition may pin Opus) | allowed once per `<repo>#<pr>@<sha7>` (7 days), or `<repo>#<pr>` when the prompt names no sha (12 hours); a reviewer with an explicit non-Opus model is never tracked |
-| a second review of the same key | denied, points at the earlier one and says a new head is the only reason to re-run. Cross-match: a review with no sha blocks any sha of that PR for 12 hours, and a review with a sha blocks a no-sha review of that PR for 7 days; two different shas are allowed together |
+| Opus review of a PR, or a reviewer subagent with no model (its definition may pin Opus) | allowed once per `<repo>#<pr>` (7 days), at whatever head; the sha in the prompt is kept in the ledger row for the message only; a reviewer with an explicit non-Opus model (Sonnet `code-reviewer`) is never tracked |
+| a second Opus review of the same PR, at any head, with or without a sha | denied: the reason names the earlier review (time, head) and the later-round options, a Sonnet `code-reviewer` (`model sonnet`), `/agy:reviewer` or `/codex:review`. A row written by an older version (`<repo>#<pr>` with a sha, or without one) counts for its PR for 7 days like any other |
 | review prompt that names no PR, a non-Opus model on a non-reviewer, another tool | allowed, not tracked |
 
 A PR is named as `owner/repo#N`, `#N`, `PR #N`, `PR: #N`, `PR-N`, `PRs #N`, `pull/N` or a pull URL; with several, the one nearest the word review counts. The repo in the key is the one written next to the PR, else the cwd git origin, else `?`, so a same-number PR in another repo is a separate review.
 
 A non-reviewer type with no model is judged only when its definition pins Opus (the pinned list); any other subagent that inherits a Sonnet session is never touched. Ledger:
 `$CM_HOME/opus-reviews.tsv` (default `~/.concertmaster`). Escapes: `CM_ALLOW_OPUS_AGENT=1` (any Opus agent),
-`CM_ALLOW_OPUS_REVIEW_AGAIN=1` (a repeated review); `CM_OPUS_REVIEW_TYPES` and `CM_OPUS_PINNED_TYPES` change the type
+`CM_ALLOW_OPUS_REVIEW_AGAIN=1` (a second Opus review of one PR: only when the owner asks for it, or the first never ran); `CM_OPUS_REVIEW_TYPES` and `CM_OPUS_PINNED_TYPES` change the type
 lists. Same scope as the rm-guard (`worktrees.path_match` or a git origin in `github.org`). Always exits 0; the
 verdict is the JSON. Claude only. Test: `scripts/test/agent-model-guard-hook.sh`.
 

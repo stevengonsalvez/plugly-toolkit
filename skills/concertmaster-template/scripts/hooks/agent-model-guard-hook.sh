@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # agent-model-guard-hook.sh: Claude Code PreToolUse hook (matcher: Agent|Task) that keeps Opus for code review only,
-# and runs an Opus review ONCE per PR head.
+# and runs an Opus review ONCE per PR (owner rule: one Opus review per PR, ever; later rounds use another reviewer).
 #
 # Why: a seven-day log scan of one fleet showed 72 percent of the Opus spend came from Opus subagents spawned by
 # sessions that were themselves on Sonnet (code-reviewer rounds over and over on one PR, plus general-purpose,
@@ -11,22 +11,24 @@
 #      (CM_OPUS_REVIEW_TYPES, space separated, matched on the last ":" segment too). A type whose agent definition pins
 #      Opus (CM_OPUS_PINNED_TYPES, default "deep-reasoner distinguished-engineer") counts as Opus with no model set.
 #   2. A review that is, or may be, Opus (model opus, or a reviewer type with no model, because its definition may pin
-#      Opus) of a PR is allowed once per head. The head is the sha in the prompt. Two reviews of one PR conflict when
-#      either names no sha or both name the same sha, inside the TTL (7 days with a sha, 12 hours without); only two
-#      different shas are allowed together. A repeat is denied with a pointer to the earlier one. A prompt that names
-#      no PR is allowed and not tracked. A reviewer with an explicit non-Opus model is never tracked.
+#      Opus) of a PR is allowed once per PR, at whatever head. A second one of the same PR is denied inside the TTL
+#      (7 days), whatever sha either names or leaves out, with a pointer to the earlier one and the later-round options:
+#      a Sonnet code-reviewer (model sonnet), /agy:reviewer or /codex:review. A prompt that names no PR is allowed and
+#      not tracked. A reviewer with an explicit non-Opus model is never tracked.
 #      A PR is named as owner/repo#N, name#N, #N, PR #N, PR: #N, PR-N, PRs #N, pull/N or a pull URL; an explicit form
 #      beats a bare #N, then the one nearest the word review is the one reviewed. The repo in the key is the one
 #      written next to the PR in the prompt, else the cwd git origin, else "?". A sha is a hex word after
 #      head/sha/commit/at/@ holding a letter a-f (nearest the PR or review; one after previous/old/base/prior/since/
 #      delta is ignored; a..b means b); with none, the first hex word with a digit and a letter.
-#      Ledger: $CM_HOME/opus-reviews.tsv (default ~/.concertmaster): epoch, repo#pr, sha, type. The check and the
+#      Ledger: $CM_HOME/opus-reviews.tsv (default ~/.concertmaster): epoch, repo#pr, sha, type. The key is repo#pr; the
+#      sha is kept for the message only, and a row written by an older version (repo#pr with or without a sha) counts for
+#      its PR like any other. The check and the
 #      append run under an atomic mkdir lock (macOS has no flock; a lock whose epoch file is over 2 s old is
 #      taken over), and rows older than 7 days are pruned on append.
 #      A review is recorded when it is allowed, before it runs: if it never runs, set CM_ALLOW_OPUS_REVIEW_AGAIN=1.
 # Allowed: any other tool, a non-Opus model, parse doubt, a missing jq, a session outside this project's checkouts
 # (worktrees.path_match, or a git origin in github.org, same scope as rm-guard-hook.sh), CM_ALLOW_OPUS_AGENT=1
-# (any Opus agent) and CM_ALLOW_OPUS_REVIEW_AGAIN=1 (a repeated review).
+# (any Opus agent) and CM_ALLOW_OPUS_REVIEW_AGAIN=1 (a second Opus review of one PR: the owner asked for it).
 #
 # Install: references/prompt-stalls.md. Exit code is always 0; the verdict is the JSON.
 set -u
@@ -79,7 +81,7 @@ deny() {
 
 if [ "$reviewer" = 0 ]; then
   if [ -n "$model" ]; then what="'$stype' with model $model"; else what="'$stype' (its agent definition pins Opus)"; fi
-  deny "Opus subagents are for code review only here ($what is not a review). Spawn it again with model sonnet, or leave the model out so it inherits this session. A real review uses subagent_type code-reviewer, once per PR head. Owner rule: no working session or helper runs on Opus; Opus is for the final review."
+  deny "Opus subagents are for code review only here ($what is not a review). Spawn it again with model sonnet, or leave the model out so it inherits this session. A real review uses subagent_type code-reviewer, once per PR. Owner rule: no working session or helper runs on Opus; Opus reviews a pull request once."
 fi
 [ "${CM_ALLOW_OPUS_REVIEW_AGAIN:-0}" = 1 ] && exit 0
 
@@ -201,12 +203,11 @@ printf '%s' "$token" 2>/dev/null > "$lock/epoch"
 trap '[ "$(cat "$lock/epoch" 2>/dev/null)" = "$token" ] && rm -rf "$lock"' EXIT
 now="$(date +%s)"
 if [ -r "$ledger" ]; then
-  prev="$(awk -F'\t' -v k="$key" -v s="$sha" -v n="$now" '
-    $2 == k { ttl = ($3 == "" ? 43200 : 604800)
-              if (n - $1 < ttl && ($3 == "" || s == "" || $3 == s)) { print $1; exit } }' "$ledger")"
+  prev="$(awk -F'\t' -v k="$key" -v n="$now" '$2 == k && n - $1 < 604800 { print $1 "\t" $3; exit }' "$ledger")"
   if [ -n "$prev" ]; then
-    when="$(date -d "@$prev" '+%F %T' 2>/dev/null || date -r "$prev" '+%F %T' 2>/dev/null || echo "$prev")"
-    deny "An Opus review of $key${sha:+ at $sha} already ran at $when. Reuse its verdict instead of spawning another round. Run a new Opus review only when the PR head changes (a new sha in the prompt), as the final pre-merge gate. For an earlier or draft pass use model sonnet. If that review never actually ran, or to repeat on purpose, set CM_ALLOW_OPUS_REVIEW_AGAIN=1."
+    prevat="${prev%%$'\t'*}"; prevsha="${prev#*$'\t'}"
+    when="$(date -d "@$prevat" '+%F %T' 2>/dev/null || date -r "$prevat" '+%F %T' 2>/dev/null || echo "$prevat")"
+    deny "An Opus review of $key already ran at $when${prevsha:+ (head $prevsha)}. Owner rule: one Opus review per PR, at any head. A later round or a new head takes another reviewer: subagent_type code-reviewer with model sonnet, /agy:reviewer or /codex:review. If that Opus review never actually ran, or the owner asked for another Opus review of this PR, set CM_ALLOW_OPUS_REVIEW_AGAIN=1."
   fi
   # drop rows past the longest TTL (7 days) so the ledger does not grow without bound
   awk -F'\t' -v n="$now" 'n - $1 < 604800' "$ledger" > "$ledger.tmp" 2>/dev/null && mv "$ledger.tmp" "$ledger" 2>/dev/null
