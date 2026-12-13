@@ -4,11 +4,18 @@ description: "MUST BE USED whenever you need modern, web-only, or post-training-
 mode: subagent
 color: "#EAB308"
 permission:
-  bash: deny
-  edit: deny
-  task: deny
-  skill: deny
-  lsp: deny
+  "*": deny
+  read:
+    "*": allow
+    "*.env": ask
+    "*.env.*": ask
+    "*.env.example": allow
+  grep: allow
+  glob: allow
+  list: allow
+  webfetch: ask
+  websearch: ask
+  todowrite: ask
 ---
 
 # web-search-researcher — the investigative desk for anything the model can't recall

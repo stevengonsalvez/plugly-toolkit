@@ -3,13 +3,16 @@
 description: "MUST BE USED to run a rigorous, security-aware review after every feature, bug-fix, or pull-request, before merging to main. Use PROACTIVELY when a diff, commit range, or branch is ready for review; when someone asks \"is this safe to merge?\"; when a change touches auth, migrations, RLS policies, money, or public contracts; or when a module's interface feels wrong. Read-only: returns a severity-tagged report, never edits code."
 mode: subagent
 permission:
-  edit: deny
-  webfetch: deny
-  websearch: deny
-  todowrite: deny
-  task: deny
-  skill: deny
-  lsp: deny
+  "*": deny
+  bash: ask
+  read:
+    "*": allow
+    "*.env": ask
+    "*.env.*": ask
+    "*.env.example": allow
+  grep: allow
+  glob: allow
+  list: allow
 ---
 
 # Code-Reviewer — the taste-and-complexity gate before main

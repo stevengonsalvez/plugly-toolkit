@@ -10,12 +10,13 @@ the two formats cannot share a file. apm 0.29 copies agent files unchanged, so t
 here and shipped by their own package, packages/toolkit-agents-opencode, whose manifest declares only the opencode target.
 
 What changes per agent:
-  permission   a Claude tool list becomes deny rules for every OpenCode tool the agent does not list. Tools it does list
-               are left unset, so the user's own policy (ask for bash, edit, ...) still applies: an allow written into
-               the agent would override it, because agent rules merge after the user's. An agent that lists no Write,
-               Edit or MultiEdit gets edit denied, so a read-only agent stays read-only. OpenCode has one edit permission
-               for write, edit and patch, so listing any of the three leaves edit unset. Not mirrored: MCP tools stay
-               available to the agent under the user's policy (Claude's list excludes them).
+  permission   A writer (lists Write, Edit or MultiEdit) gets deny rules for every OpenCode tool its Claude source does not
+               list; the tools it lists are left unset, so the user's own policy (ask for bash, edit, ...) still applies:
+               an allow written into the agent would override it, because agent rules merge after the user's. OpenCode has
+               one edit permission for write, edit and patch. A read-only agent gets "*": deny, so nothing unmapped or
+               added by an MCP server can reach it, then only what its Claude source grants: read, grep, glob, list, with
+               OpenCode's ask rules for env files kept, and ask for bash, webfetch, websearch, todowrite and task. Writers
+               do not mirror Claude's exclusion of MCP tools: those stay under the user's policy.
   tools        not written: OpenCode deprecates it in favour of permission
   mode         subagent, as every Claude agent here is one
   color        a named color becomes the hex OpenCode requires
@@ -129,6 +130,23 @@ def enabled_permissions(claude_tools, path):
     return {CLAUDE_TO_OPENCODE[t] for t in claude_tools}
 
 
+# What a read-only agent may do, written as an allow-list behind a deny-all so that no tool OpenCode or an MCP server adds
+# later can reach it. read keeps OpenCode's own protection for env files; every other granted tool asks, except the
+# search tools that cannot change anything.
+READ_ONLY_ACTIONS = {"grep": "allow", "glob": "allow", "list": "allow", "bash": "ask", "webfetch": "ask", "websearch": "ask", "todowrite": "ask", "task": "ask"}
+READ_RULES = ['    "*": allow', '    "*.env": ask', '    "*.env.*": ask', '    "*.env.example": allow']
+
+
+def read_only_permission(enabled):
+    lines = ['  "*": deny']
+    for p in PERMISSIONS:
+        if p == "read" and p in enabled:
+            lines += ["  read:"] + READ_RULES
+        elif p in READ_ONLY_ACTIONS and p in enabled:
+            lines.append(f"  {p}: {READ_ONLY_ACTIONS[p]}")
+    return lines
+
+
 def render(path):
     text = path.read_text(encoding="utf-8")
     block, body = split_frontmatter(text, path)
@@ -157,7 +175,10 @@ def render(path):
     if "tools" in fields:
         enabled = enabled_permissions(tool_names(fields["tools"], path), path)
         out.append("permission:")
-        out += [f"  {p}: deny" for p in PERMISSIONS if p not in enabled]
+        if "edit" in enabled:
+            out += [f"  {p}: deny" for p in PERMISSIONS if p not in enabled]
+        else:
+            out += read_only_permission(enabled)
     out.append("---")
     return name, "\n".join(out) + "\n" + body
 

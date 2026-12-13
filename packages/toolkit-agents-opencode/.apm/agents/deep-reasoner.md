@@ -3,11 +3,18 @@
 description: "MUST BE USED for reasoning-heavy phases - architecture decisions, debugging complex or non-obvious issues, algorithm design, concurrency problems, tricky trade-off analysis. Use PROACTIVELY whenever the orchestrator hits a problem where the cost of a wrong answer exceeds the cost of thinking hard. Thinks thoroughly, returns a concise conclusion the orchestrator can act on immediately. Pinned to Opus."
 mode: subagent
 permission:
-  edit: deny
-  todowrite: deny
-  task: deny
-  skill: deny
-  lsp: deny
+  "*": deny
+  bash: ask
+  read:
+    "*": allow
+    "*.env": ask
+    "*.env.*": ask
+    "*.env.example": allow
+  grep: allow
+  glob: allow
+  list: allow
+  webfetch: ask
+  websearch: ask
 ---
 
 # Deep Reasoner — Heavy Thinking, Concise Conclusions
