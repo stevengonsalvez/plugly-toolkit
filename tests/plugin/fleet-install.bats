@@ -36,7 +36,10 @@ case "$1 $2" in
     [ "${LIST_MODE:-ok}" = garbage ] && { echo 'not json'; exit 0; }
     [ "${LIST_MODE:-ok}" = object ] && { echo '{"id":"x"}'; exit 0; }
     cat "$PLUGIN_LIST" 2>/dev/null || echo '[]' ;;
-  "plugin uninstall") [ "$3" = "${UNINSTALL_FAIL:-}" ] && exit 1 ;;
+  "plugin uninstall")
+    [ "$3" = "${UNINSTALL_FAIL:-}" ] && exit 1
+    # the real CLI rewrites its own record of installed plugins
+    [ -f "$HOME/.claude/plugins/installed_plugins.json" ] && echo '{"plugins":{}}' >"$HOME/.claude/plugins/installed_plugins.json" ;;
 esac
 exit 0
 EOF
@@ -59,6 +62,16 @@ native_plugin() {
   mkdir -p "$dir/hooks"; echo '{}' >"$dir/hooks/hooks.json"
   printf '[{"id":"%s","scope":"%s","installPath":"%s","projectPath":"%s"}]' "$id" "$scope" "$dir" "$proj" >"$PLUGIN_LIST"
 }
+
+# Add a native plugin copy to the listing: add_native <id> <scope> <hooks 0|1> [projectPath]
+add_native() {
+  local id="$1" scope="$2" hooks="$3" proj="${4:-}" dir="$BATS_TEST_TMPDIR/native-$1-$2"
+  mkdir -p "$dir"; [ "$hooks" = 1 ] && { mkdir -p "$dir/hooks"; echo '{}' >"$dir/hooks/hooks.json"; }
+  [ -s "$PLUGIN_LIST" ] || echo '[]' >"$PLUGIN_LIST"
+  jq --arg id "$id" --arg s "$scope" --arg d "$dir" --arg p "$proj" '. + [{id:$id,scope:$s,installPath:$d,projectPath:$p}]' "$PLUGIN_LIST" >"$PLUGIN_LIST.new" && mv "$PLUGIN_LIST.new" "$PLUGIN_LIST"
+}
+# Claude Code's record of installed plugins, which the migration must be able to put back
+seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"me"}}' >"$HOME/.claude/plugins/installed_plugins.json"; }
 
 @test "fresh host: apm installs at the ref; native loop covers what apm leaves out, apm_skills_only plugins are not installed natively" {
   run "$FI" --ref $SHA
@@ -268,5 +281,126 @@ native_plugin() {
   run "$FI" --ref 0123456789abcdef0123456789abcdef01234567
   [ "$status" -ne 0 ]
   [[ "$output" == *"is not in"* ]]
+  absent "^apm"
+}
+
+SKILL_ONLY="illustration@plugly-toolkit beads@beads-marketplace debug-bridge@agent-bridge-marketplace dev-browser@dev-browser-marketplace agy@agy-staff browser-harness@browser-harness cloudflare@cloudflare higgsfield@higgsfield orchestrate@plugly-toolkit demo@plugly-toolkit illustration@ainb-toolkit"
+
+@test "--migrate-native uninstalls skill-only duplicates by full id, before apm, after backing up installed_plugins.json" {
+  seed_installed
+  for id in $SKILL_ONLY; do add_native "$id" user 0; done
+  run "$FI" --ref $SHA --migrate-native
+  [ "$status" -eq 0 ]
+  for id in $SKILL_ONLY; do grep -q "claude plugin uninstall $id --scope user" "$CALLS"; done
+  [ "$(grep -n 'plugin uninstall' "$CALLS" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^apm install -g$' "$CALLS" | head -1 | cut -d: -f1)" ]
+  run bash -c "cat $HOME/.claude/plugins/installed_plugins.json.bak-*"
+  [ "$output" = '{"plugins":{"keep":"me"}}' ]
+}
+
+@test "the whole plugin listing is read: a duplicate after hundreds of other plugins is still found" {
+  seed_installed
+  for i in $(seq 300); do add_native "filler$i@elsewhere" user 0; done
+  add_native cloudflare@cloudflare user 0
+  run "$FI" --ref $SHA --migrate-native
+  [ "$status" -eq 0 ]
+  grep -q "claude plugin uninstall cloudflare@cloudflare --scope user" "$CALLS"
+  absent "uninstall filler"
+}
+
+@test "--migrate-native: apm fails, so every removed skill-only plugin is installed again and installed_plugins.json restored" {
+  seed_installed
+  add_native godmode@plugly-toolkit user 1
+  add_native beads@beads-marketplace user 0
+  add_native cloudflare@cloudflare user 0
+  APM_MODE=fail run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  for id in godmode@plugly-toolkit beads@beads-marketplace cloudflare@cloudflare; do grep -q "claude plugin install $id --scope user" "$CALLS"; done
+  [ "$(cat "$HOME/.claude/plugins/installed_plugins.json")" = '{"plugins":{"keep":"me"}}' ]
+}
+
+@test "--migrate-native: a failed uninstall of a skill-only plugin stops before apm and puts back what was removed" {
+  seed_installed
+  add_native cloudflare@cloudflare user 0
+  add_native beads@beads-marketplace user 0
+  UNINSTALL_FAIL=cloudflare@cloudflare run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  grep -q "claude plugin install beads@beads-marketplace --scope user" "$CALLS"
+  [ "$(cat "$HOME/.claude/plugins/installed_plugins.json")" = '{"plugins":{"keep":"me"}}' ]
+}
+
+@test "an interrupt during apm puts back a removed skill-only plugin and installed_plugins.json" {
+  seed_installed
+  add_native agy@agy-staff user 0
+  APM_MODE=hang "$FI" --ref $SHA --migrate-native >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  for _ in $(seq 100); do [ -s "$APM_PID" ] && break; sleep 0.1; done
+  [ -s "$APM_PID" ]
+  kill -TERM "$pid"; sleep 0.3; kill -TERM "$(cat "$APM_PID")"
+  wait "$pid" || true
+  grep -q "claude plugin install agy@agy-staff --scope user" "$CALLS"
+  [ "$(cat "$HOME/.claude/plugins/installed_plugins.json")" = '{"plugins":{"keep":"me"}}' ]
+}
+
+@test "a same-name plugin from another marketplace is left alone, skill-only or not" {
+  seed_installed
+  for id in beads@somebody-else cloudflare@somebody-else illustration@somebody-else orchestrate@somebody-else; do add_native "$id" user 0; done
+  run "$FI" --ref $SHA --migrate-native
+  [ "$status" -eq 0 ]
+  absent "claude plugin uninstall"
+  [ -z "$(ls "$HOME/.claude/plugins" | grep bak)" ]
+}
+
+@test "a project-scope skill-only copy is not uninstalled; the scoped command is printed, hooks copies still abort" {
+  add_native beads@beads-marketplace project 0 /work/proj
+  run "$FI" --ref $SHA --migrate-native
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"(cd /work/proj && claude plugin uninstall beads@beads-marketplace --scope project)"* ]]
+  absent "claude plugin uninstall"
+  add_native godmode@plugly-toolkit project 1 /work/proj
+  run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"(cd /work/proj && claude plugin uninstall godmode@plugly-toolkit --scope project)"* ]]
+}
+
+@test "without --migrate-native a skill-only duplicate only warns; a hooks duplicate still refuses" {
+  add_native cloudflare@cloudflare user 0
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning"* && "$output" == *"claude plugin uninstall cloudflare@cloudflare --scope user"* ]]
+  absent "claude plugin uninstall"
+  add_native godmode@plugly-toolkit user 1
+  : >"$CALLS"
+  run "$FI" --ref $SHA
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"claude plugin uninstall godmode@plugly-toolkit --scope user"* ]]
+  [[ "$output" == *"re-run with --migrate-native"* ]]
+  absent "^apm"
+}
+
+@test "--dry-run lists hooks and skill-only duplicates, labelled, with the uninstall commands, and changes nothing" {
+  seed_installed
+  add_native godmode@plugly-toolkit user 1
+  add_native beads@beads-marketplace user 0
+  add_native higgsfield@higgsfield user 0
+  for flags in "--dry-run" "--dry-run --migrate-native"; do
+    run "$FI" --ref $SHA $flags
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"claude plugin uninstall godmode@plugly-toolkit --scope user   # hooks"* ]]
+    [[ "$output" == *"claude plugin uninstall beads@beads-marketplace --scope user   # skills only"* ]]
+    [[ "$output" == *"claude plugin uninstall higgsfield@higgsfield --scope user   # skills only"* ]]
+  done
+  absent "claude plugin uninstall"
+  absent "^apm"
+  [ -z "$(ls "$HOME/.claude/plugins" | grep bak)" ]
+}
+
+@test "a symlinked installed_plugins.json is refused before anything is uninstalled" {
+  mkdir -p "$HOME/.claude/plugins"; echo '{}' >"$BATS_TEST_TMPDIR/real.json"; ln -s "$BATS_TEST_TMPDIR/real.json" "$HOME/.claude/plugins/installed_plugins.json"
+  add_native cloudflare@cloudflare user 0
+  run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [[ "$output" == *symlink* ]]
+  absent "claude plugin uninstall"
   absent "^apm"
 }
