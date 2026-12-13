@@ -24,6 +24,9 @@ done
 SB="$(mktemp -d)"
 trap 'rm -rf "$SB"' EXIT
 export GIT_CONFIG_NOSYSTEM=1
+# Sandbox git and claude config before the first call of either: nothing reads or writes the real ones.
+export GIT_CONFIG_GLOBAL="$SB/gitconfig" XDG_CONFIG_HOME="$SB/xdg"
+mkdir -p "$XDG_CONFIG_HOME"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # PIN is the last main commit before the rename merged: its manifest and plugin sources
@@ -79,6 +82,8 @@ publish() { # publish <tree> <message>
 new_home() { # new_home <name>: fresh HOME whose GitHub sources resolve to the local origin
   export HOME="$SB/home-$1"; mkdir -p "$HOME"
   export CLAUDE_CONFIG_DIR="$HOME/.claude"
+  export GIT_CONFIG_GLOBAL="$HOME/.gitconfig" XDG_CONFIG_HOME="$HOME/.config"
+  mkdir -p "$XDG_CONFIG_HOME"
   local name url
   git config --global uploadpack.allowAnySHA1InWant true
   for name in ainb-toolkit plugly-toolkit; do
