@@ -44,3 +44,20 @@ min-dirs   .config/opencode/skills  300
 min-files  .claude/agents  16
 min-files  .codex/agents  16
 min-files  .config/opencode/agents  16
+# The two agent formats never cross: OpenCode-format agents (named swarm-leader, generated, permission block) must not
+# reach claude/codex/copilot, and the Claude-format ones (leader.md, tools:) must not reach opencode. Exact counts catch strays.
+count-files  .claude/agents  16
+count-files  .codex/agents  16
+count-files  .copilot/agents  16
+count-files  .config/opencode/agents  16
+absent  .claude/agents/swarm-leader.md
+absent  .codex/agents/swarm-leader.toml
+absent  .copilot/agents/swarm-leader.agent.md
+nogrep  .claude/agents/code-reviewer.md  scripts/generate-opencode-agents
+nogrep  .claude/agents/code-reviewer.md  mode: subagent
+nogrep  .copilot/agents/code-reviewer.agent.md  scripts/generate-opencode-agents
+nogrep  .codex/agents/code-reviewer.toml  scripts/generate-opencode-agents
+absent  .config/opencode/agents/leader.md
+absent  .config/opencode/agents/worker.md
+nogrep  .config/opencode/agents/code-reviewer.md  tools:
+grep  .config/opencode/agents/code-reviewer.md  permission:
