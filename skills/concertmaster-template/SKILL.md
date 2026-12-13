@@ -136,9 +136,12 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     live `plugly terminal list --json` lookup by worktree path, or the lane handle
     file `cm_lane_handle` (`scripts/lib.sh`) returns, written by
     `scripts/lane-handles.sh` from the live agent process, and trusted only while
-    at most `handles.max_age_s` old (default 900 s); any other file is re-checked
-    live, and if it is still not fresh nothing is sent. Never a handle held in
-    memory or from any other source. Why:
+    at most `handles.max_age_s` old (default 900 s) and no more than 60 s in the
+    future, with no failed write on record, and, for a local agent whose row records
+    a pid, while that pid still carries that terminal. Any other file (older, unparsable, empty, dated
+    further ahead, a `.failed` marker, a pid gone or holding another terminal) is
+    re-checked live first; if it is still not fresh, nothing is sent (exit 3).
+    Never a handle held in memory or from any other source. Why:
     a "concertmaster" message name once resolved to another project's concertmaster
     on another host, and handles go stale on every restart; Plugly and the ledger are
     the only transport that behaves the same for any agent on any host. Lead

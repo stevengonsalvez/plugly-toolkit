@@ -372,7 +372,7 @@ journal:
 # the status line "<model>-<ver> · eff <effort>". --model and --effort on the command line win.
 # Leave empty and `spawn-verify.sh check` exits 2 unless both flags are given.
 spawn:
-  expected_model: sonnet-5.5       # the model your spawn command pins; only <family>-<n>.<m> (sonnet-5.5) or claude-<family>-<n>-<m> (claude-sonnet-5-5) is accepted
+  expected_model: sonnet-5.5       # the model your spawn command pins: a family and a version with a minor (sonnet-5.5, sonnet-5-5, claude-sonnet-5-5, any case)
   expected_effort: high            # the effort level your spawn command pins
 
 ops:

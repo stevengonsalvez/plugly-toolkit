@@ -147,6 +147,61 @@ check "Opus banner: not ok, reason wrong-model" test "$("$SV" check --file "$P/o
 check "sonnet-5.5 at medium effort: not ok" test "$(rc "$SV" check --file "$P/sonnet-medium.txt")" = 1
 check "Sonnet 4.6: not ok" test "$(rc "$SV" check --file "$P/sonnet-old.txt")" = 1
 check "Claude still loading, model not shown: not ok, reason no-banner" test "$("$SV" check --file "$P/loading.txt" 2>&1)" = "verify: FAIL no-banner"
+# check and read share one parser: a line naming two models is judged by its first, as read names it; no separator is read alike
+cat > "$P/two-models.txt" <<'E'
+│   Opus 4.8 with high effort; Sonnet 5.5 with high effort │
+ ? for shortcuts
+E
+check "two models on the live line: check --model sonnet-5.5 fails (read names opus)" test "$(rc "$SV" check --file "$P/two-models.txt" --model sonnet-5.5 --effort high)" = 1
+check "two models on the live line: check --model opus-4.8 passes, as read names it" test "$(rc "$SV" check --file "$P/two-models.txt" --model opus-4.8 --effort high)" = 0
+check "two models on the live line: read names opus-4.8 high" test "$("$SV" read --file "$P/two-models.txt" 2>/dev/null)" = "live: opus-4.8 high"
+cat > "$P/no-sep.txt" <<'E'
+│   Sonnet5.5 with high effort · Claude Max │
+ ? for shortcuts
+E
+check "no separator between family and version: check passes as read does" test "$(rc "$SV" check --file "$P/no-sep.txt" --model sonnet-5.5 --effort high)" = 0
+check "no separator: read names sonnet-5.5 high" test "$("$SV" read --file "$P/no-sep.txt" 2>/dev/null)" = "live: sonnet-5.5 high"
+# the status line needs its own separator before eff, and the effort ends as a word: an echoed spawn command (alone, or
+# wrapped above a banner of another model), a comma form and a run-on effort are not the live line, for check and read alike
+cat > "$P/echo-only.txt" <<'E'
+sonnet-5.5 --effort high
+ ? for shortcuts
+E
+cat > "$P/echo-wrapped.txt" <<'E'
+$ claude --dangerously-skip-permissions --model
+sonnet-5.5 --effort high
+╭──────────────────────────────╮
+│   Opus 4.8 · Claude Max      │
+╰──────────────────────────────╯
+ ? for shortcuts
+E
+cat > "$P/comma.txt" <<'E'
+  sonnet-5.5, effort high
+ ? for shortcuts
+E
+cat > "$P/runon-eff.txt" <<'E'
+  sonnet-5.5 · eff high2 · 🟢 0/50
+ ? for shortcuts
+E
+for f in echo-only echo-wrapped comma runon-eff; do
+  check "$f: check --model sonnet-5.5 --effort high fails" test "$(rc "$SV" check --file "$P/$f.txt" --model sonnet-5.5 --effort high)" = 1
+  check "$f: read does not name sonnet-5.5 high" test "$("$SV" read --file "$P/$f.txt" 2>&1)" != "live: sonnet-5.5 high"
+done
+check "an echoed spawn command reads as no model line" test "$("$SV" read --file "$P/echo-only.txt" 2>&1)" = "read: FAIL no-model-line"
+check "a comma form reads as no model line" test "$("$SV" read --file "$P/comma.txt" 2>&1)" = "read: FAIL no-model-line"
+# a status line with text in front of the model is refused by check, and the reason says the model must start the line
+cat > "$P/prefixed.txt" <<'E'
+~/x │ sonnet-5.5 · eff high · 🟢 0/50
+ ? for shortcuts
+E
+check "a prefixed status line: check fails" test "$(rc "$SV" check --file "$P/prefixed.txt" --model sonnet-5.5 --effort high)" = 1
+check "a prefixed status line: the reason is no-model-line" grep -q '^verify: FAIL no-model-line: the model must start the line' <<<"$("$SV" check --file "$P/prefixed.txt" --model sonnet-5.5 --effort high 2>&1)"
+# every documented model form, any case, and an effort with a trailing newline
+for m in sonnet-5.5 sonnet-5-5 claude-sonnet-5-5 claude-sonnet-5.5 SONNET-5.5 Claude-Sonnet-5-5; do
+  check "model form '$m' is accepted and matches the banner" test "$(rc "$SV" check --file "$P/banner.txt" --model "$m" --effort high)" = 0
+done
+check "an effort with a trailing newline is read as high" test "$(rc "$SV" check --file "$P/banner.txt" --model sonnet-5.5 --effort $'high\n')" = 0
+check "a dated model id is refused (exit 2)" test "$(rc "$SV" check --file "$P/banner.txt" --model claude-haiku-4-5-20251001 --effort high)" = 2
 check "empty pane: not ok" test "$(rc "$SV" check --file "$P/empty.txt")" = 1
 # The status line shortens medium to "med", and a config may name the model by its API id: both are the same pin.
 cat > "$P/status-med.txt" <<'E'
