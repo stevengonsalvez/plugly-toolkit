@@ -6,6 +6,8 @@ user-invocable: true
 
 # Critique Command
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Brutally honest, constructive Distinguished-Engineer critique of an approach/implementation. Output: a structured JSON verdict in one `<output>` block, then saved to disk.
 
 ## When NOT to use
@@ -24,7 +26,8 @@ Brutally honest, constructive Distinguished-Engineer critique of an approach/imp
 Build `<QUERY>` = short summary of the approach + domain keywords (e.g. `event-sourced migration rollback strategy`). Run:
 
 ```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" "<QUERY>" --limit 5 --format markdown
+# recall is a sibling skill: path is relative to this skill's directory
+uv run "../recall/scripts/recall.py" "<QUERY>" --limit 5 --format markdown
 ```
 
 | recall result | Do this |
@@ -67,7 +70,7 @@ uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" "<QUERY>" --limit 5 -
    | `REJECT` | Do not proceed as-is |
 
 4. **Emit** the critique as JSON inside one `<output>`…`</output>` block (schema below).
-5. **Save** to `{{HOME_TOOL_DIR}}/critiques/critique_[TIMESTAMP]_[TYPE].json` — `[TIMESTAMP]` = `date +%Y%m%dT%H%M%S`, `[TYPE]` = requested type. Run `mkdir -p {{HOME_TOOL_DIR}}/critiques` first.
+5. **Save** to `$AGENT_HOME/critiques/critique_[TIMESTAMP]_[TYPE].json` — `[TIMESTAMP]` = `date +%Y%m%dT%H%M%S`, `[TYPE]` = requested type. Run `mkdir -p $AGENT_HOME/critiques` first.
 
 ## Output schema (JSON inside `<output>` block)
 

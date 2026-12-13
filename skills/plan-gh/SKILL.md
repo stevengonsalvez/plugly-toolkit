@@ -15,7 +15,8 @@ Follow these steps:
 Before generating issues, recall prior learnings from the global knowledge base so we don't re-learn or re-decide something already captured:
 
 ```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
+# recall is a sibling skill: path is relative to this skill's directory
+uv run "../recall/scripts/recall.py" \
   "<QUERY>" \
   --limit 5 --format markdown
 ```

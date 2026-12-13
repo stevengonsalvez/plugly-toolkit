@@ -42,7 +42,9 @@ exits 0.
 
 ## Settings snippet
 
-The entries `{{HOME_TOOL_DIR}}/settings.json` needs (merged, never replacing existing
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `settings.json`). Resolve it for the running harness before running the commands below.
+
+The entries `$AGENT_HOME/settings.json` needs (merged, never replacing existing
 hooks):
 
 ```json
@@ -60,7 +62,7 @@ hooks):
 Idempotent merge (backs up first, appends once, keeps every other hook):
 
 ```bash
-S={{HOME_TOOL_DIR}}/settings.json
+S=$AGENT_HOME/settings.json
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
   .hooks = (.hooks // {})
@@ -129,7 +131,7 @@ set): read it with `tail -1 ~/.concertmaster/outbox.jsonl`, and
 ## Rollback
 
 ```bash
-S={{HOME_TOOL_DIR}}/settings.json
+S=$AGENT_HOME/settings.json
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
   .hooks |= with_entries(.value |= map(select(([.hooks[]?.command] | index($cmd)) | not)))

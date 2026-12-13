@@ -6,6 +6,8 @@ user-invocable: true
 
 # /recover-sessions - Recover Orphaned Agent Sessions
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Recover agent sessions after tmux crash, system shutdown, or disconnect. Lists orphaned sessions (tmux dead, worktree exists), allows resuming with transcript, or cleanup.
 
 ## Usage
@@ -280,8 +282,8 @@ exit 0
 ## Notes
 
 - Orphaned sessions are detected by checking if tmux session exists for each metadata file
-- Resume requires a valid transcript file (stored by Claude at `{{HOME_TOOL_DIR}}/projects/`)
-- Archiving moves metadata to `{{HOME_TOOL_DIR}}/agents/archived/` - worktrees are NOT auto-removed
+- Resume requires a valid transcript file (stored by Claude at `$AGENT_HOME/projects/`)
+- Archiving moves metadata to `$AGENT_HOME/agents/archived/` - worktrees are NOT auto-removed
 - Use `/cleanup-agent-worktree` or manual git commands to remove worktrees after archiving
 
 ## Recovery Workflow

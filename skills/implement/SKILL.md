@@ -19,7 +19,8 @@ Execute an approved technical plan from `plans/`. Plans contain phases; each pha
 Run before implementing so you don't re-decide something already captured:
 
 ```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
+# recall is a sibling skill: path is relative to this skill's directory
+uv run "../recall/scripts/recall.py" \
   "<QUERY>" --limit 5 --format markdown
 ```
 

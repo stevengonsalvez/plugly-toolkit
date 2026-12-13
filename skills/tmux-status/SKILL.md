@@ -6,6 +6,8 @@ user-invocable: true
 
 # /tmux-status - Overview of All tmux Sessions
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Show status of all tmux sessions including dev environments, spawned agents, and running processes.
 
 ## Usage
@@ -131,4 +133,4 @@ Recommendation: Review and clean up unused sessions
 - Read-only, never modifies sessions
 - Uses tmux-monitor skill for discovery
 - Integrates with tmuxwatch if available
-- Detects metadata from `.tmux-dev-session.json` and `{{HOME_TOOL_DIR}}/agents/*.json`
+- Detects metadata from `.tmux-dev-session.json` and `$AGENT_HOME/agents/*.json`

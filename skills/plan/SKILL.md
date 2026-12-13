@@ -20,7 +20,8 @@ Produce a phased, file-level implementation plan through interactive research an
 Recall prior learnings so you don't re-decide something already captured:
 
 ```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
+# recall is a sibling skill: path is relative to this skill's directory
+uv run "../recall/scripts/recall.py" \
   "<QUERY>" \
   --limit 5 --format markdown
 ```

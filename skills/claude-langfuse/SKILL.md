@@ -19,6 +19,8 @@ allowed-tools:
 
 # Claude Langfuse Observability Skill
 
+> Script and asset paths below are relative to this skill's directory.
+
 Analyze Claude Code session traces stored in Langfuse to extract learnings, identify patterns, and drive continuous improvement.
 
 ## Sub-Commands
@@ -74,7 +76,7 @@ When this skill is invoked, execute the appropriate sub-command:
 3. Show summary statistics
 
 ```bash
-source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/status.py
+source ~/.secrets && python3 utils/status.py
 ```
 
 ### For `/claude-langfuse:reflect`:
@@ -87,13 +89,13 @@ source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/stat
 6. Present for user approval
 
 ```bash
-source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/reflect.py $ARGUMENTS
+source ~/.secrets && python3 utils/reflect.py $ARGUMENTS
 ```
 
 ### For `/claude-langfuse:insights <trace_id>`:
 
 ```bash
-source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/insights.py $ARGUMENTS
+source ~/.secrets && python3 utils/insights.py $ARGUMENTS
 ```
 
 ## Signal Detection Patterns

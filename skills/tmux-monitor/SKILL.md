@@ -6,6 +6,8 @@ version: 1.0.0
 
 # tmux-monitor Skill
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 ## Purpose
 
 Provide comprehensive visibility into all active tmux sessions, running processes, and spawned agents. This skill enables checking what's running where without needing to manually inspect each session.
@@ -109,7 +111,7 @@ if [ -f ".tmux-dev-session.json" ]; then
 fi
 ```
 
-**Agent Metadata** (`{{HOME_TOOL_DIR}}/agents/*.json`):
+**Agent Metadata** (`$AGENT_HOME/agents/*.json`):
 ```bash
 if [ -f "/.claude/agents/${SESSION}.json" ]; then
     AGENT_TYPE=$(jq -r '.agent_type' "/.claude/agents/${SESSION}.json")
@@ -175,7 +177,7 @@ fi
 - **Panes**: 2 (agent | monitoring)
 - **Last Output**: "Analyzing auth.py dependencies..."
 - **Attach**: `tmux attach -t agent-1705160000`
-- **Metadata**: `{{HOME_TOOL_DIR}}/agents/agent-1705160000.json`
+- **Metadata**: `$AGENT_HOME/agents/agent-1705160000.json`
 
 ### 3. agent-1705161000
 - **Agent Type**: aider
@@ -217,7 +219,7 @@ tmux ls
 **Kill all completed agents**:
 ```bash
 for session in $(tmux ls | grep "^agent-" | cut -d: -f1); do
-    STATUS=$(jq -r '.status' "{{HOME_TOOL_DIR}}/agents/${session}.json" 2>/dev/null)
+    STATUS=$(jq -r '.status' "$AGENT_HOME/agents/${session}.json" 2>/dev/null)
     if [ "$STATUS" = "completed" ]; then
         tmux kill-session -t "$session"
     fi
@@ -311,7 +313,7 @@ Full report with all metadata, sample output, recommendations.
       "runtime": "15m",
       "directory": "/workspace/myapp",
       "worktree": "worktrees/agent-1705160000",
-      "metadata_file": "{{HOME_TOOL_DIR}}/agents/agent-1705160000.json"
+      "metadata_file": "$AGENT_HOME/agents/agent-1705160000.json"
     }
   ],
   "summary": {
@@ -347,7 +349,7 @@ This skill is used by:
 ## File Structure
 
 ```
-{{HOME_TOOL_DIR}}/agents/
+$AGENT_HOME/agents/
   agent-{timestamp}.json           # Agent metadata
 
 .tmux-dev-session.json             # Dev environment metadata (per project)

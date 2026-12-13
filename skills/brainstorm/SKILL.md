@@ -58,7 +58,10 @@ Recall+scan ─▶ detect type ─▶ scaffold stub ─▶ INVOKE /interview
 Recall prior learnings before brainstorming so you don't re-decide something already captured:
 
 ```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
+# recall is a sibling skill: path is relative to this skill's directory
+
+> Script and asset paths below are relative to this skill's directory.
+uv run "../recall/scripts/recall.py" \
   "<QUERY>" \
   --limit 5 --format markdown
 ```
@@ -120,7 +123,7 @@ Enough context from `$ARGUMENTS` + Step 2 → **skip this step**, go straight to
 
 ## Step 6: Scaffold the topic-stub
 
-1. **Read the ASCII library**: `{{HOME_TOOL_DIR}}/skills/brainstorm/assets/ascii-library.md` (8 subject-keyed sections). Copy the matching slice(s) into the stub's `## ASCII preview library` section.
+1. **Read the ASCII library**: `assets/ascii-library.md` (8 subject-keyed sections). Copy the matching slice(s) into the stub's `## ASCII preview library` section.
 2. **Resolve every `<placeholder>` from $ARGUMENTS + Step 2 BEFORE writing.** On-disk stub must contain no angle-bracket placeholders, no `TBD`, no `TODO`. A placeholder-laden stub wastes /interview's first round on re-derivation.
 3. Write to `.agents/specs/YYYY-MM-DD-<topic-slug>-stub.md`.
 
@@ -185,7 +188,7 @@ Three candidate approaches. **`/interview` MUST present these via AskUserQuestio
 
 ## ASCII preview library
 
-Inlined slices from `{{HOME_TOOL_DIR}}/skills/brainstorm/assets/ascii-library.md` that match this brainstorm's subject type(s). `/interview` uses these in subsequent AskUserQuestion `preview` fields.
+Inlined slices from `assets/ascii-library.md` that match this brainstorm's subject type(s). `/interview` uses these in subsequent AskUserQuestion `preview` fields.
 
 <paste the matching subject-type sections here>
 

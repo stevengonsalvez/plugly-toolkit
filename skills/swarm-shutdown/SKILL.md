@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-shutdown
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Gracefully shutdown a swarm team with optional force flag.
 
 ## Usage
@@ -29,7 +31,7 @@ When you receive this command:
 
 1. **Broadcast Shutdown Message**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source $AGENT_HOME/utils/swarm-lib.sh
 
    echo "Initiating graceful shutdown of $TEAM_ID..."
 
@@ -49,7 +51,7 @@ When you receive this command:
 3. **Verify Agent Status**
    ```bash
    # Check if agents have acknowledged
-   TEAM_DIR="{{HOME_TOOL_DIR}}/swarm/$TEAM_ID"
+   TEAM_DIR="$SWARM_BASE_DIR/$TEAM_ID"
 
    for inbox in "$TEAM_DIR"/inbox/*.jsonl; do
      AGENT=$(basename "$inbox" .jsonl)
@@ -152,11 +154,11 @@ Phase 5: Updating team state...
   SHUTDOWN COMPLETE
 ================================================================
 
-  Team data preserved at: {{HOME_TOOL_DIR}}/swarm/swarm-1738585396/
+  Team data preserved at: $SWARM_BASE_DIR/swarm-1738585396/
 
   Options:
     Archive team:    swarm-lib.sh archive swarm-1738585396
-    View final state: cat {{HOME_TOOL_DIR}}/swarm/swarm-1738585396/team.json
+    View final state: cat $SWARM_BASE_DIR/swarm-1738585396/team.json
     Restart:         /swarm-create --epic bd-epic-123
 
 ================================================================
@@ -213,7 +215,7 @@ swarm-lib.sh archive swarm-1738585396
 ### Delete Team
 ```bash
 # Permanently remove team data
-rm -rf {{HOME_TOOL_DIR}}/swarm/swarm-1738585396
+rm -rf "$SWARM_BASE_DIR/swarm-1738585396"
 ```
 
 ### Restart Team

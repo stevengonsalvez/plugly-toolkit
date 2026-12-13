@@ -6,12 +6,14 @@ user-invocable: true
 
 # /test-ainb — ainb 5-layer test runner
 
+> Script and asset paths below are relative to this skill's directory.
+
 When invoked, parse the user's arguments and dispatch to `scripts/run.sh`. The script does all the work — argv parsing, workspace autodetect, layer dispatch, formatted output. Do not narrate; just run it and surface output.
 
 ## Invocation
 
 ```bash
-{{HOME_TOOL_DIR}}/skills/test-ainb/scripts/run.sh [FLAGS]
+scripts/run.sh [FLAGS]
 ```
 
 Pass the user's arguments straight through. If user typed `/test-ainb` with no args, run with no args (defaults to `--layer quick` = L1 + L2).

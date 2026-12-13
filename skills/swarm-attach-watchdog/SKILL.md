@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-attach-watchdog
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Attach the v2 watchdog daemon to an existing swarm team without recreating it.
 Use this to recover an in-flight swarm whose agents keep stalling because there
 was no automatic stuck-pane detection in v1.
@@ -65,7 +67,7 @@ When the user runs this command:
 4. **Auto-detect verify command if not specified**
    ```bash
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh detect-verify-cmd "$PWD")
+     VERIFY_CMD=$(bash $AGENT_HOME/utils/swarm-lib.sh detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
    fi
    ```
@@ -80,7 +82,7 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
-   bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh attach-watchdog \
+   bash $AGENT_HOME/utils/swarm-lib.sh attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```
 
@@ -99,8 +101,8 @@ When the user runs this command:
 
    Commands:
      Attach to watchdog:  tmux attach -t swarm-XXXXXXXXXX-watchdog
-     Watchdog log:        tail -f {{HOME_TOOL_DIR}}/swarm/swarm-XXXXXXXXXX/watchdog.log
-     Kill watchdog only:  bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh kill-watchdog swarm-XXXXXXXXXX
+     Watchdog log:        tail -f $SWARM_BASE_DIR/swarm-XXXXXXXXXX/watchdog.log
+     Kill watchdog only:  bash $AGENT_HOME/utils/swarm-lib.sh kill-watchdog swarm-XXXXXXXXXX
      Status:              /swarm-status swarm-XXXXXXXXXX
 
    The watchdog will:
@@ -131,7 +133,7 @@ When the user runs this command:
 ## Troubleshooting
 
 **Watchdog session dies immediately**
-- Check `{{HOME_TOOL_DIR}}/swarm/<team-id>/watchdog.log` for the error
+- Check `$SWARM_BASE_DIR/<team-id>/watchdog.log` for the error
 - Common: `team.json` not found, `jq` missing, `tmux` not on PATH
 
 **False-stuck detections**
@@ -139,5 +141,5 @@ When the user runs this command:
 - Set `--provider generic` to fall back to pure pane-hash heuristic
 
 **Two watchdog sessions accidentally spawned**
-- Run `bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
+- Run `bash $AGENT_HOME/utils/swarm-lib.sh kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
 - The kill-watchdog command only targets `<team-id>-watchdog` — never touches workers

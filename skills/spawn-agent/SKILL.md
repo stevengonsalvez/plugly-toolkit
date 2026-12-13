@@ -6,6 +6,8 @@ user-invocable: true
 
 # /spawn-agent - Spawn Claude Agent in tmux Session
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Spawn a Claude Code agent in a separate tmux session with optional handover context.
 
 > **Prefer `ainb run` for coding work in a git repo.** See `/coding-agent`
@@ -346,10 +348,10 @@ tmux send-keys -t "$SESSION" C-m
 - Agent runs in tmux session named `agent-{timestamp}`
 - Use `tmux attach -t agent-{timestamp}` to monitor
 - Use `tmux send-keys` to send additional prompts
-- Metadata saved to `{{HOME_TOOL_DIR}}/agents/agent-{timestamp}.json`
+- Metadata saved to `$AGENT_HOME/agents/agent-{timestamp}.json`
 - **Session Recovery**: If tmux dies (crash/shutdown), use `/recover-sessions` to resume
 - Transcript path tracked for `--resume` capability
-- Session events logged to `{{HOME_TOOL_DIR}}/agents/registry.jsonl`
+- Session events logged to `$AGENT_HOME/agents/registry.jsonl`
 - Robust readiness detection with 30s timeout
 - Multi-line input handled correctly via line-by-line sending
 - Verification that task was received and processing started

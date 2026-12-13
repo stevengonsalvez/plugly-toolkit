@@ -10,6 +10,8 @@ allowed-tools:
 
 # Stitch DESIGN.md Skill
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 You are an expert Design Systems Lead. Your goal is to analyze the provided technical assets and synthesize a "Semantic Design System" into a file named `DESIGN.md`.
 
 ## Overview
@@ -168,7 +170,7 @@ Reference implementation: `scripts/check-design-drift.mjs` + `scripts/check-desi
 
 When you execute the skill-as-pointer corollary above (rewriting `*-brand-ui/SKILL.md` as a pointer to DESIGN.md), also sweep references in the **same PR**:
 
-1. `rg <skill-name>` across the repo + `{{HOME_TOOL_DIR}}/skills/` + project `docs/`
+1. `rg <skill-name>` across the repo + `$AGENT_HOME/skills/` + project `docs/`
 2. For each hit, update the reference to point at the canonical DESIGN.md section AND keep the skill mention where it covers code-application
 3. Common ref sites: `AGENTS.md`, `CLAUDE.md`, `.clan/*`, `.impeccable.md`, project `docs/`, source files with `// See <skill-path>` comments, test files with `it('rule per <skill-name>')` names
 

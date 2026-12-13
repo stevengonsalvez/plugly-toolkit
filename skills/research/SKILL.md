@@ -11,6 +11,10 @@ user-invocable: true
 
 # Research
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
+> Script and asset paths below are relative to this skill's directory.
+
 Runbook: recall prior art → gather requirements → decompose → spawn 3-6 parallel Task agents → synthesize → write one cited document. Main agent synthesizes; sub-agents do the deep reading.
 
 ## When NOT to use this skill
@@ -29,7 +33,8 @@ Runbook: recall prior art → gather requirements → decompose → spawn 3-6 pa
 Recall prior learnings so you don't re-learn or re-decide something already captured:
 
 ```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
+# recall is a sibling skill: path is relative to this skill's directory
+uv run "../recall/scripts/recall.py" \
   "<QUERY>" \
   --limit 5 --format markdown
 ```
@@ -42,7 +47,7 @@ uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
 Optional local-docs search (complements the KB when the repo keeps `docs/solutions/`):
 
 ```bash
-bash "{{HOME_TOOL_DIR}}/skills/research/scripts/search-learnings.sh" "<query>"
+bash "scripts/search-learnings.sh" "<query>"
 ```
 
 <!-- recall:end -->
@@ -153,7 +158,7 @@ Scan web results from the last hour for repo URLs and surface them:
 ```bash
 REPO_URLS=""
 while IFS= read -r file; do
-  URLS=$(bash "$HOME/{{TOOL_DIR}}/utils/detect-repo-urls.sh" "$file")
+  URLS=$(bash "$AGENT_HOME/utils/detect-repo-urls.sh" "$file")
   [ -n "$URLS" ] && REPO_URLS+="${URLS}"$'\n'
 done < <(find /tmp -name "web-research-results-*.txt" -mmin -60 2>/dev/null)
 

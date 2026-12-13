@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-inbox
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Read your inbox or send messages to other team members.
 
 ## Usage
@@ -70,7 +72,7 @@ When you receive `/swarm-inbox` (no send args):
 
 2. **Read Messages**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source $AGENT_HOME/utils/swarm-lib.sh
 
    MESSAGES=$(swarm_read_inbox "$TEAM_ID" "$AGENT_NAME" --last 20)
 
@@ -193,6 +195,6 @@ done
 
 | File | Description |
 |------|-------------|
-| `{{HOME_TOOL_DIR}}/swarm/{team-id}/inbox/leader.jsonl` | Leader's inbox |
-| `{{HOME_TOOL_DIR}}/swarm/{team-id}/inbox/agent-1.jsonl` | Agent 1's inbox |
-| `{{HOME_TOOL_DIR}}/swarm/{team-id}/inbox/agent-N.jsonl` | Agent N's inbox |
+| `$SWARM_BASE_DIR/{team-id}/inbox/leader.jsonl` | Leader's inbox |
+| `$SWARM_BASE_DIR/{team-id}/inbox/agent-1.jsonl` | Agent 1's inbox |
+| `$SWARM_BASE_DIR/{team-id}/inbox/agent-N.jsonl` | Agent N's inbox |

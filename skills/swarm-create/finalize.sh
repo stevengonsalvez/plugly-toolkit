@@ -195,7 +195,7 @@ $(BEADS_DIR="$(jq -r '.beads_dir // ""' "$TEAM_JSON")" bd list --json 2>/dev/nul
 git log --oneline ${BASE_COMMIT}..HEAD
 
 # If worktree isolation, run actual merge when ready:
-bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh merge-worktrees ${TEAM_ID}
+bash $AGENT_HOME/utils/swarm-lib.sh merge-worktrees ${TEAM_ID}
 
 # Push branch + open PR
 git push origin HEAD

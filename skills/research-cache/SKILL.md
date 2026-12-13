@@ -6,17 +6,19 @@ user-invocable: true
 
 # Research Cache
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Manage the global repository analysis cache used by the `/research` command.
 
 ## Overview
 
 The research cache stores analysis results from external repositories discovered during web research. This prevents re-analyzing the same repositories and speeds up research workflows.
 
-**Cache Location**: `{{HOME_TOOL_DIR}}/research-cache/`
+**Cache Location**: `$AGENT_HOME/research-cache/`
 
 **Cache Structure**:
 ```
-{{HOME_TOOL_DIR}}/research-cache/
+$AGENT_HOME/research-cache/
   <owner>-<repo>-<commit-short>/
     analysis.md          # Focused analysis document
     metadata.json        # Cache metadata (timestamps, query hash)
@@ -45,14 +47,14 @@ When the `/research` command discovers external repositories:
 ### View Cache Statistics
 
 ```bash
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 ```
 
 **Output**:
 ```
 Cache Statistics
 
-Directory: {{HOME_TOOL_DIR}}/research-cache
+Directory: $AGENT_HOME/research-cache
 
 Entries:
   Total:   15
@@ -72,15 +74,15 @@ Configuration:
 
 ```bash
 # List valid entries only
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh list
+bash $AGENT_HOME/utils/repo-analysis-cache.sh list
 
 # Include expired entries
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh list --expired
+bash $AGENT_HOME/utils/repo-analysis-cache.sh list --expired
 ```
 
 **Output**:
 ```
-Cache Directory: {{HOME_TOOL_DIR}}/research-cache
+Cache Directory: $AGENT_HOME/research-cache
 
 CACHE KEY                      STATUS          CREATED              QUERY HASH
 ----------                     ------          -------              ----------
@@ -93,10 +95,10 @@ golang-go-i7j8k9l              EXPIRED         2025-12-20T09:15:00  3c1e5f2a
 
 ```bash
 # Purge only expired entries (older than max age)
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge
+bash $AGENT_HOME/utils/repo-analysis-cache.sh purge
 
 # Force purge all entries
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
+bash $AGENT_HOME/utils/repo-analysis-cache.sh purge --force
 ```
 
 **Output**:
@@ -114,7 +116,7 @@ Purge Summary:
 ```bash
 # Get path to cached analysis
 CACHE_KEY="facebook-react-a1b2c3d"
-ANALYSIS_PATH=$(bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh get "$CACHE_KEY")
+ANALYSIS_PATH=$(bash $AGENT_HOME/utils/repo-analysis-cache.sh get "$CACHE_KEY")
 
 if [ $? -eq 0 ]; then
     echo "Found cached analysis: $ANALYSIS_PATH"
@@ -129,7 +131,7 @@ fi
 ```bash
 # Check if cache entry exists
 CACHE_KEY="facebook-react-a1b2c3d"
-if bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists "$CACHE_KEY"; then
+if bash $AGENT_HOME/utils/repo-analysis-cache.sh exists "$CACHE_KEY"; then
     echo "Cache hit: $CACHE_KEY"
 else
     echo "Cache miss: $CACHE_KEY"
@@ -137,7 +139,7 @@ fi
 
 # Check with query hash matching
 QUERY_HASH="f3a8c91e"
-if bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists "$CACHE_KEY" "$QUERY_HASH"; then
+if bash $AGENT_HOME/utils/repo-analysis-cache.sh exists "$CACHE_KEY" "$QUERY_HASH"; then
     echo "Cache hit with matching query"
 else
     echo "Cache miss or query mismatch"
@@ -151,7 +153,7 @@ fi
 REPO_URL="https://github.com/facebook/react"
 COMMIT_HASH="a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0"
 
-CACHE_KEY=$(bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh key "$REPO_URL" "$COMMIT_HASH")
+CACHE_KEY=$(bash $AGENT_HOME/utils/repo-analysis-cache.sh key "$REPO_URL" "$COMMIT_HASH")
 echo "Cache key: $CACHE_KEY"
 # Output: facebook-react-a1b2c3d
 ```
@@ -196,16 +198,16 @@ Cache entries are automatically invalidated when:
 
 ```bash
 # View what's cached
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh list
+bash $AGENT_HOME/utils/repo-analysis-cache.sh list
 
 # Check stats before purging
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 
 # Purge expired only
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge
+bash $AGENT_HOME/utils/repo-analysis-cache.sh purge
 
 # Force clean slate
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
+bash $AGENT_HOME/utils/repo-analysis-cache.sh purge --force
 ```
 
 ## Configuration
@@ -216,12 +218,12 @@ bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
 # Override cache directory
 export CLAUDE_RESEARCH_CACHE="/custom/cache/path"
 
-# Default: {{HOME_TOOL_DIR}}/research-cache
+# Default: $AGENT_HOME/research-cache
 ```
 
 ### Cache Settings
 
-Edit `{{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh`:
+Edit `$AGENT_HOME/utils/repo-analysis-cache.sh`:
 
 ```bash
 # Cache TTL in seconds (7 days)
@@ -240,10 +242,10 @@ MAX_CACHE_AGE=$((30 * 24 * 60 * 60))
 **Check**:
 ```bash
 # Verify cache exists
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 
 # Check if entry is valid
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists <cache-key>
+bash $AGENT_HOME/utils/repo-analysis-cache.sh exists <cache-key>
 ```
 
 **Fix**:
@@ -258,16 +260,16 @@ bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists <cache-key>
 **Check**:
 ```bash
 # View cache size
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 ```
 
 **Fix**:
 ```bash
 # Purge expired entries
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge
+bash $AGENT_HOME/utils/repo-analysis-cache.sh purge
 
 # Or force purge all
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
+bash $AGENT_HOME/utils/repo-analysis-cache.sh purge --force
 ```
 
 ### Corrupted Cache Entry
@@ -277,10 +279,10 @@ bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
 **Fix**:
 ```bash
 # Manually remove corrupted entry
-rm -rf {{HOME_TOOL_DIR}}/research-cache/<cache-key>
+rm -rf $AGENT_HOME/research-cache/<cache-key>
 
 # Reinitialize cache
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh init
+bash $AGENT_HOME/utils/repo-analysis-cache.sh init
 ```
 
 ## Integration with /research Command
@@ -314,7 +316,7 @@ No manual intervention required for normal research workflows.
 
 ```bash
 # Get all valid cache keys
-for cache_dir in {{HOME_TOOL_DIR}}/research-cache/*; do
+for cache_dir in $AGENT_HOME/research-cache/*; do
     if [ -f "$cache_dir/metadata.json" ]; then
         CACHE_KEY=$(basename "$cache_dir")
         AGE=$(jq -r '.created_at' "$cache_dir/metadata.json")
@@ -327,7 +329,7 @@ done
 
 ```bash
 # Export to JSON
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats > cache-stats.txt
+bash $AGENT_HOME/utils/repo-analysis-cache.sh stats > cache-stats.txt
 
 # Parse for monitoring
 grep "Total:" cache-stats.txt
@@ -337,14 +339,14 @@ grep "Total:" cache-stats.txt
 
 ```bash
 # Find all React-related analyses
-grep -r "React" {{HOME_TOOL_DIR}}/research-cache/*/analysis.md
+grep -r "React" $AGENT_HOME/research-cache/*/analysis.md
 
 # Find analyses newer than N days
-find {{HOME_TOOL_DIR}}/research-cache -name "metadata.json" -mtime -7 -exec jq -r '.repo_url' {} \;
+find $AGENT_HOME/research-cache -name "metadata.json" -mtime -7 -exec jq -r '.repo_url' {} \;
 ```
 
 ## See Also
 
 - `/research` - Main research command that uses cache
 - `code-archaeologist` - Agent that generates cached analyses
-- `{{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh` - Cache utility script
+- `$AGENT_HOME/utils/repo-analysis-cache.sh` - Cache utility script

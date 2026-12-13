@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-status
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Display a comprehensive status dashboard for a swarm team.
 
 ## Usage
@@ -26,7 +28,7 @@ When you receive this command:
 
 1. **Load Team Data**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source $AGENT_HOME/utils/swarm-lib.sh
 
    if [ -n "$TEAM_ID" ]; then
      STATUS=$(swarm_get_status "$TEAM_ID")
@@ -120,7 +122,7 @@ COMMANDS
 ```bash
 get_full_status() {
   local team_id="$1"
-  local team_dir="{{HOME_TOOL_DIR}}/swarm/$team_id"
+  local team_dir="$SWARM_BASE_DIR/$team_id"
 
   # Basic team info
   local team_json=$(cat "$team_dir/team.json")

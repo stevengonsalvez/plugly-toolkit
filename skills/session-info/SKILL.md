@@ -6,6 +6,8 @@ user-invocable: true
 
 # Session Info Command
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+
 Display current session context including git status, recent work, and development context.
 
 ## What to Display
@@ -23,8 +25,8 @@ Immediately show:
    - Recent commits (last 3)
 
 3. **Context Files** (if they exist)
-   - `{{HOME_TOOL_DIR}}/CLAUDE.md` summary
-   - `{{HOME_TOOL_DIR}}/TODO.md` items
+   - `$AGENT_HOME/CLAUDE.md` summary
+   - `$AGENT_HOME/TODO.md` items
    - `TODO.md` items
 
 4. **Recent GitHub Issues** (if `gh` available)
