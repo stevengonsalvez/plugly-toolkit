@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -16,13 +17,16 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = REPO_ROOT / "scripts" / "generate-opencode-agents"
+ASSERT = REPO_ROOT / "scripts" / "assert-opencode-agents"
+MUTATIONS = REPO_ROOT / "scripts" / "check-opencode-policy-mutations"
 CLAUDE_AGENTS = REPO_ROOT / "packages" / "toolkit-agents" / ".apm" / "agents"
 OPENCODE_AGENTS = REPO_ROOT / "packages" / "toolkit-agents-opencode" / ".apm" / "agents"
 # Frontmatter keys of the published OpenCode AgentConfig (https://opencode.ai/config.json) this generator may write.
 OPENCODE_KEYS = {"description", "mode", "color", "permission"}
 EDIT_TOOLS = {"Write", "Edit", "MultiEdit"}
 POLICY = json.loads((REPO_ROOT / "scripts" / "opencode-agent-policy.json").read_text(encoding="utf-8"))
-# The invariant, written down independently of the generator: these agents never edit, and only some run commands.
+# The invariant, written down independently of the generator and the policy file: these agents never edit, and only some
+# run commands. Adding Edit or Bash to one of them must fail here, not pass by regenerating.
 READ_ONLY_BASH = {"code-reviewer": True, "code-archaeologist": True, "deep-reasoner": True, "web-search-researcher": False}
 
 
@@ -39,18 +43,34 @@ def load_generator() -> ModuleType:
     return load_script(GENERATOR)
 
 
-ASSERT = REPO_ROOT / "scripts" / "assert-opencode-agents"
-
-
 def split(path: Path) -> tuple[str, str]:
     head, _, body = path.read_text(encoding="utf-8").removeprefix("---\n").partition("\n---\n")
     return head, body
+
+
+def split_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
 
 
 def claude_tools(path: Path) -> list[str] | None:
     gen = load_generator()
     fields = gen.parse_frontmatter(split(path)[0], path)
     return gen.tool_names(fields["tools"], path) if "tools" in fields else None
+
+
+def expected_mapping(entry: dict) -> dict:
+    """The permission block a policy entry stands for, built here and not by the generator."""
+    perms = load_generator().PERMISSIONS
+    if entry["mode"] == "writer":
+        return {p: "deny" for p in perms if p not in entry["inherit"]}
+    out: dict = {"*": "deny"}
+    for permission, pattern, action in entry["rules"]:
+        if permission == "read":
+            out.setdefault("read", {})[pattern] = action
+        else:
+            assert pattern == "*"
+            out[permission] = action
+    return out
 
 
 CLAUDE_FILES = sorted(CLAUDE_AGENTS.rglob("*.md"))
@@ -79,24 +99,23 @@ def test_claude_agents_keep_a_tool_list_claude_code_enforces(path: Path) -> None
     assert not re.search(r"^mode:", head, re.M)
 
 
-def denied(path: Path) -> set[str]:
-    fm = yaml.safe_load(split(path)[0])
-    assert set(fm["permission"].values()) == {"deny"}
-    return set(fm["permission"])
-
-
 @pytest.mark.parametrize("path", CLAUDE_FILES, ids=lambda p: p.name)
-def test_opencode_agent_denies_what_its_claude_source_leaves_out(path: Path) -> None:
+def test_opencode_agent_carries_exactly_the_permissions_its_policy_entry_stands_for(path: Path) -> None:
     gen = load_generator()
     name, _ = gen.render(path)
     fm = yaml.safe_load(split(OPENCODE_AGENTS / f"{name}.md")[0])
     assert set(fm) <= OPENCODE_KEYS and "tools" not in fm
     assert fm["mode"] == "subagent"
     assert isinstance(fm["description"], str) and fm["description"]
-    enabled = {p for p in gen.PERMISSIONS if p not in denied(OPENCODE_AGENTS / f"{name}.md")}
+    assert fm["permission"] == expected_mapping(POLICY[name])
+    if POLICY[name]["mode"] == "read-only":
+        assert list(fm["permission"])[0] == "*"
     fields = gen.parse_frontmatter(split(path)[0], path)
-    assert enabled == gen.enabled_permissions(gen.tool_names(fields["tools"], path), path)
-    assert enabled == set(POLICY[name]), f"{name}: the generated tools differ from scripts/opencode-agent-policy.json"
+    enabled = gen.enabled_permissions(gen.tool_names(fields["tools"], path), path)
+    entry = POLICY[name]
+    granted = set(entry["inherit"]) if entry["mode"] == "writer" else {r[0] for r in entry["rules"]}
+    assert enabled == granted, f"{name}: the Claude tools differ from scripts/opencode-agent-policy.json"
+    assert (entry["mode"] == "writer") is ("edit" in enabled)
     if "color" in fm:
         assert re.fullmatch(r"#[0-9a-fA-F]{6}", fm["color"])
 
@@ -106,45 +125,98 @@ def test_policy_names_exactly_the_agents_there_are() -> None:
 
 
 @pytest.mark.parametrize("name,bash", READ_ONLY_BASH.items())
-def test_read_only_agents_deny_edit_and_keep_bash_no_wider_than_claude(name: str, bash: bool) -> None:
-    """Hardcoded on purpose: adding Edit or Bash to one of these must fail here, not pass by regenerating."""
+def test_read_only_agents_deny_everything_but_an_allow_list_and_keep_bash_no_wider_than_claude(name: str, bash: bool) -> None:
     path = next(p for p in CLAUDE_FILES if load_generator().render(p)[0] == name)
     listed = set(claude_tools(path) or [])
     assert not listed & EDIT_TOOLS, f"{name} gained a write tool in its Claude source"
     assert ("Bash" in listed) is bash
-    generated = denied(OPENCODE_AGENTS / f"{name}.md")
-    assert "edit" in generated
-    assert ("bash" in generated) is (not bash)
-    assert "edit" not in POLICY[name] and ("bash" in POLICY[name]) is bash
+    entry = POLICY[name]
+    assert entry["mode"] == "read-only"
+    permission = yaml.safe_load(split(OPENCODE_AGENTS / f"{name}.md")[0])["permission"]
+    assert list(permission)[0] == "*" and permission["*"] == "deny"
+    assert ("bash" in permission) is bash
+    if bash:
+        assert permission["bash"] == "ask"
+    assert "edit" not in permission and "task" not in permission
+    assert permission["read"]["*.env"] == "ask"
+    assert all(a != "allow" or p in {"read", "grep", "glob", "list"} for p, _, a in entry["rules"])
 
 
-def test_a_read_only_agent_that_gains_edit_or_bash_is_caught(sandbox: ModuleType) -> None:
-    src = next(p for p in CLAUDE_FILES if p.name == "code-reviewer.md")
+def generated_permission(sandbox_module: ModuleType, text: str, name: str = "a") -> dict:
+    (sandbox_module.SRC / f"{name}.md").write_text(text, encoding="utf-8")
+    return yaml.safe_load(next(iter(sandbox_module.generate().values())).split("---\n")[1])["permission"]
+
+
+def test_a_read_only_agent_that_gains_edit_or_bash_no_longer_matches_its_policy(sandbox: ModuleType) -> None:
+    src = split_text(next(p for p in CLAUDE_FILES if p.name == "code-reviewer.md"))
+    base = "tools: LS, Read, Grep, Glob, Bash"
+    want = expected_mapping(POLICY["code-reviewer"])
+    assert generated_permission(sandbox, src) == want
     for extra in ("Edit", "Write", "MultiEdit"):
-        agent(sandbox, "a", split_text(src).replace("tools: LS, Read, Grep, Glob, Bash", f"tools: LS, Read, Grep, Glob, Bash, {extra}"))
-        fm = yaml.safe_load(next(iter(sandbox.generate().values())).split("---\n")[1])
-        assert "edit" not in fm.get("permission", {}), "the generator did not follow the source"
-        assert {p for p in sandbox.PERMISSIONS if p not in fm.get("permission", {})} != set(POLICY["code-reviewer"])
-    agent(sandbox, "a", split_text(src).replace("tools: LS, Read, Grep, Glob, Bash", "tools: LS, Read, Grep, Glob"))
-    fm = yaml.safe_load(next(iter(sandbox.generate().values())).split("---\n")[1])
-    assert {p for p in sandbox.PERMISSIONS if p not in fm["permission"]} != set(POLICY["code-reviewer"])
+        assert generated_permission(sandbox, src.replace(base, f"{base}, {extra}")) != want
+    assert generated_permission(sandbox, src.replace(base, "tools: LS, Read, Grep, Glob")) != want
+    web = split_text(next(p for p in CLAUDE_FILES if p.name == "web-search-researcher.md"))
+    wbase = "tools: WebSearch, WebFetch, TodoWrite, Read, Grep, Glob, LS"
+    assert generated_permission(sandbox, web) == expected_mapping(POLICY["web-search-researcher"])
+    assert generated_permission(sandbox, web.replace(wbase, f"{wbase}, Bash")) != expected_mapping(POLICY["web-search-researcher"])
 
 
-def split_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+def bare_baseline(check: ModuleType) -> list[dict]:
+    return [{"permission": "*", "pattern": "*", "action": "allow"}] + [
+        {"permission": p, "pattern": "*", "action": "ask"} for p in check.PERMISSIONS
+    ]
 
 
-def test_the_cli_check_flags_a_loosened_or_missing_deny() -> None:
+def resolved(entry: dict, check: ModuleType) -> list[dict]:
+    """What OpenCode resolves for an agent whose frontmatter is the policy entry's permission block."""
+    rules = bare_baseline(check)
+    if entry["mode"] == "writer":
+        return rules + [{"permission": p, "pattern": "*", "action": "deny"} for p in check.PERMISSIONS if p not in entry["inherit"]]
+    return rules + [{"permission": "*", "pattern": "*", "action": "deny"}] + [
+        {"permission": p, "pattern": pat, "action": a} for p, pat, a in entry["rules"]
+    ]
+
+
+def test_the_cli_check_accepts_what_the_policy_describes() -> None:
     check = load_script(ASSERT)
-    ask = [{"permission": "*", "action": "allow", "pattern": "*"}] + [{"permission": p, "action": "ask", "pattern": "*"} for p in check.PERMISSIONS]
-    enabled = set(POLICY["code-reviewer"])
-    denies = [{"permission": p, "action": "deny", "pattern": "*"} for p in check.PERMISSIONS if p not in enabled]
-    assert check.violations("code-reviewer", enabled, ask + denies) == []
-    assert check.violations("code-reviewer", enabled, ask) != []
-    assert any("edit" in v for v in check.violations("code-reviewer", enabled, ask + denies[:0] + [{"permission": "edit", "action": "allow", "pattern": "*"}]))
-    assert any("bash" in v for v in check.violations("code-reviewer", enabled - {"bash"}, ask + denies))
-    loosened = ask + denies + [{"permission": "bash", "action": "allow", "pattern": "*"}]
-    assert any("bash resolves to allow" in v for v in check.violations("code-reviewer", enabled, loosened))
+    for name, entry in POLICY.items():
+        assert check.violations(name, entry, resolved(entry, check), bare_baseline(check)) == [], name
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"permission": "bash", "pattern": "git *", "action": "allow"},
+        {"permission": "read", "pattern": "*.env", "action": "allow"},
+        {"permission": "edit", "pattern": "docs/*", "action": "allow"},
+        {"permission": "mcp__tracker__create_issue", "pattern": "*", "action": "allow"},
+        {"permission": "webfetch", "pattern": "*", "action": "allow"},
+    ],
+    ids=["scoped-bash", "env-read", "scoped-edit", "mcp-tool", "tool-level"],
+)
+def test_the_cli_check_flags_any_allow_the_policy_does_not_list(extra: dict) -> None:
+    check = load_script(ASSERT)
+    for name in ("code-reviewer", "web-search-researcher"):
+        rules = resolved(POLICY[name], check) + [extra]
+        assert check.violations(name, POLICY[name], rules, bare_baseline(check)) != [], (name, extra)
+
+
+def test_the_cli_check_flags_a_missing_deny_all_and_a_writer_that_gains_a_tool() -> None:
+    check = load_script(ASSERT)
+    entry = POLICY["code-reviewer"]
+    rules = [r for r in resolved(entry, check) if not (r["permission"] == "*" and r["action"] == "deny")]
+    assert check.violations("code-reviewer", entry, rules, bare_baseline(check)) != []
+    writer = POLICY["fast-worker"]
+    rules = resolved(writer, check) + [{"permission": "webfetch", "pattern": "*", "action": "allow"}]
+    assert check.violations("fast-worker", writer, rules, bare_baseline(check)) != []
+    unmet = resolved(writer, check)[:-1]
+    assert check.violations("fast-worker", writer, unmet, bare_baseline(check)) != []
+
+
+@pytest.mark.skipif(not os.environ.get("OPENCODE_BIN"), reason="needs the OpenCode CLI: set OPENCODE_BIN")
+def test_every_policy_mutation_is_rejected_by_the_real_cli() -> None:
+    out = subprocess.run([str(MUTATIONS), os.environ["OPENCODE_BIN"]], capture_output=True, text=True)
+    assert out.returncode == 0, out.stdout + out.stderr
 
 
 @pytest.fixture
@@ -179,7 +251,7 @@ def test_block_list_tools_and_named_color(sandbox: ModuleType) -> None:
     agent(sandbox, "a", "---\nname: a\ndescription: d\ncolor: yellow\ntools:\n  - Read\n  - Grep\n---\nb\n")
     fm = yaml.safe_load(next(iter(sandbox.generate().values())).split("---\n")[1])
     assert fm["color"] == "#EAB308"
-    assert "read" not in fm["permission"] and "grep" not in fm["permission"] and fm["permission"]["bash"] == "deny"
+    assert fm["permission"]["*"] == "deny" and fm["permission"]["grep"] == "allow" and "bash" not in fm["permission"]
 
 
 def test_an_agent_without_tools_stays_unrestricted(sandbox: ModuleType) -> None:

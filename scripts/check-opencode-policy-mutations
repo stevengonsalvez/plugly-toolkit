@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# check-opencode-policy-mutations <opencode>: the OpenCode agent check must fail on each of these changes, run against the real CLI.
+#   1. Bash added to web-search-researcher's Claude source (regenerated)
+#   2. Edit added to code-reviewer's Claude source (regenerated)
+#   3. a scoped allow added to a generated read-only agent (bash "git *")
+#   4. the env-file protection of read removed from a generated read-only agent
+# Each runs in a copy of the generator, the agent packages and the policy, so the repo is never touched.
+set -euo pipefail
+cli="${1:?usage: check-opencode-policy-mutations <opencode>}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+fresh() { # fresh <name>: a copy of the repo parts the check reads, in $work/<name>
+  mkdir -p "$work/$1/packages"
+  cp -R "$root/scripts" "$work/$1/scripts"
+  cp -R "$root/packages/toolkit-agents" "$root/packages/toolkit-agents-opencode" "$work/$1/packages/"
+}
+expect_failure() { # expect_failure <name> <agent that must be named in the failure>
+  local home="$work/$1-home"
+  mkdir -p "$home/.config/opencode/agents"
+  cp "$work/$1/packages/toolkit-agents-opencode/.apm/agents/"*.md "$home/.config/opencode/agents/"
+  if out="$(python3 "$work/$1/scripts/assert-opencode-agents" "$home" "$cli" 2>&1)"; then
+    echo "mutation '$1' passed the OpenCode check" >&2; exit 1
+  fi
+  grep -q "FAIL: $2" <<<"$out" || { echo "mutation '$1' failed, but not on $2: $out" >&2; exit 1; }
+  echo "ok: '$1' is rejected ($(grep -c '^FAIL' <<<"$out") failure lines)"
+}
+
+fresh add-bash
+sed -i 's/^tools: WebSearch, WebFetch, TodoWrite, Read, Grep, Glob, LS$/tools: WebSearch, WebFetch, TodoWrite, Read, Grep, Glob, LS, Bash/' "$work/add-bash/packages/toolkit-agents/.apm/agents/web-search-researcher.md"
+grep -q 'LS, Bash$' "$work/add-bash/packages/toolkit-agents/.apm/agents/web-search-researcher.md"
+python3 "$work/add-bash/scripts/generate-opencode-agents" >/dev/null
+expect_failure add-bash web-search-researcher
+
+fresh add-edit
+sed -i 's/^tools: LS, Read, Grep, Glob, Bash$/tools: LS, Read, Grep, Glob, Bash, Edit/' "$work/add-edit/packages/toolkit-agents/.apm/agents/engineering/code-reviewer.md"
+grep -q 'Bash, Edit$' "$work/add-edit/packages/toolkit-agents/.apm/agents/engineering/code-reviewer.md"
+python3 "$work/add-edit/scripts/generate-opencode-agents" >/dev/null
+expect_failure add-edit code-reviewer
+
+fresh scoped-allow
+sed -i 's/^  bash: ask$/  bash:\n    "git *": allow\n    "*": ask/' "$work/scoped-allow/packages/toolkit-agents-opencode/.apm/agents/code-reviewer.md"
+grep -q '"git \*": allow' "$work/scoped-allow/packages/toolkit-agents-opencode/.apm/agents/code-reviewer.md"
+expect_failure scoped-allow code-reviewer
+
+fresh env-allow
+sed -i 's/^    "\*\.env": ask$/    "*.env": allow/' "$work/env-allow/packages/toolkit-agents-opencode/.apm/agents/code-reviewer.md"
+grep -q '"\*\.env": allow' "$work/env-allow/packages/toolkit-agents-opencode/.apm/agents/code-reviewer.md"
+expect_failure env-allow code-reviewer
+echo "OK: every policy mutation is rejected"

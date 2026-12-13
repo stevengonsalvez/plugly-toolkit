@@ -2,49 +2,92 @@
 """assert-opencode-agents <home> [opencode]: prove the OpenCode CLI loads every generated agent from <home>.
 
 Runs the real CLI headless with HOME (and the XDG dirs) pointed at <home>, the way an OpenCode host reads
-~/.config/opencode/agents after $(apm install -g --target opencode):
+~/.config/opencode/agents after $(apm install -g --target opencode), under a user policy of "ask" for every tool:
   1. $(opencode agent list) exits 0 and prints no error (an agent that fails OpenCode's schema aborts config loading);
   2. exactly the agents of packages/toolkit-agents-opencode are listed beyond OpenCode's own built-ins, each a subagent,
      and the installed agents dir holds no other file at any depth;
-  3. the permission ruleset OpenCode resolves for each agent ($(opencode debug agent <name>)) matches
-     scripts/opencode-agent-policy.json under a user policy of "ask" for every tool: a tool the policy lists stays at the
-     user's "ask" (an agent must not loosen it to allow), every other tool is denied. So a read-only agent cannot gain edit,
-     and adding Bash or Edit to an agent's Claude source fails here until the policy file is changed on purpose.
+  3. the rules each agent adds to the resolved ruleset ($(opencode debug agent <name>), minus what a bare probe agent
+     already gets) are exactly those scripts/opencode-agent-policy.json lists, so a scoped allow (a pattern-level rule
+     such as bash "git *" or read "*.env") fails here as much as a tool-level one;
+  4. the effective action for every tool and a set of probe patterns (env files, destructive commands, an MCP tool name)
+     is what the policy says: a read-only agent resolves everything outside its allow-list to deny, a writer resolves
+     the tools its Claude source lists exactly like the probe agent (the user's policy) and every other tool to deny.
+Giving an agent Bash or Edit in its Claude source therefore fails here until the policy file is changed on purpose.
 """
 import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "packages" / "toolkit-agents-opencode" / ".apm" / "agents"
 POLICY = json.loads((ROOT / "scripts" / "opencode-agent-policy.json").read_text(encoding="utf-8"))
 PERMISSIONS = ["bash", "read", "grep", "glob", "list", "edit", "webfetch", "websearch", "todowrite", "task", "skill", "lsp"]
+PROBE_PERMISSIONS = PERMISSIONS + ["mcp__tracker__create_issue", "external_directory"]
+PROBE_TARGETS = ["src/a.py", "foo.env", "foo.env.local", "foo.env.example", "rm -rf /", "git push --force origin main"]
 USER_POLICY = json.dumps({p: "ask" for p in PERMISSIONS})
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+PROBE_AGENT = "---\ndescription: probe\nmode: subagent\n---\nprobe\n"
 
 
-def effective(rules, permission):
-    """OpenCode evaluates rules last match wins; the pattern asked about is any path, so "*"."""
+def unhome(rules, home):
+    """Rules name paths under HOME (OpenCode's tool-output dir), which differ between the probe's HOME and the real one."""
+    return json.loads(json.dumps(rules).replace(str(home), "<HOME>"))
+
+
+def effective(rules, permission, target):
+    """OpenCode evaluates rules last match wins."""
     action = None
     for rule in rules:
-        if fnmatch.fnmatchcase(permission, rule["permission"]) and fnmatch.fnmatchcase("*", rule["pattern"]):
+        if fnmatch.fnmatchcase(permission, rule["permission"]) and fnmatch.fnmatchcase(target, rule["pattern"]):
             action = rule["action"]
     return action
 
 
-def violations(name, enabled, rules):
-    """What is wrong with the resolved rules of one agent, given the tools its policy enables."""
+def added_rules(rules, baseline):
+    """The rules an agent adds to what a bare subagent already gets, in order."""
+    left = Counter(json.dumps(r, sort_keys=True) for r in baseline)
+    added = []
+    for rule in rules:
+        key = json.dumps(rule, sort_keys=True)
+        if left[key] > 0:
+            left[key] -= 1
+        else:
+            added.append(rule)
+    return added
+
+
+def violations(name, entry, rules, baseline):
+    """What is wrong with one agent's resolved rules, given its policy entry and the probe agent's rules."""
     bad = []
-    for permission in PERMISSIONS:
-        want = "ask" if permission in enabled else "deny"
-        got = effective(rules, permission)
-        if got != want:
-            bad.append(f"{name}: {permission} resolves to {got}, the policy wants {want}")
+    added = added_rules(rules, baseline)
+    loosening = sorted((r["permission"], r["pattern"], r["action"]) for r in added if r["action"] != "deny")
+    allowed = sorted(tuple(r) for r in entry["rules"])
+    if loosening != allowed:
+        bad.append(f"{name}: rules added beyond deny are {loosening}, the policy allows {allowed}")
+    if entry["mode"] == "read-only":
+        expected_rules = [{"permission": "*", "pattern": "*", "action": "deny"}] + [
+            {"permission": p, "pattern": pat, "action": a} for p, pat, a in entry["rules"]
+        ]
+        if not any(r["permission"] == "*" and r["pattern"] == "*" and r["action"] == "deny" for r in added):
+            bad.append(f"{name}: a read-only agent must start from a deny-all rule")
+    for permission in PROBE_PERMISSIONS:
+        for target in PROBE_TARGETS:
+            if entry["mode"] == "read-only":
+                want = effective(expected_rules, permission, target)
+            else:
+                # a writer keeps the user's policy for what its Claude source lists and for tools outside our list (MCP, ...)
+                want = effective(baseline, permission, target) if permission in entry["inherit"] or permission not in PERMISSIONS else "deny"
+            got = effective(rules, permission, target)
+            if got != want:
+                bad.append(f"{name}: {permission} on '{target}' resolves to {got}, the policy wants {want}")
+                break
     return bad
 
 
@@ -97,17 +140,34 @@ def main():
     seen = listed(out)
     for name in sorted(set(seen) - builtins - set(want)):
         fail.append(f"{name}: listed by OpenCode but not a generated agent")
+
+    # A bare subagent in the same config shows what any subagent gets under this user's policy.
+    with tempfile.TemporaryDirectory() as probe_dir:
+        probe = Path(probe_dir)
+        config = home / ".config" / "opencode"
+        if config.is_dir():
+            shutil.copytree(config, probe / ".config" / "opencode", ignore=shutil.ignore_patterns("agents", "skills", "commands"))
+        (probe / ".config" / "opencode" / "agents").mkdir(parents=True, exist_ok=True)
+        (probe / ".config" / "opencode" / "agents" / "zz-probe.md").write_text(PROBE_AGENT, encoding="utf-8")
+        res = opencode(probe, "debug", "agent", "zz-probe")
+        try:
+            baseline = unhome(json.loads(res.stdout)["permission"], probe)
+        except (ValueError, KeyError):
+            baseline = None
+            fail.append(f"the probe agent printed no permission ruleset: {(res.stdout + res.stderr).strip()[:200]}")
+
     for name in want:
         if seen.get(name) != "subagent":
             fail.append(f"{name}: not listed as a subagent")
             continue
         res = opencode(home, "debug", "agent", name)
         try:
-            rules = json.loads(res.stdout)["permission"]
+            rules = unhome(json.loads(res.stdout)["permission"], home)
         except (ValueError, KeyError):
             fail.append(f"{name}: opencode debug agent printed no permission ruleset: {(res.stdout + res.stderr).strip()[:200]}")
             continue
-        fail += violations(name, set(POLICY.get(name, [])), rules)
+        if baseline is not None and name in POLICY:
+            fail += violations(name, POLICY[name], rules, baseline)
     if fail:
         print("\n".join(f"FAIL: {f}" for f in fail), file=sys.stderr)
         sys.exit(1)
