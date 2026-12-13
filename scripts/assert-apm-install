@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# assert-apm-install <target> <home>: check that an `apm install -g` of the root package into <home>
+# put the toolkit skills, agents and hooks where that harness reads them.
+# Skills: every dir under skills/ with a SKILL.md. Agents: every file under .apm/agents/. Hooks: the
+# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none.
+set -euo pipefail
+
+target="${1:?usage: assert-apm-install <target> <home>}"
+home="${2:?usage: assert-apm-install <target> <home>}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+agents_dir="" agents_ext="" hooks_file=""
+case "$target" in
+  claude)       skills_dir=.claude/skills;                agents_dir=.claude/agents;       agents_ext=.md;       hooks_file=.claude/settings.json ;;
+  codex)        skills_dir=.agents/skills;                agents_dir=.codex/agents;        agents_ext=.toml;     hooks_file=.codex/hooks.json ;;
+  copilot)      skills_dir=.agents/skills;                agents_dir=.copilot/agents;      agents_ext=.agent.md; hooks_file=.copilot/hooks/godmode-copilot-hooks.json ;;
+  gemini)       skills_dir=.agents/skills;                hooks_file=.gemini/settings.json ;;
+  antigravity)  skills_dir=.gemini/antigravity-cli/skills ;;
+  opencode)     skills_dir=.config/opencode/skills;       agents_dir=.config/opencode/agents; agents_ext=.md ;;
+  agent-skills) skills_dir=.agents/skills ;;
+  *) echo "assert-apm-install: unknown target $target" >&2; exit 2 ;;
+esac
+
+fail=0
+miss() { echo "MISSING ($target): $1" >&2; fail=1; }
+
+want_skills=0
+for d in "$root"/skills/*/; do
+  [ -f "$d/SKILL.md" ] || continue
+  want_skills=$((want_skills + 1))
+  [ -f "$home/$skills_dir/$(basename "$d")/SKILL.md" ] || miss "skill $(basename "$d") in ~/$skills_dir"
+done
+
+for lib in swarm-orchestration/scripts/swarm-lib.sh spawn-agent/scripts/spawn-agent-lib.sh \
+           spawn-agent/scripts/git-worktree-utils.sh research-cache/scripts/repo-analysis-cache.sh \
+           research/scripts/detect-repo-urls.sh; do
+  [ -f "$home/$skills_dir/$lib" ] || miss "shipped lib $lib in ~/$skills_dir"
+done
+
+want_agents=0
+if [ -n "$agents_dir" ]; then
+  while IFS= read -r f; do
+    want_agents=$((want_agents + 1))
+    [ -f "$home/$agents_dir/$(basename "$f" .md)$agents_ext" ] || miss "agent $(basename "$f" .md) in ~/$agents_dir"
+  done < <(find "$root/.apm/agents" -name '*.md' | sort)
+fi
+
+if [ -n "$hooks_file" ]; then
+  grep -q 'sync.sh' "$home/$hooks_file" 2>/dev/null || miss "godmode hook (sync.sh) in ~/$hooks_file"
+fi
+
+# The shipped swarm lib must find its sibling spawn-agent-lib.sh from the installed location.
+work="$(mktemp -d)"
+trace="$(cd "$work" && HOME="$home" bash -x "$home/$skills_dir/swarm-orchestration/scripts/swarm-lib.sh" list-teams 2>&1)" \
+  || miss "swarm-lib.sh list-teams exited non-zero"
+grep -q 'source .*spawn-agent/scripts/spawn-agent-lib.sh' <<<"$trace" || miss "swarm-lib.sh did not source spawn-agent-lib.sh"
+
+[ "$fail" = 0 ] || exit 1
+echo "OK $target: $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}, hooks: ${hooks_file:-(none at user scope)}"
