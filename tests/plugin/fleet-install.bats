@@ -3,6 +3,8 @@
 
 ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
 
+absent() { ! grep -q -e "$1" "$CALLS" || { echo "unexpected call: $1" >&2; return 1; }; }
+
 commit_fix() { git -C "$FIX" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam "$1"; git -C "$FIX" rev-parse HEAD; }
 
 setup() {
@@ -58,16 +60,18 @@ native_plugin() {
   printf '[{"id":"%s","scope":"%s","installPath":"%s","projectPath":"%s"}]' "$id" "$scope" "$dir" "$proj" >"$PLUGIN_LIST"
 }
 
-@test "fresh host: apm installs at the ref; native loop covers what apm leaves out, skill-only deps do not hide a plugin" {
+@test "fresh host: apm installs at the ref; native loop covers what apm leaves out, apm_skills_only plugins are not installed natively" {
   run "$FI" --ref $SHA
   [ "$status" -eq 0 ]
   grep -q "^apm install -g$" "$CALLS"
   grep -q "plugly-toolkit#$SHA" "$HOME/.apm/apm.yml"
   for p in caveman@caveman ponytail@ponytail egm@egm reflect@agents-in-a-box caveman-stats@plugly-toolkit \
-           higgsfield@higgsfield cloudflare@cloudflare browser-harness@browser-harness; do grep -q "claude plugin install $p" "$CALLS"; done
-  ! grep -q "claude plugin install godmode" "$CALLS"
-  ! grep -q "claude plugin install beads" "$CALLS"
-  ! grep -q "claude plugin install dev-browser" "$CALLS"
+           ralph-loop@claude-plugins-official; do grep -q "claude plugin install $p" "$CALLS"; done
+  # skill-only through apm: no native plugin install
+  for p in higgsfield cloudflare browser-harness; do absent "claude plugin install $p"; done
+  absent "claude plugin install godmode"
+  absent "claude plugin install beads"
+  absent "claude plugin install dev-browser"
 }
 
 @test "every apm_dependency names an entry of the root apm.yml" {
@@ -84,7 +88,7 @@ native_plugin() {
   run "$FI" --ref $SHA
   [ "$status" -ne 0 ]
   [[ "$output" == *"claude plugin uninstall godmode@plugly-toolkit --scope user"* ]]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
   [ ! -e "$HOME/.apm/apm.yml" ]
 }
 
@@ -99,7 +103,7 @@ native_plugin() {
   native_plugin godmode@somebody-else
   run "$FI" --ref $SHA
   [ "$status" -eq 0 ]
-  ! grep -q "claude plugin uninstall" "$CALLS"
+  absent "claude plugin uninstall"
 }
 
 @test "a project-scope duplicate aborts with scope-specific instructions, even with --migrate-native" {
@@ -107,15 +111,15 @@ native_plugin() {
   run "$FI" --ref $SHA --migrate-native
   [ "$status" -ne 0 ]
   [[ "$output" == *"(cd /work/proj && claude plugin uninstall godmode@plugly-toolkit --scope project)"* ]]
-  ! grep -q "claude plugin uninstall" "$CALLS"
-  ! grep -q "^apm" "$CALLS"
+  absent "claude plugin uninstall"
+  absent "^apm"
 }
 
 @test "a failing plugin listing aborts instead of assuming there are no duplicates" {
   LIST_MODE=fail run "$FI" --ref $SHA
   [ "$status" -ne 0 ]
   [[ "$output" == *"claude plugin list --json failed"* ]]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
 }
 
 @test "a listing that is not a JSON array of plugins aborts" {
@@ -123,7 +127,7 @@ native_plugin() {
   [ "$status" -ne 0 ]
   LIST_MODE=object run "$FI" --ref $SHA
   [ "$status" -ne 0 ]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
 }
 
 @test "--migrate-native backs the manifest up, uninstalls the native copy, then installs" {
@@ -152,7 +156,7 @@ native_plugin() {
   for d in g b; do mkdir -p "$BATS_TEST_TMPDIR/$d/hooks"; echo '{}' >"$BATS_TEST_TMPDIR/$d/hooks/hooks.json"; done
   UNINSTALL_FAIL=beads@beads-marketplace run "$FI" --ref $SHA --migrate-native
   [ "$status" -ne 0 ]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
   grep -q "claude plugin install godmode@plugly-toolkit --scope user" "$CALLS"
   [ ! -e "$HOME/.apm/apm.yml" ]
 }
@@ -166,7 +170,7 @@ native_plugin() {
   : >"$CALLS"
   run "$FI" --ref $NEW                                  # this commit leaves godmode native: no duplicate, nothing to remove
   [ "$status" -eq 0 ]
-  ! grep -q "claude plugin uninstall" "$CALLS"
+  absent "claude plugin uninstall"
   echo "dependencies: {apm: []}" >"$FIX/apm.yml"          # an uncommitted edit must not matter
   : >"$CALLS"; rm -f "$HOME/.apm/apm.yml"
   run "$FI" --ref $SHA --migrate-native
@@ -184,7 +188,7 @@ native_plugin() {
   mkdir -p "$HOME/.apm"; echo "name: previous" >"$HOME/.apm/apm.yml"
   APM_MODE=mismatch-other run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  ! grep -q -- "--update" "$CALLS"
+  absent "--update"
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
@@ -224,7 +228,7 @@ native_plugin() {
   kill "$holder"; wait "$holder" 2>/dev/null || true
   [ "$status" -ne 0 ]
   [[ "$output" == *"another fleet-install is running"* ]]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
   [ ! -e "$HOME/.apm/apm.yml" ]
 }
 
@@ -242,7 +246,7 @@ native_plugin() {
   [ "$status" -ne 0 ]
   [[ "$output" == *symlink* ]]
   [ "$(cat "$BATS_TEST_TMPDIR/real.yml")" = "x" ]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
 }
 
 @test "--plugins apm is accepted and ignored with a deprecation warning" {
@@ -257,12 +261,12 @@ native_plugin() {
     run "$FI" --ref "$r"
     [ "$status" -ne 0 ]
   done
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
 }
 
 @test "a full sha that is not in the checkout is rejected" {
   run "$FI" --ref 0123456789abcdef0123456789abcdef01234567
   [ "$status" -ne 0 ]
   [[ "$output" == *"is not in"* ]]
-  ! grep -q "^apm" "$CALLS"
+  absent "^apm"
 }
