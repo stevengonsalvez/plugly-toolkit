@@ -531,6 +531,24 @@ class TestBoundedEventLog:
         for proc in (0, 1):
             assert [r["i"] for r in records if r["p"] == proc] == list(range(20))
 
+    def test_unavailable_lock_appends_without_rotating(self, tmp_path, monkeypatch):
+        from utils import bounded_event_log
+
+        log = tmp_path / "e.jsonl"
+        log.write_text("old\n" * 50)
+        real_open = os.open
+
+        def no_lock_file(path, *args, **kwargs):
+            if str(path).endswith(".lock"):
+                raise PermissionError(13, "denied")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(bounded_event_log.os, "open", no_lock_file)
+        bounded_event_log.append_event(log, {"n": 1}, max_bytes=100)
+
+        assert not (tmp_path / "e.jsonl.1").exists()
+        assert log.read_text().endswith(json.dumps({"n": 1}) + "\n")
+
     def test_rotation_race_cannot_rotate_the_fresh_log_over_retained_history(self, tmp_path, monkeypatch):
         import threading
         import time
@@ -572,9 +590,12 @@ class TestBoundedEventLog:
         assert log.stat().st_size <= cap and rotated.stat().st_size <= cap
         # Unlocked, a second writer rotates the fresh log over .1 and erases retained history.
         assert rotated.stat().st_size >= cap - 200
+        identities = []
         for path in (log, rotated):
             for record in read_jsonl(path):
                 assert set(record) == {"p", "i", "pad"}
+                identities.append((record["p"], record["i"]))
+        assert sorted(identities) == [(p, i) for p in (0, 1) for i in range(20)]
 
     @pytest.mark.parametrize("hook,log_name", [
         ("stop.py", "stop.jsonl"),
