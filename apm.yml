@@ -5,7 +5,7 @@
 #   scripts : shared bash libs live inside the skills that source them (see skills/*/scripts/)
 # Third-party entries are pinned to a commit; scripts/apm-pin.py refreshes the pins.
 # Not resolvable by apm, installed natively: reflect (agents-in-a-box), mcporter, graphify, claude-peers; caveman-stats (hook-only) and agytoggle also stay native.
-# Left out on purpose: egm (apm leaves its resources/ behind, which its skills read at run time) and ponytail (its hooks use process.env.CLAUDE_PLUGIN_ROOT, which apm cannot relocate).
+# Left out on purpose: egm (apm leaves its resources/ behind, which its skills read at run time), and ponytail and caveman (their hooks use ${CLAUDE_PLUGIN_ROOT}, which Claude Code rejects once apm merges them into settings.json).
 # `apm/apm.yml` is a thin wrapper around this package for `apm install -g` from ~/.apm/apm.yml.
 name: plugly-toolkit
 version: 0.1.0
@@ -189,7 +189,6 @@ dependencies:
     - steveyegge/beads#9d6fff760b7a314b476539198504d77ce0959656
     - openprose/prose#0ab7237ced4ac29ca002c94878e69c5cbf6b1ea6
     - sawyerhood/dev-browser#e5d746f1fc17a3301d6e7f865f89c034f15f69fb
-    - JuliusBrussee/caveman#9b68f7ed12b05e7efaff18e65c5a3fc2849fd0a4
     - keli-wen/agy-staff#79254522dbf622d197e30ae352785861b632e71c
     - stevengonsalvez/agent-bridge
     # higgsfield, cloudflare and browser-harness are Claude plugins; apm takes their skill folders one by one
