@@ -7,7 +7,7 @@
 #   - claude-plugins    (beads, debug-bridge, caveman, codex, etc.)
 #   - agent-skills      (git-cloned: fireworks-tech-graph, ui-ux-pro-max, etc.)
 #   - nanoclaw-skills   (auto-synced from stevengonsalvez/nanoclaw fork via native-runner)
-#   - external-packages (uv tool installs: reflect-kb, graphifyy, apm-cli)
+#   - external-packages (uv tool installs: plugly-memory, graphifyy, apm-cli)
 #
 # Usage:
 #   ./update-externals.sh           # update everything
@@ -157,24 +157,20 @@ update_nanoclaw() {
   echo "  Note: skills auto-sync to ~/.claude/skills/ on next agent spawn (native-runner cpSync)"
 }
 
-# ----- reflect plugin (Claude marketplace install) -----
-# This repo is itself a marketplace (.claude-plugin/marketplace.json at root)
-# that publishes reflect from plugins/reflect/. The marketplace path is the
-# canonical Claude-native install; the python adapter remains the fallback for
-# Codex/Copilot which lack plugin runtime parity.
+# ----- plugly-memory plugin (Claude marketplace install) -----
+# The plugin lives in stevengonsalvez/plugly-memory, which is its own marketplace.
+# It replaces the retired reflect@agents-in-a-box; never install both.
 update_reflect() {
-  section "reflect plugin (claude plugin install via in-repo marketplace)"
-  run "claude plugin marketplace add stevengonsalvez/agents-in-a-box"
-  run "claude plugin install reflect@agents-in-a-box"
-  echo "  Sub-skills deployed: reflect, reflect:consolidate, reflect:ingest, recall, reflect-status"
-  echo "  (Codex/Copilot still use the python adapter — see"
-  echo "   plugins/reflect/adapters/{codex,copilot}/)"
+  section "plugly-memory plugin (claude plugin install via its marketplace)"
+  run "claude plugin marketplace add stevengonsalvez/plugly-memory"
+  run "claude plugin install plugly-memory@plugly-memory"
+  echo "  Sub-skills deployed: reflect, plugly-memory:consolidate, plugly-memory:ingest, plugly-memory:recall, plugly-memory:status"
 }
 
 # ----- external-packages (uv tool) -----
 update_packages() {
   section "external-packages (uv tool)"
-  run "uv tool install --force --upgrade 'git+https://github.com/stevengonsalvez/agents-in-a-box.git#subdirectory=reflect-kb[graph]'"
+  run "uv tool install --upgrade --python 3.13 'git+https://github.com/stevengonsalvez/plugly-memory.git[graph]'"
   # graphify (PyPI: graphifyy, double-y) — knowledge-graph builder used by /graphify skill
   run "uv tool install --force --upgrade graphifyy"
   # apm (PyPI: apm-cli): Microsoft Agent Package Manager; pinned to the version

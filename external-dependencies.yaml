@@ -31,24 +31,23 @@ updated: "2026-08-02"
 # detects an existing install via `<cli> --version` and skips reinstall when
 # present, unless --force is set.
 external-packages:
-  - name: reflect-kb
-    source: https://github.com/stevengonsalvez/reflect-kb.git
-    install: "uv tool install --force '{source}[graph]'"
-    cli: reflect
+  - name: plugly-memory
+    source: git+https://github.com/stevengonsalvez/plugly-memory.git
+    install: "uv tool install --upgrade --python 3.13 'git+https://github.com/stevengonsalvez/plugly-memory.git[graph]'"
+    cli: plugly-memory  # `reflect` is kept as an alias of the same entry point
     version-pin: main
     requires:
       - "uv (https://github.com/astral-sh/uv) — required, no fallback"
-      - "python3 (>=3.11)"
-    purpose: "Universal cross-harness retrieval + learning KB for AI coding agents"
+      - "python3 (>=3.11); the install line pins 3.13"
+    purpose: "Cross-harness retrieval + learning KB for AI coding agents (engine behind the plugly-memory plugin; replaces the retired reflect-kb)"
     features:
       - Vector + GraphRAG hybrid retrieval over the global learnings cache
-      - Cross-harness CLI (Claude / Codex / Copilot share the same `reflect` binary)
-      - Per-harness adapters (plugins/reflect/adapters/) wire
-        pointer SKILL.md files into ~/.{claude,codex,copilot}/skills/
-      - SessionStart hook integration on Claude (reflect-kb/adapters/claude)
-    overrides:
-      env: REFLECT_KB_SOURCE  # local path or git URL — overrides default repo for dev iteration
-    docs: "https://github.com/stevengonsalvez/reflect-kb"
+      - Cross-harness CLI (Claude / Codex / Copilot share the same `plugly-memory` binary, `reflect` alias)
+      - SessionStart hook integration on Claude through the plugly-memory plugin
+    notes: >-
+      Intel macOS needs Python 3.12 plus the constraints llvmlite<0.45 numba<0.62 transformers<4.48 numpy<2.
+      Exact commands: platform install notes in docs/rename-migration.md of the plugly-memory repo.
+    docs: "https://github.com/stevengonsalvez/plugly-memory"
 
   - name: cua-driver
     source: https://github.com/trycua/cua
@@ -515,25 +514,26 @@ claude-plugins:
       - document-critique: "Document review (suggestions with approve/reject/comment workflow)"
     docs: "https://github.com/anthropics/claude-plugins-official/tree/main/plugins/playground"
 
-  - name: reflect
-    marketplace: stevengonsalvez/agents-in-a-box
-    marketplace_id: agents-in-a-box
-    version: "5.2.5"
+  - name: plugly-memory
+    marketplace: stevengonsalvez/plugly-memory
+    marketplace_id: plugly-memory
+    version: "6.0.0"
     install: |
-      claude plugin marketplace add stevengonsalvez/agents-in-a-box
-      claude plugin install reflect@agents-in-a-box
-    purpose: "Agent self-improvement + retrieval (GraphRAG-backed learnings KB)"
-    has_skills: true  # Plugin ships skills/ tree (reflect, recall, consolidate, ingest, reflect-status)
+      claude plugin marketplace add stevengonsalvez/plugly-memory
+      claude plugin install plugly-memory@plugly-memory
+    purpose: "Agent self-improvement + retrieval (GraphRAG-backed learnings KB); replaces the retired reflect plugin"
+    has_skills: true  # Plugin ships skills/ tree (plugly-memory, reflect, recall, consolidate, ingest, status, errors-ack, cost, corpus, export, slots)
     requires:
-      - "uv tool install --force --upgrade 'git+https://github.com/stevengonsalvez/reflect-kb.git[graph]' (see external-packages: reflect-kb — provides the `reflect` CLI the hooks shell out to)"
+      - "uv tool install --upgrade --python 3.13 'git+https://github.com/stevengonsalvez/plugly-memory.git[graph]' (see external-packages: plugly-memory — provides the `plugly-memory` CLI (alias `reflect`) the hooks shell out to)"
     features:
       - Captures behavioral corrections and success patterns into permanent agent updates
       - SessionStart hook auto-injects relevant prior learnings into new sessions
       - PreCompact hook queues a reflection on every conversation compaction
       - Background drainer processes queued reflections without blocking the agent
-      - Sub-skills: reflect, reflect:consolidate, reflect:ingest, reflect:recall, reflect-status
-    in-repo-marketplace: ".claude-plugin/marketplace.json (at the root of stevengonsalvez/agents-in-a-box)"
-    plugin-source: "plugins/reflect/.claude-plugin/plugin.json"
+      - Sub-skills: reflect, plugly-memory:consolidate, plugly-memory:ingest, plugly-memory:recall, plugly-memory:status
+    in-repo-marketplace: ".claude-plugin/marketplace.json (at the root of stevengonsalvez/plugly-memory)"
+    plugin-source: "plugin/.claude-plugin/plugin.json"
+    notes: "Never enable together with the retired reflect plugin from the old marketplace: both register the same memory hooks."
 
 
   - name: ainb-fleet
