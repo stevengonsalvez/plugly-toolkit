@@ -36,6 +36,14 @@ Custom statusline script for Google Antigravity CLI (`agy`), designed for visual
    chmod +x ~/.gemini/antigravity-cli/statusline.sh
    ```
 
+   Already linked from the old `antigravity/` path? Run this from the repo root. It relinks only a symlink whose target is exactly the old path, and leaves a custom file or any other link alone:
+   ```bash
+   link=~/.gemini/antigravity-cli/statusline.sh
+   if [ -L "$link" ] && [ "$(readlink "$link")" = "$(pwd)/antigravity/statusline.sh" ]; then
+     ln -sfn "$(pwd)/baselines/antigravity/statusline.sh" "$link"
+   fi
+   ```
+
 2. Enable in `~/.gemini/antigravity-cli/settings.json`:
    ```json
    {
