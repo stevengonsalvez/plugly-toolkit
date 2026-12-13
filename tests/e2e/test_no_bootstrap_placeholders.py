@@ -5,9 +5,9 @@ literal TOOL_DIR token reaches the user as broken text. Content uses paths
 relative to its own directory, or an `$AGENT_HOME` variable resolved at runtime,
 instead.
 
-The scanned roots come from the manifests (apm/apm.yml, apm/plugins.apm.yml,
-packages/*/apm.yml, plugins/*/plugin.json), so a renamed or emptied root fails
-loudly instead of matching nothing.
+The scanned roots come from the manifests (the root apm.yml, packages/*/apm.yml,
+plugins/*/plugin.json), so a renamed or emptied root fails loudly instead of
+matching nothing.
 """
 
 from __future__ import annotations
@@ -57,20 +57,20 @@ def scan_root(root: Path) -> tuple[list[Hit], int]:
     return hits, scanned
 
 
-def local_skill_names(manifest: Path) -> list[str]:
+def toolkit_plugin_names(manifest: Path) -> list[str]:
+    """Own plugins the root manifest installs, without their pinned commit."""
     doc = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    entries = doc["dependencies"]["apm"]
     return sorted(
-        e.removeprefix(TOOLKIT_PREFIX + "skills/")
-        for e in entries
-        if isinstance(e, str) and e.startswith(TOOLKIT_PREFIX + "skills/")
+        e.split("#")[0].removeprefix(TOOLKIT_PREFIX + "plugins/")
+        for e in doc["dependencies"]["apm"]
+        if isinstance(e, str) and e.startswith(TOOLKIT_PREFIX + "plugins/")
     )
 
 
 def shipped_roots() -> dict[str, Path]:
     roots: dict[str, Path] = {
         "skills": REPO_ROOT / "skills",
-        "agents": REPO_ROOT / "agents",
+        "agents": REPO_ROOT / ".apm" / "agents",
         "utilities": REPO_ROOT / "utilities",
         "claude-code-4.5": REPO_ROOT / "claude-code-4.5",
     }
@@ -83,9 +83,9 @@ def shipped_roots() -> dict[str, Path]:
     return roots
 
 
-def test_skills_root_matches_the_apm_manifest() -> None:
-    on_disk = sorted(p.name for p in (REPO_ROOT / "skills").iterdir() if p.is_dir())
-    assert on_disk == local_skill_names(REPO_ROOT / "apm" / "apm.yml")
+def test_every_skill_dir_is_a_skill_the_root_package_ships() -> None:
+    """apm reads skills/ from the root package as it is, so every directory there must be a skill."""
+    assert [p.name for p in sorted((REPO_ROOT / "skills").iterdir()) if p.is_dir() and not (p / "SKILL.md").is_file()] == []
 
 
 def test_package_roots_cover_every_package_manifest() -> None:
@@ -96,14 +96,9 @@ def test_package_roots_cover_every_package_manifest() -> None:
         assert roots[f"package:{manifest.parent.name}"].is_dir()
 
 
-def test_plugin_roots_cover_every_plugin_the_plugins_manifest_installs() -> None:
-    doc = yaml.safe_load((REPO_ROOT / "apm" / "plugins.apm.yml").read_text(encoding="utf-8"))
-    installed = sorted(
-        e.removeprefix(TOOLKIT_PREFIX + "plugins/")
-        for e in doc["dependencies"]["apm"]
-        if isinstance(e, str) and e.startswith(TOOLKIT_PREFIX + "plugins/")
-    )
-    assert installed, "apm/plugins.apm.yml lists no toolkit plugins"
+def test_plugin_roots_cover_every_plugin_the_root_manifest_installs() -> None:
+    installed = toolkit_plugin_names(REPO_ROOT / "apm.yml")
+    assert installed, "apm.yml lists no toolkit plugins"
     roots = shipped_roots()
     assert [name for name in installed if f"plugin:{name}" not in roots] == []
 
