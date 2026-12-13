@@ -1,4 +1,4 @@
-"""Append-only, size-capped JSONL event logs and streaming file copies for hooks.
+"""Append-only, size-capped JSONL event logs and streaming transcript conversion for hooks.
 
 Hooks run on every Stop/tool call, so they must never load a whole log or
 transcript into memory: each call appends one line, and a log that passes
@@ -7,12 +7,11 @@ the size cap is rotated to a single `.1` generation.
 
 import json
 import os
-import shutil
 import tempfile
 from pathlib import Path
 
 DEFAULT_MAX_BYTES = 5 * 1024 * 1024
-_COPY_CHUNK_BYTES = 1024 * 1024
+_ARRAY_INDENT = "  "
 
 
 def append_event(log_path, record, max_bytes=DEFAULT_MAX_BYTES):
@@ -29,11 +28,13 @@ def append_event(log_path, record, max_bytes=DEFAULT_MAX_BYTES):
         f.write(line)
 
 
-def stream_copy(src, dst):
-    """Copy src to dst in fixed-size chunks, never reading it whole.
+def stream_jsonl_to_array(src, dst):
+    """Convert a JSONL transcript into a pretty-printed JSON array at dst, one record in memory at a time.
 
-    Writes to a unique temp file beside dst (so concurrent Stops cannot clobber
-    each other's temp) then atomically replaces dst. Only that temp is removed on failure.
+    Output is identical to json.dump(records, indent=2). Blank and invalid lines
+    (including a partial last line) are skipped. dst is published atomically from
+    a unique, exclusively created temp file in its directory; only that temp is
+    removed on failure.
     """
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -41,7 +42,20 @@ def stream_copy(src, dst):
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fout, open(src, "rb") as fin:
-            shutil.copyfileobj(fin, fout, _COPY_CHUNK_BYTES)
+            wrote_any = False
+            for raw in fin:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except ValueError:
+                    continue
+                body = json.dumps(obj, indent=2).replace("\n", "\n" + _ARRAY_INDENT)
+                fout.write(b",\n" if wrote_any else b"[\n")
+                fout.write((_ARRAY_INDENT + body).encode("utf-8"))
+                wrote_any = True
+            fout.write(b"\n]" if wrote_any else b"[]")
         os.replace(tmp, dst)
     finally:
         tmp.unlink(missing_ok=True)

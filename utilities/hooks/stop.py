@@ -14,7 +14,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from utils.bounded_event_log import append_event, stream_copy
+from utils.bounded_event_log import append_event, stream_jsonl_to_array
 
 try:
     from dotenv import load_dotenv
@@ -118,7 +118,7 @@ def main():
     try:
         # Parse command line arguments
         parser = argparse.ArgumentParser()
-        parser.add_argument('--chat', action='store_true', help='Copy transcript to logs/chat.jsonl')
+        parser.add_argument('--chat', action='store_true', help='Convert transcript to logs/chat.json')
         args = parser.parse_args()
         
         # Read JSON input from stdin
@@ -135,12 +135,12 @@ def main():
 
         append_event(log_path, input_data)
         
-        # --chat: stream-copy the transcript (JSONL as-is), never parse it whole
+        # --chat: stream the transcript into a chat.json array, one record in memory at a time
         if args.chat and 'transcript_path' in input_data:
             transcript_path = input_data['transcript_path']
             if os.path.exists(transcript_path):
                 try:
-                    stream_copy(transcript_path, os.path.join(log_dir, 'chat.jsonl'))
+                    stream_jsonl_to_array(transcript_path, os.path.join(log_dir, 'chat.json'))
                 except Exception:
                     pass  # Fail silently
 
