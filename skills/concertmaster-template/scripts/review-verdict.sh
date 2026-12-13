@@ -4,7 +4,8 @@
 # 1. Opus review: the newest comment from a login in cfg.merge.in_session_review_authors whose first line is
 #    "Review verdict @<sha>: <severity>" for this head (posted after /code-review; findings may
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
-#    only CLEAN or MINOR with at least 12 hex passes.
+#    only CLEAN or MINOR with at least 12 hex passes. The word ends at a space, "(", ":" or the line end: a word run on
+#    into other characters (`CLEAN-ish`, `MINOR-but-BLOCK`) is MALFORMED, never a pass, and as the newest line it blocks.
 # 2. Codex review: the ONE comment the journal entry's line= names (rule 3), whose whole body is
 #    "in-session review: <tool> <APPROVED|CHANGES_REQUESTED> at <sha>" for this head (APPROVED needs
 #    the full 40-character sha). A /codex:review line decides; a /review APPROVED line counts only beside the
@@ -37,8 +38,9 @@
 #    per head, in the exact text (references/lanes.md § Review of record step 5). A row that still names this PR
 #    (#<pr>, any leading zeros) and the head's first 7 hex (contiguous, any case) but is not exact adds one
 #    "WARNING: ..." line after the verdict (and after the head-moved line, or the gh-failed verdict, on those
-#    paths); it never voids and never decides. Any other ignored row (another PR number, a typo or a NUL inside
-#    those 7 hex) is ignored silently. A NUL byte in a
+#    paths); it never voids and never decides. Both are matched anywhere in the row, so a row for another PR that
+#    also mentions #<pr> warns too. Any other ignored row (one that names neither this PR nor those 7 hex, a typo or
+#    a NUL inside them) is ignored silently. A NUL byte in a
 #    row makes it not exact (it is read as a control byte, never dropped). Each id counts only for its own role: findings= only as the "Review verdict" line, line= only
 #    as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
@@ -103,9 +105,10 @@ RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$L
   | [$all[] | select(.cid as $n | $fids | index($n))] as $fv
   | [$all[] | select(.cid as $n | $lids | index($n))] as $lv
   | [$all[] | select(.cid as $n | $uids | index($n))] as $uv
-  | ([$fv[] | .body | capture("^Review verdict @(?<s>[0-9a-fA-F]{7,40}): *(?<v>[A-Za-z]+)")?
+  | ([$fv[] | .body | capture("^Review verdict @(?<s>[0-9a-fA-F]{7,40}): *(?<v>[^ (:\r\n]+)")?
       | select(.s as $s | $head | startswith($s | ascii_downcase))] | last) as $ov
   | (if $ov == null then "NONE"
+     elif ($ov.v | test("^[A-Za-z]+$") | not) then "MALFORMED"
      else ($ov.v | ascii_upcase) as $v
        | if ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
   | [$lv[] | .body | capture("\\Ain-session review: (?<tool>/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
