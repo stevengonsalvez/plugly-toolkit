@@ -11,9 +11,9 @@ setup() {
 @test "fresh home gets the Claude config, hooks, output styles and the Codex files" {
   run "$REPO_ROOT/scripts/install-home-config"
   [ "$status" -eq 0 ]
-  cmp "$REPO_ROOT/claude-code-4.5/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
-  cmp "$REPO_ROOT/claude-code-4.5/settings.json" "$HOME/.claude/settings.json"
-  cmp "$REPO_ROOT/claude-code-4.5/statusline.sh" "$HOME/.claude/statusline.sh"
+  cmp "$REPO_ROOT/baselines/claude-code-4.5/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+  cmp "$REPO_ROOT/baselines/claude-code-4.5/settings.json" "$HOME/.claude/settings.json"
+  cmp "$REPO_ROOT/baselines/claude-code-4.5/statusline.sh" "$HOME/.claude/statusline.sh"
   [ -f "$HOME/.claude/hooks/pre_tool_use.py" ]
   [ -f "$HOME/.claude/hooks/post_tool_use.py" ]
   [ -f "$HOME/.claude/output-styles/direct-objective.md" ]
@@ -130,12 +130,12 @@ SHIM
 @test "a missing source fails loud before any write, dry run included" {
   fake="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$fake/scripts"
-  cp -R "$REPO_ROOT/claude-code-4.5" "$REPO_ROOT/utilities" "$REPO_ROOT/codex" "$fake/"
+  cp -R "$REPO_ROOT/baselines" "$REPO_ROOT/utilities" "$fake/"
   cp "$REPO_ROOT/scripts/install-home-config" "$fake/scripts/"
-  rm "$fake/claude-code-4.5/statusline.sh"
+  rm "$fake/baselines/claude-code-4.5/statusline.sh"
   run "$fake/scripts/install-home-config"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"source missing or unreadable: $fake/claude-code-4.5/statusline.sh"* ]]
+  [[ "$output" == *"source missing or unreadable: $fake/baselines/claude-code-4.5/statusline.sh"* ]]
   run "$fake/scripts/install-home-config" --dry-run
   [ "$status" -eq 1 ]
   [ ! -e "$HOME/.claude" ]

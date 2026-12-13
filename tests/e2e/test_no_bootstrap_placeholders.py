@@ -72,7 +72,7 @@ def shipped_roots() -> dict[str, Path]:
         "skills": REPO_ROOT / "skills",
         "agents": REPO_ROOT / "packages" / "toolkit-agents" / ".apm" / "agents",
         "utilities": REPO_ROOT / "utilities",
-        "claude-code-4.5": REPO_ROOT / "claude-code-4.5",
+        "baselines": REPO_ROOT / "baselines",
     }
     for manifest in sorted((REPO_ROOT / "packages").glob("*/apm.yml")):
         roots[f"package:{manifest.parent.name}"] = manifest.parent / ".apm"

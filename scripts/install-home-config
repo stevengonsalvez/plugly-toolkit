@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the tool home config that apm does not carry: CLAUDE.md, settings.json,
+# Install the tool home config that apm does not carry (sources: baselines/, utilities/): CLAUDE.md, settings.json,
 # statusline.sh, hooks, output-styles, utils and reflections for Claude Code, plus the
 # Codex config.toml and an AGENTS.md link to the Claude CLAUDE.md. It only ever adds what
 # is missing: an existing file or symlink is kept as it is, so a machine's own
@@ -60,13 +60,13 @@ add_tree() { # add_tree <src dir> <dest dir> <config root>
 }
 
 for f in CLAUDE.md settings.json statusline.sh; do
-  add_file "$ROOT/claude-code-4.5/$f" "$CLAUDE_HOME/$f" "$CLAUDE_HOME"
+  add_file "$ROOT/baselines/claude-code-4.5/$f" "$CLAUDE_HOME/$f" "$CLAUDE_HOME"
 done
 add_tree "$ROOT/utilities/hooks" "$CLAUDE_HOME/hooks" "$CLAUDE_HOME"
-add_tree "$ROOT/utilities/output-styles" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME"
+add_tree "$ROOT/baselines/claude-code-4.5/output-styles" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME"
 add_tree "$ROOT/utilities/utils" "$CLAUDE_HOME/utils" "$CLAUDE_HOME"
 add_tree "$ROOT/utilities/reflections" "$CLAUDE_HOME/reflections" "$CLAUDE_HOME"
-add_file "$ROOT/codex/config.toml" "$CODEX_HOME/config.toml" "$CODEX_HOME"
+add_file "$ROOT/baselines/codex/config.toml" "$CODEX_HOME/config.toml" "$CODEX_HOME"
 
 # walk_parents <config root> <dest> <create 0|1>: no directory below the root may be a symlink
 walk_parents() {

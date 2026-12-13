@@ -25,4 +25,4 @@ done
 if [ $n -ge 40 ]; then echo "TIMEOUT: checks still pending after 20m"; exit 1; fi
 ```
 
-Source: `copilot/AGENTS.md` (never_idle_while_waiting).
+Source: `baselines/copilot/AGENTS.md` (never_idle_while_waiting).

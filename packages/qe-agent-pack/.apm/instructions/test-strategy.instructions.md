@@ -17,4 +17,4 @@ applyTo: "**/*.test.*,**/*.spec.*,**/test_*.py,**/*_test.go,**/tests/**"
 - A green suite is a claim, not a proof. When a report says PASS but behaviour
   looks wrong, verify the artefacts before trusting the status.
 
-Source: `copilot/AGENTS.md` (Engineering Defaults) and `agents/engineering/test-engineer.md`.
+Source: `baselines/copilot/AGENTS.md` (Engineering Defaults) and `agents/engineering/test-engineer.md`.

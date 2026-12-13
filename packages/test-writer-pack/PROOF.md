@@ -45,7 +45,7 @@ a `skill` package. The manifest now says so and the install succeeds.
 Noted and not fixed here: APM logs a YAML parse warning against the agent
 file's `description`, which is a single long escaped string carrying `<example>`
 blocks. It installs correctly regardless. The file is a verbatim copy of
-`gemini/agents/engineering/test-writer-fixer.md`, so rewriting its frontmatter
+`gemini/agents/engineering/test-writer-fixer.md` (tag `archive/pre-apm-cleanup`), so rewriting its frontmatter
 belongs with that source rather than with the vendored copy.
 
 ## Not proven here
