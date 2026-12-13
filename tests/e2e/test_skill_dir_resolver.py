@@ -14,7 +14,7 @@ ROOTS = [REPO_ROOT / "skills", REPO_ROOT / "packages"]
 MARKERS = {
     "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_SANDBOX",
     "CODEX_THREAD_ID", "CODEX_COMPANION_SESSION_ID", "GEMINI_CLI", "COPILOT_CLI", "COPILOT_HOME",
-    "AGENT_HOME",
+    "AGENT_HOME", "AGY_HOME", "AGY_SESSION",
 }
 BLOCK_END = re.compile(r"^\s*\[ -f \"\$(SKILL_DIR/SKILL\.md|HERE_NOW_PUBLISH)\" ?\"? ?\]")
 
@@ -171,6 +171,7 @@ HARNESS_ENV = {
     "claude": {"CLAUDECODE": "1"},
     "codex": {"CODEX_THREAD_ID": "t"},
     "gemini": {"GEMINI_CLI": "1"},
+    "antigravity": {"AGY_SESSION": "s"},
     "copilot": {"COPILOT_CLI": "1"},
     "unknown": {},
 }
@@ -233,4 +234,29 @@ def test_agents_dir_without_a_skill_md_is_not_a_skills_root(tmp_path: Path) -> N
 def test_relative_harness_override_never_falls_back_to_the_agents_dir(tmp_path: Path) -> None:
     install_agents_only(tmp_path, "claude-langfuse")
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": "evil"})
+    assert out.returncode != 0
+
+
+def test_agy_home_picks_the_antigravity_install(tmp_path: Path) -> None:
+    agy = tmp_path / "elsewhere" / "agy"
+    skill_dir = agy / "skills" / "claude-langfuse"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("x")
+    install(tmp_path, ".gemini", "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_HOME": str(agy), "GEMINI_CLI": "1"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir}")
+
+
+def test_agy_session_defaults_to_the_antigravity_cli_dir(tmp_path: Path) -> None:
+    agy = install(tmp_path, ".gemini/antigravity-cli", "claude-langfuse")
+    install(tmp_path, ".gemini", "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_SESSION": "s"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={agy}")
+
+
+def test_antigravity_never_falls_back_to_the_gemini_install(tmp_path: Path) -> None:
+    install(tmp_path, ".gemini", "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_SESSION": "s"})
     assert out.returncode != 0
