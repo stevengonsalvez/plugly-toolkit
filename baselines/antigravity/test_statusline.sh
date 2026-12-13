@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test suite for antigravity/statusline.sh
+# Test suite for baselines/antigravity/statusline.sh
 
 set -e
 

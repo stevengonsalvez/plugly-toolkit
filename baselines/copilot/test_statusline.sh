@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-contained test for toolkit/copilot/statusline.sh.
+# Self-contained test for toolkit/baselines/copilot/statusline.sh.
 #
 # Feeds a SYNTHETIC copilot-shaped session JSON (the live `copilot` binary is
 # org-policy-blocked, so we never invoke it) and asserts the rendered line:
@@ -10,8 +10,8 @@
 #   5. does NOT contain a "$" USD cost segment (proves copilot-specific omission:
 #      duration is rendered from total_duration_ms, never a dollar cost)
 #
-# Run from anywhere:  bash toolkit/copilot/test_statusline.sh
-# Forced bash 3.2:    /bin/bash toolkit/copilot/test_statusline.sh   (macOS)
+# Run from anywhere:  bash toolkit/baselines/copilot/test_statusline.sh
+# Forced bash 3.2:    /bin/bash toolkit/baselines/copilot/test_statusline.sh   (macOS)
 
 set -eu
 

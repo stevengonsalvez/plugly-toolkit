@@ -1,3 +1,3 @@
-# copilot rules (deployed to `.github/instructions/`)
+# copilot baselines
 
-GitHub Copilot rule store. The archived `bootstrap.js` (tag `archive/pre-apm-cleanup`) copied the rule files here into the target project's `.github/instructions/` (or merges into `AGENTS.md` if present).
+Reference home config for GitHub Copilot CLI: `AGENTS.md` and the experimental statusline (`statusline.sh`, setup in `statusline.README.md`, test in `test_statusline.sh`). apm does not install these; see `../README.md`.

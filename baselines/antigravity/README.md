@@ -32,7 +32,7 @@ Custom statusline script for Google Antigravity CLI (`agy`), designed for visual
 1. Link or copy the script to `~/.gemini/antigravity-cli/statusline.sh`:
    ```bash
    mkdir -p ~/.gemini/antigravity-cli
-   ln -sf "$(pwd)/antigravity/statusline.sh" ~/.gemini/antigravity-cli/statusline.sh
+   ln -sf "$(pwd)/baselines/antigravity/statusline.sh" ~/.gemini/antigravity-cli/statusline.sh
    chmod +x ~/.gemini/antigravity-cli/statusline.sh
    ```
 

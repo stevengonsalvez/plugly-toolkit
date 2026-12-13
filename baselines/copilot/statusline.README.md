@@ -34,7 +34,7 @@ gated behind a feature flag — without `feature_flags.enabled: ["STATUS_LINE"]`
 1. Copy the script to your Copilot config dir:
 
    ```sh
-   cp toolkit/copilot/statusline.sh ~/.copilot/statusline.sh
+   cp toolkit/baselines/copilot/statusline.sh ~/.copilot/statusline.sh
    chmod +x ~/.copilot/statusline.sh
    ```
 
@@ -110,8 +110,8 @@ Mirrors the Claude script:
 ## Test
 
 ```sh
-bash toolkit/copilot/test_statusline.sh        # any bash
-/bin/bash toolkit/copilot/test_statusline.sh   # force macOS bash 3.2
+bash toolkit/baselines/copilot/test_statusline.sh        # any bash
+/bin/bash toolkit/baselines/copilot/test_statusline.sh   # force macOS bash 3.2
 ```
 
 The live `copilot` binary is **not** invoked (org-policy-blocked); the test

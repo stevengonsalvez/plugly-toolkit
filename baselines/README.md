@@ -6,8 +6,9 @@ Reference copies of the tool home config. apm does NOT install anything in this 
 |---|---|---|
 | `claude-code-4.5/` | `CLAUDE.md`, `settings.json`, `statusline.sh`, `output-styles/` | `~/.claude/` |
 | `codex/` | `AGENTS.md`, `config.toml` | `~/.codex/` |
-| `copilot/` | `AGENTS.md` | `~/.copilot/` |
+| `copilot/` | `AGENTS.md`, `statusline.sh`, `statusline.README.md`, `test_statusline.sh`, `README.md` | `~/.copilot/` |
 | `gemini/` | `GEMINI.md`, `settings.json` | `~/.gemini/` |
+| `antigravity/` | `statusline.sh`, `test_statusline.sh`, `README.md` | `~/.gemini/antigravity-cli/` |
 
 How a file gets from here to a machine, and back:
 
