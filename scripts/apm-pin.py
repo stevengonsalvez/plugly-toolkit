@@ -6,8 +6,8 @@ Usage: apm-pin.py apm.yml ~/.apm/apm.lock.yaml   pin third-party entries to the 
        apm-pin.py --check --wrapper apm/apm.yml  same, but the wrapper's one own-root entry may stay unpinned: fleet-install
                                                  pins it to the commit being installed (a file cannot name its own commit)
 
-Entries under stevengonsalvez/plugly-toolkit/plugins/<name> are our own: they are pinned to the last commit in
-this checkout that touched plugins/<name>, so the pinned content is the content CI tests. Every other entry
+Entries under stevengonsalvez/plugly-toolkit/plugins/<name> or packages/<name> are our own: they are pinned to the last commit
+in this checkout that touched that directory, so the pinned content is the content CI tests. Every other entry
 (including other stevengonsalvez/ repos) is pinned to the lock's resolved commit. Pinned is not reviewed: read a
 skill before trusting it with credentials. Comments and layout in the manifest are kept.
 """
@@ -22,13 +22,13 @@ FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
 def own_plugin(m):
     sub = (m.group(3) or "").strip("/")
-    return sub[len("plugins/"):] if OWN.match(m.group(2)) and sub.startswith("plugins/") else None
+    return sub if OWN.match(m.group(2)) and sub.startswith(("plugins/", "packages/")) else None
 
 
-def last_touch(plugin):
-    sha = subprocess.run(["git", "log", "-1", "--format=%H", "--", f"plugins/{plugin}"], capture_output=True, text=True).stdout.strip()
+def last_touch(path):
+    sha = subprocess.run(["git", "log", "-1", "--format=%H", "--", path], capture_output=True, text=True).stdout.strip()
     if not sha:
-        sys.exit(f"apm-pin: no commit touches plugins/{plugin}")
+        sys.exit(f"apm-pin: no commit touches {path}")
     return sha
 
 
