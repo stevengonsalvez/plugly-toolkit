@@ -137,15 +137,21 @@ from the selected ref's manifests: a same-name plugin from another marketplace i
 come from that ref: skill-folder dependencies in `apm.yml`, this repo's `skills/` and `plugins/<name>/skills/`, and
 `apm_skills` in `external-dependencies.yaml` for a dependency that is a whole repo (it cannot be listed offline).
 apm 0.29.0 can fail a second run with `Content hash mismatch` on our own packages. When every mismatched key is
-`stevengonsalvez/plugly-toolkit` or one of its subpaths, the script moves `~/.apm/apm.lock.yaml` into a verified, unique
-backup and runs a plain `apm install -g` again. It never runs `apm install -g --update`: that run once deleted the deployed
-skills of our own plugins. Any other mismatch refuses. After apm succeeds, the names of the skills and agents in every
-deploy dir of the manifest's targets (`~/.claude/skills`, `~/.agents/skills`, `~/.claude/agents`, `~/.codex/agents`, ...) are
-compared with the names from before the run. A name that is gone while the selected ref still ships it for that target is a
-loss: the names are printed, the lock, manifest and removed native plugins are put back, and the run exits non-zero (the
-files apm deleted are not restored). A name the ref no longer ships for that target (read with `git ls-tree`, for example
-Codex agents since issue #330) was dropped on purpose and is not a loss. Skills and agents of third-party packages cannot be
-listed offline, so one the ref's own packages do not name is never counted as a loss.
+`stevengonsalvez/plugly-toolkit` or one of its subpaths, the script moves `~/.apm/apm.lock.yaml` aside and runs a plain
+`apm install -g` once more. It never runs `apm install -g --update`: that run once deleted the deployed skills of our own
+plugins. Any other failure, including a mismatch on a third-party package, is final after one apm call. After the
+reinstall, a third-party package that kept its resolved commit but changed its content hash in the new lock refuses the run.
+
+Before anything changes, the script copies (`cp -a`) the skill and agent dirs of every target in the manifest
+(`~/.claude/skills`, `~/.agents/skills`, `~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/...`, ...), the apm lock
+and the manifest into a backup dir under `~/.apm`, and journals its path first. After apm succeeds, every skill (a folder with
+a `SKILL.md`) and agent file that was healthy before and is gone or broken now (a dangling link, a missing `SKILL.md`) is a
+loss: its name is printed, everything is restored from the backup (dirs, lock, manifest, removed native plugins), and the run
+exits non-zero. Two things are not a loss: a name one of OUR packages no longer ships for that target at the selected ref (read
+with `git ls-tree`, measured against the ref the previous run installed, for example Codex agents since issue #330), and a name
+passed as `--accept-drop <name>` (repeat the flag per name). A third-party or unknown name that vanishes is a loss. A deploy dir
+that cannot be read completely, or is behind a symlink, or a target this script does not know, aborts the run before apm runs.
+A run killed outright is undone from the journal at the next start. `--dry-run` changes nothing.
 `--dry-run` prints blockers first, then only what a real run would do, and labels the rest remediation. Only plugins named
 by an `apm_dependency` or `apm_skills_only` in `external-dependencies.yaml`, or by a `plugins/<name>` entry of this repo in
 `apm.yml`, count as installed by apm. One run at a
