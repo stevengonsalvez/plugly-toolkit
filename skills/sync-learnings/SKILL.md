@@ -165,7 +165,7 @@ A skill appearing in `external-dependencies.yaml` does NOT mean "don't sync". Th
 | Manifest shape | Meaning | Sync? |
 |----------------|---------|-------|
 | `bundled-skills:` with `path: skills/<name>` | committed in repo, deployed FROM repo | **YES — both directions** |
-| `agent-skills:` with `repo:` + `multi-subpath:` | installed from its own repo (apm or git clone) | NO — external; bump its pin in `external-dependencies.yaml` |
+| `agent-skills:` with `repo:` + `multi-subpath:` | installed from its own repo (apm or git clone) | NO (external); bump its pin in `external-dependencies.yaml` |
 | `nanoclaw-skills:` | synced from nanoclaw fork (`container/skills/`) | NO — edit in the fork |
 
 Discriminator = **`path:` → bundled → sync** vs **`repo:`/`multi-subpath:` → cloned → skip**. `source:` is provenance ONLY, never an exclusion marker (e.g. `media-processing` has both `source:` and `path:` — it IS bundled and DOES sync). Before dropping a skill that exists in BOTH `~/.claude` and repo `skills/`, grep its manifest entry: if it has `path:`, sync it.
@@ -174,7 +174,7 @@ Discriminator = **`path:` → bundled → sync** vs **`repo:`/`multi-subpath:` �
 
 | Manifest shape | Meaning | Sync? |
 |----------------|---------|-------|
-| `claude-plugins:` with `own-plugin: true` | source of truth in THIS repo under `plugins/<name>/`; deployed via `claude plugin install`, not copied as a skill | NO copy-diff — git flow via Step 0b (`own-plugin-sync.sh`) |
+| `claude-plugins:` with `own-plugin: true` | source of truth in THIS repo under `plugins/<name>/`; deployed via `claude plugin install`, not copied as a skill | NO copy-diff: git flow via Step 0b (`own-plugin-sync.sh`) |
 
 A lingering `~/.claude/skills/<name>` copy of an own-plugin skill is a MIGRATION LEFTOVER, not a sync candidate. The archived installer (tag `archive/pre-apm-cleanup`) removed it automatically; nothing does now, so check it with `diff -r` against `plugins/<name>/skills/<name>/`, move it aside to `.<name>.pre-plugin-backup-<date>/` if it has local edits, and delete it if pristine. Reconcile backups by porting their edits into `plugins/<name>/` in the repo, then delete the backup.
 

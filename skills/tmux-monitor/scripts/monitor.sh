@@ -92,7 +92,7 @@ get_dev_metadata() {
 
 get_agent_metadata() {
     local SESSION_NAME=$1
-    # Runtime-aware metadata path — TOOLKIT_HOME overrides the config dir (the archived installer's agent-env.sh used to set it)
+    # Runtime-aware metadata path: TOOLKIT_HOME overrides the config dir (the archived installer's agent-env.sh used to set it)
     # Falls back to /.claude for backward compatibility
     local TOOLKIT_HOME="${TOOLKIT_HOME:-/.claude}"
     local METADATA_FILE="$TOOLKIT_HOME/agents/${SESSION_NAME}.json"

@@ -28,8 +28,11 @@ URL, and the old names keep working:
 A plugin registered as `<plugin>@ainb-toolkit` needs no action: refresh it with
 `claude plugin marketplace update ainb-toolkit`, then update each plugin in place with
 `claude plugin update <plugin>@ainb-toolkit`. `tests/plugin/e2e-legacy-upgrade.sh`
-(`npm run test:plugin:e2e:legacy`) proves this path, and the move below, against the
-real Claude CLI in a sandbox HOME. To move a machine to the new marketplace id
+(`npm run test:plugin:e2e:legacy`) exercises these commands, a rerun and the move below
+against the real Claude CLI in a sandbox HOME. It is not run in CI and skips without the
+`claude` CLI. Its legacy tree is the pinned pre-rename commit only in a clone with full
+history; a shallow clone falls back to the current manifest renamed to `ainb-toolkit`,
+which proves the update mechanics but not the shipped pre-rename plugin contents. To move a machine to the new marketplace id
 yourself, keep the working copy until the new one is confirmed:
 
 Run it as one chain, so a failure stops before anything is removed:
@@ -145,7 +148,7 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 
 ## Home config (not installed by apm)
 
-apm installs skills, agents, plugin hooks and MCP servers. It does not install the tool home config: `claude-code-4.5/{CLAUDE.md,settings.json,statusline.sh}`, `utilities/hooks` (the `pre_tool_use.py` family that `langfuse-setup` relies on), `utilities/output-styles`, `utilities/utils`, `utilities/reflections`, and the Codex `config.toml` and `AGENTS.md` symlink. `scripts/install-home-config` copies them and never overwrites an existing file, so a machine's own `settings.json`, statusline and `CLAUDE.md` survive:
+apm installs skills, agents, plugin hooks and MCP servers. It does not install the tool home config: `claude-code-4.5/{CLAUDE.md,settings.json,statusline.sh}`, `utilities/hooks` (the `pre_tool_use.py` family that `langfuse-setup` relies on), `utilities/output-styles`, `utilities/utils`, `utilities/reflections`, and the Codex `config.toml` and `AGENTS.md` symlink. `scripts/install-home-config` copies them and never overwrites an existing file, so a machine's own `settings.json`, statusline and `CLAUDE.md` survive. It requires absolute `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, refuses to write through a symlinked directory below the config root, checks every source before the first write and renames each file into place, so an interrupted run leaves no truncated file. An `AGENTS.md` that already exists (including a symlink) is kept; a new one links to the Claude `CLAUDE.md`, which must be a regular file:
 
 ```bash
 scripts/install-home-config --dry-run   # list what would be copied or kept
@@ -191,9 +194,10 @@ on a version change, observed 2026-07-16), push, then
 ## Repository layout
 
 This repo is **flattened**: the canonical source trees live directly at
-the repo root (there is no `packages/` wrapper). Everything here gets
-installed by `apm` and `scripts/fleet-install.sh` (or individually
-by `ainb`).
+the repo root (there is no `packages/` wrapper). `apm` and `scripts/fleet-install.sh`
+install the skills, agents and plugins listed in `apm.yml` (or individually
+by `ainb`); `scripts/install-home-config` installs the home config. The per-tool
+rule directories and the rest of the tree are not installed.
 
 ```
 skills/                 91 skills: agent-invokable SKILL.md bundles
@@ -311,7 +315,7 @@ Skills and plugins authored elsewhere, installed by `apm` and
 | Section | Install mechanism | Target |
 |---|---|---|
 | `bundled-skills` | (included in `skills/`) | deployed by apm |
-| `agent-skills` | `git clone <repo>` | `~/.TOOL/skills/<name>/` |
+| `agent-skills` | pinned apm git dependency in `apm.yml` | `~/.TOOL/skills/<name>/` |
 | `claude-plugins` | `claude plugin marketplace install` | Claude plugin cache |
 | `npx-skills` | `npx skills add <pkg> --yes` | `~/.agents/skills/` (then symlinked into tool dirs) |
 | `nanoclaw-skills` | Synced from `stevengonsalvez/nanoclaw` container/skills/ | `~/.claude/skills/` (shared with claude-code-4.5) |
