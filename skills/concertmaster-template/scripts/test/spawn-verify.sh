@@ -161,6 +161,41 @@ cat > "$P/no-sep.txt" <<'E'
 E
 check "no separator between family and version: check passes as read does" test "$(rc "$SV" check --file "$P/no-sep.txt" --model sonnet-5.5 --effort high)" = 0
 check "no separator: read names sonnet-5.5 high" test "$("$SV" read --file "$P/no-sep.txt" 2>/dev/null)" = "live: sonnet-5.5 high"
+# the status line needs its own separator before eff, and the effort ends as a word: an echoed spawn command (alone, or
+# wrapped above a banner of another model), a comma form and a run-on effort are not the live line, for check and read alike
+cat > "$P/echo-only.txt" <<'E'
+sonnet-5.5 --effort high
+ ? for shortcuts
+E
+cat > "$P/echo-wrapped.txt" <<'E'
+$ claude --dangerously-skip-permissions --model
+sonnet-5.5 --effort high
+╭──────────────────────────────╮
+│   Opus 4.8 · Claude Max      │
+╰──────────────────────────────╯
+ ? for shortcuts
+E
+cat > "$P/comma.txt" <<'E'
+  sonnet-5.5, effort high
+ ? for shortcuts
+E
+cat > "$P/runon-eff.txt" <<'E'
+  sonnet-5.5 · eff high2 · 🟢 0/50
+ ? for shortcuts
+E
+for f in echo-only echo-wrapped comma runon-eff; do
+  check "$f: check --model sonnet-5.5 --effort high fails" test "$(rc "$SV" check --file "$P/$f.txt" --model sonnet-5.5 --effort high)" = 1
+  check "$f: read does not name sonnet-5.5 high" test "$("$SV" read --file "$P/$f.txt" 2>&1)" != "live: sonnet-5.5 high"
+done
+check "an echoed spawn command reads as no model line" test "$("$SV" read --file "$P/echo-only.txt" 2>&1)" = "read: FAIL no-model-line"
+check "a comma form reads as no model line" test "$("$SV" read --file "$P/comma.txt" 2>&1)" = "read: FAIL no-model-line"
+# a status line with text in front of the model is refused by check, and the reason says the model must start the line
+cat > "$P/prefixed.txt" <<'E'
+~/x │ sonnet-5.5 · eff high · 🟢 0/50
+ ? for shortcuts
+E
+check "a prefixed status line: check fails" test "$(rc "$SV" check --file "$P/prefixed.txt" --model sonnet-5.5 --effort high)" = 1
+check "a prefixed status line: the reason is no-model-line" grep -q '^verify: FAIL no-model-line: the model must start the line' <<<"$("$SV" check --file "$P/prefixed.txt" --model sonnet-5.5 --effort high 2>&1)"
 # every documented model form, any case, and an effort with a trailing newline
 for m in sonnet-5.5 sonnet-5-5 claude-sonnet-5-5 claude-sonnet-5.5 SONNET-5.5 Claude-Sonnet-5-5; do
   check "model form '$m' is accepted and matches the banner" test "$(rc "$SV" check --file "$P/banner.txt" --model "$m" --effort high)" = 0

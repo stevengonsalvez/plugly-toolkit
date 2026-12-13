@@ -266,11 +266,26 @@ for w in CLEAN-ish MINOR-but-BLOCK CLEAN.; do
   expect "verdict word: '$w' is MALFORMED and fails" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 done
 view "$GUARD" "$OPUS_CLEAN,$CODEX_OK,$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR-ish")" ''
-expect "verdict word: a newer run-on word blocks an older CLEAN (never skipped back to it)" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+expect "verdict word: a newer run-on word blocks an older journaled CLEAN" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 for w in "MINOR (nits only)" "CLEAN: no findings" "MINOR"; do
   view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: $w"),$CODEX_OK" ''
   expect "verdict word: '$w' still passes" 0 "${w%%[ :]*} codex=APPROVED head=$H" "$RV" 1 "$H"
 done
+# a bare CR inside the line is not the end of the word; CRLF and LF are
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r'"BLOCKER"),$CODEX_OK" ''
+expect "verdict word: CLEAN, a bare CR, then BLOCKER is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r\n'"No findings."),$CODEX_OK" ''
+expect "verdict word: CLEAN then CRLF passes" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\t'"x"),$CODEX_OK" ''
+expect "verdict word: CLEAN then a tab is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: clean"),$CODEX_OK" ''
+expect "verdict word: lower case clean passes as CLEAN" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: "),$CODEX_OK" ''
+expect "verdict word: an empty word is no verdict (NONE)" 1 "NONE codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @${H:0:7}: CLEAN-ish"),$CODEX_OK" ''
+expect "verdict word: a short sha with a run-on word is MALFORMED, not SHORT-SHA" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: **CLEAN**"),$CODEX_OK" ''
+expect "hint: a MALFORMED word says how to repost it" 1 'has no whole word' rv_err 1 "$H"
 view "$GUARD" "$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: no hint when the verdict is fine (CLEAN)" 0 "hint:" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MINOR"),$CODEX_OK" ''
