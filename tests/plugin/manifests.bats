@@ -309,3 +309,16 @@ SHIM
   own_sync "$BATS_TEST_TMPDIR/c" TOOLKIT_REMOTE_MATCH='*'
   [[ "$output" == *"no own marketplaces registered"* ]]
 }
+
+@test "opencode is a default apm target only while every agent's tools is a mapping OpenCode can load" {
+  # apm copies the Claude-format agents to ~/.config/opencode/agents unchanged, and OpenCode refuses to load an
+  # agent whose tools is not a name-to-boolean mapping. Claude Code reads such a mapping as all tools.
+  has_opencode=0
+  for m in "$REPO_ROOT/apm.yml" "$REPO_ROOT/apm/apm.yml"; do
+    yq -r '.targets[]' "$m" | grep -qx opencode && has_opencode=1
+  done
+  [ "$has_opencode" = 0 ] && return 0
+  while IFS= read -r f; do
+    [ "$(yq --front-matter=extract -r '.tools | type' "$f")" = "!!map" ] || { echo "$f: tools is not a mapping" >&2; return 1; }
+  done < <(find "$REPO_ROOT/.apm/agents" -name '*.md')
+}

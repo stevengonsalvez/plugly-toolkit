@@ -9,14 +9,19 @@
 # pinned content equals the content CI tests; CI runs scripts/apm-pin.py --check. scripts/apm-pin.py refreshes the pins.
 # Not resolvable by apm, installed natively: reflect (agents-in-a-box), mcporter, graphify, claude-peers; caveman-stats (hook-only) also stays native. scripts/fleet-install.sh installs the Claude plugins apm does not cover (caveman, ponytail, egm, reflect, ainb-fleet, codex, caveman-stats) through `claude plugin install`.
 # Left out on purpose: egm (apm leaves its resources/ behind, which its skills read at run time), and ponytail and caveman (their hooks use ${CLAUDE_PLUGIN_ROOT}, which Claude Code rejects once apm merges them into settings.json).
+# opencode is not a default target: apm copies these Claude-format agents to ~/.config/opencode/agents as they are,
+# and OpenCode refuses to load an agent whose tools is not a name-to-boolean mapping (apm warns "OpenCode will reject
+# this agent at load time"). Claude Code reads that same mapping as "all tools", so the agents cannot satisfy both.
+# OpenCode still gets every skill through ~/.agents/skills (agent-skills target; https://opencode.ai/docs/skills/).
+# tests/plugin/manifests.bats keeps opencode out until the agents load there.
 # `apm/apm.yml` is a thin wrapper around this package for `apm install -g` from ~/.apm/apm.yml.
 name: plugly-toolkit
 version: 0.1.0
-description: Skills, agents, hooks and MCP servers for Claude Code, Codex, Copilot, Gemini, Antigravity, OpenCode and any harness that reads ~/.agents/skills (Kimi Code).
+description: Skills, agents, hooks and MCP servers for Claude Code, Codex, Copilot, Gemini and Antigravity; skills for any harness that reads ~/.agents/skills (OpenCode, Kimi Code).
 author: stevengonsalvez
 license: MIT
 repository: https://github.com/stevengonsalvez/plugly-toolkit
-targets: [claude, codex, copilot, gemini, antigravity, opencode, agent-skills]
+targets: [claude, codex, copilot, gemini, antigravity, agent-skills]
 dependencies:
   apm:
     # agent-skills (git repos following the SKILL.md standard)

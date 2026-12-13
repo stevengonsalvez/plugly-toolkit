@@ -5,7 +5,7 @@
 # for everything except the MCP servers. fleet-install.sh pins the dependency below to this checkout's commit (--ref).
 name: ainb-fleet-user
 version: 0.2.0
-targets: [claude, codex, copilot, gemini, antigravity, opencode, agent-skills]
+targets: [claude, codex, copilot, gemini, antigravity, agent-skills]
 dependencies:
   apm:
     - stevengonsalvez/plugly-toolkit
