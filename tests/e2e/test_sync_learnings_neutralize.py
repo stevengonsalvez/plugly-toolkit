@@ -62,7 +62,7 @@ def test_transformed_codex_fallback_resolves_with_both_variables_unset(tmp_path:
 
 def test_transformed_resolver_line_is_byte_identical() -> None:
     skill = (REPO_ROOT / "skills" / "research-cache" / "SKILL.md").read_text(encoding="utf-8")
-    lines = [ln for ln in skill.splitlines() if ln.startswith("AGENT_HOME=")]
+    lines = [ln for ln in skill.splitlines() if ln.startswith("AGENT_HOME_ENV=")]
     assert lines
     assert neutralize(lines[0] + "\n") == lines[0] + "\n"
 
