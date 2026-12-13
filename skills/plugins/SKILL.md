@@ -6,7 +6,7 @@ user-invocable: true
 
 # /plugins - Extension Manager
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Unified view and management of all external dependencies across the toolkit ecosystem.
 
@@ -213,14 +213,14 @@ SKILL_FILE="<source>/SKILL.md"
 
 1. Copy skill directory to `skills/<name>/`
 2. Add entry to `external-dependencies.yaml` under `bundled-skills`
-3. Re-run `apm install -g stevengonsalvez/plugly-toolkit` for each tool
+3. Install from the edited checkout so verification sees the local edits: `apm install -g "$PWD/skills/<name>"` (adds a local-path entry to `~/.apm/apm.yml`; remove it afterwards). The published `stevengonsalvez/plugly-toolkit` install only carries the change after the PR merges, so re-run `apm install -g stevengonsalvez/plugly-toolkit` then
 4. Verify skill appears in `~/.{tool}/skills/<name>/`
 
 **Agent-skill** (external git repo):
 
 1. Create stub `skills/<name>/SKILL.md` with `external-source:` frontmatter
 2. Add entry to `external-dependencies.yaml` under `agent-skills` with repo URL
-3. Re-run `apm install -g stevengonsalvez/plugly-toolkit` for each tool
+3. Install from the edited checkout so verification sees the local edits: `apm install -g "$PWD/skills/<name>"` (adds a local-path entry to `~/.apm/apm.yml`; remove it afterwards). The published `stevengonsalvez/plugly-toolkit` install only carries the change after the PR merges, so re-run `apm install -g stevengonsalvez/plugly-toolkit` then
 4. Run `setup-external.sh` for each tool (or just git clone directly)
 5. Verify skill cloned into `~/.{tool}/skills/<name>/`
 
