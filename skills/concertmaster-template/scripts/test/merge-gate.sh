@@ -1182,6 +1182,7 @@ BITE=""; for l in $(locale -a 2>/dev/null); do LC_ALL="$l" bash -c '[[ "$1" =~ ^
 if [ -n "$BITE" ]; then
   expect "config-check merge line: a flag with a non-ASCII letter is not shown under $BITE" 1 "outside its allowlist: (a word not shown)" env LC_ALL="$BITE" "$CC" --config "$ROOT/ml.yaml"
 else
+  printf 'NOTE no locale here lets [a-z] match an accented letter: the caller-locale case cannot bite on this host\n'
   expect_not "config-check merge line: no locale here lets [a-z] match a non-ASCII letter, and the word is not shown" 1 $'--s\303\251cret' "$CC" --config "$ROOT/ml.yaml"
 fi
 yq '.github.only_repos = ["acme-app"] | .merge.command = ["gh", "pr", "merge", "{pr}", "-R", "{org}/{repo}"]' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"
