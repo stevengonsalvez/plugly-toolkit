@@ -319,7 +319,10 @@ SHIM
   [ ! -e "$REPO_ROOT/.apm/agents" ] || { echo "root .apm/agents would deploy Claude-format agents to opencode" >&2; return 1; }
   [ "$(yq -o=json -I0 '.targets' "$REPO_ROOT/packages/toolkit-agents-opencode/apm.yml")" = '["opencode"]' ]
   # exact lists: a negated pipeline (! a | grep) never fails a bats test, so compare the whole value
-  [ "$(yq -o=json -I0 '.targets' "$REPO_ROOT/packages/toolkit-agents/apm.yml")" = '["claude","codex","copilot","gemini","antigravity","agent-skills"]' ]
+  [ "$(yq -o=json -I0 '.targets' "$REPO_ROOT/packages/toolkit-agents/apm.yml")" = '["claude","copilot","gemini","antigravity","agent-skills"]' ]
+  # Codex gets skills only until it has per-target agents that keep read-only agents read-only (issue #330)
+  [ "$(yq -r '.targets[] | select(. == "codex")' "$REPO_ROOT/packages/toolkit-agents/apm.yml")" = "" ]
+  yq -r '.targets[]' "$REPO_ROOT/apm.yml" | grep -qx codex || { echo "codex is not a default target, so it gets no skills" >&2; return 1; }
   for p in toolkit-agents toolkit-agents-opencode; do
     yq -r '.dependencies.apm[]' "$REPO_ROOT/apm.yml" | grep -q "^stevengonsalvez/plugly-toolkit/packages/$p#" \
       || { echo "root apm.yml does not depend on packages/$p" >&2; return 1; }

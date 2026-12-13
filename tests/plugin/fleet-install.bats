@@ -81,6 +81,7 @@ EOF
   git -C "$FIX" init -q
   cp "$ROOT/scripts/fleet-install.sh" "$FIX/scripts/"; cp "$ROOT/apm.yml" "$ROOT/external-dependencies.yaml" "$FIX/"; cp "$ROOT/apm/apm.yml" "$FIX/apm/"
   for ps in orchestrate/spawn demo/export illustration/illustration; do mkdir -p "$FIX/plugins/${ps%/*}/skills/${ps#*/}"; echo "# ${ps#*/}" >"$FIX/plugins/${ps%/*}/skills/${ps#*/}/SKILL.md"; done
+  mkdir -p "$FIX/packages/toolkit-agents"; cp -R "$ROOT/packages/toolkit-agents/.apm" "$FIX/packages/toolkit-agents/"
   git -C "$FIX" add -A
   SHA="$(commit_fix base)"
   FI="$FIX/scripts/fleet-install.sh"
@@ -633,4 +634,72 @@ SKILL_ONLY="illustration@plugly-toolkit beads@beads-marketplace debug-bridge@age
   [ "$status" -eq 0 ]
   [[ "$output" == *"would run, in this order"*"claude plugin uninstall cloudflare@cloudflare --scope user   # skills only"*"kept, never removed"*"claude plugin uninstall higgsfield@higgsfield --scope user   # ships skills apm does not install"* ]]
   [[ "$output" == *"install the wrapper"* ]]
+}
+
+codex_agents_dir() { echo "$HOME/.codex/agents"; }
+toolkit_codex_names() { find "$ROOT/packages/toolkit-agents/.apm/agents" -name '*.md' | while IFS= read -r f; do echo "$(basename "$f" .md).toml"; done | sort; }
+
+@test "codex: toolkit agents left by an earlier run are moved to a dated backup, foreign agents stay" {
+  d="$(codex_agents_dir)"; mkdir -p "$d"
+  [ "$(toolkit_codex_names | wc -l)" -eq 16 ]
+  while IFS= read -r n; do echo "toolkit $n" >"$d/$n"; done < <(toolkit_codex_names)
+  echo "mine" >"$d/my-own-agent.toml"; echo "mine too" >"$d/code-reviewer.toml.bak"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  # no toolkit name left, foreign files untouched
+  while IFS= read -r n; do [ ! -e "$d/$n" ] || { echo "$n still in $d" >&2; return 1; }; done < <(toolkit_codex_names)
+  [ "$(cat "$d/my-own-agent.toml")" = mine ]
+  [ "$(cat "$d/code-reviewer.toml.bak")" = "mine too" ]
+  [ "$(ls "$d" | wc -l)" -eq 2 ]
+  # moved, not removed: one dated backup dir holds all 16 with their content
+  bk=("$HOME"/.codex/agents.toolkit-removed-"$(date +%Y%m%d)".*)
+  [ "${#bk[@]}" -eq 1 ] && [ -d "${bk[0]}" ]
+  [ "$(ls "${bk[0]}" | wc -l)" -eq 16 ]
+  [ "$(cat "${bk[0]}/code-reviewer.toml")" = "toolkit code-reviewer.toml" ]
+  # the backup is outside the agents dir, so Codex never loads it
+  [[ "${bk[0]}" != "$d"/* ]]
+  # a second run finds nothing to move
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  bk2=("$HOME"/.codex/agents.toolkit-removed-"$(date +%Y%m%d)".*)
+  [ "${#bk2[@]}" -eq 1 ]
+}
+
+@test "codex: a host with only foreign agents, no agents dir, or no .codex is left alone" {
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  d="$(codex_agents_dir)"; mkdir -p "$d"; echo mine >"$d/reviewer.toml"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [ "$(cat "$d/reviewer.toml")" = mine ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ ! -e "${bk[0]}" ]
+}
+
+@test "codex: a toolkit agent that is a symlink moves as the link, its target stays, a symlinked agents dir is not followed" {
+  d="$(codex_agents_dir)"; mkdir -p "$d" "$BATS_TEST_TMPDIR/elsewhere"
+  echo keep >"$BATS_TEST_TMPDIR/elsewhere/real.toml"; ln -s "$BATS_TEST_TMPDIR/elsewhere/real.toml" "$d/deep-reasoner.toml"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [ ! -e "$d/deep-reasoner.toml" ] && [ ! -L "$d/deep-reasoner.toml" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/elsewhere/real.toml")" = keep ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ -L "${bk[0]}/deep-reasoner.toml" ]
+  rm -rf "$HOME/.codex"; mkdir -p "$BATS_TEST_TMPDIR/linked"; echo x >"$BATS_TEST_TMPDIR/linked/code-reviewer.toml"
+  mkdir -p "$HOME/.codex"; ln -s "$BATS_TEST_TMPDIR/linked" "$HOME/.codex/agents"
+  run "$FI" --ref $SHA
+  [ "$status" -eq 0 ]
+  [ -f "$BATS_TEST_TMPDIR/linked/code-reviewer.toml" ]
+  [[ "$output" == *"behind a symlink"* ]]
+}
+
+@test "codex: --dry-run names the toolkit agents it would move and moves nothing" {
+  d="$(codex_agents_dir)"; mkdir -p "$d"; echo x >"$d/code-reviewer.toml"; echo y >"$d/foreign.toml"
+  run "$FI" --ref $SHA --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"+ move 1 toolkit agent(s)"*"code-reviewer.toml"* ]]
+  [[ "$output" != *"foreign.toml"* ]]
+  [ -f "$d/code-reviewer.toml" ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ ! -e "${bk[0]}" ]
 }

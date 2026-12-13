@@ -9,6 +9,8 @@
 #                     run twice) and skill-only copies where apm installs EVERY skill the copy ships and the copy has no hooks, MCP
 #                     servers or commands. Anything else is printed with the exact command and left alone. Without it, a hooks
 #                     copy aborts the run and skill-only copies warn.
+#   Codex gets skills only (issue #330): toolkit agents an earlier run put in ~/.codex/agents are moved, by exact name, into
+#                     ~/.codex/agents.toolkit-removed-<date>.<id>/ (never deleted); other files in ~/.codex/agents stay.
 #   --plugins none    skip step 2. Other --plugins values are deprecated and ignored (apm always installs its share).
 # One run at a time (flock on ~/.apm/.fleet-install.lock). It must also be the only plugin operation on the host: it does
 # not detect another claude process installing or removing plugins, and ~/.claude/plugins/installed_plugins.json is not locked. If apm fails, or the run is interrupted, the previous
@@ -90,6 +92,8 @@ done
 # The wrapper's own dependency is the one entry committed unpinned: it is pinned here, to the ref being installed.
 sed "s|^\(    - stevengonsalvez/plugly-toolkit\)\$|\1#$REF|" "$work/apm/apm.yml" >"$work/wrapper.yml" || die "cannot pin the wrapper"
 grep -q "^    - stevengonsalvez/plugly-toolkit#$REF\$" "$work/wrapper.yml" || die "could not pin apm/apm.yml to $REF"
+# The agent files a toolkit install once wrote to ~/.codex/agents (<name>.toml for each agent of packages/toolkit-agents at this ref).
+git -C "$ROOT" ls-tree -r --name-only "$REF" -- packages/toolkit-agents/.apm/agents 2>/dev/null | grep '\.md$' | sed 's|.*/||; s|\.md$|.toml|' | sort -u >"$work/toolkit-codex-agents.txt"
 
 # What the root manifest installs through apm, lower-cased, refs stripped: owner/repo[/path] per line.
 yq -o=json '.dependencies.apm // []' "$work/apm.yml" >"$work/deps.json" && jq -e 'type=="array"' "$work/deps.json" >/dev/null \
@@ -299,6 +303,30 @@ else
   [ "$rc" = 0 ] || die "apm install -g failed (exit $rc)"
   committed=1
   rm -f "$jrn"
+fi
+
+# --- 2b. Codex gets skills only (issue #330): move aside the toolkit agents an earlier run left in ~/.codex/agents ------------
+# Only the exact file names of the toolkit's own agents are touched, and they are moved (never deleted) into a dated backup
+# dir beside the agents dir; any other file there is a foreign agent and stays. Nothing is followed through a symlink.
+codex_agents="$HOME/.codex/agents"
+if [ -s "$work/toolkit-codex-agents.txt" ]; then
+  if [ -L "$HOME/.codex" ] || [ -L "$codex_agents" ]; then
+    echo "fleet-install: warning: $codex_agents is behind a symlink; toolkit agents there were not checked" >&2
+  elif [ -d "$codex_agents" ]; then
+    leftover=()
+    while IFS= read -r f; do
+      if [ -e "$codex_agents/$f" ] || [ -L "$codex_agents/$f" ]; then leftover+=("$f"); fi
+    done <"$work/toolkit-codex-agents.txt"
+    if [ "${#leftover[@]}" -gt 0 ]; then
+      if [ "$DRY" = 1 ]; then
+        echo "+ move ${#leftover[@]} toolkit agent(s) out of $codex_agents into a $HOME/.codex/agents.toolkit-removed-$(date +%Y%m%d).* backup dir: ${leftover[*]}"
+      else
+        moved="$(mktemp -d "$HOME/.codex/agents.toolkit-removed-$(date +%Y%m%d).XXXXXX")" || die "cannot create a backup dir for the Codex toolkit agents"
+        for f in "${leftover[@]}"; do mv -n -- "$codex_agents/$f" "$moved/$f" || die "could not move $codex_agents/$f into $moved"; done
+        echo "fleet-install: Codex gets skills only (issue #330): moved ${#leftover[@]} toolkit agent(s) from $codex_agents to $moved" >&2
+      fi
+    fi
+  fi
 fi
 
 # --- 3. Claude plugins apm does not install, natively (caveman, ponytail, egm, plugly-memory, ...) --------------------------

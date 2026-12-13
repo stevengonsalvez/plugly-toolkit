@@ -20,6 +20,105 @@ claude_home() {
   echo '{"hooks":"sync.sh"}' >"$H/.claude/settings.json"
 }
 
+codex_home() {
+  H="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$H/.agents/skills" "$H/.codex"
+  cp -R "$ROOT/skills/." "$H/.agents/skills/"
+  echo '{"hooks":"sync.sh"}' >"$H/.codex/hooks.json"
+}
+
+@test "codex: skills and hooks with no agent dir pass (skills only, issue 330)" {
+  codex_home
+  run "$AI" codex "$H"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "codex: an absent agent dir passes explicitly, an empty one passes, a dir tree with no files passes" {
+  codex_home
+  run "$AI" codex "$H"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"dir absent, as expected"* ]]
+  mkdir -p "$H/.codex/agents/sub/deeper"
+  run "$AI" codex "$H"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "codex: any file, symlink (dangling too), or nested file in the agent dir fails and is named" {
+  for stray in code-reviewer.toml code-reviewer.md sub/nested.toml link; do
+    codex_home
+    mkdir -p "$H/.codex/agents/sub"
+    case "$stray" in
+      link) ln -s /nonexistent/target "$H/.codex/agents/link" ;;
+      *) echo x >"$H/.codex/agents/$stray" ;;
+    esac
+    run "$AI" codex "$H"
+    [ "$status" -ne 0 ] || { echo "$stray was accepted" >&2; return 1; }
+    [[ "$output" == *"must get no agents"*"$stray"* ]] || { echo "diagnostic does not name $stray: $output" >&2; return 1; }
+    rm -rf "$H"
+  done
+}
+
+@test "codex: a symlinked agents dir or .codex dir fails" {
+  codex_home
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere"; echo x >"$BATS_TEST_TMPDIR/elsewhere/a.toml"
+  mkdir -p "$H/.codex"; ln -s "$BATS_TEST_TMPDIR/elsewhere" "$H/.codex/agents"
+  run "$AI" codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"behind a symlink"* ]]
+  rm -rf "$H"; codex_home
+  rm -rf "$H/.codex"; mkdir -p "$BATS_TEST_TMPDIR/dotcodex/agents"; ln -s "$BATS_TEST_TMPDIR/dotcodex" "$H/.codex"
+  run "$AI" codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"behind a symlink"* ]]
+}
+
+@test "codex: a permission or traversal error fails instead of passing as empty" {
+  [ "$(id -u)" -ne 0 ] || skip "root ignores directory permissions"
+  codex_home
+  mkdir -p "$H/.codex/agents/locked"
+  chmod 000 "$H/.codex/agents/locked"
+  run "$AI" codex "$H"
+  chmod 755 "$H/.codex/agents/locked"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"scanning ~/.codex/agents failed"* ]]
+  codex_home
+  mkdir -p "$H/.codex/agents"; echo x >"$H/.codex/agents/a.toml"
+  chmod 000 "$H/.codex"
+  run "$AI" codex "$H"
+  chmod 755 "$H/.codex"
+  [ "$status" -ne 0 ]
+}
+
+@test "codex negative control: a clean home passes first, then the agents package deployed to codex fails and names the file" {
+  codex_home
+  run "$AI" codex "$H"
+  [ "$status" -eq 0 ] || { echo "clean home did not pass: $output" >&2; return 1; }
+  mkdir -p "$H/.codex/agents"
+  while IFS= read -r f; do cp "$f" "$H/.codex/agents/$(basename "$f" .md).toml"; done < <(find "$ROOT/packages/toolkit-agents/.apm/agents" -name '*.md')
+  run "$AI" codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"code-reviewer.toml"* ]]
+}
+
+@test "codex: an apm log that shows agents integrated for codex fails" {
+  codex_home
+  echo "  |-- 16 agents integrated -> .codex/agents/" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" codex "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agents integrated"* ]]
+  echo "  |-- 300 skills integrated -> .agents/skills/" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" codex "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+}
+
+@test "codex: a missing skill still fails" {
+  codex_home
+  rm -rf "$H/.agents/skills/commit"
+  run "$AI" codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"skill commit"* ]]
+}
+
 @test "opencode: a home laid out like an install passes" {
   opencode_home
   run "$AI" opencode "$H"
