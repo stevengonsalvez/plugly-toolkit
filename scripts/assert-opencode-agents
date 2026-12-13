@@ -2,37 +2,50 @@
 """assert-opencode-agents <home> [opencode]: prove the OpenCode CLI loads every generated agent from <home>.
 
 Runs the real CLI headless with HOME (and the XDG dirs) pointed at <home>, the way an OpenCode host reads
-~/.config/opencode/agents after `apm install -g --target opencode`:
-  1. `opencode agent list` exits 0 and prints no error (an agent that fails OpenCode's schema aborts config loading);
-  2. every agent of packages/toolkit-agents-opencode is listed as a subagent;
-  3. `opencode debug agent <name>` resolves each tool to what the generated mapping says, so an agent the Claude
-     source keeps read-only has edit and write off in the config OpenCode actually uses.
+~/.config/opencode/agents after $(apm install -g --target opencode):
+  1. $(opencode agent list) exits 0 and prints no error (an agent that fails OpenCode's schema aborts config loading);
+  2. exactly the agents of packages/toolkit-agents-opencode are listed beyond OpenCode's own built-ins, each a subagent,
+     and the installed agents dir holds no other file at any depth;
+  3. the permission ruleset OpenCode resolves for each agent ($(opencode debug agent <name>)) matches
+     scripts/opencode-agent-policy.json under a user policy of "ask" for every tool: a tool the policy lists stays at the
+     user's "ask" (an agent must not loosen it to allow), every other tool is denied. So a read-only agent cannot gain edit,
+     and adding Bash or Edit to an agent's Claude source fails here until the policy file is changed on purpose.
 """
+import fnmatch
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "packages" / "toolkit-agents-opencode" / ".apm" / "agents"
-# debug agent reports these tool ids; list and patch are permissions without a tool entry of their own.
-RESOLVED = {"bash", "read", "grep", "glob", "edit", "write", "webfetch", "websearch", "todowrite", "task"}
+POLICY = json.loads((ROOT / "scripts" / "opencode-agent-policy.json").read_text(encoding="utf-8"))
+PERMISSIONS = ["bash", "read", "grep", "glob", "list", "edit", "webfetch", "websearch", "todowrite", "task", "skill", "lsp"]
+USER_POLICY = json.dumps({p: "ask" for p in PERMISSIONS})
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def expected_tools(path):
-    tools, inside = {}, False
-    for line in path.read_text(encoding="utf-8").split("\n---\n")[0].splitlines():
-        if line == "tools:":
-            inside = True
-        elif inside:
-            m = re.fullmatch(r'  ([a-z]+): (true|false)', line)
-            if m:
-                tools[m.group(1)] = m.group(2) == "true"
-            elif not line.startswith('  "*"'):
-                break
-    return tools
+def effective(rules, permission):
+    """OpenCode evaluates rules last match wins; the pattern asked about is any path, so "*"."""
+    action = None
+    for rule in rules:
+        if fnmatch.fnmatchcase(permission, rule["permission"]) and fnmatch.fnmatchcase("*", rule["pattern"]):
+            action = rule["action"]
+    return action
+
+
+def violations(name, enabled, rules):
+    """What is wrong with the resolved rules of one agent, given the tools its policy enables."""
+    bad = []
+    for permission in PERMISSIONS:
+        want = "ask" if permission in enabled else "deny"
+        got = effective(rules, permission)
+        if got != want:
+            bad.append(f"{name}: {permission} resolves to {got}, the policy wants {want}")
+    return bad
 
 
 def main():
@@ -40,44 +53,61 @@ def main():
         sys.exit(__doc__)
     home = Path(sys.argv[1]).resolve()
     cmd = sys.argv[2] if len(sys.argv) > 2 else "opencode"
-    env = {
-        "PATH": os.environ["PATH"], "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
-        "XDG_CACHE_HOME": str(home / ".cache"), "XDG_STATE_HOME": str(home / ".local/state"),
-        "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1",
-    }
-    project = home / "project"
-    project.mkdir(exist_ok=True)
 
-    def opencode(*args):
-        return subprocess.run([cmd, *args], env=env, cwd=project, capture_output=True, text=True, timeout=180)
+    def env_for(h):
+        return {
+            "PATH": os.environ["PATH"], "HOME": str(h),
+            "XDG_CONFIG_HOME": str(h / ".config"), "XDG_DATA_HOME": str(h / ".local/share"),
+            "XDG_CACHE_HOME": str(h / ".cache"), "XDG_STATE_HOME": str(h / ".local/state"),
+            "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_PERMISSION": USER_POLICY,
+        }
+
+    def opencode(h, *args):
+        cwd = h / "project"
+        cwd.mkdir(exist_ok=True)
+        return subprocess.run([cmd, *args], env=env_for(h), cwd=cwd, capture_output=True, text=True, timeout=180)
+
+    def listed(out):
+        return dict(re.findall(r"^(\S+) \((primary|subagent|all)\)$", ANSI.sub("", out.stdout + out.stderr), re.M))
 
     fail = []
-    listing = opencode("agent", "list")
-    text = listing.stdout + listing.stderr
-    if listing.returncode != 0 or re.search(r"(^|\n)\S*Error", re.sub(r"\x1b\[[0-9;]*m", "", text)):
-        fail.append(f"opencode agent list failed (exit {listing.returncode}): {re.sub(chr(27) + r'\[[0-9;]*m', '', text).strip()[:400]}")
-    listed = dict(re.findall(r"^(\S+) \((primary|subagent|all)\)$", text, re.M))
-    want = sorted(p.stem for p in SRC.glob("*.md"))
-    if not want:
-        fail.append(f"no generated agents under {SRC}")
+    with tempfile.TemporaryDirectory() as empty:
+        builtins = set(listed(opencode(Path(empty), "agent", "list")))
+    if not builtins:
+        fail.append("opencode agent list on an empty HOME listed no built-in agents")
+
+    expected = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*") if p.is_file()}
+    want = sorted(Path(f).stem for f in expected)
+    if expected != {f"{n}.md" for n in want} or set(want) != set(POLICY):
+        fail.append(f"the generated tree and scripts/opencode-agent-policy.json disagree: {sorted(expected)} vs {sorted(POLICY)}")
+    installed = home / ".config" / "opencode" / "agents"
+    have = {p.relative_to(installed).as_posix() for p in installed.rglob("*") if p.is_file()} if installed.is_dir() else set()
+    if have != expected:
+        fail.append(f"installed agent files differ from the generated tree: missing {sorted(expected - have)}, unexpected {sorted(have - expected)}")
+
+    out = opencode(home, "agent", "list")
+    text = ANSI.sub("", out.stdout + out.stderr)
+    if out.returncode != 0 or re.search(r"(^|\n)\S*Error", text):
+        fail.append(f"opencode agent list failed (exit {out.returncode}): {text.strip()[:400]}")
+    seen = listed(out)
+    for name in sorted(set(seen) - builtins - set(want)):
+        fail.append(f"{name}: listed by OpenCode but not a generated agent")
     for name in want:
-        if listed.get(name) != "subagent":
+        if seen.get(name) != "subagent":
             fail.append(f"{name}: not listed as a subagent")
             continue
-        out = opencode("debug", "agent", name)
+        res = opencode(home, "debug", "agent", name)
         try:
-            resolved = json.loads(out.stdout)
-        except ValueError:
-            fail.append(f"{name}: opencode debug agent printed no JSON: {(out.stdout + out.stderr).strip()[:200]}")
+            rules = json.loads(res.stdout)["permission"]
+        except (ValueError, KeyError):
+            fail.append(f"{name}: opencode debug agent printed no permission ruleset: {(res.stdout + res.stderr).strip()[:200]}")
             continue
-        for tool, on in expected_tools(SRC / f"{name}.md").items():
-            if tool in RESOLVED and resolved.get("tools", {}).get(tool) is not on:
-                fail.append(f"{name}: {tool} resolves to {resolved.get('tools', {}).get(tool)}, the generated agent says {on}")
+        fail += violations(name, set(POLICY.get(name, [])), rules)
     if fail:
         print("\n".join(f"FAIL: {f}" for f in fail), file=sys.stderr)
         sys.exit(1)
-    print(f"OK: opencode {opencode('--version').stdout.strip()} loads {len(want)} agents as subagents with the tools the sources allow")
+    print(f"OK: opencode {opencode(home, '--version').stdout.strip()} loads {len(want)} agents as subagents; resolved permissions match the policy")
 
 
-main()
+if __name__ == "__main__":
+    main()
