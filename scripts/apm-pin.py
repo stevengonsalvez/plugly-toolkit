@@ -2,7 +2,9 @@
 """Pin every dependency in an apm manifest, or check that every dependency is pinned.
 
 Usage: apm-pin.py apm.yml ~/.apm/apm.lock.yaml   pin third-party entries to the commit apm resolved for them
-       apm-pin.py --check apm.yml                fail unless every entry is pinned and own plugins are current
+       apm-pin.py --check apm.yml                fail unless every entry is pinned to a full commit sha and own plugins are current
+       apm-pin.py --check --wrapper apm/apm.yml  same, but the wrapper's one own-root entry may stay unpinned: fleet-install
+                                                 pins it to the commit being installed (a file cannot name its own commit)
 
 Entries under stevengonsalvez/plugly-toolkit/plugins/<name> are our own: they are pinned to the last commit in
 this checkout that touched plugins/<name>, so the pinned content is the content CI tests. Every other entry
@@ -15,6 +17,7 @@ import sys
 
 DEP = re.compile(r"^(\s+- )([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[^#\s]+)?(#\S+)?\s*$")
 OWN = re.compile(r"^stevengonsalvez/plugly-toolkit$", re.I)
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
 def own_plugin(m):
@@ -36,12 +39,19 @@ def entries(manifest):
             yield line, m
 
 
-def check(manifest):
+def own_root(m):
+    return bool(OWN.match(m.group(2))) and not (m.group(3) or "").strip("/")
+
+
+def check(manifest, wrapper=False):
     bad = []
     for line, m in entries(manifest):
         ref = (m.group(4) or "")[1:]
         if not ref:
-            bad.append(f"unpinned: {line.strip()}")
+            if not (wrapper and own_root(m)):
+                bad.append(f"unpinned: {line.strip()}")
+        elif not FULL_SHA.match(ref):
+            bad.append(f"not a full 40-hex commit sha (branches, tags and short shas move): {line.strip()}")
         elif (plugin := own_plugin(m)) and ref != last_touch(plugin):
             bad.append(f"stale own pin (want {last_touch(plugin)}): {line.strip()}")
     for b in bad:
@@ -49,7 +59,7 @@ def check(manifest):
     if bad:
         print("run: scripts/apm-pin.py apm.yml ~/.apm/apm.lock.yaml")
         sys.exit(1)
-    print("all apm.yml entries pinned; own plugin pins match their last commit")
+    print(f"all {manifest} entries pinned to full commit shas; own plugin pins match their last commit")
 
 
 def pin(manifest, lockfile):
@@ -82,6 +92,7 @@ def pin(manifest, lockfile):
 
 
 if sys.argv[1] == "--check":
-    check(sys.argv[2])
+    args = sys.argv[2:]
+    check(args[-1], wrapper="--wrapper" in args[:-1])
 else:
     pin(sys.argv[1], sys.argv[2])

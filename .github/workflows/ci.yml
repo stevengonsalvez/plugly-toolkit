@@ -142,7 +142,9 @@ jobs:
 
       # Own plugins are pinned to the last commit that touched them, so the pinned content is the content under test.
       - name: Every apm.yml entry is pinned and own plugin pins are current
-        run: python3 scripts/apm-pin.py --check apm.yml
+        run: |
+          python3 scripts/apm-pin.py --check apm.yml
+          python3 scripts/apm-pin.py --check --wrapper apm/apm.yml
 
   apm-wrapper-install:
     name: APM wrapper install (twice, MCP, inventory)

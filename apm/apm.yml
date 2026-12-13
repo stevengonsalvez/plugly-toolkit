@@ -2,7 +2,9 @@
 # declared here because apm refuses a package that declares MCP when the only target has no MCP client.
 # Copy to ~/.apm/apm.yml and run `apm install -g` (scripts/fleet-install.sh does this), or run
 #   apm install -g stevengonsalvez/plugly-toolkit#<sha>
-# for everything except the MCP servers. fleet-install.sh pins the dependency below to this checkout's commit (--ref).
+# for everything except the MCP servers. The dependency below is the one entry committed unpinned (a file cannot name its
+# own commit): fleet-install.sh pins it to the full commit it installs (--ref, default this checkout's HEAD), and
+# scripts/apm-pin.py --check --wrapper apm/apm.yml allows no other unpinned entry.
 name: ainb-fleet-user
 version: 0.2.0
 targets: [claude, codex, copilot, gemini, antigravity, agent-skills]
