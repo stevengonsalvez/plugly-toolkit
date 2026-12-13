@@ -20,8 +20,10 @@ Analyze Claude Code token consumption across all sessions.
 Run the script and display the FULL output as-is:
 
 ```bash
-SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/token-usage" ] && { echo "$d/skills/token-usage"; break; }; done)"
-: "${SKILL_DIR:?token-usage skill not found under a harness config dir}"
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/token-usage"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "token-usage skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
 python3 "$SKILL_DIR/scripts/token_usage.py" --format markdown [ARGS]
 ```
 
@@ -30,8 +32,10 @@ Pass through any user-provided arguments (--days, --since, --project, --top-sess
 ### Examples
 
 ```bash
-SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/token-usage" ] && { echo "$d/skills/token-usage"; break; }; done)"
-: "${SKILL_DIR:?token-usage skill not found under a harness config dir}"
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/token-usage"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "token-usage skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
 # All time usage
 python3 "$SKILL_DIR/scripts/token_usage.py" --format markdown
 

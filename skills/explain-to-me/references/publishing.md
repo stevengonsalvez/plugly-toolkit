@@ -70,8 +70,10 @@ One script does the whole pipeline (publish → optional lock → mount at
 index — it fetches live `data.json`, appends/updates one entry, republishes.
 
 ```bash
-SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/explain-to-me" ] && { echo "$d/skills/explain-to-me"; break; }; done)"
-: "${SKILL_DIR:?explain-to-me skill not found under a harness config dir}"
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/explain-to-me"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "explain-to-me skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
 python3 "$SKILL_DIR/scripts/publish_explainer.py" ./explainers/<slug>.html \
   --path <mount-path> --title "<title>" --desc "<one-liner>" \
   --category <key> [--lock] [--date YYYY-MM-DD] [--dry-run]
@@ -97,8 +99,10 @@ active harness config dir (it is a separate skill, not a sibling of this one)
 and run its `publish.sh` (no `--slug` on first publish):
 
 ```bash
-HERE_NOW_PUBLISH="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -f "$d/skills/here-now/scripts/publish.sh" ] && { echo "$d/skills/here-now/scripts/publish.sh"; break; }; done)"
-: "${HERE_NOW_PUBLISH:?here-now skill not found under a harness config dir}"
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+HERE_NOW_PUBLISH="$AGENT_HOME/skills/here-now/scripts/publish.sh"
+[ -f "$HERE_NOW_PUBLISH" ] || { echo "here-now skill not found at $HERE_NOW_PUBLISH" >&2; return 1 2>/dev/null || exit 1; }
 bash "$HERE_NOW_PUBLISH" ./explainers/<slug>.html
 ```
 

@@ -66,8 +66,8 @@ When the user runs this command:
 
 4. **Auto-detect verify command if not specified**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
-   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
    if [[ -z "$VERIFY_CMD" ]]; then
      VERIFY_CMD=$(bash "$AGENT_HOME/utils/swarm-lib.sh" detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
@@ -84,8 +84,8 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
-   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
    bash "$AGENT_HOME/utils/swarm-lib.sh" attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```

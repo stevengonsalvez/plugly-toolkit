@@ -169,8 +169,10 @@ need real provenance, switch the Site to restricted access with an email allowli
 4. Strip regions you couldn't fill. No file paths for the nav rail → delete the `nav .files` block.
 5. Inject the Claude theme — from the skill directory run:
    ```bash
-   SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/explain-to-me" ] && { echo "$d/skills/explain-to-me"; break; }; done)"
-   : "${SKILL_DIR:?explain-to-me skill not found under a harness config dir}"
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+   SKILL_DIR="$AGENT_HOME/skills/explain-to-me"
+   [ -f "$SKILL_DIR/SKILL.md" ] || { echo "explain-to-me skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
    python3 "$SKILL_DIR/scripts/inject_theme.py" ./explainers/<slug>.html
    ```
    Inserts `assets/claude-theme.css` as a second `<style>` block (`data-claude-theme="injected"`) after the template's `</style>`. Idempotent; touches only typography, focus states, and the brand badge — layout untouched.
@@ -215,8 +217,10 @@ names the password it would use, so check it there when unsure.
 For here.now domain mode, the whole pipeline is one script:
 
 ```bash
-SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/explain-to-me" ] && { echo "$d/skills/explain-to-me"; break; }; done)"
-: "${SKILL_DIR:?explain-to-me skill not found under a harness config dir}"
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/explain-to-me"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "explain-to-me skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
 python3 "$SKILL_DIR/scripts/publish_explainer.py" ./explainers/<slug>.html \
   --path <mount-path-≤30-chars> --title "<title>" --desc "<one-liner>" \
   --category <key-from-config> [--lock]
