@@ -23,7 +23,12 @@ L="$ROOT/calls.log"
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/gh" <<GH
 #!/usr/bin/env bash
-if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_HOST:-}" > "$ROOT/view.env"; printf '%s|' "\$@" >> "$ROOT/view.args"; echo >> "$ROOT/view.args"
+if [ "\$1 \$2" = "api graphql" ]; then printf '%s\n' "\$*" >> "$ROOT/api.log"
+  case "\$*" in *dequeuePullRequest*) exit "\${GH_DEQ_RC:-0}" ;; esac
+  [ -z "\${GH_API_RC:-}" ] || exit "\$GH_API_RC"
+  if [ -r "$ROOT/q.json" ]; then cat "$ROOT/q.json"; else echo '{"data":{"repository":{"pullRequest":{"id":"PR_n1","autoMergeRequest":null,"mergeQueueEntry":null}}}}'; fi; exit 0
+fi
+if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_TOKEN:-}" > "$ROOT/view.env"; printf '%s|' "\$@" >> "$ROOT/view.args"; echo >> "$ROOT/view.args"
   # view.seq, when it has lines, answers one read per line (OPEN, then MERGED ...); else view.json answers every read
   if [ -s "$ROOT/view.seq" ]; then head -n 1 "$ROOT/view.seq"; sed -i 1d "$ROOT/view.seq"; exit 0; fi; [ -z "\${GH_NOTICE:-}" ] || echo "a notice from gh" >&2; [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
 printf '%s\n' "\$@" > "\${CM_TEST_ARGV:-$ROOT/gh.argv}"; printf '%s\n' "\$*" >> "$L"
@@ -44,7 +49,7 @@ merge:
   env_prefix: "${5:-}"
   gates: { evidence: "$1", ready_value: "${READY_V-MERGE_READY}", ci_gate: "$2", verify_merged: "$4" }
 CFG
-  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; : > "$ROOT/view.seq"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
+  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/api.log"; rm -f -- "$ROOT/q.json"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; : > "$ROOT/view.seq"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
 }
 H=0123456789abcdef0123456789abcdef01234567
 TOK=ghp_abcdefghijklmnop0123456789   # a fake token, never real
@@ -116,7 +121,33 @@ J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'not merged at this head' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(wc -l < "$ROOT/view.args")" = 3 ] \
   && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
-  && pass "a merge command that exits 0 but leaves the PR open (--auto, a queue) is read 3 times, then exit 3: no verify, nothing journaled" || fail "ok but open" "rc=$RC reads=$(wc -l < "$ROOT/view.args") $OUT"
+  && grep -qx 'disarm: nothing armed or queued' <<<"$OUT" && [ "$(tail -n 1 <<<"$OUT")" = "REFUSED #12: merge (not merged at this head)" ] \
+  && pass "a merge command that exits 0 but leaves the PR open (a merge queue) is read 3 times, then exit 3: no verify, nothing journaled" || fail "ok but open" "rc=$RC reads=$(wc -l < "$ROOT/view.args") $OUT"
+# an OPEN PR is disarmed before exit 3: taken out of a merge queue, auto-merge turned off, each failure said and still exit 3
+qj() { printf '{"data":{"repository":{"pullRequest":{"id":"%s","autoMergeRequest":%s,"mergeQueueEntry":%s}}}}\n' "$1" "$2" "$3" > "$ROOT/q.json"; }
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null '{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx 'disarm: removed from the merge queue' <<<"$OUT" && grep -q 'dequeuePullRequest.* -f id=PR_n1$' "$ROOT/api.log" && ! grep -q -- '--disable-auto' "$L" \
+  && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] && pass "a PR left in a merge queue is dequeued, then exit 3 and nothing journaled" || fail "dequeue" "rc=$RC $OUT $(cat "$ROOT/api.log")"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx 'disarm: auto-merge turned off' <<<"$OUT" && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+  && pass "a PR armed for auto-merge has it turned off, then exit 3" || fail "disable auto" "rc=$RC $OUT $(cat "$L")"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"
+OUT="$(GH_API_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL auto-merge and the merge queue could not be read' <<<"$OUT" && grep -q 'look now$' <<<"$(grep '^disarm:' <<<"$OUT")" \
+  && pass "a disarm query that fails is said (look now), still exit 3" || fail "disarm read" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null '{"id":"MQE_1"}'
+OUT="$(GH_DEQ_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL the PR is still in the merge queue' <<<"$OUT" && pass "a dequeue that fails is said, still exit 3" || fail "dequeue fail" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj 'PR n1;x' null '{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL the PR is in a merge queue and its id is unreadable' <<<"$OUT" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+  && pass "a queued PR whose id is not a plain node id is never sent to the dequeue call" || fail "bad node id" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ ! -s "$ROOT/api.log" ] && ! grep -q '^disarm' <<<"$OUT" && pass "a merged PR is never disarmed (no queue read)" || fail "no disarm when merged" "rc=$RC $OUT"
+J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; rm -f -- "$ROOT/view.json"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
@@ -132,9 +163,9 @@ OUT="$(GH_NOTICE=1 "$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "echo NOT_MERGED; exit 1"
 OUT="$(GH_MERGE_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 4 ] && grep -q 'NOT VERIFIED' <<<"$OUT" && pass "a failed merge command, MERGED at this head, then not verified, is exit 4 (merged: look now)" || fail "failed merged unverified" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_HOST=ghe-test.example.net"
-OUT="$(env -u GH_HOST "$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 0 ] && [ "$(cat "$ROOT/view.env")" = ghe-test.example.net ] && pass "the PR read after the merge runs with env_prefix (same host and token)" || fail "view prefix" "rc=$RC env=$(cat "$ROOT/view.env" 2>&1)"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_TOKEN=fixture-token-1"
+OUT="$(env -u GH_TOKEN "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && [ "$(cat "$ROOT/view.env")" = fixture-token-1 ] && pass "the PR read after the merge runs with env_prefix (the same token)" || fail "view prefix" "rc=$RC env=$(cat "$ROOT/view.env" 2>&1)"
 # 1b: the review of record runs always, also behind a custom evidence command, and a failing one merges nothing
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(RV_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
@@ -251,74 +282,105 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^evidence: FAIL merge.gates.ready_value is empty' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "a blank ready_value is refused" || fail "blank ready" "rc=$RC $OUT"
 
 # the pin: merge.command and env_prefix are one plain command. A character that could drop the pin is refused before any gate runs.
-refused_merge_line() { # refused_merge_line <label> <merge.command> [env_prefix]
-  cfg "$GOOD_E" "$GOOD_C" "$2" "$GOOD_V" "${3:-}"
+refused_merge_line() { # refused_merge_line <label> <the reason merge.sh must give> <merge.command> [env_prefix]
+  cfg "$GOOD_E" "$GOOD_C" "$3" "$GOOD_V" "${4:-}"
   OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-  [ "$RC" = 1 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && [ ! -s "$L" ] && pass "refused before any gate: $1" || fail "$1" "rc=$RC calls=$(cat "$L") $OUT"
+  [ "$RC" = 1 ] && grep -q '^REFUSED #12: merge' <<<"$OUT" && grep -qxF -- "merge: FAIL $2" <<<"$OUT" && [ ! -s "$L" ] \
+    && pass "refused before any gate, for its reason: $1" || fail "$1" "rc=$RC calls=$(cat "$L") $OUT"
 }
 PIN='--match-head-commit {head}'
-refused_merge_line "a # that comments the appended pin out" "gh pr merge {pr} -R {org}/{repo} #"
-refused_merge_line "a ; that hands the pin to another command" "gh pr merge {pr} -R {org}/{repo}; echo"
-refused_merge_line "a pipe" "gh pr merge {pr} -R {org}/{repo} | cat"
-refused_merge_line "an & (a background job or &&)" "gh pr merge {pr} -R {org}/{repo} && echo"
-refused_merge_line "a \$( substitution" "gh pr merge {pr} -R {org}/{repo} \$(echo x)"
-refused_merge_line "a backtick substitution" "gh pr merge {pr} -R {org}/{repo} \`echo x\`"
-refused_merge_line "a newline" "gh pr merge {pr} -R {org}/{repo}\ntouch $ROOT/x"
-refused_merge_line "a # in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "FOO=1 #"
-refused_merge_line "a ; in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "FOO=1; echo hi"
-refused_merge_line "a pin glued to another word" "gh pr merge {pr} -R {org}/{repo} x--match-head-commit {head}"
-refused_merge_line "the pin with a different value" "gh pr merge {pr} -R {org}/{repo} --match-head-commit abc"
-refused_merge_line "two pins" "gh pr merge {pr} -R {org}/{repo} $PIN --match-head-commit ffffffffffffffffffffffffffffffffffffffff"
-refused_merge_line "a pin inside a quoted body" "gh pr merge {pr} -R {org}/{repo} --squash --body ' $PIN '"
-refused_merge_line "an open quote that would swallow the appended pin" "gh pr merge {pr} -R {org}/{repo} --body 'x"
-refused_merge_line "a process substitution" "cat <(gh pr merge {pr} -R {org}/{repo} --squash)"
-refused_merge_line "a heredoc" "gh pr merge {pr} -R {org}/{repo} --squash <<END"
-refused_merge_line "a redirection" "gh pr merge {pr} -R {org}/{repo} --squash >/dev/null"
-refused_merge_line "a backslash that glues the pin to a word" "gh pr merge {pr} -R {org}/{repo} --body x\\\\"
-refused_merge_line "a subshell" "(gh pr merge {pr} -R {org}/{repo})"
-refused_merge_line "an open paren alone" "gh pr merge {pr} -R {org}/{repo} --body x("
-refused_merge_line "a double quote that would swallow the appended pin" 'gh pr merge {pr} -R {org}/{repo} --body \"x'
-refused_merge_line "a pin in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "X=--match-head-commit"
-refused_merge_line "an empty merge command" "   "
-refused_merge_line "another repo after -R" "gh pr merge {pr} -R Acme/other --merge"
-refused_merge_line "no repo named" "gh pr merge {pr} --merge"
-refused_merge_line "a -- word before the appended pin" "gh pr merge {pr} -R {org}/{repo} --merge --"
-refused_merge_line "a second repo glued to -R" "gh pr merge {pr} -RAcme/x -R {org}/{repo}"
-refused_merge_line "a --repo= with another repo" "gh pr merge {pr} -R {org}/{repo} --repo=Acme/x"
-refused_merge_line "no {pr} word" "gh pr merge 12 -R {org}/{repo}"
-refused_merge_line "another PR as the first positional, {pr} later" "gh pr merge 99 -R {org}/{repo} --body {pr}"
-refused_merge_line "{pr} twice" "gh pr merge {pr} -R {org}/{repo} --subject {pr}"
-refused_merge_line "-R inside a flag cluster" "gh pr merge {pr} -R {org}/{repo} -mRAcme/x"
-refused_merge_line "a bare \$ variable" "gh pr merge {pr} -R {org}/{repo} \$X"
-refused_merge_line "a brace expansion" "gh pr merge {pr} -R {org}/{repo} {--auto,--merge}"
-refused_merge_line "GH_REPO in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "GH_REPO=Acme/other"
-refused_merge_line "--repo in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "--repo Acme/other"
-refused_merge_line "an env_prefix word that is not NAME=value" "gh pr merge {pr} -R {org}/{repo}" "FOO"
+refused_merge_line "a # that comments the appended pin out" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} #"
+refused_merge_line "a ; that hands the pin to another command" "merge.command names the repo only as -R {org}/{repo}" "gh pr merge {pr} -R {org}/{repo}; echo"
+refused_merge_line "a pipe" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} | cat"
+refused_merge_line "an & (a background job or &&)" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} && echo"
+refused_merge_line "a \$( substitution" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} \$(echo x)"
+refused_merge_line "a backtick substitution" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} \`echo x\`"
+refused_merge_line "a newline" "merge.command or merge.env_prefix holds a CR or a newline" "gh pr merge {pr} -R {org}/{repo}\ntouch $ROOT/x"
+refused_merge_line "a # in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "FOO=1 #"
+refused_merge_line "a ; in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "FOO=1; echo hi"
+refused_merge_line "a pin glued to another word" "merge.command carries --match-head-commit: remove it, merge.sh appends the pin itself" "gh pr merge {pr} -R {org}/{repo} x--match-head-commit {head}"
+refused_merge_line "the pin with a different value" "merge.command carries --match-head-commit: remove it, merge.sh appends the pin itself" "gh pr merge {pr} -R {org}/{repo} --match-head-commit abc"
+refused_merge_line "two pins" "merge.command carries --match-head-commit: remove it, merge.sh appends the pin itself" "gh pr merge {pr} -R {org}/{repo} $PIN --match-head-commit ffffffffffffffffffffffffffffffffffffffff"
+refused_merge_line "a pin inside a quoted body" "merge.command holds a word outside its allowlist: --body" "gh pr merge {pr} -R {org}/{repo} --squash --body ' $PIN '"
+refused_merge_line "an open quote that would swallow the appended pin" "merge.command holds a word outside its allowlist: --body" "gh pr merge {pr} -R {org}/{repo} --body 'x"
+refused_merge_line "a process substitution" "merge.command must start: gh pr merge {pr}" "cat <(gh pr merge {pr} -R {org}/{repo} --squash)"
+refused_merge_line "a heredoc" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --squash <<END"
+refused_merge_line "a redirection" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --squash >/dev/null"
+refused_merge_line "a backslash that glues the pin to a word" "merge.command holds a word outside its allowlist: --body" "gh pr merge {pr} -R {org}/{repo} --body x\\\\"
+refused_merge_line "a subshell" "merge.command must start: gh pr merge {pr}" "(gh pr merge {pr} -R {org}/{repo})"
+refused_merge_line "an open paren alone" "merge.command holds a word outside its allowlist: --body" "gh pr merge {pr} -R {org}/{repo} --body x("
+refused_merge_line "a double quote that would swallow the appended pin" "merge.command holds a word outside its allowlist: --body" 'gh pr merge {pr} -R {org}/{repo} --body \"x'
+refused_merge_line "a pin in the env_prefix" "merge.env_prefix carries --match-head-commit" "gh pr merge {pr} -R {org}/{repo}" "X=--match-head-commit"
+refused_merge_line "an empty merge command" "merge.command is empty" "   "
+refused_merge_line "another repo after -R" "merge.command names the repo only as -R {org}/{repo}" "gh pr merge {pr} -R Acme/other --merge"
+refused_merge_line "no repo named" "merge.command names the repo exactly once, as -R {org}/{repo}" "gh pr merge {pr} --merge"
+refused_merge_line "a -- word before the appended pin" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --merge --"
+refused_merge_line "a second repo glued to -R" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -RAcme/x -R {org}/{repo}"
+refused_merge_line "a --repo= with another repo" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --repo=Acme/x"
+refused_merge_line "no {pr} word" "merge.command must start: gh pr merge {pr}" "gh pr merge 12 -R {org}/{repo}"
+refused_merge_line "another PR as the first positional, {pr} later" "merge.command must start: gh pr merge {pr}" "gh pr merge 99 -R {org}/{repo} --body {pr}"
+refused_merge_line "{pr} twice" "merge.command holds a word outside its allowlist: {pr}" "gh pr merge {pr} -R {org}/{repo} {pr}"
+refused_merge_line "-R inside a flag cluster" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} -mRAcme/x"
+refused_merge_line "a bare \$ variable" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} \$X"
+refused_merge_line "a brace expansion" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} {--auto,--merge}"
+refused_merge_line "GH_REPO in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "GH_REPO=Acme/other"
+refused_merge_line "--repo in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: --repo)" "gh pr merge {pr} -R {org}/{repo}" "--repo Acme/other"
+refused_merge_line "an env_prefix word that is not NAME=value" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "FOO"
 # round 1 of the review of #266: the allowlist refuses each bypass the review named, word for word
-refused_merge_line "--body {pr} then another PR" "gh pr merge --body {pr} 99 -R {org}/{repo} --squash"
-refused_merge_line "-t {pr} then another PR" "gh pr merge -t {pr} 99 -R {org}/{repo}"
-refused_merge_line "a trailing -b that would swallow the pin" "gh pr merge -R {org}/{repo} -t {pr} --squash -b"
-refused_merge_line "-b after {pr} (it would take the pin as its value)" "gh pr merge {pr} -R {org}/{repo} -b"
-refused_merge_line "--admin" "gh pr merge {pr} -R {org}/{repo} --squash --admin"
-refused_merge_line "GH_MERGE_BYPASS in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "GH_MERGE_BYPASS=1"
-refused_merge_line "sudo before gh" "sudo gh pr merge {pr} -R {org}/{repo}"
-refused_merge_line "a glob that could spell --admin" "gh pr merge {pr} -R {org}/{repo} --[a]dmin"
-refused_merge_line "a bare glob" "gh pr merge {pr} -R {org}/{repo} -*"
-refused_merge_line "a ? glob" "gh pr merge {pr} -R {org}/{repo} --squas?"
-refused_merge_line "a ~ word" "gh pr merge {pr} -R {org}/{repo} ~"
-refused_merge_line "echo instead of gh" "echo {pr} -R {org}/{repo}"
-refused_merge_line "env before gh" "env gh pr merge {pr} -R {org}/{repo}"
-refused_merge_line "a NAME= word before gh" "GH_HOST=other.example gh pr merge {pr} -R {org}/{repo}"
-refused_merge_line "-m-R (a cluster with a dash inside)" "gh pr merge {pr} -R {org}/{repo} -m-R"
-refused_merge_line "the repo twice" "gh pr merge {pr} -R {org}/{repo} --repo {org}/{repo}"
-refused_merge_line "a \$ in an env_prefix value" "gh pr merge {pr} -R {org}/{repo}" "GH_HOST=\$EVIL"
-refused_merge_line "a \${} in an env_prefix value" "gh pr merge {pr} -R {org}/{repo}" "GH_TOKEN=\${OTHER_TOKEN}"
-refused_merge_line "a ~ in an env_prefix value" "gh pr merge {pr} -R {org}/{repo}" "GH_HOST=~/y"
-refused_merge_line "a * in an env_prefix value" "gh pr merge {pr} -R {org}/{repo}" "GH_HOST=*"
-refused_merge_line "PATH in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "PATH=/tmp/evil:/usr/bin"
-refused_merge_line "LD_PRELOAD in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "LD_PRELOAD=/tmp/x.so"
-refused_merge_line "a name outside the list in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "FOO=1"
-refused_merge_line "a CR in the env_prefix" "gh pr merge {pr} -R {org}/{repo}" "GH_HOST=a$(printf '\r')b"
+refused_merge_line "--body {pr} then another PR" "merge.command must start: gh pr merge {pr}" "gh pr merge --body {pr} 99 -R {org}/{repo} --squash"
+refused_merge_line "-t {pr} then another PR" "merge.command must start: gh pr merge {pr}" "gh pr merge -t {pr} 99 -R {org}/{repo}"
+refused_merge_line "a trailing -b that would swallow the pin" "merge.command must start: gh pr merge {pr}" "gh pr merge -R {org}/{repo} -t {pr} --squash -b"
+refused_merge_line "-b after {pr} (it would take the pin as its value)" "merge.command holds a word outside its allowlist: -b" "gh pr merge {pr} -R {org}/{repo} -b"
+refused_merge_line "--admin" "merge.command holds --admin: the template never merges past branch protection; a merge that needs it stops and asks the owner" "gh pr merge {pr} -R {org}/{repo} --squash --admin"
+refused_merge_line "GH_MERGE_BYPASS in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "GH_MERGE_BYPASS=1"
+refused_merge_line "sudo before gh" "merge.command must start: gh pr merge {pr}" "sudo gh pr merge {pr} -R {org}/{repo}"
+refused_merge_line "a glob that could spell --admin" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --[a]dmin"
+refused_merge_line "a bare glob" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} -*"
+refused_merge_line "a ? glob" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --squas?"
+refused_merge_line "a ~ word" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} ~"
+refused_merge_line "echo instead of gh" "merge.command must start: gh pr merge {pr}" "echo {pr} -R {org}/{repo}"
+refused_merge_line "env before gh" "merge.command must start: gh pr merge {pr}" "env gh pr merge {pr} -R {org}/{repo}"
+refused_merge_line "a NAME= word before gh" "merge.command must start: gh pr merge {pr}" "GH_HOST=other.example gh pr merge {pr} -R {org}/{repo}"
+refused_merge_line "-m-R (a cluster with a dash inside)" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} -m-R"
+refused_merge_line "the repo twice" "merge.command names the repo exactly once, as -R {org}/{repo}" "gh pr merge {pr} -R {org}/{repo} --repo {org}/{repo}"
+refused_merge_line "a \$ in an env_prefix value" "merge.env_prefix: the value of GH_TOKEN holds a character outside A-Z a-z 0-9 . _ : / @ % + , = -" "gh pr merge {pr} -R {org}/{repo}" "GH_TOKEN=\$EVIL"
+refused_merge_line "a \${} in an env_prefix value" "merge.env_prefix: the value of GH_TOKEN holds a character outside A-Z a-z 0-9 . _ : / @ % + , = -" "gh pr merge {pr} -R {org}/{repo}" "GH_TOKEN=\${OTHER_TOKEN}"
+refused_merge_line "a ~ in an env_prefix value" "merge.env_prefix: the value of GH_TOKEN holds a character outside A-Z a-z 0-9 . _ : / @ % + , = -" "gh pr merge {pr} -R {org}/{repo}" "GH_TOKEN=~/y"
+refused_merge_line "a * in an env_prefix value" "merge.env_prefix: the value of GH_TOKEN holds a character outside A-Z a-z 0-9 . _ : / @ % + , = -" "gh pr merge {pr} -R {org}/{repo}" "GH_TOKEN=*"
+refused_merge_line "PATH in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "PATH=/tmp/evil:/usr/bin"
+refused_merge_line "LD_PRELOAD in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "LD_PRELOAD=/tmp/x.so"
+refused_merge_line "a name outside the list in the env_prefix" "merge.env_prefix holds only GH_TOKEN or GH_ENTERPRISE_TOKEN words with a plain value (found: (a word not shown))" "gh pr merge {pr} -R {org}/{repo}" "FOO=1"
+refused_merge_line "a CR in the env_prefix" "merge.command or merge.env_prefix holds a CR or a newline" "gh pr merge {pr} -R {org}/{repo}" "GH_TOKEN=a\\rb"
+# the follow-ups to the merge-config review: a host split, an armed auto-merge, a credential-shaped word never echoed
+refused_merge_line "GH_HOST in the env_prefix (the gates read the PR on gh's own host)" "merge.env_prefix may not set GH_HOST: the gates read the PR on gh's own host, so the merge must use it too" "gh pr merge {pr} -R {org}/{repo}" "GH_HOST=mirror.example.net"
+refused_merge_line "--auto (an armed auto-merge lands unverified)" "merge.command holds --auto: an armed auto-merge could land later, unverified and unjournaled" "gh pr merge {pr} -R {org}/{repo} --auto"
+refused_merge_line "a --token=value word, not echoed" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} --token=fixture-secret"
+refused_merge_line "a NAME=value word in the command, not echoed" "merge.command holds a word outside its allowlist: (a word not shown)" "gh pr merge {pr} -R {org}/{repo} GH_TOKEN=fixture-secret"
+# merge.command and env_prefix are read as config-check reads them: a list is refused, never joined; a trailing newline goes
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i '.merge.command = ["gh", "pr", "merge", "{pr}", "-R", "{org}/{repo}"]' "$ROOT/config.yaml"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -qx 'merge: FAIL merge.command is not a string' <<<"$OUT" && [ ! -s "$L" ] && pass "a merge.command given as a list is refused, never joined" || fail "list command" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i '.merge.env_prefix = ["GH_TOKEN=x1"]' "$ROOT/config.yaml"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -qx 'merge: FAIL merge.env_prefix is not a string' <<<"$OUT" && [ ! -s "$L" ] && pass "an env_prefix given as a list is refused" || fail "list prefix" "rc=$RC $OUT"
+for t in 'command|7' 'env_prefix|false' 'env_prefix|0' 'command|{"a": "b"}'; do
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i ".merge.${t%%|*} = ${t#*|}" "$ROOT/config.yaml"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -qx "merge: FAIL merge.${t%%|*} is not a string" <<<"$OUT" && [ ! -s "$L" ] && pass "merge.${t%%|*} given as ${t#*|} is refused, never read as a string" || fail "typed ${t}" "rc=$RC $OUT"
+done
+# a NUL byte inside the string (the YAML \0 escape): refused, never dropped to join the words around it
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; sed -i 's|^  command: .*|  command: "gh pr merge {pr} -R {org}/{repo} --mer\\0ge"|' "$ROOT/config.yaml"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -qx "merge: FAIL merge.command is not a string" <<<"$OUT" && [ ! -s "$L" ] && pass "a merge.command holding a NUL byte is refused" || fail "nul command" "rc=$RC $OUT $(grep command "$ROOT/config.yaml")"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; yq -i '.merge.command = "gh pr merge {pr} -R {org}/{repo}\n"' "$ROOT/config.yaml"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -qx "pr merge 12 -R Acme/app --match-head-commit $H" "$L" && pass "a trailing newline on merge.command (a YAML block scalar) is dropped, the line runs" || fail "trailing lf" "rc=$RC $OUT $(cat "$L")"
+# every allowlisted flag on its own is accepted and reaches gh
+for f in --merge --squash --rebase --delete-branch -m -s -r -d; do
+  cfg "$GOOD_E" "$GOOD_C" "gh pr merge {pr} -R {org}/{repo} $f" "$GOOD_V"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -qx -- "pr merge 12 -R Acme/app $f --match-head-commit $H" "$L" && pass "the allowlisted flag $f is accepted" || fail "flag $f" "rc=$RC $OUT"
+done
 cfg "$GOOD_E" "$GOOD_C" "gh pr merge {pr} -R {org}/{repo} --squash --admin" "$GOOD_V"; sed -i 's/^merge:$/merge:\n  allow_admin: true/' "$ROOT/config.yaml"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'never merges past branch protection' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "--admin is refused even with merge.allow_admin: true in the config" || fail "allow_admin" "rc=$RC $OUT $(cat "$L")"
@@ -332,7 +394,7 @@ cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(RV_SLEEP=5 CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^review: FAIL timed out after 1s' <<<"$OUT" && grep -q '^REFUSED #12: review' <<<"$OUT" && ! grep -q '^pr merge' "$L" \
   && pass "a review step that times out is named (timed out after 1s) and refused, nothing merged" || fail "review timeout" "rc=$RC $OUT"
-cfg "$GOOD_E" "$GOOD_C" "gh pr merge {pr} --squash -R {org}/{repo} --delete-branch --auto" "$GOOD_V" "GH_HOST=ghe-test.example.net GH_TOKEN=x1"
+cfg "$GOOD_E" "$GOOD_C" "gh pr merge {pr} --squash -R {org}/{repo} --delete-branch" "$GOOD_V" "GH_TOKEN=x1 GH_ENTERPRISE_TOKEN=y2"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && pass "allowlisted flags around the repo and an env_prefix of allowlisted names are accepted" || fail "allowlist ok" "rc=$RC $OUT"
 
@@ -462,7 +524,7 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
   && pass "bearer headers in any case, a url password holding @, an x-access-token, a GH_TOKEN value, AWS key ids and a token split by an escape are masked" || fail "creds" "rc=$RC $OUT"
 cat > "$ROOT/bin/creds4.sh" <<'CREDS'
 #!/usr/bin/env bash
-printf 'a password=pw0000001 b {"secret":"pw0000002"} c api_key=pw0000003 d aws_secret_access_key=pw0000004 e sk-ant-pw0000005 f eyJpw0000006abcdef.eyJx.sig g Cookie: session=pw0000007 h x-api-key: pw0000008 i --token pw0000009 j token=pwA,pw000000A k GH_TOKEN = pw000000B end\n'
+printf 'a password=pw0000001 b {"secret":"pw0000002"} c api_key=pw0000003 d aws_secret_access_key=pw0000004 e sk-ant-pw0000005 f eyJpw0000006abcdef.eyJx.sig g Cookie: pw0000007 h x-api-key: pw0000008 i --token pw0000009 j token=pwA,pw000000A k GH_TOKEN = pw000000B end\n'
 exit 1
 CREDS
 chmod +x "$ROOT/bin/creds4.sh"
@@ -483,6 +545,25 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "sleep 5; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^REFUSED #12: evidence' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "a step that outlives CM_MERGE_STEP_TIMEOUT fails, nothing merged" || fail "timeout" "rc=$RC $OUT"
+# the timeout note leads the FAIL line, so evidence that printed 200 characters first still says it timed out
+cfg "printf '%0250d' 0; sleep 5; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q '^evidence: FAIL timed out after 1s' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "evidence that printed 250 characters then timed out is named timed out first" || fail "timeout long" "rc=$RC $OUT"
+# 137 (a step that ignored TERM, killed 10 s later) and 142 (cm_timeout's perl fallback dies of SIGALRM) are timeouts too, not
+# plain failures; the evidence step goes through run_out, the ci gate through run
+for c in 137 142; do
+  cfg "$GOOD_E" "exit $c" "$GOOD_M" "$GOOD_V"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q '^ci gate: FAIL timed out after' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "a step that exits $c is named timed out" || fail "timeout $c" "rc=$RC $OUT"
+  cfg "exit $c" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q '^evidence: FAIL timed out after' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "an evidence step that exits $c is named timed out" || fail "evidence timeout $c" "rc=$RC $OUT"
+done
+# a step that ignores TERM is still bounded: SIGKILL 10 s after the timeout, named timed out
+cfg "$GOOD_E" "trap '' TERM; sleep 60" "$GOOD_M" "$GOOD_V"
+t0=$(date +%s); OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?; t1=$(date +%s)
+[ "$RC" = 1 ] && grep -q '^ci gate: FAIL timed out after 1s' <<<"$OUT" && [ $((t1 - t0)) -lt 40 ] && ! grep -q '^pr merge' "$L" \
+  && pass "a step that ignores TERM is killed after the grace and named timed out ($((t1 - t0))s)" || fail "term ignored" "rc=$RC $((t1 - t0))s $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^evidence: ok gh?_\*\*\*' <<<"$OUT" && pass "the evidence ok line prints the ready value cleaned" || fail "ready raw" "rc=$RC $OUT"

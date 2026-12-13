@@ -14,16 +14,12 @@
 #   2. ci gate    cfg.merge.gates.ci_gate, filled: exit 0. It must be set: the literal "none" skips it and says so; empty or
 #                 absent is refused.
 #   3. merge      cfg.merge.env_prefix + cfg.merge.command, filled, then ` --match-head-commit <head>` appended by this script
-#                 as the last two words. The command must NOT carry --match-head-commit itself, and neither part may hold
-#                 # ; | & $( ) < > a quote, a backslash, a backtick or a newline (refused before step 1), so nothing in the
-#                 line can drop, quote or hide the pin, and a push after step 1 fails the merge at gh. The command must name
-#                 the PR as the word {pr}, once (the first positional after `merge` when that word is there), and the repo as
-#                 `-R {org}/{repo}` (or `--repo {org}/{repo}`): no other -R or --repo, no -R inside a flag cluster, no `--`
-#                 word, no $ and no brace but the placeholders, so it merges the PR the read below checks. env_prefix holds
-#                 only NAME=value words, never GH_REPO. Every step runs under CM_MERGE_STEP_TIMEOUT seconds (default 600).
+#                 as the last two words, so a push after step 1 fails the merge at gh. Both fields are checked before step 1
+#                 by the allowlist in scripts/lib.sh cm_merge_line_check (config-check.sh runs the same one): read its
+#                 header for what the line may hold. Every step runs under CM_MERGE_STEP_TIMEOUT seconds (default 600).
 #   4. verify     after EVERY merge command it reads the PR (gh pr view, with env_prefix): only MERGED with this head goes
-#                 on (a 0 exit can mean gh skipped a PR merged by someone else at another head, or an --auto or queue merge
-#                 only enqueued, so an open PR is read again, 3 times a few seconds apart; a failed command can have merged
+#                 on (a 0 exit can mean gh skipped a PR merged by someone else at another head, or a queue merge only
+#                 enqueued, so an open PR is read again, 3 times a few seconds apart; a failed command can have merged
 #                 on the server); another state or head, or a read that fails, is exit 3 and nothing is journaled. Then
 #                 cfg.merge.gates.verify_merged, filled (default: scripts/verify-merged.sh {pr}): exit 0.
 #   5. journal    one line `merged #<pr> at <sha> as <merge commit>` in the pr-sweeper lane journal (scripts/lane-journal.sh
@@ -38,9 +34,11 @@
 #   - the freeze: scripts/fleet-state.sh check
 # Output: one line per step `<step>: ok|FAIL|skipped <detail>` (a command's own output is cleaned: printable characters only, a
 # token or credential masked, 200 characters at most), then `merged #<pr> at <head12>` and `journal: ok|FAIL` as the LAST line, or `REFUSED #<pr>: <why>`.
-# Exit: 0 merged (or --dry-run passed steps 1 and 2); 1 refused (input, config, lock, evidence, review or ci gate; nothing merged); 3 the
-# PR is not merged at this head after the merge command (or the outcome is unknown: look now); 4 merged but not verified on the default branch: look now;
-# 2 usage.
+# Exit (this script's own codes, 0 to 4, or 130 and 143 when interrupted by INT or TERM; a step's 124, 137 or 142 is that
+# child's status, shown in its FAIL line): 0 merged (or --dry-run passed evidence, review and the ci gate); 1 refused (input,
+# config, lock, evidence, review or ci gate; nothing merged); 3 the PR is not merged at this head after the merge command (or
+# the outcome is unknown: look now; an OPEN PR is first disarmed: auto-merge turned off and the PR taken out of a merge
+# queue, one `disarm:` line each); 4 merged but not verified on the default branch: look now; 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -53,19 +51,24 @@ PR="${1:-}"; HEAD="${2:-}"; DRY=0
 [[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG" != *..* && "$CM_REPO" != *..* && "$CM_ORG" != . && "$CM_REPO" != . ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
 fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
 # every step is bounded: CM_MERGE_STEP_TIMEOUT seconds (default 600), so a hung gh never holds the per-PR lock for ever; a
-# step that times out (exit 124) says "timed out after <n>s" and is a failure, never ready.
+# step that times out says "timed out after <n>s" first in its FAIL line and is a failure, never ready. A timeout is exit
+# 124 (timeout, gtimeout), 137 (a step that ignored TERM, killed 10 s later; a SIGKILL from outside also exits 137, and is
+# read the same way) or 142 (cm_timeout's perl fallback dies of SIGALRM).
 # shortcut: on a host with neither timeout nor gtimeout, cm_timeout's perl fallback signals only the direct child, so a
 # grandchild that keeps the pipe open can outlive the bound; coreutils timeout is on every supported host.
 STEP_T="${CM_MERGE_STEP_TIMEOUT:-600}"; [[ "$STEP_T" =~ ^[1-9][0-9]{0,4}$ ]] || STEP_T=600
+export CM_TIMEOUT_KILL_S=10   # cm_timeout sends SIGKILL this long after TERM, so a step that ignores TERM is still bounded
+timed_out() { case "$1" in 124|137|142) return 0 ;; esac; return 1; }
 run() { # run <command>: runs it by bash -c, returns its exit code; stdout and stderr together are kept in $OUT, never printed raw
   OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>&1)"; local rc=$?
-  [ "$rc" != 124 ] || OUT="timed out after ${STEP_T}s${OUT:+: $OUT}"
+  timed_out "$rc" && OUT="timed out after ${STEP_T}s${OUT:+: $OUT}"
   return "$rc"
 }
 run_out() { # run_out <command>: as run, but $OUT is stdout only and $ERR stderr (shown on a FAIL, never matched)
   local e; e="$(mktemp "${TMPDIR:-/tmp}/cm-merge-err.XXXXXX")" || { OUT=""; ERR="cannot create a temp file"; return 1; }
   OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>"$e")"; local rc=$?; ERR="$(cat "$e")"; rm -f -- "$e"
-  [ "$rc" != 124 ] || ERR="timed out after ${STEP_T}s${ERR:+: $ERR}"
+  # on a timeout the note leads OUT, so a step that printed 200 characters first still shows it (OUT is matched only on 0)
+  timed_out "$rc" && OUT="timed out after ${STEP_T}s${OUT:+: $OUT}"
   return "$rc"
 }
 # Whatever a command printed reaches a lead's context only through clean: newlines and tabs become a space, escape
@@ -92,11 +95,13 @@ show() { clean "$1" | cut -c1-200; }
 
 # The merge line is checked before any gate runs, by the allowlist both this script and config-check.sh use
 # (scripts/lib.sh cm_merge_line_check): `gh pr merge {pr}`, a few plain flags and the repo once as -R {org}/{repo}; the
-# env prefix only GH_HOST, GH_TOKEN, GH_ENTERPRISE_TOKEN words with plain values. Both are run by
+# env prefix only GH_TOKEN or GH_ENTERPRISE_TOKEN words with plain values. Both are run by
 # `bash -c` with the pin appended as the last two words, so nothing in them may start a second command, expand, glob,
 # quote or take the pin as a value. --admin is always refused: a merge that needs to pass branch protection
 # stops and asks the owner.
-MCMD="$(cm_cfg .merge.command "")"; PREFIX="$(cm_cfg .merge.env_prefix "")"
+# Read as config-check reads them (lib.sh cm_merge_str): a list or a number is refused, never joined into a line.
+MCMD="$(cm_merge_str "$CM_CFG_JSON" .merge.command)" || { echo "merge: FAIL merge.command is not a string"; echo "REFUSED #$PR: merge"; exit 1; }
+PREFIX="$(cm_merge_str "$CM_CFG_JSON" .merge.env_prefix)" || { echo "merge: FAIL merge.env_prefix is not a string"; echo "REFUSED #$PR: merge"; exit 1; }
 [ -n "${MCMD//[[:space:]]/}" ] || { echo "merge: FAIL merge.command is empty"; echo "REFUSED #$PR: merge"; exit 1; }
 if ! why="$(cm_merge_line_check "$MCMD" "$PREFIX")"; then echo "merge: FAIL $(show "$why")"; echo "REFUSED #$PR: merge"; exit 1; fi
 # One merge.sh per PR at a time: $CM_HOME/merge-<org>-<repo>-<pr>.lock, a symlink to the holder's pid (creating a symlink is
@@ -152,16 +157,38 @@ MERGE_FAILED=0
 if run "$M"; then echo "merge: ok"
 else echo "merge: FAIL $(show "$OUT")"; MERGE_FAILED=1; fi
 
-# After EVERY merge command the PR is read (with env_prefix, so the same host and token): a 0 exit does not prove our head
-# merged (gh skips a PR someone else already merged at another head; --auto or a merge queue only enqueues), and a failed one
+# After EVERY merge command the PR is read (with env_prefix, so the same token, on gh's one host): a 0 exit does not prove our
+# head merged (gh skips a PR someone else already merged at another head; on a base with a merge queue gh enqueues the PR, or
+# arms auto-merge while checks are pending), and a failed one
 # may have merged on the server. Only MERGED with this head goes on to verify and the journal; anything else, or a read
 # that fails, is exit 3 with no journal line.
+# disarm: an OPEN PR after the merge command may be armed for auto-merge or sit in a merge queue, which would land it later
+# with no verify and no journal line. Read both in one query and undo each, one `disarm:` line per step; the exit stays 3.
+disarm() {
+  local q='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){id autoMergeRequest{enabledAt} mergeQueueEntry{id}}}}'
+  local d='mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}' pr id auto queued
+  if ! run_out "${PREFIX:+$PREFIX }gh api graphql -f query='$q' -f o=$CM_ORG -f r=$CM_REPO -F n=$PR" \
+     || ! pr="$(jq -ce '.data.repository.pullRequest | objects' <<<"$OUT" 2>/dev/null)"; then
+    echo "disarm: FAIL auto-merge and the merge queue could not be read: $(show "$OUT${ERR:+ stderr: $ERR}"): look now"; return 0
+  fi
+  id="$(jq -r '.id // ""' <<<"$pr")"; auto="$(jq -r '.autoMergeRequest != null' <<<"$pr")"; queued="$(jq -r '.mergeQueueEntry != null' <<<"$pr")"
+  [ "$auto" = true ] || [ "$queued" = true ] || { echo "disarm: nothing armed or queued"; return 0; }
+  if [ "$auto" = true ]; then
+    if run "${PREFIX:+$PREFIX }gh pr merge $PR -R $CM_ORG/$CM_REPO --disable-auto"; then echo "disarm: auto-merge turned off"
+    else echo "disarm: FAIL auto-merge is still armed: $(show "$OUT"): look now"; fi
+  fi
+  if [ "$queued" = true ]; then
+    if ! [[ "$id" =~ ^[A-Za-z0-9_=-]+$ ]]; then echo "disarm: FAIL the PR is in a merge queue and its id is unreadable: look now"
+    elif run "${PREFIX:+$PREFIX }gh api graphql -f query='$d' -f id=$id"; then echo "disarm: removed from the merge queue"
+    else echo "disarm: FAIL the PR is still in the merge queue: $(show "$OUT"): look now"; fi
+  fi
+}
 # read_pr: stdout only (a gh notice on stderr never breaks it), exactly one JSON object
 read_pr() { run_out "${PREFIX:+$PREFIX }gh pr view $PR -R $CM_ORG/$CM_REPO --json state,headRefOid,mergeCommit" && jq -e -s 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$OUT"; }
 for try in 1 2 3; do
   read_pr || { echo "verify: FAIL the PR could not be read after the merge command: $(show "$OUT${ERR:+ stderr: $ERR}")"; echo "REFUSED #$PR: merge (outcome unknown: look now)"; exit 3; }
   V="$OUT"
-  # an open PR after a 0 exit may be an --auto or queue merge still landing: read again, a bounded number of times
+  # an open PR after a 0 exit may be a queue merge still landing: read again, a bounded number of times
   [ "$MERGE_FAILED" = 0 ] && [ "$try" -lt 3 ] && jq -e '.state == "OPEN"' >/dev/null 2>&1 <<<"$V" || break
   sleep "${CM_MERGE_REREAD_S:-3}"
 done
@@ -169,7 +196,9 @@ if ! jq -e --arg h "$HEAD" '.state == "MERGED" and .headRefOid == $h' >/dev/null
   st="$(show "$(jq -r '"\(.state) at \(.headRefOid)"' <<<"$V" 2>/dev/null)")"
   case "$st" in
     "MERGED at "*) echo "verify: FAIL merged by someone else: the PR is $st, not ${HEAD:0:12}"; echo "REFUSED #$PR: merge (merged by someone else at another head)" ;;
-    *) echo "verify: FAIL the PR is $st, not MERGED at ${HEAD:0:12} (read $try time(s): a queued or --auto merge is not recorded here)"; echo "REFUSED #$PR: merge (not merged at this head)" ;;
+    *) echo "verify: FAIL the PR is $st, not MERGED at ${HEAD:0:12} (read $try time(s): a queued merge is not recorded here)"
+       jq -e '.state == "OPEN"' >/dev/null 2>&1 <<<"$V" && disarm
+       echo "REFUSED #$PR: merge (not merged at this head)" ;;
   esac
   exit 3
 fi
