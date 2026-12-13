@@ -389,7 +389,7 @@ into the wrong terminal or started a second agent in a live lane.
 |---|---|---|
 | a handle, fresh | the one live agent, checked within `handles.max_age_s` (default 900 s); for a local agent its pid must also still exist and still carry that terminal (`/proc/<pid>/environ` `PLUGLY_TERMINAL_HANDLE`: proof it was started there, not that Plugly has not moved it since), else the file counts as stale | prints it, exit 0 |
 | `-` (dead mark), fresh | no agent, two agents, a hand-started one beside a Plugly one, or a handle another lane's ledger row holds | nothing printed, exit 1: no send |
-| older than `handles.max_age_s`, unparsable, empty, dated in the future, or a failed write on record | not trusted | the live check is re-run for this lane first; fresh after that: as above; otherwise exit 3, no send |
+| older than `handles.max_age_s`, unparsable, empty, dated more than 60 s in the future, or a failed write on record | not trusted | the live check is re-run for this lane first; fresh after that: as above; otherwise exit 3, no send |
 | missing | never checked | the same re-check as a stale file; the ledger `terminal` is NEVER used as a fallback. Fresh after it: as above; otherwise exit 3, no send |
 
 A dead mark is written, not a deleted file, so that "checked, nothing there" is on record; a missing
