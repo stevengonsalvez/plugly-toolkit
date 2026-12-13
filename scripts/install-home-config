@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Install the tool home config that apm does not carry: CLAUDE.md, settings.json,
+# statusline.sh, hooks, output-styles, utils and reflections for Claude Code, plus the
+# Codex AGENTS.md and config.toml. It only ever adds what is missing: an existing file or
+# symlink is kept as it is, so a machine's own settings.json, statusline and CLAUDE.md
+# survive. Run it from anywhere; paths come from this checkout.
+#
+#   scripts/install-home-config [--dry-run]
+#
+# CLAUDE_CONFIG_DIR and CODEX_HOME override the default ~/.claude and ~/.codex.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+DRY=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) DRY=1 ;;
+  *) echo "usage: scripts/install-home-config [--dry-run]" >&2; exit 2 ;;
+esac
+
+present() { [ -e "$1" ] || [ -L "$1" ]; }
+
+copy_file() { # copy_file <src> <dest>
+  if present "$2"; then echo "kept    $2"; return 0; fi
+  echo "copy    $2"
+  [ "$DRY" = 1 ] && return 0
+  mkdir -p "$(dirname "$2")" && cp -p "$1" "$2"
+}
+
+copy_tree() { # copy_tree <src-dir> <dest-dir>: file by file, so files already there are kept
+  local f
+  while IFS= read -r f; do
+    copy_file "$1/$f" "$2/$f"
+  done < <(cd "$1" && find . -type f ! -name '.DS_Store' ! -name '*.pyc' ! -path '*/__pycache__/*' | sed 's|^\./||' | sort)
+}
+
+for f in CLAUDE.md settings.json statusline.sh; do
+  copy_file "$ROOT/claude-code-4.5/$f" "$CLAUDE_HOME/$f"
+done
+copy_tree "$ROOT/utilities/hooks" "$CLAUDE_HOME/hooks"
+copy_tree "$ROOT/utilities/output-styles" "$CLAUDE_HOME/output-styles"
+copy_tree "$ROOT/utilities/utils" "$CLAUDE_HOME/utils"
+copy_tree "$ROOT/utilities/reflections" "$CLAUDE_HOME/reflections"
+
+copy_file "$ROOT/codex/config.toml" "$CODEX_HOME/config.toml"
+if present "$CODEX_HOME/AGENTS.md"; then
+  echo "kept    $CODEX_HOME/AGENTS.md"
+else
+  echo "link    $CODEX_HOME/AGENTS.md -> $CLAUDE_HOME/CLAUDE.md"
+  if [ "$DRY" != 1 ]; then mkdir -p "$CODEX_HOME" && ln -s "$CLAUDE_HOME/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; fi
+fi
