@@ -19,9 +19,10 @@
 #       cfg.spawn.expected_model and cfg.spawn.expected_effort). Send the brief only on exit 0.
 #       The expected model may be given as the API id (`claude-sonnet-5-5`): it is compared in its display form
 #       (`sonnet-5.5`). The status line shortens medium to `eff med`; `med` and `medium` are the same effort.
-#       Only `<family>-<n>.<m>` (family sonnet|opus|haiku|fable, a version WITH a minor) or `claude-<family>-<n>-<m>` is
-#       accepted as the model, and only low, medium, high, xhigh or max (or `med`) as the effort, the same forms `read`
-#       knows: any other value exits 2 before the pane is read.
+#       The model is a family (sonnet, opus, haiku or fable, any case) and a version WITH a minor, written
+#       `<family>-<n>.<m>`, `<family>-<n>-<m>`, `claude-<family>-<n>-<m>` or `claude-<family>-<n>.<m>` (all read as
+#       `<family>-<n>.<m>`; a dated id such as `claude-haiku-4-5-20251001` is refused); the effort is low, medium, high,
+#       xhigh or max (or `med`), any case, a trailing newline dropped. Any other value exits 2 before the pane is read.
 #       `plugly terminal wait --for tui-idle` is NOT proof: a plain shell prompt satisfies it
 #       (the brief gets typed into the shell and the claude line is only echoed). The echoed
 #       command line (`--model <api-id> --effort <level>`) never matches: the display form
@@ -106,15 +107,13 @@ norm_model() {
 # norm_effort <effort>: the status line shortens medium to `med`; both mean medium.
 norm_effort() { case "$1" in med) echo medium ;; *) printf '%s\n' "$1" ;; esac; }
 
-# screen_ok <file> <model> <effort>: 0 when the window shows a Claude UI line with the model at the
-# effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails.
+# screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
+# the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both
+# commands: `check` can never pass a line `read` would name differently (a second model later on the line, no separator).
 screen_ok() {
-  local win last
-  win="$(screen_win "$1")"
-  # the BOTTOM-most model line is the live one: an older line (a transcript quoting another model) never counts
-  printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1 | grep -qiE "$(model_re "$2" "$3")" || return 1
-  last="$(printf '%s\n' "$win" | tail -n 1)"
-  printf '%s\n' "$last" | grep -qiE "$CM_FOOTER_RE"
+  local got
+  got="$(screen_live "$1")" || return 1
+  [ "$got" = "$(norm_model "$2") $(norm_effort "$3")" ]
 }
 
 # screen_reason <file> <model> <effort>: why a pane is not a verified Claude pane.
