@@ -20,4 +20,6 @@ src="$ROOT/apm/apm.yml" dst="$HOME/.apm/apm.yml"
 [ "$DRY" = 1 ] && { echo "+ install $src as $dst, then apm install -g"; exit 0; }
 mkdir -p "$HOME/.apm"
 if [ -f "$dst" ] && ! cmp -s "$src" "$dst"; then cp -p "$dst" "$dst.bak-$(date +%Y%m%d%H%M)"; fi
-cp "$src" "$dst" && apm install -g
+# apm 0.29.0 can fail a re-run with "Content hash mismatch" on the root package (its plugin normalization
+# rewrites apm.yml in apm_modules); --update re-fetches and recovers.
+cp "$src" "$dst" && { apm install -g || apm install -g --update; }
