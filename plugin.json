@@ -1,0 +1,14 @@
+{
+  "name": "plugly-toolkit",
+  "version": "0.1.0",
+  "description": "Skills, agents, hooks and MCP servers for AI coding harnesses",
+  "author": {
+    "name": "Steven Gonsalvez",
+    "url": "https://github.com/stevengonsalvez"
+  },
+  "homepage": "https://github.com/stevengonsalvez/plugly-toolkit",
+  "repository": "https://github.com/stevengonsalvez/plugly-toolkit",
+  "license": "MIT",
+  "skills": "./skills/",
+  "agents": "./.apm/agents/"
+}
