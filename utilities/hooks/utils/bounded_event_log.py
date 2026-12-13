@@ -8,6 +8,7 @@ the size cap is rotated to a single `.1` generation.
 import json
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 DEFAULT_MAX_BYTES = 5 * 1024 * 1024
@@ -29,14 +30,18 @@ def append_event(log_path, record, max_bytes=DEFAULT_MAX_BYTES):
 
 
 def stream_copy(src, dst):
-    """Copy src to dst in fixed-size chunks (atomic replace), never reading it whole."""
+    """Copy src to dst in fixed-size chunks, never reading it whole.
+
+    Writes to a unique temp file beside dst (so concurrent Stops cannot clobber
+    each other's temp) then atomically replaces dst. Only that temp is removed on failure.
+    """
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".tmp")
+    fd, tmp_name = tempfile.mkstemp(dir=dst.parent, prefix=dst.name)
+    tmp = Path(tmp_name)
     try:
-        with open(src, "rb") as fin, open(tmp, "wb") as fout:
+        with os.fdopen(fd, "wb") as fout, open(src, "rb") as fin:
             shutil.copyfileobj(fin, fout, _COPY_CHUNK_BYTES)
         os.replace(tmp, dst)
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        tmp.unlink(missing_ok=True)
