@@ -50,7 +50,7 @@ When called, this command will:
    ```
 
 5. **Store Service Mapping**
-   - Save to `${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json` (a legacy `${AGENT_HOME:-$HOME/.claude}/tailscale-services.json` is moved there once):
+   - Save to `${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json` (a legacy `tailscale-services.json` in a harness config dir is moved there once; the first one found wins and the others stay in place, never overwritten):
    ```json
    {
      "root_service": {
@@ -148,14 +148,31 @@ auto_detect_dev_server() {
     fi
 }
 
-# Registry path (XDG). Migrates once from the legacy harness-home location.
+# Registry path (XDG). Migrates once from the legacy harness-home locations:
+# serialized by a lock directory, never overwrites, and fails when a move fails.
 services_file() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
-    local old="${AGENT_HOME:-$HOME/.claude}/tailscale-services.json"
-    mkdir -p "$(dirname "$f")"
-    if [ ! -f "$f" ] && [ -f "$old" ]; then
-        mv "$old" "$f"
+    local lock="${f}.lock" root old status=0 tries=0
+    mkdir -p "$(dirname "$f")" || return 1
+    until mkdir "$lock" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 50 ] || { echo "expose: registry lock $lock is held; remove it if stale" >&2; return 1; }
+        sleep 0.1
+    done
+    if [ ! -e "$f" ]; then
+        for root in "${AGENT_HOME:-}" "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.gemini"; do
+            old="$root/tailscale-services.json"
+            [ -n "$root" ] && [ -f "$old" ] || continue
+            if [ -e "$f" ]; then
+                echo "expose: left $old in place: $f already holds another harness's registry" >&2
+            elif ! mv -n -- "$old" "$f"; then
+                echo "expose: could not move $old to $f" >&2
+                status=1
+            fi
+        done
     fi
+    rmdir "$lock"
+    [ "$status" -eq 0 ] || return 1
     printf '%s' "$f"
 }
 
@@ -211,7 +228,7 @@ expose_service() {
 
     # Save to tracking file
     local SERVICES_FILE
-    SERVICES_FILE="$(services_file)"
+    SERVICES_FILE="$(services_file)" || return 1
 
     # Create file if doesn't exist
     if [ ! -f "$SERVICES_FILE" ]; then
@@ -251,7 +268,7 @@ list_services() {
 
     # Show tracked services
     local SERVICES_FILE
-    SERVICES_FILE="$(services_file)"
+    SERVICES_FILE="$(services_file)" || return 1
     if [ -f "$SERVICES_FILE" ]; then
         echo ""
         echo "📋 Service Registry:"
@@ -263,7 +280,7 @@ list_services() {
 unexpose_service() {
     local PATH_OR_PORT=$1
     local SERVICES_FILE
-    SERVICES_FILE="$(services_file)"
+    SERVICES_FILE="$(services_file)" || return 1
 
     if [[ "$PATH_OR_PORT" =~ ^[0-9]+$ ]]; then
         # It's a port, find the path
