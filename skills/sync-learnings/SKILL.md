@@ -12,11 +12,11 @@ Bidirectionally sync `$AGENT_HOME/` (deployed user-level config) with the **plug
 - **→home**: newer file in plugly-toolkit repo → `$AGENT_HOME`
 
 ```
-$AGENT_HOME/  <--sync-->  plugly-toolkit repo  --bootstrap.js deploys-->  $AGENT_HOME/
+$AGENT_HOME/  <--sync-->  plugly-toolkit repo  --apm install deploys-->  $AGENT_HOME/
  (deployed copy)     (canonical: skills/ agents/ utilities/ + claude-code-4.5/)
 ```
 
-`bootstrap.js` deploys repo → home. Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
+`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the old `bootstrap.js` and `bin/generate-catalog.sh` are archived at tag `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
 
 ## When NOT to use
 
@@ -43,7 +43,7 @@ cd "$TOOLKIT_REPO"
 git fetch origin   # compare against origin/main, not just local HEAD
 ```
 
-TO_REPO commits land in THIS repo. The `$AGENT_HOME/` side is NOT a git repo — with ONE exception: own-marketplace plugin clones (see Step 0b). Ship via branch → PR → merge on `main`, then redeploy: `node "$TOOLKIT_REPO/bootstrap.js"`.
+TO_REPO commits land in THIS repo. The `$AGENT_HOME/` side is NOT a git repo, with ONE exception: own-marketplace plugin clones (see Step 0b). Ship via branch → PR → merge on `main`, then redeploy: `apm install -g stevengonsalvez/plugly-toolkit`.
 
 ### Step 0b — Own-plugin git flow (v2)
 
@@ -59,7 +59,7 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 
 ## Runbook
 
-1. **Refresh catalog**: `bash bin/generate-catalog.sh` (regenerates `catalog.yaml` snapshot of the internal set to HEAD).
+1. **List the internal set**: `skills/*/` dirs + `agents/**/*.md` straight from the checkout (no catalog step; `catalog.yaml` and its generator are archived at tag `archive/pre-apm-cleanup`).
 2. **Diff** each category (Step 5 commands). Decide direction by CONTENT ASYMMETRY, never mtime (Step 4).
 3. **Reverse scan** for orphans (Step 2).
 4. **Plugin audit** against `external-dependencies.yaml` (Step 3).
@@ -102,6 +102,8 @@ Notes:
 `settings.json` (no `.local`) IS synced — canonical shared config; neutralize paths.
 
 ### Files bootstrap will NOT redeploy over (`PRESERVE_IF_EXISTS`)
+
+Legacy behaviour of the archived `bootstrap.js` (tag `archive/pre-apm-cleanup`); kept as the reference list of machine-owned files that a deploy must not overwrite.
 
 Keyed **per tool**, not by bare filename:
 
@@ -180,7 +182,7 @@ A lingering `~/.claude/skills/<name>` copy of an own-plugin skill is a MIGRATION
 
 Enumerate `$AGENT_HOME/` items not owned by this repo, surface ONLY genuine orphans. Internal set = `skills/*/` (dirs) ∪ `agents/**/*.md`. The **reflect** plugin sub-skills (`reflect`, `recall`, `consolidate`, `ingest`, `reflect-status`) live in agents-in-a-box `plugins/reflect/`, deploy via that plugin → treat as external (in `REFLECT_SUBSKILLS`).
 
-Run `bash bin/generate-catalog.sh` FIRST, then:
+Build the internal set from the checkout first, then:
 
 ```bash
 REFLECT_SUBSKILLS=$'reflect\nrecall\nconsolidate\ningest\nreflect-status'
@@ -188,8 +190,7 @@ REFLECT_SUBSKILLS=$'reflect\nrecall\nconsolidate\ningest\nreflect-status'
 internal_skills=$(
   {
     find skills -mindepth 1 -maxdepth 1 -type d -exec basename {} \;
-    # own-plugin sub-skills (plugins/<name>/skills/*) are internal too:
-    # catalog.yaml components.plugins mirrors this on regen
+    # own-plugin sub-skills (plugins/<name>/skills/*) are internal too
     find plugins -mindepth 3 -maxdepth 3 -path 'plugins/*/skills/*' -type d -exec basename {} \; 2>/dev/null
     echo "$REFLECT_SUBSKILLS"
   } | sort -u
@@ -216,7 +217,7 @@ Classify surviving orphans:
 
 | Class | Meaning | Action |
 |-------|---------|--------|
-| SYNC TO REPO | generic reusable skill/agent | copy to matching dir, re-run catalog generator |
+| SYNC TO REPO | generic reusable skill/agent | copy to matching dir |
 | EXTERNAL (untracked) | real external missing from manifest | add entry to `external-dependencies.yaml` |
 | PERSONAL | user-specific tooling | ignore |
 | DEPRECATED | no longer needed | candidate for removal from `$AGENT_HOME/` |
@@ -377,7 +378,7 @@ chore: sync learnings to repo
 - **Bundled vs pulled before any drop** — `bundled-skills` + `path:` DOES sync; only `agent-skills`/`nanoclaw-skills` are external. `source:` is provenance (Category 5b).
 - **Compare against `origin/main`** when local is behind (`git fetch` done in Step 0) to avoid clobbering syncs.
 - **Tool-specific files (statusline.sh, settings.json, CLAUDE.md) can diverge BOTH ways** — if each side has unique blocks, do a surgical per-block merge by content anchor; never overwrite.
-- **Deleting a bundled skill = 4 steps:** (1) remove skill dir, (2) remove its `bundled-skills` entry from `external-dependencies.yaml`, (3) remove skill-specific handling in `bootstrap.js`, (4) regenerate `catalog.yaml`. Then grep the toolkit for dangling refs.
+- **Deleting a bundled skill = 3 steps:** (1) remove skill dir, (2) remove its `bundled-skills` entry from `external-dependencies.yaml`, (3) grep the toolkit for dangling refs.
 - **Skip binaries** — never `perl -i` a compiled file; copy raw.
 - **Validate** markdown frontmatter before copying agent files.
 

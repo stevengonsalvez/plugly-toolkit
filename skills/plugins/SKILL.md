@@ -54,7 +54,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
          └───────────┬───────────┘
                      │
                      ▼
-              bootstrap.js             ◄── generates tool-specific output
+           apm install -g              ◄── deploys tool-specific output
                      │
           ┌──────────┼──────────┐
           ▼          ▼          ▼
@@ -76,7 +76,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
     │ skills/ │ skills/   │ only (not in repo)   │
     │                  │ + external-source  │                      │
     │ Deployed by      │ Deployed by        │ Installed by         │
-    │ bootstrap copy   │ setup-external.sh  │ tool-native command  │
+    │ apm install      │ setup-external.sh  │ tool-native command  │
     │                  │ (git clone)        │                      │
     └─────────────────┴────────────────────┴──────────────────────┘
 
@@ -87,7 +87,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
     1. Install skill via ANY tool ──► lands in ~/.{tool}/skills/
     2. /sync-learnings ──────────────► copies to skills/ (canonical)
     3. /plugins sync ────────────────► updates external-dependencies.yaml
-    4. bootstrap.js ─────────────────► deploys to ALL tools universally
+    4. apm install -g ───────────────► deploys to ALL tools universally
     5. Repeat from any tool
 ```
 
@@ -213,14 +213,14 @@ SKILL_FILE="<source>/SKILL.md"
 
 1. Copy skill directory to `skills/<name>/`
 2. Add entry to `external-dependencies.yaml` under `bundled-skills`
-3. Re-run `node toolkit/bootstrap.js` for each tool
+3. Re-run `apm install -g stevengonsalvez/plugly-toolkit` for each tool
 4. Verify skill appears in `~/.{tool}/skills/<name>/`
 
 **Agent-skill** (external git repo):
 
 1. Create stub `skills/<name>/SKILL.md` with `external-source:` frontmatter
 2. Add entry to `external-dependencies.yaml` under `agent-skills` with repo URL
-3. Re-run `node toolkit/bootstrap.js` for each tool
+3. Re-run `apm install -g stevengonsalvez/plugly-toolkit` for each tool
 4. Run `setup-external.sh` for each tool (or just git clone directly)
 5. Verify skill cloned into `~/.{tool}/skills/<name>/`
 
