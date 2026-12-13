@@ -16,7 +16,7 @@ $AGENT_HOME/  <--sync-->  plugly-toolkit repo  --apm install deploys-->  $AGENT_
  (deployed copy)     (canonical: skills/ agents/ utilities/ + baselines/claude-code-4.5/)
 ```
 
-`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the legacy `bootstrap.js` flow is superseded; its pre-cleanup copy is kept at tag and branch `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `baselines/claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
+`apm install -g stevengonsalvez/plugly-toolkit` deploys skills, agents and plugin hooks to home. The home baselines in `baselines/` are not installed by apm: they deploy through `scripts/install-home-config` (the files it supports) or by hand (the legacy `bootstrap.js` flow is superseded; its pre-cleanup copy is kept at tag and branch `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `baselines/claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
 
 ## When NOT to use
 
@@ -81,9 +81,9 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 | `$AGENT_HOME/CLAUDE.md` | `baselines/claude-code-4.5/CLAUDE.md` (neutralize paths, Step 7) |
 | `$AGENT_HOME/settings.json` | `baselines/claude-code-4.5/settings.json` (neutralize paths) |
 | `$AGENT_HOME/statusline.sh` | `baselines/claude-code-4.5/statusline.sh` (+x preserved) |
-| `~/.gemini/settings.json` | `gemini/settings.json` (neutralize paths) |
-| `~/.gemini/GEMINI.md` | `gemini/GEMINI.md` (symlink/neutralize paths) |
-| `~/.codex/config.toml` | `baselines/codex/config.toml` — sole Codex preferences file; repo-ward only through the filter below |
+| `~/.gemini/settings.json` | `baselines/gemini/settings.json` (neutralize paths) |
+| `~/.gemini/GEMINI.md` | `baselines/gemini/GEMINI.md` (symlink/neutralize paths) |
+| `~/.codex/config.toml` | `baselines/codex/config.toml`: sole Codex preferences file; repo-ward only through the filter below |
 
 Notes:
 - **Commands are NOT synced.** No `commands/` in the repo: they migrated to skills. The old `workflows/` tree is archived at tag `archive/pre-apm-cleanup` and is not synced.
