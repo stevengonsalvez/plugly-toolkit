@@ -222,8 +222,11 @@ _dod_awk() {
       uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
       # a placeholder word is the WHOLE value (Todoist and "Todo list" are real text); e.g./eg lead an example
       if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
-      # a placeholder: braces, a value that is one bracket pair, or an unspaced <word words> not glued to an identifier
+      # a placeholder: braces, a value that is one bracket pair, or an unspaced <word words> not glued to an identifier.
+      # A marker template the lane fills in when it reports (`cm:review-ready <PR url> <full head sha>`) is instruction, not
+      # missing content: a cm:<word> marker and the tokens after it on the line are left out of the angle check (#302)
       nb = lv; gsub(/`[^`]*`/, "", nb)
+      while (match(nb, /cm:[a-z][a-z-]*([ \t]+(<[^<>]*>|[^ \t<>]+))*/)) nb = substr(nb, 1, RSTART - 1) substr(nb, RSTART + RLENGTH)
       if (nb ~ /\{\{/ || nb ~ /\}\}/ || lv ~ /^<[^<>]*>$/ || nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
