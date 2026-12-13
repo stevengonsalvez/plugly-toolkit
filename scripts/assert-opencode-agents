@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""assert-opencode-agents <home> [opencode]: prove the OpenCode CLI loads every generated agent from <home>.
+
+Runs the real CLI headless with HOME (and the XDG dirs) pointed at <home>, the way an OpenCode host reads
+~/.config/opencode/agents after `apm install -g --target opencode`:
+  1. `opencode agent list` exits 0 and prints no error (an agent that fails OpenCode's schema aborts config loading);
+  2. every agent of packages/toolkit-agents-opencode is listed as a subagent;
+  3. `opencode debug agent <name>` resolves each tool to what the generated mapping says, so an agent the Claude
+     source keeps read-only has edit and write off in the config OpenCode actually uses.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "packages" / "toolkit-agents-opencode" / ".apm" / "agents"
+# debug agent reports these tool ids; list and patch are permissions without a tool entry of their own.
+RESOLVED = {"bash", "read", "grep", "glob", "edit", "write", "webfetch", "websearch", "todowrite", "task"}
+
+
+def expected_tools(path):
+    tools, inside = {}, False
+    for line in path.read_text(encoding="utf-8").split("\n---\n")[0].splitlines():
+        if line == "tools:":
+            inside = True
+        elif inside:
+            m = re.fullmatch(r'  ([a-z]+): (true|false)', line)
+            if m:
+                tools[m.group(1)] = m.group(2) == "true"
+            elif not line.startswith('  "*"'):
+                break
+    return tools
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    home = Path(sys.argv[1]).resolve()
+    cmd = sys.argv[2] if len(sys.argv) > 2 else "opencode"
+    env = {
+        "PATH": os.environ["PATH"], "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_CACHE_HOME": str(home / ".cache"), "XDG_STATE_HOME": str(home / ".local/state"),
+        "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1",
+    }
+    project = home / "project"
+    project.mkdir(exist_ok=True)
+
+    def opencode(*args):
+        return subprocess.run([cmd, *args], env=env, cwd=project, capture_output=True, text=True, timeout=180)
+
+    fail = []
+    listing = opencode("agent", "list")
+    text = listing.stdout + listing.stderr
+    if listing.returncode != 0 or re.search(r"(^|\n)\S*Error", re.sub(r"\x1b\[[0-9;]*m", "", text)):
+        fail.append(f"opencode agent list failed (exit {listing.returncode}): {re.sub(chr(27) + r'\[[0-9;]*m', '', text).strip()[:400]}")
+    listed = dict(re.findall(r"^(\S+) \((primary|subagent|all)\)$", text, re.M))
+    want = sorted(p.stem for p in SRC.glob("*.md"))
+    if not want:
+        fail.append(f"no generated agents under {SRC}")
+    for name in want:
+        if listed.get(name) != "subagent":
+            fail.append(f"{name}: not listed as a subagent")
+            continue
+        out = opencode("debug", "agent", name)
+        try:
+            resolved = json.loads(out.stdout)
+        except ValueError:
+            fail.append(f"{name}: opencode debug agent printed no JSON: {(out.stdout + out.stderr).strip()[:200]}")
+            continue
+        for tool, on in expected_tools(SRC / f"{name}.md").items():
+            if tool in RESOLVED and resolved.get("tools", {}).get(tool) is not on:
+                fail.append(f"{name}: {tool} resolves to {resolved.get('tools', {}).get(tool)}, the generated agent says {on}")
+    if fail:
+        print("\n".join(f"FAIL: {f}" for f in fail), file=sys.stderr)
+        sys.exit(1)
+    print(f"OK: opencode {opencode('--version').stdout.strip()} loads {len(want)} agents as subagents with the tools the sources allow")
+
+
+main()
