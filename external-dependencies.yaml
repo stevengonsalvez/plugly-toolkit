@@ -635,6 +635,8 @@ claude-plugins:
   - name: open-prose
     marketplace: openprose/prose
     marketplace_id: openprose
+    apm_dependency: openprose/prose  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
+    apm_skills: [open-prose]  # skills apm installs from that whole-repo dependency; fleet-install removes a native copy only if every skill it ships is listed here or is a skill folder apm.yml names
     version: "0.17.0"
     install: |
       claude plugin marketplace add openprose/prose
