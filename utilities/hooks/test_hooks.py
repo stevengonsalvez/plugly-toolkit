@@ -10,6 +10,7 @@
 # ABOUTME: Test suite for Claude Code hooks to ensure they trigger expected behaviors
 # Tests the pre_compact handover trigger and session_start git status functionality
 
+import io
 import json
 import subprocess
 import os
@@ -478,6 +479,146 @@ class TestBoundedEventLog:
         assert (logs / (log_name + ".1")).exists()
         lines = (logs / log_name).read_text().splitlines()
         assert [json.loads(l)["session_id"] for l in lines] == ["s", "s"]
+
+
+def run_hook(hook_name, tmp_path, payload, *args):
+    """Run a hook as a subprocess with HOME and cwd isolated in tmp_path."""
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE", "TTS"))}
+    env["HOME"] = str(home)
+    return subprocess.run(
+        [sys.executable, str(HOOKS_DIR / hook_name), *args],
+        input=json.dumps(payload), text=True, capture_output=True, cwd=work, env=env, timeout=60,
+    )
+
+
+def read_jsonl(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+class TestHookLoggingBehaviour:
+    """End to end: each hook logs append-only to the right place and keeps its contract."""
+
+    def test_pre_compact_logs_event_and_backs_up_transcript(self, tmp_path):
+        transcript = tmp_path / "sess.jsonl"
+        transcript.write_text('{"a":1}\n{"a":2}\n')
+        payload = {"session_id": "s1", "transcript_path": str(transcript), "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--backup", "--verbose")
+
+        assert result.returncode == 0
+        assert read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl") == [payload]
+        backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
+        assert [b.read_text() for b in backups] == [transcript.read_text()]
+        assert "backed up" in result.stdout
+
+    def test_pre_compact_appends_across_runs_and_handover_still_emits_context(self, tmp_path):
+        payload = {"session_id": "s1", "transcript_path": "", "trigger": "manual"}
+
+        first = run_hook("pre_compact.py", tmp_path, payload, "--handover")
+        second = run_hook("pre_compact.py", tmp_path, payload)
+
+        assert first.returncode == second.returncode == 0
+        assert json.loads(first.stdout)["hookSpecificOutput"]["hookEventName"] == "PreCompact"
+        assert len(read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl")) == 2
+
+    def test_session_start_logs_event_and_reports_git_status(self, tmp_path):
+        work = tmp_path / "work"
+        work.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+        (work / "dirty.txt").write_text("x")
+        payload = {"session_id": "s2", "source": "startup"}
+
+        result = run_hook("session_start.py", tmp_path, payload, "--git-status")
+
+        assert result.returncode == 0
+        assert read_jsonl(work / "logs" / "session_start.jsonl") == [payload]
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert "dirty.txt" in context
+
+    def test_session_start_never_touches_real_home(self, tmp_path):
+        result = run_hook("session_start.py", tmp_path, {"session_id": "s3", "source": "resume"})
+
+        assert result.returncode == 0
+        assert not (tmp_path / "home" / ".claude" / "logs").exists()
+
+    def test_pre_tool_use_appends_to_home_log_not_cwd(self, tmp_path):
+        for i in range(3):
+            result = run_hook("pre_tool_use.py", tmp_path, {"tool_name": "Bash", "tool_input": {"n": i}})
+            assert result.returncode == 0
+
+        events = read_jsonl(tmp_path / "home" / ".claude" / "logs" / "pre_tool_use.jsonl")
+        assert [e["tool_input"]["n"] for e in events] == [0, 1, 2]
+        assert not (tmp_path / "work" / "logs").exists()
+
+    def test_pre_tool_use_rotates_oversize_log_instead_of_loading_it(self, tmp_path):
+        logs = tmp_path / "home" / ".claude" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "pre_tool_use.jsonl").write_text("not json\n" * (6 * 1024 * 1024 // 9))
+
+        result = run_hook("pre_tool_use.py", tmp_path, {"tool_name": "Read", "tool_input": {}})
+
+        assert result.returncode == 0
+        assert (logs / "pre_tool_use.jsonl.1").exists()
+        assert [e["tool_name"] for e in read_jsonl(logs / "pre_tool_use.jsonl")] == ["Read"]
+
+    def test_post_tool_use_logs_with_timestamp_to_home(self, tmp_path):
+        payload = {"tool_name": "Read", "tool_input": {"file_path": "x"}, "tool_response": {}}
+
+        result = run_hook("post_tool_use.py", tmp_path, payload)
+
+        assert result.returncode == 0
+        (event,) = read_jsonl(tmp_path / "home" / ".claude" / "logs" / "post_tool_use.jsonl")
+        assert event["tool_name"] == "Read"
+        assert "logged_at" in event
+        assert not (tmp_path / "work" / "logs").exists()
+
+    def test_post_tool_use_todowrite_reflects_once_per_distinct_list(self, tmp_path):
+        todos = {"tool_name": "TodoWrite", "tool_input": {"todos": [{"content": "a"}, {"content": "b"}]}}
+
+        first = run_hook("post_tool_use.py", tmp_path, todos)
+        repeat = run_hook("post_tool_use.py", tmp_path, todos)
+
+        assert "Parallelize" in json.loads(first.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert repeat.returncode == 0 and repeat.stdout == ""
+        assert len(read_jsonl(tmp_path / "home" / ".claude" / "logs" / "post_tool_use.jsonl")) == 2
+
+    def test_user_prompt_validation_blocks_even_when_logging_fails(self, tmp_path, monkeypatch):
+        hook = load_module("user_prompt_submit_under_test", HOOKS_DIR / "user_prompt_submit.py")
+
+        def disk_full(*_):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(hook, "log_user_prompt", disk_full)
+        monkeypatch.setattr(hook, "validate_prompt", lambda prompt: (False, "nope"))
+        monkeypatch.setattr(sys, "argv", ["user_prompt_submit.py", "--validate"])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s", "prompt": "bad"})))
+
+        with pytest.raises(SystemExit) as exit_info:
+            hook.main()
+
+        assert exit_info.value.code == 2
+
+    def test_stream_copy_uses_unique_temp_and_spares_foreign_files(self, tmp_path):
+        from utils.bounded_event_log import stream_copy
+
+        src = tmp_path / "t.jsonl"
+        src.write_text("data\n")
+        out = tmp_path / "out"
+        out.mkdir()
+        foreign = out / "chat.jsonl.tmp"
+        foreign.write_text("another process's in-flight copy")
+
+        stream_copy(src, out / "chat.jsonl")
+        with pytest.raises(FileNotFoundError):
+            stream_copy(tmp_path / "missing.jsonl", out / "chat.jsonl")
+
+        assert foreign.read_text() == "another process's in-flight copy"
+        assert (out / "chat.jsonl").read_text() == "data\n"
+        assert sorted(p.name for p in out.iterdir()) == ["chat.jsonl", "chat.jsonl.tmp"]
 
 
 if __name__ == "__main__":
