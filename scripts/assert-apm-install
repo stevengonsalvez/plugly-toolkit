@@ -50,6 +50,21 @@ if [ -n "$agents_dir" ]; then
     want_agents=$((want_agents + 1))
     [ -f "$home/$agents_dir/$(basename "$f" .md)$agents_ext" ] || miss "agent $(basename "$f" .md) in ~/$agents_dir"
   done < <(find "$agents_src" -name '*.md' | sort)
+  # Exactly those files, at any depth: a stray file, a nested dir or an agent of the other format fails.
+  want_list="$(find "$agents_src" -name '*.md' | while IFS= read -r f; do echo "$(basename "$f" .md)$agents_ext"; done | sort)"
+  have_list="$(cd "$home/$agents_dir" 2>/dev/null && find . -type f | sed 's|^\./||' | sort)"
+  [ "$want_list" = "$have_list" ] || miss "$agents_dir holds a different file set than the $target agent package: $(diff <(echo "$want_list") <(echo "$have_list") | grep '^[<>]' | tr '\n' ' ')"
+  # Format of every installed agent: opencode gets the generated OpenCode format only, the others never do.
+  while IFS= read -r installed; do
+    if [ "$target" = opencode ]; then
+      fm="$(awk '/^---$/ {n++; next} n == 1' "$installed")"
+      { grep -q '^mode: subagent$' <<<"$fm" && grep -q '^permission:$' <<<"$fm" && ! grep -q '^tools:' <<<"$fm" \
+        && grep -q 'generate-opencode-agents' <<<"$fm"; } || miss "$installed is not a generated OpenCode agent (mode, permission, no tools)"
+    else
+      fm="$(awk '/^---$/ {n++; next} n == 1' "$installed")"
+      ! grep -qE '^(permission:|mode: subagent)|generate-opencode-agents' <<<"$fm" || miss "$installed is in the OpenCode format, which this target must never receive"
+    fi
+  done < <(find "$home/$agents_dir" -type f 2>/dev/null)
 fi
 
 if [ -n "$hooks_file" ]; then
@@ -83,7 +98,7 @@ done
 # Prints the four-line blocks (resolver, guard, lookup, not-found guard) of one SKILL.md, each ended by a form feed.
 resolver_blocks() {
   awk '
-    /^[[:space:]]*AGENT_HOME="\$\{AGENT_HOME:-\$\(h=; if/ {a = $0; getline b; want = 1; next}
+    /^[[:space:]]*AGENT_HOME_ENV="\$\{AGENT_HOME:-\}"; AGENT_HOME="\$\(h=; if/ {a = $0; getline b; want = 1; next}
     want && /^[[:space:]]*(SWARM_LIB|SPAWN_SCRIPTS)=\$\(for r in / {c = $0; getline d; if (d ~ /^[[:space:]]*\[ -[fd] "\$(SWARM_LIB|SPAWN_SCRIPTS)" \]/) printf "%s\n%s\n%s\n%s\n\f", a, b, c, d; want = 0}
   ' "$1"
 }
