@@ -341,12 +341,12 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 bash scripts/neutralize-home-paths.sh "$HOME/.claude/skills/some-skill/SKILL.md" > skills/some-skill/SKILL.md
 ```
 
-The script keeps fallback expressions such as `${AGENT_HOME:-$HOME/.claude}` and `${CODEX_HOME:-$HOME/.codex}` and the resolver lines intact (a line holding a `${AGENT_HOME:-` fallback is never rewritten): they are what make a block run when `AGENT_HOME` is unset.
+The script lifts every `${VAR:-...}` fallback expression out whole (for example `${AGENT_HOME:-$HOME/.claude}` or `${CODEX_HOME:-"$HOME/.codex"}`, and the resolver line) and rewrites only the bare paths around it: the fallbacks are what make a block run when `AGENT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` are all unset.
 
 Verify (must return ZERO hits in the repo-side file):
 
 ```bash
-grep -nE '(~|\$HOME)/\.(claude|codex|copilot|gemini)\b' skills/some-skill/SKILL.md | grep -vE ':-\$HOME/\.|\$\{AGENT_HOME:-'
+grep -nE '(~|\$HOME)/\.(claude|codex|copilot|gemini)\b' skills/some-skill/SKILL.md | grep -vE ':-"?\$HOME/\.|\$\{AGENT_HOME:-'
 ```
 
 Do NOT rewrite `.claude` used as a plain directory-name segment (e.g. `Check .claude/session/`), nor `.claude` inside an unrelated word/domain.

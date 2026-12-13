@@ -10,11 +10,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "sync-learnings"
 SCRIPT = SKILL / "scripts" / "neutralize-home-paths.sh"
 
-RESOLVER = (
-    'AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" '
-    '"${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; '
-    'do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"'
-)
 FALLBACK = 'dest="${AGENT_HOME:-$HOME/.claude}/tailscale-services.json"'
 
 
@@ -29,13 +24,14 @@ def test_fallback_expression_survives_unchanged() -> None:
     assert neutralize(FALLBACK + "\n") == FALLBACK + "\n"
 
 
-def test_resolver_line_survives_unchanged() -> None:
-    assert neutralize(RESOLVER + "\n") == RESOLVER + "\n"
-
-
-def test_list_line_with_an_agent_home_fallback_survives_unchanged() -> None:
-    line = 'for root in "${AGENT_HOME:-}" "$HOME/.claude" "$HOME/.codex"; do :; done'
+def test_quoted_default_inside_a_fallback_survives_unchanged() -> None:
+    line = 'dest="${CODEX_HOME:-"$HOME/.codex"}/skills"'
     assert neutralize(line + "\n") == line + "\n"
+
+
+def test_bare_path_next_to_a_fallback_is_still_rewritten() -> None:
+    line = 'cp "${CODEX_HOME:-"$HOME/.codex"}/a" $HOME/.claude/b'
+    assert neutralize(line + "\n") == 'cp "${CODEX_HOME:-"$HOME/.codex"}/a" $AGENT_HOME/b\n'
 
 
 def test_resolved_home_paths_become_agent_home() -> None:
@@ -53,19 +49,22 @@ def test_transformed_fallback_resolves_under_home_with_agent_home_unset(tmp_path
     assert out.stdout.strip() == f"{tmp_path}/.claude/tailscale-services.json"
 
 
-def test_transformed_resolver_picks_a_harness_dir_with_agent_home_unset(tmp_path: Path) -> None:
-    (tmp_path / ".codex" / "skills").mkdir(parents=True)
-    transformed = neutralize(RESOLVER + '\necho "$AGENT_HOME"\n')
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"AGENT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}
-    }
+def test_transformed_codex_fallback_resolves_with_both_variables_unset(tmp_path: Path) -> None:
+    line = 'dest="${CODEX_HOME:-"$HOME/.codex"}/x"'
+    transformed = neutralize(line + '\necho "$dest"\n')
+    env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "CODEX_HOME"}}
     env["HOME"] = str(tmp_path)
     out = subprocess.run(
         ["bash", "-c", transformed], env=env, capture_output=True, text=True, check=True
     )
-    assert out.stdout.strip() == str(tmp_path / ".codex")
+    assert out.stdout.strip() == f"{tmp_path}/.codex/x"
+
+
+def test_transformed_resolver_line_is_byte_identical() -> None:
+    skill = (REPO_ROOT / "skills" / "research-cache" / "SKILL.md").read_text(encoding="utf-8")
+    lines = [ln for ln in skill.splitlines() if ln.startswith("AGENT_HOME=")]
+    assert lines
+    assert neutralize(lines[0] + "\n") == lines[0] + "\n"
 
 
 def test_skill_points_at_the_script_not_an_inline_perl_rewrite() -> None:
