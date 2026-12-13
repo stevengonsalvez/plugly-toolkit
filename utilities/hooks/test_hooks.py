@@ -13,6 +13,7 @@
 import json
 import subprocess
 import os
+import sys
 import pytest
 import importlib.util
 from pathlib import Path
@@ -29,6 +30,7 @@ def load_module(module_name: str, path: Path):
 
 HOOKS_DIR = Path(__file__).parent
 UTILS_DIR = HOOKS_DIR / "utils"
+sys.path.insert(0, str(HOOKS_DIR))
 
 
 class TestPreCompactHook:
@@ -377,6 +379,105 @@ class TestContextAwareMessages:
 
         assert message.startswith("explorer complete in")
         assert "1 in progress" in message
+
+RSS_PROBE = """
+import json, resource, subprocess, sys
+hook, cwd, payload = sys.argv[1], sys.argv[2], sys.argv[3]
+p = subprocess.run([sys.executable, hook, *sys.argv[4:]], input=payload, text=True, cwd=cwd, capture_output=True)
+print(p.returncode, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+"""
+
+
+def run_hook_peak_rss_kb(hook_name, cwd, payload, *args):
+    """Run a hook in a fresh process tree and return (exit code, peak RSS in KB)."""
+    out = subprocess.run(
+        [sys.executable, "-c", RSS_PROBE, str(HOOKS_DIR / hook_name), str(cwd), json.dumps(payload), *args],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    return int(out[0]), int(out[1])
+
+
+def write_transcript(path, size_mb):
+    """Write a JSONL transcript of many small objects (costly to json.loads, cheap to copy)."""
+    line = json.dumps({
+        "type": "user",
+        "message": {"content": [{"id": i, "k": "v%d" % i, "ok": True, "n": None} for i in range(40)]},
+    }) + "\n"
+    with open(path, "w") as f:
+        for _ in range(size_mb * 1024 * 1024 // len(line)):
+            f.write(line)
+
+
+class TestBoundedEventLog:
+    """Hook logs are append-only, size-capped JSONL; transcripts are never loaded whole."""
+
+    def test_append_event_writes_one_json_line_per_call(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "logs" / "stop.jsonl"
+        append_event(log, {"n": 1})
+        append_event(log, {"n": 2})
+
+        assert [json.loads(l) for l in log.read_text().splitlines()] == [{"n": 1}, {"n": 2}]
+
+    def test_append_event_rotates_past_cap_and_keeps_one_generation(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "stop.jsonl"
+        for i in range(200):
+            append_event(log, {"i": i, "pad": "x" * 100}, max_bytes=4096)
+
+        rotated = tmp_path / "stop.jsonl.1"
+        assert rotated.exists()
+        assert not (tmp_path / "stop.jsonl.2").exists()
+        assert log.stat().st_size < 4096 + 200
+        assert rotated.stat().st_size < 4096 + 200
+        assert json.loads(log.read_text().splitlines()[-1])["i"] == 199
+
+    def test_stream_copy_is_byte_identical_and_leaves_no_tmp(self, tmp_path):
+        from utils.bounded_event_log import stream_copy
+
+        src = tmp_path / "t.jsonl"
+        src.write_bytes(b'{"a":1}\n' * 300_000)
+        stream_copy(src, tmp_path / "out" / "chat.jsonl")
+
+        assert (tmp_path / "out" / "chat.jsonl").read_bytes() == src.read_bytes()
+        assert [p.name for p in (tmp_path / "out").iterdir()] == ["chat.jsonl"]
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_chat_copy_streams_with_bounded_memory(self, tmp_path, hook):
+        transcript = tmp_path / "t.jsonl"
+        write_transcript(transcript, 40)
+        payload = {"session_id": "s", "transcript_path": str(transcript), "cwd": str(tmp_path)}
+
+        code, peak_kb = run_hook_peak_rss_kb(hook, tmp_path, payload, "--chat")
+
+        assert code == 0
+        assert (tmp_path / "logs" / "chat.jsonl").read_bytes() == transcript.read_bytes()
+        # json.loads of this 40 MB transcript peaks above 200 MB; streaming stays near interpreter baseline.
+        assert peak_kb < 100 * 1024
+
+    @pytest.mark.parametrize("hook,log_name", [
+        ("stop.py", "stop.jsonl"),
+        ("subagent_stop.py", "subagent_stop.jsonl"),
+        ("notification.py", "notification.jsonl"),
+        ("user_prompt_submit.py", "user_prompt_submit.jsonl"),
+    ])
+    def test_hook_log_appends_without_reading_existing_log(self, tmp_path, hook, log_name):
+        logs = tmp_path / "logs"
+        logs.mkdir()
+        # A pre-existing log past the cap must be rotated, not loaded (json.load would reject it as invalid anyway).
+        (logs / log_name).write_text("not json\n" * (6 * 1024 * 1024 // 9))
+        payload = {"session_id": "s", "prompt": "hi", "cwd": str(tmp_path)}
+
+        for _ in range(2):
+            code, peak_kb = run_hook_peak_rss_kb(hook, tmp_path, payload)
+            assert code == 0
+            assert peak_kb < 100 * 1024
+
+        assert (logs / (log_name + ".1")).exists()
+        lines = (logs / log_name).read_text().splitlines()
+        assert [json.loads(l)["session_id"] for l in lines] == ["s", "s"]
 
 
 if __name__ == "__main__":
