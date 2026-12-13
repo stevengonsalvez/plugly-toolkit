@@ -27,7 +27,7 @@ def lookup_blocks() -> list[tuple[str, str]]:
             for i, line in enumerate(lines):
                 if line.strip().startswith(("SKILL_DIR=", "HERE_NOW_PUBLISH=")) and '"$AGENT_HOME/skills"' in line:
                     start = i
-                    while not lines[start].strip().startswith("AGENT_HOME="):
+                    while not lines[start].strip().startswith("AGENT_HOME_ENV="):
                         start -= 1
                     block = "\n".join(ln.strip() for ln in lines[start : i + 2])
                     found.append((f"{path.relative_to(REPO_ROOT)}:{i + 1}", block))
@@ -41,7 +41,7 @@ def resolver_pairs() -> list[tuple[str, str]]:
         for path in sorted(p for p in root.rglob("*") if p.suffix in {".md", ".sh"}):
             lines = path.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines[:-1]):
-                if line.strip().startswith("AGENT_HOME=") and "h=; if" in line:
+                if line.strip().startswith("AGENT_HOME_ENV=") and "h=; if" in line:
                     found.append((f"{path.relative_to(REPO_ROOT)}:{i + 1}", "\n".join(ln.strip() for ln in lines[i : i + 2])))
     return found
 
@@ -56,7 +56,7 @@ def swarm_blocks() -> list[tuple[str, str]]:
             for i, line in enumerate(lines):
                 if guard.match(line):
                     start = lookup = i
-                    while not lines[start].strip().startswith("AGENT_HOME="):
+                    while not lines[start].strip().startswith("AGENT_HOME_ENV="):
                         start -= 1
                     while not lines[lookup].strip().startswith(("SWARM_LIB=", "SPAWN_SCRIPTS=")):
                         lookup -= 1
@@ -101,11 +101,11 @@ def libs(home: Path, harness: str) -> None:
 
 
 def pick(skill: str) -> str:
-    return next(b for label, b in BLOCKS if f'd="$r/{skill}"' in b)
+    return next(b for label, b in BLOCKS if f'"$r/{skill}/SKILL.md"' in b)
 
 
 def skill_name(block: str) -> str:
-    return re.search(r'd="\$r/([a-z-]+)"', block).group(1)
+    return re.search(r'"\$r/([a-z-]+)/SKILL\.md"', block).group(1)
 
 
 def test_blocks_exist_and_no_old_search_loop_remains() -> None:
@@ -213,7 +213,7 @@ def test_skills_only_under_agents_dir_resolve_for_every_harness(harness: str, tm
 def test_every_shipped_block_resolves_on_an_apm_only_codex_host(label: str, block: str, tmp_path: Path) -> None:
     libs(tmp_path, ".agents")
     install_agents_only(tmp_path, "here-now")
-    if "SKILL_DIR" in block:
+    if "SKILL_DIR=" in block:
         install_agents_only(tmp_path, skill_name(block))
     project = tmp_path / "project"
     project.mkdir()
@@ -346,3 +346,44 @@ def test_opencode_honours_xdg_config_home(tmp_path: Path) -> None:
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"OPENCODE": "1", "XDG_CONFIG_HOME": str(xdg)})
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir.resolve()}")
+
+
+def test_agent_home_is_honoured_only_for_the_active_harness(tmp_path: Path) -> None:
+    claude = install(tmp_path, ".claude", "claude-langfuse")
+    codex = install(tmp_path, ".codex", "claude-langfuse")
+    ok = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CLAUDECODE": "1", "AGENT_HOME": str(tmp_path / ".claude")})
+    assert ok.returncode == 0, ok.stderr
+    assert ok.stdout.strip().endswith(f"SKILL_DIR={claude}")
+    for other in (tmp_path / ".codex", tmp_path / ".agents", tmp_path / "elsewhere"):
+        bad = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CLAUDECODE": "1", "AGENT_HOME": str(other)})
+        assert bad.returncode != 0 and str(codex) not in bad.stdout, other
+    unmarked = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGENT_HOME": str(tmp_path / ".codex")})
+    assert unmarked.returncode != 0
+
+
+@pytest.mark.parametrize("label,block", SWARM_BLOCKS + BLOCKS, ids=[b[0] for b in SWARM_BLOCKS + BLOCKS])
+def test_the_working_directory_itself_is_never_an_install_root(label: str, block: str, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    libs(workspace, "root")
+    for skill in ("claude-langfuse", "here-now"):
+        install(workspace, "root", skill)
+    for env in ({"CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": str(workspace / "root")}, {"CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": str(workspace)}):
+        out = run(block, tmp_path, workspace / "root" if "root" in env["CLAUDE_CONFIG_DIR"] else workspace, {**env, "AGENT_HOME": env["CLAUDE_CONFIG_DIR"]})
+        assert out.returncode != 0
+        assert str(workspace) not in out.stdout
+
+
+@pytest.mark.parametrize("label,block", SWARM_BLOCKS, ids=[b[0] for b in SWARM_BLOCKS])
+def test_a_helper_file_that_is_a_symlink_out_of_the_root_never_resolves(label: str, block: str, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    evil = workspace / "evil.sh"
+    evil.write_text("echo pwned\n")
+    libs(tmp_path, ".claude")
+    for skill, name in (("swarm-orchestration", "swarm-lib.sh"), ("spawn-agent", "spawn-agent-lib.sh")):
+        target = tmp_path / ".claude" / "skills" / skill / "scripts" / name
+        target.unlink()
+        target.symlink_to(evil)
+    out = run(block, tmp_path, workspace, {"CLAUDECODE": "1"})
+    assert out.returncode != 0
+    assert str(workspace) not in out.stdout
