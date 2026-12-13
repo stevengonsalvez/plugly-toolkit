@@ -117,14 +117,28 @@ ainb-fleet, codex, caveman-stats):
 ```bash
 scripts/fleet-install.sh                    # apm install -g at this checkout's commit, then native plugins
 scripts/fleet-install.sh --ref <sha>        # a specific full 40-hex commit of this checkout; its manifests decide what is installed
-scripts/fleet-install.sh --migrate-native   # first uninstall native copies of plugins apm now installs
+scripts/fleet-install.sh --migrate-native   # first uninstall user-scope native copies of plugins apm now installs (hooks and skill-only)
 scripts/fleet-install.sh --dry-run          # print what would run
 ```
 
-It refuses to run while a native copy of a plugin apm installs (godmode, beads, ...) still ships hooks, in any scope,
-because both copies would register them; `--migrate-native` removes user-scope copies (project and local scope copies
-are listed with the command to remove them) and puts them back if apm fails. Only plugins named by an `apm_dependency`
-in `external-dependencies.yaml` count as installed by apm; a skill-only dependency never hides a plugin. One run at a
+It refuses to run while a native copy of a plugin apm installs (godmode, ...) still ships hooks, in any scope, because
+both copies would register them. Native copies that only duplicate skills warn, with the uninstall commands.
+`--migrate-native` removes a user-scope copy only when apm replaces all of it: the copy's hooks are ones apm installs,
+and apm installs EVERY skill the copy ships. A skill-only copy that ships hooks, MCP servers or commands, or a skill
+apm does not install (the higgsfield plugin ships one apm.yml leaves out; cloudflare ships an MCP server), is never
+removed: the exact command is printed instead. Project and local scope copies are listed with the command to remove them.
+Before the first uninstall it copies `~/.claude/plugins/installed_plugins.json` (verified with `cmp`, then published under a
+unique name; symlinked `~/.claude` paths are refused) and journals each plugin in `~/.apm/.fleet-install.journal` before
+uninstalling it. If apm fails or the run is interrupted, every journaled plugin that is no longer installed is installed
+again by full id and the file is put back; a journal left by a killed run blocks the next migrate run until it is
+resolved. Run it with no other plugin operation on the host: it does not detect another `claude` process installing or
+removing plugins. Duplicates are matched by full plugin id (`name@marketplace`, and the pre-rename marketplace id), read
+from the selected ref's manifests: a same-name plugin from another marketplace is never touched. The skills apm installs
+come from that ref: skill-folder dependencies in `apm.yml`, this repo's `skills/` and `plugins/<name>/skills/`, and
+`apm_skills` in `external-dependencies.yaml` for a dependency that is a whole repo (it cannot be listed offline).
+`--dry-run` prints blockers first, then only what a real run would do, and labels the rest remediation. Only plugins named
+by an `apm_dependency` or `apm_skills_only` in `external-dependencies.yaml`, or by a `plugins/<name>` entry of this repo in
+`apm.yml`, count as installed by apm. One run at a
 time (`flock`); a failed or interrupted run restores the previous `~/.apm/apm.yml`. `--plugins native|apm` is deprecated and
 ignored; `--plugins none` still skips the native plugins. Every entry in `apm.yml` is pinned to a commit
 (`scripts/apm-pin.py` refreshes the pins from `~/.apm/apm.lock.yaml` after an `apm install -g`, and CI runs
