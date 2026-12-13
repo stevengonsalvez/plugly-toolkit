@@ -1,53 +1,143 @@
 #!/usr/bin/env bash
 # Install the tool home config that apm does not carry: CLAUDE.md, settings.json,
 # statusline.sh, hooks, output-styles, utils and reflections for Claude Code, plus the
-# Codex AGENTS.md and config.toml. It only ever adds what is missing: an existing file or
-# symlink is kept as it is, so a machine's own settings.json, statusline and CLAUDE.md
-# survive. Run it from anywhere; paths come from this checkout.
+# Codex config.toml and an AGENTS.md link to the Claude CLAUDE.md. It only ever adds what
+# is missing: an existing file or symlink is kept as it is, so a machine's own
+# settings.json, statusline and CLAUDE.md survive.
 #
 #   scripts/install-home-config [--dry-run]
 #
-# CLAUDE_CONFIG_DIR and CODEX_HOME override the default ~/.claude and ~/.codex.
+# CLAUDE_CONFIG_DIR and CODEX_HOME override the default ~/.claude and ~/.codex. HOME and
+# both overrides must be absolute paths. The config root itself may be a symlink (dotfile
+# setups); every directory below it must be a real directory, and nothing is ever written
+# through a symlink. Every source is validated and every destination checked before the
+# first write, and each file is copied to a temp name in its directory and renamed into
+# place, so an interrupted run never leaves a truncated file at a final path.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+
+die() { echo "install-home-config: $*" >&2; exit 1; }
+
 DRY=0
-case "${1:-}" in
-  "") ;;
-  --dry-run) DRY=1 ;;
-  *) echo "usage: scripts/install-home-config [--dry-run]" >&2; exit 2 ;;
-esac
+if [ "$#" -eq 1 ] && [ "$1" = "--dry-run" ]; then
+  DRY=1
+elif [ "$#" -ne 0 ]; then
+  echo "usage: scripts/install-home-config [--dry-run]" >&2
+  exit 2
+fi
+
+absolute() { # absolute <label> <path>: set NORM to the path without trailing slashes
+  case "$2" in /?*) ;; *) die "$1 must be an absolute path, got '$2'" ;; esac
+  case "/$2/" in */../*) die "$1 must not contain '..': $2" ;; esac
+  NORM="$2"
+  while [ "${#NORM}" -gt 1 ] && [ "${NORM%/}" != "$NORM" ]; do NORM="${NORM%/}"; done
+}
+
+absolute HOME "${HOME:-}"
+HOME_DIR="$NORM"
+if [ "${CLAUDE_CONFIG_DIR+set}" = set ]; then absolute CLAUDE_CONFIG_DIR "$CLAUDE_CONFIG_DIR"; CLAUDE_HOME="$NORM"; else CLAUDE_HOME="$HOME_DIR/.claude"; fi
+if [ "${CODEX_HOME+set}" = set ]; then absolute CODEX_HOME "$CODEX_HOME"; CODEX_HOME="$NORM"; else CODEX_HOME="$HOME_DIR/.codex"; fi
+for dir in "$CLAUDE_HOME" "$CODEX_HOME"; do
+  if [ -e "$dir" ] && [ ! -d "$dir" ]; then die "not a directory: $dir"; fi
+done
 
 present() { [ -e "$1" ] || [ -L "$1" ]; }
 
-copy_file() { # copy_file <src> <dest>
-  if present "$2"; then echo "kept    $2"; return 0; fi
-  echo "copy    $2"
-  [ "$DRY" = 1 ] && return 0
-  mkdir -p "$(dirname "$2")" && cp -p "$1" "$2"
+# --- manifest: validated before any write --------------------------------------
+M_SRC=(); M_DST=(); M_ROOT=()
+add_file() { # add_file <src> <dest> <config root>
+  [ -f "$1" ] && [ -r "$1" ] || die "source missing or unreadable: $1"
+  M_SRC[${#M_SRC[@]}]="$1"; M_DST[${#M_DST[@]}]="$2"; M_ROOT[${#M_ROOT[@]}]="$3"
 }
-
-copy_tree() { # copy_tree <src-dir> <dest-dir>: file by file, so files already there are kept
-  local f
-  while IFS= read -r f; do
-    copy_file "$1/$f" "$2/$f"
-  done < <(cd "$1" && find . -type f ! -name '.DS_Store' ! -name '*.pyc' ! -path '*/__pycache__/*' | sed 's|^\./||' | sort)
+add_tree() { # add_tree <src dir> <dest dir> <config root>
+  local list f
+  [ -d "$1" ] || die "source directory missing: $1"
+  list="$(cd "$1" && find . -type f ! -name '.DS_Store' ! -name '*.pyc' ! -path '*/__pycache__/*' | sed 's|^\./||' | sort)" \
+    || die "cannot list $1"
+  [ -n "$list" ] || die "source directory has no files: $1"
+  while IFS= read -r f; do add_file "$1/$f" "$2/$f" "$3"; done <<<"$list"
 }
 
 for f in CLAUDE.md settings.json statusline.sh; do
-  copy_file "$ROOT/claude-code-4.5/$f" "$CLAUDE_HOME/$f"
+  add_file "$ROOT/claude-code-4.5/$f" "$CLAUDE_HOME/$f" "$CLAUDE_HOME"
 done
-copy_tree "$ROOT/utilities/hooks" "$CLAUDE_HOME/hooks"
-copy_tree "$ROOT/utilities/output-styles" "$CLAUDE_HOME/output-styles"
-copy_tree "$ROOT/utilities/utils" "$CLAUDE_HOME/utils"
-copy_tree "$ROOT/utilities/reflections" "$CLAUDE_HOME/reflections"
+add_tree "$ROOT/utilities/hooks" "$CLAUDE_HOME/hooks" "$CLAUDE_HOME"
+add_tree "$ROOT/utilities/output-styles" "$CLAUDE_HOME/output-styles" "$CLAUDE_HOME"
+add_tree "$ROOT/utilities/utils" "$CLAUDE_HOME/utils" "$CLAUDE_HOME"
+add_tree "$ROOT/utilities/reflections" "$CLAUDE_HOME/reflections" "$CLAUDE_HOME"
+add_file "$ROOT/codex/config.toml" "$CODEX_HOME/config.toml" "$CODEX_HOME"
 
-copy_file "$ROOT/codex/config.toml" "$CODEX_HOME/config.toml"
-if present "$CODEX_HOME/AGENTS.md"; then
-  echo "kept    $CODEX_HOME/AGENTS.md"
+# walk_parents <config root> <dest> <create 0|1>: no directory below the root may be a symlink
+walk_parents() {
+  local cur="$1" rel dir part parts
+  rel="${2#"$1"/}"; dir="$(dirname "$rel")"
+  [ "$3" = 1 ] && mkdir -p "$cur"
+  [ "$dir" = . ] && return 0
+  IFS=/ read -r -a parts <<<"$dir"
+  for part in "${parts[@]}"; do
+    cur="$cur/$part"
+    if [ -L "$cur" ]; then die "refusing to write through symlinked directory: $cur"; fi
+    if [ -e "$cur" ] && [ ! -d "$cur" ]; then die "not a directory: $cur"; fi
+    if [ ! -e "$cur" ] && [ "$3" = 1 ]; then mkdir "$cur"; fi
+  done
+}
+
+AGENTS="$CODEX_HOME/AGENTS.md"
+CLAUDE_MD="$CLAUDE_HOME/CLAUDE.md"
+LINK_AGENTS=0
+if ! present "$AGENTS"; then
+  # CLAUDE.md is always in the manifest: it is either kept (must already be a regular file) or copied
+  if present "$CLAUDE_MD" && [ ! -f "$CLAUDE_MD" ]; then die "AGENTS.md link target is not a regular file: $CLAUDE_MD"; fi
+  LINK_AGENTS=1
+fi
+
+i=0
+while [ "$i" -lt "${#M_DST[@]}" ]; do
+  walk_parents "${M_ROOT[$i]}" "${M_DST[$i]}" 0
+  if [ -d "${M_DST[$i]}" ] && [ ! -L "${M_DST[$i]}" ]; then die "is a directory, expected a file: ${M_DST[$i]}"; fi
+  i=$((i + 1))
+done
+
+# --- writes ---------------------------------------------------------------------
+TMP=""
+trap '[ -z "$TMP" ] || rm -f "$TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+publish() { # publish <src> <dest>: stage next to the destination, then rename; never overwrite
+  local dir
+  dir="$(dirname "$2")"
+  TMP="$(mktemp "$dir/.install-home-config.XXXXXX")"
+  cp -p "$1" "$TMP"
+  mv -n "$TMP" "$2" || true
+  if [ -e "$TMP" ] || [ -L "$TMP" ]; then rm -f "$TMP"; TMP=""; echo "kept    $2"; return 0; fi
+  TMP=""
+  echo "copy    $2"
+}
+
+i=0
+while [ "$i" -lt "${#M_DST[@]}" ]; do
+  if present "${M_DST[$i]}"; then
+    echo "kept    ${M_DST[$i]}"
+  elif [ "$DRY" = 1 ]; then
+    echo "copy    ${M_DST[$i]}"
+  else
+    walk_parents "${M_ROOT[$i]}" "${M_DST[$i]}" 1
+    publish "${M_SRC[$i]}" "${M_DST[$i]}"
+  fi
+  i=$((i + 1))
+done
+
+if [ "$LINK_AGENTS" = 0 ]; then
+  echo "kept    $AGENTS"
+elif [ "$DRY" = 1 ]; then
+  echo "link    $AGENTS -> $CLAUDE_MD"
 else
-  echo "link    $CODEX_HOME/AGENTS.md -> $CLAUDE_HOME/CLAUDE.md"
-  if [ "$DRY" != 1 ]; then mkdir -p "$CODEX_HOME" && ln -s "$CLAUDE_HOME/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; fi
+  [ -f "$CLAUDE_MD" ] || die "AGENTS.md link target is not a regular file: $CLAUDE_MD"
+  mkdir -p "$CODEX_HOME"
+  TMP="$CODEX_HOME/.install-home-config-agents.$$"
+  ln -s "$CLAUDE_MD" "$TMP"
+  mv -n "$TMP" "$AGENTS" || true
+  if [ -e "$TMP" ] || [ -L "$TMP" ]; then rm -f "$TMP"; TMP=""; echo "kept    $AGENTS"; else TMP=""; echo "link    $AGENTS -> $CLAUDE_MD"; fi
 fi
