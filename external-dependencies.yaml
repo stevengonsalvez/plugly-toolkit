@@ -16,9 +16,9 @@ version: "1.0.0"
 updated: "2026-08-02"
 
 # Internal toolkit components (skills, plugins, agents, workflows, utilities)
-# are catalogued in catalog.yaml — auto-generated from filesystem
-# by `bash bin/generate-catalog.sh`. This file tracks ONLY external
-# dependencies (plugins, npx skills, nanoclaw skills, MCP servers).
+# are catalogued in catalog.yaml (frozen; its generator was retired with the
+# legacy installers, see tag archive/pre-apm-cleanup). This file tracks ONLY
+# external dependencies (plugins, npx skills, nanoclaw skills, MCP servers).
 # The legacy `bundled-skills:` section below is kept as install metadata
 # for skills with non-trivial setup (e.g. media-processing's apt deps);
 # the canonical "what we ship" list is catalog.yaml.

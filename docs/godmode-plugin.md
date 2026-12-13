@@ -28,15 +28,14 @@ visible status receipt, never a false claim of autonomous execution.
 
 - `git`, `jq`, `python3`, `bd` (beads)
 - Publishing: `~/.claude/skills/here-now/` and `~/.claude/skills/explain-to-me/`
-  (bootstrap-synced sibling skills) and `~/.herenow/credentials` (0600).
+  (sibling skills) and `~/.herenow/credentials` (0600).
   Missing pieces DEGRADE VISIBLY: `/godmode status` preflight prints
   "status publishing DISABLED: missing <X>"; the pipeline writes a pending
   marker and the dashboard shows a staleness banner.
-- After merging a change that migrates a skill to a plugin, run
-  `node bootstrap.js` once per machine: pristine stale copies of
-  `~/.claude/skills/godmode` are removed, locally edited ones are preserved at
-  `~/.claude/skills/.godmode.pre-plugin-backup-<date>/` (reconcile via
-  /sync-learnings v2, then delete the backup).
+- After merging a change that migrates a skill to a plugin, remove any stale
+  `~/.claude/skills/godmode` copy left by the retired installer (archived at
+  `archive/pre-apm-cleanup`). If it has local edits, move it aside and reconcile
+  via /sync-learnings v2 first.
 
 ## Hook inventory
 

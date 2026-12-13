@@ -1,6 +1,5 @@
-# AUTO-GENERATED — do not edit by hand.
-# Source of truth: filesystem. Regenerate with:
-#   bash bin/generate-catalog.sh
+# FROZEN SNAPSHOT. Its generator (bin/generate-catalog.sh) was retired with the
+# legacy installers; the last generator lives at tag archive/pre-apm-cleanup.
 #
 # This file lists everything THIS REPO owns (the "internal" set). Anything
 # installed into ~/.{claude,codex,copilot}/skills/ that does not appear here
@@ -11,7 +10,7 @@ apiVersion: catalog/v1
 metadata:
   name: plugly-toolkit
   description: Filesystem-derived manifest of plugly-toolkit-owned skills, agents, workflows, and utilities
-  generator: bin/generate-catalog.sh
+  generator: none (frozen, see tag archive/pre-apm-cleanup)
 
 components:
 
