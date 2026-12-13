@@ -20,7 +20,11 @@ set -u
 
 TEAM_ID="${1:?Usage: finalize.sh <team-id>}"
 # Match swarm-lib.sh default: $PWD/.agents/swarm
-SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.agents/swarm}"
+if [[ -z "${SWARM_BASE_DIR:-}" ]]; then
+    SWARM_BASE_DIR="${PWD}/.agents/swarm"
+    # keep existing teams under the old location reachable
+    [[ -d "$SWARM_BASE_DIR" || ! -d "${PWD}/.claude/swarm" ]] || SWARM_BASE_DIR="${PWD}/.claude/swarm"
+fi
 TEAM_DIR="${SWARM_BASE_DIR}/${TEAM_ID}"
 TEAM_JSON="${TEAM_DIR}/team.json"
 SHARED_DIR="${TEAM_DIR}/shared"

@@ -236,7 +236,7 @@ Messages are stored as JSONL (one JSON object per line):
 
 ## Library Functions
 
-The core library ships with this skill at `scripts/swarm-lib.sh` (sibling swarm skills reach it as `../swarm-orchestration/scripts/swarm-lib.sh`). It reads `AGENT_HOME` (default `$HOME/.claude`) and keeps team state under `$SWARM_BASE_DIR` (default `$PWD/.agents/swarm`):
+The core library ships with this skill at `scripts/swarm-lib.sh` (sibling swarm skills locate the installed copy by absolute path into `$SWARM_LIB`, so the project stays the working directory). It reads `AGENT_HOME` (default `$HOME/.claude`) and keeps team state under `$SWARM_BASE_DIR` (default `$PWD/.agents/swarm`, or `$PWD/.claude/swarm` when only that one exists):
 
 ### Team Management
 

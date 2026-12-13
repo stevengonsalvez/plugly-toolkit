@@ -12,7 +12,11 @@ set -euo pipefail
 
 SWARM_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
-SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.agents/swarm}"
+if [[ -z "${SWARM_BASE_DIR:-}" ]]; then
+    SWARM_BASE_DIR="${PWD}/.agents/swarm"
+    # keep existing teams under the old location reachable
+    [[ -d "$SWARM_BASE_DIR" || ! -d "${PWD}/.claude/swarm" ]] || SWARM_BASE_DIR="${PWD}/.claude/swarm"
+fi
 SPAWN_AGENT_LIB="${SPAWN_AGENT_LIB:-$SWARM_LIB_DIR/../../spawn-agent/scripts/spawn-agent-lib.sh}"
 
 # Source spawn-agent-lib if available
