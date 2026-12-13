@@ -215,3 +215,25 @@ fi
 ```
 
 </details>
+
+---
+
+## Archive
+
+The pre-apm tree is kept at the annotated tag and the branch `archive/pre-apm-cleanup`. Nothing there is maintained.
+
+What moved there (removed from `main`):
+
+- Installers and generators: `bootstrap.js`, `bootstrap.test.js`, `bin/generate-catalog.sh`, `scripts/{build-catalog,publish,validate-manifests,update-externals}.sh`, `flake.nix`, `skills-lock.json`, and the stale root `.claude-plugin/plugin.json`
+- Per-tool rule trees: `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, `general-rules/`, `claude-desktop/`, `ccstatusline/`, `otel/`, `knowledge/`, `workflows/`
+- Amazon Q, Cursor, Cline, Roo and Clawdhub are no longer served by anything on `main`. Copy their rule files from the archive by hand.
+
+The home baselines (`claude-code-4.5/`, `codex/`, `copilot/`, `gemini/`, `antigravity/`) were not archived: they moved to [`baselines/`](baselines/README.md). `catalog.yaml` stays as a frozen snapshot; its generator is in the archive.
+
+Get it:
+
+```bash
+git clone --branch archive/pre-apm-cleanup https://github.com/stevengonsalvez/plugly-toolkit.git plugly-toolkit-archive
+# or, inside an existing clone:
+git fetch origin tag archive/pre-apm-cleanup && git checkout archive/pre-apm-cleanup
+```
