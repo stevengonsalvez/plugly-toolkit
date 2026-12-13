@@ -274,11 +274,20 @@ else
   log="$work/apm.log"
   apm install -g 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
   if [ "$rc" != 0 ]; then
-    # apm 0.29.0 re-fetches and fails its own integrity check on the root package (its plugin
-    # normalization rewrites apm.yml in apm_modules). Retry with --update only when that is the sole mismatch.
+    # apm 0.29.0 re-fetches and fails its own integrity check on our own packages: the root, or one of our subpath plugins
+    # whose lockfile entry predates a toolkit change. Retry with --update only when EVERY mismatched key is ours.
+    # apm wraps long lines, so join the whole log into one line first, then take each 'Content hash mismatch for <key>:'.
     keys="$(tr '\n' ' ' <"$log" | sed 's/  */ /g' | grep -oE 'Content hash mismatch for [^ :]+' | sed 's/.* //' | sort -u)"
-    if [ "$keys" = "stevengonsalvez/plugly-toolkit" ]; then
-      echo "fleet-install: known root-package hash mismatch, retrying with --update" >&2
+    own=1
+    [ -n "$keys" ] || own=0
+    while IFS= read -r key; do
+      case "$key" in
+        stevengonsalvez/plugly-toolkit | stevengonsalvez/plugly-toolkit/?*) ;;   # anchored and case-sensitive: no lookalike repo or owner
+        *) own=0 ;;
+      esac
+    done <<<"$keys"
+    if [ "$own" = 1 ]; then
+      echo "fleet-install: known own-package hash mismatch (${keys//$'\n'/ }), retrying with --update" >&2
       apm install -g --update; rc=$?
     fi
   fi

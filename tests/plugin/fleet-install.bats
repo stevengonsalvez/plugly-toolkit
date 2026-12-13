@@ -22,6 +22,24 @@ case "${APM_MODE:-ok}" in
   mismatch-root)
     case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Failed to install APM dependencies: Content hash mismatch for"; echo "stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
+  mismatch-subpath)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b."; exit 1 ;;
+  mismatch-wrapped)
+    case "$*" in *--update*) exit 0 ;; esac
+    printf '%s\n' "[x] Failed to install APM dependencies: Content hash" "mismatch for" "  stevengonsalvez/plugly-toolkit:" "expected a, got b. Content hash mismatch" "for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected c, got d."; exit 1 ;;
+  mismatch-mixed)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b. Content hash mismatch for steveyegge/beads: expected c, got d."; exit 1 ;;
+  mismatch-lookalike-repo)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit-evil/x: expected a, got b."; exit 1 ;;
+  mismatch-lookalike-owner)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for evil/plugly-toolkit: expected a, got b."; exit 1 ;;
+  mismatch-case)
+    case "$*" in *--update*) exit 0 ;; esac
+    echo "[x] Content hash mismatch for Stevengonsalvez/Plugly-Toolkit/plugins/x: expected a, got b."; exit 1 ;;
   mismatch-other)
     case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for steveyegge/beads: expected a, got b."; exit 1 ;;
@@ -228,6 +246,35 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   APM_MODE=mismatch-root run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   grep -q "^apm install -g --update$" "$CALLS"
+}
+
+@test "a hash mismatch on one of our own subpath packages retries with --update" {
+  APM_MODE=mismatch-subpath run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q "^apm install -g --update$" "$CALLS"
+}
+
+@test "a wrapped multi-line mismatch message with several own keys parses and retries" {
+  APM_MODE=mismatch-wrapped run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q "^apm install -g --update$" "$CALLS"
+}
+
+@test "own and third-party mismatches together refuse, no --update, manifest restored" {
+  mkdir -p "$HOME/.apm"; echo "name: previous" >"$HOME/.apm/apm.yml"
+  APM_MODE=mismatch-mixed run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "--update"
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+}
+
+@test "lookalike or differently-cased owner/repo mismatches refuse" {
+  for m in mismatch-lookalike-repo mismatch-lookalike-owner mismatch-case; do
+    : >"$CALLS"
+    APM_MODE=$m run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    absent "--update"
+  done
 }
 
 @test "a hash mismatch on any other package fails, no --update, manifest restored" {
