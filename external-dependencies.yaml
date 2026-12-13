@@ -475,6 +475,7 @@ claude-plugins:
   - name: ralph-loop
     marketplace: anthropics/claude-plugins-official
     marketplace_id: claude-plugins-official
+    apm_dependency: anthropics/claude-plugins-official/plugins/ralph-loop  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "1.0.0"
     install: |
       claude plugin marketplace add anthropics/claude-plugins-official
@@ -487,6 +488,7 @@ claude-plugins:
   - name: code-review
     marketplace: anthropics/claude-plugins-official
     marketplace_id: claude-plugins-official
+    apm_dependency: anthropics/claude-plugins-official/plugins/code-review  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "55b58ec6e564"
     install: |
       claude plugin marketplace add anthropics/claude-plugins-official
@@ -500,6 +502,7 @@ claude-plugins:
   - name: playground
     marketplace: anthropics/claude-plugins-official
     marketplace_id: claude-plugins-official
+    apm_dependency: anthropics/claude-plugins-official/plugins/playground  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     install: |
       claude plugin marketplace add anthropics/claude-plugins-official
       claude plugin install playground
@@ -617,6 +620,7 @@ claude-plugins:
   - name: skill-creator
     marketplace: anthropics/claude-plugins-official
     marketplace_id: claude-plugins-official
+    apm_dependency: anthropics/claude-plugins-official/plugins/skill-creator  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "205b6e0b3036"
     install: |
       claude plugin marketplace add anthropics/claude-plugins-official
