@@ -36,7 +36,40 @@ def resolver_blocks() -> list[tuple[str, str]]:
     return found
 
 
+def resolver_pairs() -> list[tuple[str, str]]:
+    """Each (label, script): the AGENT_HOME resolver line and its absolute-path guard, wherever shipped."""
+    found: list[tuple[str, str]] = []
+    for root in ROOTS:
+        for path in sorted(p for p in root.rglob("*") if p.suffix in {".md", ".sh"}):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines[:-1]):
+                if line.strip().startswith("AGENT_HOME=") and "h=; if" in line:
+                    found.append((f"{path.relative_to(REPO_ROOT)}:{i + 1}", "\n".join(ln.strip() for ln in lines[i : i + 2])))
+    return found
+
+
+def swarm_blocks() -> list[tuple[str, str]]:
+    """Each (label, script): the resolver through the guard that follows the SWARM_LIB or SPAWN_SCRIPTS lookup."""
+    guard = re.compile(r'^\s*\[ -[fd] "\$(SWARM_LIB|SPAWN_SCRIPTS)" \]')
+    found: list[tuple[str, str]] = []
+    for root in ROOTS:
+        for path in sorted(root.rglob("*.md")):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines):
+                if guard.match(line):
+                    start = lookup = i
+                    while not lines[start].strip().startswith("AGENT_HOME="):
+                        start -= 1
+                    while not lines[lookup].strip().startswith(("SWARM_LIB=", "SPAWN_SCRIPTS=")):
+                        lookup -= 1
+                    picked = [lines[start], lines[start + 1], lines[lookup], line]
+                    found.append((f"{path.relative_to(REPO_ROOT)}:{i + 1}", "\n".join(ln.strip() for ln in picked)))
+    return found
+
+
 BLOCKS = resolver_blocks()
+PAIRS = resolver_pairs()
+SWARM_BLOCKS = swarm_blocks()
 
 
 def run(script: str, home: Path, cwd: Path, extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -56,6 +89,11 @@ def install(home: Path, harness: str, skill: str) -> Path:
     (skill_dir / "scripts").mkdir()
     (skill_dir / "scripts" / "publish.sh").write_text("x")
     return skill_dir
+
+
+def install_agents_only(home: Path, skill: str) -> Path:
+    """What an apm install of the agent-skills target leaves: skills under ~/.agents, nothing under a harness dir."""
+    return install(home, ".agents", skill)
 
 
 def pick(skill: str) -> str:
@@ -122,3 +160,77 @@ def test_every_shipped_block_resolves_from_the_active_harness_install(label: str
     out = run(block + ('\necho "$HERE_NOW_PUBLISH"' if "HERE_NOW_PUBLISH" in block else ""), tmp_path, tmp_path, {"CLAUDECODE": "1"})
     assert out.returncode == 0, out.stderr
     assert str(tmp_path / ".claude" / "skills" / name) in out.stdout
+
+
+def test_one_resolver_line_is_shipped_everywhere() -> None:
+    assert len(PAIRS) >= 40
+    assert len({script for _, script in PAIRS}) == 1, "resolver copies drifted apart"
+
+
+HARNESS_ENV = {
+    "claude": {"CLAUDECODE": "1"},
+    "codex": {"CODEX_THREAD_ID": "t"},
+    "gemini": {"GEMINI_CLI": "1"},
+    "copilot": {"COPILOT_CLI": "1"},
+    "unknown": {},
+}
+
+
+@pytest.mark.parametrize("harness", HARNESS_ENV)
+def test_skills_only_under_agents_dir_resolve_for_every_harness(harness: str, tmp_path: Path) -> None:
+    install_agents_only(tmp_path, "claude-langfuse")
+    project = tmp_path / "project"
+    project.mkdir()
+    out = run(PAIRS[0][1] + '\necho "AGENT_HOME=$AGENT_HOME"', tmp_path, project, HARNESS_ENV[harness])
+    assert out.returncode == 0, out.stderr
+    assert f"AGENT_HOME={tmp_path / '.agents'}" in out.stdout
+
+
+@pytest.mark.parametrize("label,block", SWARM_BLOCKS + BLOCKS, ids=[b[0] for b in SWARM_BLOCKS + BLOCKS])
+def test_every_shipped_block_resolves_on_an_apm_only_codex_host(label: str, block: str, tmp_path: Path) -> None:
+    named = re.search(r'skills/([a-z-]+)"', block)
+    for skill in {"swarm-orchestration", "spawn-agent", "here-now"} | ({named.group(1)} if named else set()):
+        install_agents_only(tmp_path, skill)
+    (tmp_path / ".agents" / "skills" / "swarm-orchestration" / "scripts" / "swarm-lib.sh").write_text("x")
+    (tmp_path / ".agents" / "skills" / "spawn-agent" / "scripts" / "spawn-agent-lib.sh").write_text("x")
+    project = tmp_path / "project"
+    project.mkdir()
+    script = block + ('\necho "$HERE_NOW_PUBLISH"' if "HERE_NOW_PUBLISH" in block else "")
+    out = run(script, tmp_path, project, {"CODEX_THREAD_ID": "t"})
+    assert out.returncode == 0, out.stderr
+
+
+def test_harness_dir_wins_over_agents_dir_when_it_holds_skills(tmp_path: Path) -> None:
+    codex = install(tmp_path, ".codex", "claude-langfuse")
+    install_agents_only(tmp_path, "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={codex}")
+
+
+def test_codex_system_skills_dir_does_not_hide_the_agents_dir(tmp_path: Path) -> None:
+    (tmp_path / ".codex" / "skills" / ".system" / "builtin").mkdir(parents=True)
+    (tmp_path / ".codex" / "skills" / ".system" / "builtin" / "SKILL.md").write_text("x")
+    agents = install_agents_only(tmp_path, "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={agents}")
+
+
+def test_another_harness_install_is_never_a_fallback(tmp_path: Path) -> None:
+    install(tmp_path, ".claude", "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
+    assert out.returncode != 0
+    assert str(tmp_path / ".claude") not in out.stdout
+
+
+def test_agents_dir_without_a_skill_md_is_not_a_skills_root(tmp_path: Path) -> None:
+    (tmp_path / ".agents" / "skills" / "claude-langfuse").mkdir(parents=True)
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
+    assert out.returncode != 0
+
+
+def test_relative_harness_override_never_falls_back_to_the_agents_dir(tmp_path: Path) -> None:
+    install_agents_only(tmp_path, "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": "evil"})
+    assert out.returncode != 0
