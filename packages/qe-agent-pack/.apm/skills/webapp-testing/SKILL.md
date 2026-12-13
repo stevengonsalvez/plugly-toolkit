@@ -9,7 +9,7 @@ license: Complete terms in LICENSE.txt
 To test local web applications, write native Python Playwright scripts.
 
 **Helper Scripts Available**:
-- `scripts/with_server.py` - Manages server lifecycle (supports multiple servers)
+- `"$SKILL_DIR/scripts/with_server.py"` - Manages server lifecycle (supports multiple servers)
 
 **Always run scripts with `--help` first** to see usage. DO NOT read the source until you try running the script first and find that a customized solution is abslutely necessary. These scripts can be very large and thus pollute your context window. They exist to be called directly as black-box scripts rather than ingested into your context window.
 
@@ -20,38 +20,42 @@ The `bin/browser-tools` utility (path relative to this skill's directory) provid
 **Available Commands**:
 
 ```bash
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/webapp-testing" ] && { echo "$d/skills/webapp-testing"; break; }; done)"
+: "${SKILL_DIR:?webapp-testing skill not found under a harness config dir}"
+BROWSER_TOOLS="$SKILL_DIR/bin/browser-tools"
+
 # Launch browser and get connection details
-/.claude/skills/webapp-testing/bin/browser-tools start [--port PORT] [--headless]
+"$BROWSER_TOOLS" start [--port PORT] [--headless]
 
 # Navigate to URL
-/.claude/skills/webapp-testing/bin/browser-tools nav <url> [--wait-for {load|networkidle|domcontentloaded}]
+"$BROWSER_TOOLS" nav <url> [--wait-for {load|networkidle|domcontentloaded}]
 
 # Evaluate JavaScript
-/.claude/skills/webapp-testing/bin/browser-tools eval "<javascript code>"
+"$BROWSER_TOOLS" eval "<javascript code>"
 
 # Take screenshot
-/.claude/skills/webapp-testing/bin/browser-tools screenshot <output.png> [--full-page] [--selector CSS_SELECTOR]
+"$BROWSER_TOOLS" screenshot <output.png> [--full-page] [--selector CSS_SELECTOR]
 
 # Interactive element picker (returns selectors)
-/.claude/skills/webapp-testing/bin/browser-tools pick
+"$BROWSER_TOOLS" pick
 
 # Get console logs
-/.claude/skills/webapp-testing/bin/browser-tools console [--level {log|warn|error|all}]
+"$BROWSER_TOOLS" console [--level {log|warn|error|all}]
 
 # Search page content
-/.claude/skills/webapp-testing/bin/browser-tools search "<query>" [--case-sensitive]
+"$BROWSER_TOOLS" search "<query>" [--case-sensitive]
 
 # Extract page content (markdown, links, text)
-/.claude/skills/webapp-testing/bin/browser-tools content [--format {markdown|links|text}]
+"$BROWSER_TOOLS" content [--format {markdown|links|text}]
 
 # Get/set cookies
-/.claude/skills/webapp-testing/bin/browser-tools cookies [--set NAME=VALUE] [--domain DOMAIN]
+"$BROWSER_TOOLS" cookies [--set NAME=VALUE] [--domain DOMAIN]
 
 # Inspect element details
-/.claude/skills/webapp-testing/bin/browser-tools inspect <css-selector>
+"$BROWSER_TOOLS" inspect <css-selector>
 
 # Terminate browser session
-/.claude/skills/webapp-testing/bin/browser-tools kill
+"$BROWSER_TOOLS" kill
 ```
 
 **When to Use Browser-Tools vs Playwright**:
@@ -75,27 +79,31 @@ The `bin/browser-tools` utility (path relative to this skill's directory) provid
 **Example Workflow**:
 
 ```bash
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/webapp-testing" ] && { echo "$d/skills/webapp-testing"; break; }; done)"
+: "${SKILL_DIR:?webapp-testing skill not found under a harness config dir}"
+BROWSER_TOOLS="$SKILL_DIR/bin/browser-tools"
+
 # 1. Start browser pointed at your app
-/.claude/skills/webapp-testing/bin/browser-tools start --port 9222
+"$BROWSER_TOOLS" start --port 9222
 
 # 2. Navigate to the page
-/.claude/skills/webapp-testing/bin/browser-tools nav http://localhost:3000
+"$BROWSER_TOOLS" nav http://localhost:3000
 
 # 3. Use interactive picker to find selectors
-/.claude/skills/webapp-testing/bin/browser-tools pick
+"$BROWSER_TOOLS" pick
 # Click on elements in the browser, get their selectors
 
 # 4. Inspect specific elements
-/.claude/skills/webapp-testing/bin/browser-tools inspect "button.submit"
+"$BROWSER_TOOLS" inspect "button.submit"
 
 # 5. Take screenshot for documentation
-/.claude/skills/webapp-testing/bin/browser-tools screenshot /tmp/page.png --full-page
+"$BROWSER_TOOLS" screenshot /tmp/page.png --full-page
 
 # 6. Check console for errors
-/.claude/skills/webapp-testing/bin/browser-tools console --level error
+"$BROWSER_TOOLS" console --level error
 
 # 7. Clean up
-/.claude/skills/webapp-testing/bin/browser-tools kill
+"$BROWSER_TOOLS" kill
 ```
 
 **Benefits**:
@@ -114,7 +122,7 @@ User task → Is it static HTML?
     │         └─ Fails/Incomplete → Treat as dynamic (below)
     │
     └─ No (dynamic webapp) → Is the server already running?
-        ├─ No → Run: python scripts/with_server.py --help
+        ├─ No → Run: python "$SKILL_DIR/scripts/with_server.py" --help
         │        Then use the helper + write simplified Playwright script
         │
         └─ Yes → Reconnaissance-then-action:
@@ -130,12 +138,16 @@ To start a server, run `--help` first, then use the helper:
 
 **Single server:**
 ```bash
-python scripts/with_server.py --server "npm run dev" --port 3000 -- python your_automation.py
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/webapp-testing" ] && { echo "$d/skills/webapp-testing"; break; }; done)"
+: "${SKILL_DIR:?webapp-testing skill not found under a harness config dir}"
+python "$SKILL_DIR/scripts/with_server.py" --server "npm run dev" --port 3000 -- python your_automation.py
 ```
 
 **Multiple servers (e.g., backend + frontend):**
 ```bash
-python scripts/with_server.py \
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/webapp-testing" ] && { echo "$d/skills/webapp-testing"; break; }; done)"
+: "${SKILL_DIR:?webapp-testing skill not found under a harness config dir}"
+python "$SKILL_DIR/scripts/with_server.py" \
   --server "cd backend && python server.py" --port 8000 \
   --server "cd frontend && npm run dev" --port 3000 \
   -- python your_automation.py
