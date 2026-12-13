@@ -325,4 +325,4 @@ scripts/assert-opencode-agents "$H" "$H/oc/node_modules/.bin/opencode"
 scripts/check-opencode-policy-mutations "$H/oc/node_modules/.bin/opencode"
 ```
 
-`npm test` (jest, `godmode-apm-hooks.test.js`) is listed in CONTRIBUTING.md but is not run by CI. Before handoff, `scripts/fleet-install.sh --dry-run` shows what apm would deploy. Update generated files (`catalog.yaml` is frozen) only through their generator.
+`npm test` (jest) is not run by CI. Today it passes `godmode-apm-hooks.test.js` and fails to load `plugins/agytoggle/agytoggle.test.js` (an ESM `import` under jest). Generated files (the Backstage catalogue, the OpenCode agents) change only through their generator; CI checks they are in sync.
