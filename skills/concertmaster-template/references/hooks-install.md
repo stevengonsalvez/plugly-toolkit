@@ -42,7 +42,7 @@ exits 0.
 
 ## Settings snippet
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `settings.json`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `settings.json`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 The entries `$AGENT_HOME/settings.json` needs (merged, never replacing existing
 hooks):
@@ -62,7 +62,8 @@ hooks):
 Idempotent merge (backs up first, appends once, keeps every other hook):
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 S=$AGENT_HOME/settings.json
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
@@ -132,7 +133,8 @@ set): read it with `tail -1 ~/.concertmaster/outbox.jsonl`, and
 ## Rollback
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 S=$AGENT_HOME/settings.json
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '

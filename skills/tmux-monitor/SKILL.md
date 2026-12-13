@@ -6,7 +6,7 @@ version: 1.0.0
 
 # tmux-monitor Skill
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 ## Purpose
 
@@ -113,12 +113,15 @@ fi
 
 **Agent Metadata** (`$AGENT_HOME/agents/*.json`):
 ```bash
-if [ -f "/.claude/agents/${SESSION}.json" ]; then
-    AGENT_TYPE=$(jq -r '.agent_type' "/.claude/agents/${SESSION}.json")
-    TASK=$(jq -r '.task' "/.claude/agents/${SESSION}.json")
-    STATUS=$(jq -r '.status' "/.claude/agents/${SESSION}.json")
-    DIRECTORY=$(jq -r '.directory' "/.claude/agents/${SESSION}.json")
-    CREATED=$(jq -r '.created' "/.claude/agents/${SESSION}.json")
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+AGENT_META="$AGENT_HOME/agents/${SESSION}.json"
+if [ -f "$AGENT_META" ]; then
+    AGENT_TYPE=$(jq -r '.agent_type' "$AGENT_META")
+    TASK=$(jq -r '.task' "$AGENT_META")
+    STATUS=$(jq -r '.status' "$AGENT_META")
+    DIRECTORY=$(jq -r '.directory' "$AGENT_META")
+    CREATED=$(jq -r '.created' "$AGENT_META")
 fi
 ```
 
@@ -218,7 +221,8 @@ tmux ls
 
 **Kill all completed agents**:
 ```bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 for session in $(tmux ls | grep "^agent-" | cut -d: -f1); do
     STATUS=$(jq -r '.status' "$AGENT_HOME/agents/${session}.json" 2>/dev/null)
     if [ "$STATUS" = "completed" ]; then

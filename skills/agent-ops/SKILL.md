@@ -12,7 +12,7 @@ description: |
 
 # Agent Ops — SRE for AI Agents
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 ## Quick Reference
 
@@ -29,7 +29,8 @@ description: |
 Set maximum spend per session or per agent:
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 # Check current session cost
 METRICS_FILE="$AGENT_HOME/metrics/costs.jsonl"
 if [[ -f "$METRICS_FILE" ]]; then
@@ -150,7 +151,8 @@ Quick command to check agent health:
 
 ```bash
 #!/usr/bin/env bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 # agent-health.sh — Quick health check for running agents
 
 echo "=== Agent Health Dashboard ==="

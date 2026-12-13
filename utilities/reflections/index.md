@@ -4,7 +4,7 @@ Cross-project learnings extracted from Claude Code sessions via the `/reflect` c
 
 ## Setup
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 1. Copy `session/reflect-state.yaml` to `$AGENT_HOME/session/reflect-state.yaml`
 2. Set `auto_reflect: true` to enable automatic reflection on context limit

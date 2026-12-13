@@ -18,7 +18,8 @@
 
 set -u
 
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 TEAM_ID="${1:?Usage: finalize.sh <team-id>}"
 # Match swarm-lib.sh default: $PWD/.claude/swarm
 SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"

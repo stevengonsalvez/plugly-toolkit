@@ -6,7 +6,7 @@ user-invocable: true
 
 # /swarm-attach-watchdog
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Attach the v2 watchdog daemon to an existing swarm team without recreating it.
 Use this to recover an in-flight swarm whose agents keep stalling because there
@@ -66,9 +66,10 @@ When the user runs this command:
 
 4. **Auto-detect verify command if not specified**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash $AGENT_HOME/utils/swarm-lib.sh detect-verify-cmd "$PWD")
+     VERIFY_CMD=$(bash "$AGENT_HOME/utils/swarm-lib.sh" detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
    fi
    ```
@@ -83,8 +84,9 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
-   bash $AGENT_HOME/utils/swarm-lib.sh attach-watchdog \
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   bash "$AGENT_HOME/utils/swarm-lib.sh" attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```
 
@@ -104,7 +106,7 @@ When the user runs this command:
    Commands:
      Attach to watchdog:  tmux attach -t swarm-XXXXXXXXXX-watchdog
      Watchdog log:        tail -f $SWARM_BASE_DIR/swarm-XXXXXXXXXX/watchdog.log
-     Kill watchdog only:  bash $AGENT_HOME/utils/swarm-lib.sh kill-watchdog swarm-XXXXXXXXXX
+     Kill watchdog only:  bash "$AGENT_HOME/utils/swarm-lib.sh" kill-watchdog swarm-XXXXXXXXXX
      Status:              /swarm-status swarm-XXXXXXXXXX
 
    The watchdog will:
@@ -143,5 +145,5 @@ When the user runs this command:
 - Set `--provider generic` to fall back to pure pane-hash heuristic
 
 **Two watchdog sessions accidentally spawned**
-- Run `bash $AGENT_HOME/utils/swarm-lib.sh kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
+- Run `bash "$AGENT_HOME/utils/swarm-lib.sh" kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
 - The kill-watchdog command only targets `<team-id>-watchdog` — never touches workers

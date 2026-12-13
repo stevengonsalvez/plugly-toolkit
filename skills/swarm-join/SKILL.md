@@ -6,7 +6,7 @@ user-invocable: true
 
 # /swarm-join
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Join an existing swarm team as a worker agent.
 
@@ -35,8 +35,9 @@ When you receive this command:
 
 2. **Validate Team Exists**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
-   source $AGENT_HOME/utils/swarm-lib.sh
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   source "$AGENT_HOME/utils/swarm-lib.sh"
 
    if ! swarm_get_team "$TEAM_ID" > /dev/null 2>&1; then
      echo "Error: Team $TEAM_ID not found"
@@ -100,7 +101,8 @@ When you receive this command:
 ## Example
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 # Join an existing team as agent-3
 /swarm-join swarm-1738585396 --as agent-3
 

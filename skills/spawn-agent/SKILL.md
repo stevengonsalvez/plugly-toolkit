@@ -6,7 +6,7 @@ user-invocable: true
 
 # /spawn-agent - Spawn Claude Agent in tmux Session
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Spawn a Claude Code agent in a separate tmux session with optional handover context.
 
@@ -267,8 +267,10 @@ if [ -f "$SCRIPT_DIR/../utils/spawn-agent-lib.sh" ]; then
     (sleep 5 && update_agent_transcript "$SESSION" "$WORK_DIR" 2>/dev/null) &
 else
     # Fallback: save basic metadata if library not found
-    mkdir -p /.claude/agents
-    cat > /.claude/agents/${SESSION}.json <<EOF
+    AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+    : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+    mkdir -p "$AGENT_HOME/agents"
+    cat > "$AGENT_HOME/agents/${SESSION}.json" <<EOF
 {
   "session": "$SESSION",
   "task": "$TASK",

@@ -6,7 +6,7 @@ user-invocable: true
 
 # /swarm-create
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
 Create a tmux-persistent multi-agent swarm team for parallel task execution,
 backed by a cross-provider bash watchdog that prevents agents from getting
@@ -90,9 +90,10 @@ When you receive this command:
 
 4. **Auto-detect verify command**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash $AGENT_HOME/utils/swarm-lib.sh detect-verify-cmd "$PWD")
+     VERIFY_CMD=$(bash "$AGENT_HOME/utils/swarm-lib.sh" detect-verify-cmd "$PWD")
      echo "Auto-detected verify cmd: $VERIFY_CMD"
    fi
    ```
@@ -111,15 +112,17 @@ When you receive this command:
 
 7. **Initialize Team Directory** (v1 helper)
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
-   source $AGENT_HOME/utils/swarm-lib.sh
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   source "$AGENT_HOME/utils/swarm-lib.sh"
    TEAM_ID=$(swarm_create_team "$EPIC_ID" "$AGENT_COUNT" "$ISOLATION_MODE")
    ```
 
 8. **Initialize v2 team.json schema fields**
    ```bash
-   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
-   bash $AGENT_HOME/utils/swarm-lib.sh init-v2-team-json \
+   AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+   : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
+   bash "$AGENT_HOME/utils/swarm-lib.sh" init-v2-team-json \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN" "$AUTO_PR" "$USE_LOOP" "$PWD"
    ```
 
@@ -138,9 +141,10 @@ When you receive this command:
 
 11. **Spawn Watchdog Daemon** (unless `--no-watchdog`)
     ```bash
-    AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+    AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+    : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
     if [[ "$USE_WATCHDOG" == "true" ]]; then
-      WATCHDOG_SESSION=$(bash $AGENT_HOME/utils/swarm-lib.sh spawn-watchdog "$TEAM_ID")
+      WATCHDOG_SESSION=$(bash "$AGENT_HOME/utils/swarm-lib.sh" spawn-watchdog "$TEAM_ID")
       echo "Watchdog spawned: $WATCHDOG_SESSION"
     fi
     ```
@@ -154,7 +158,8 @@ When you receive this command:
 13. **Verify & Report**
 
     ```bash
-    AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+    AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+    : "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
     SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
     swarm_get_status "$TEAM_ID" | jq .
 
@@ -180,7 +185,7 @@ When you receive this command:
     if [[ "$USE_WATCHDOG" == "true" ]]; then
       echo "  Attach to watchdog:  tmux attach -t ${TEAM_ID}-watchdog"
       echo "  Watchdog log:        tail -f $SWARM_BASE_DIR/${TEAM_ID}/watchdog.log"
-      echo "  Kill watchdog only:  bash $AGENT_HOME/utils/swarm-lib.sh kill-watchdog ${TEAM_ID}"
+      echo "  Kill watchdog only:  bash \"$AGENT_HOME/utils/swarm-lib.sh\" kill-watchdog ${TEAM_ID}"
     fi
     echo "  Status:              /swarm-status ${TEAM_ID}"
     echo "  Shutdown:            /swarm-shutdown ${TEAM_ID}"
@@ -247,13 +252,14 @@ No changes made.
 When using worktree isolation, after the swarm completes (finalize runs):
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENT_HOME="${AGENT_HOME:-$(for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -d "$d/skills" ] && { echo "$d"; break; }; done)}"
+: "${AGENT_HOME:?no harness config dir found: set AGENT_HOME}"
 SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
 # 1. Watchdog writes finalize-report.md to shared/
 cat $SWARM_BASE_DIR/<team-id>/shared/finalize-report.md
 
 # 2. Inspect conflict report. If clean, do the actual merge:
-bash $AGENT_HOME/utils/swarm-lib.sh merge-worktrees <team-id>
+bash "$AGENT_HOME/utils/swarm-lib.sh" merge-worktrees <team-id>
 
 # 3. Review the merged changes
 git log --oneline -10
