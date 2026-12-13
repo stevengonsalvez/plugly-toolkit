@@ -63,7 +63,7 @@ LOCK_TRIES="${CM_REVIEW_LOCK_TRIES:-100}"; [[ $LOCK_TRIES =~ ^[1-9][0-9]*$ ]] ||
 # test-only pauses (CM_TEST=1): HOLD sits inside the lock between the cap check and the write, STALE_PAUSE sits between seeing a dead owner and breaking its lock
 pause() { [ "${CM_TEST:-}" = 1 ] && [[ ${1:-} =~ ^[0-9]+$ ]] && sleep "$1"; return 0; }
 # `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock always holds its pid)
-HAVE_MVT=0; mv -T -- /nonexistent-cm-1 /nonexistent-cm-2 2>&1 | grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' || HAVE_MVT=1
+HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
 # take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock therefore never exists without
 # its pid, so no other start can mistake a lock that is still being taken for a dead one. 0 = we hold it.
 take() {
