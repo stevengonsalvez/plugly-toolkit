@@ -5,15 +5,25 @@
 # Usage: scripts/fleet-install.sh [--dry-run] [--migrate-native] [--plugins none] [--ref <sha>]
 #   --ref <sha>       full 40-hex commit of this checkout to install (default: this checkout's HEAD). The manifests that
 #                     decide what apm installs and what stays native are read from that commit, not from the work tree.
-#   --migrate-native  uninstall user-scope native copies of plugins that apm now installs (they would double the hooks)
+#   --migrate-native  uninstall user-scope native copies that apm fully replaces: copies whose hooks apm installs too (they would
+#                     run twice) and skill-only copies where apm installs EVERY skill the copy ships and the copy has no hooks, MCP
+#                     servers or commands. Anything else is printed with the exact command and left alone. Without it, a hooks
+#                     copy aborts the run and skill-only copies warn.
 #   --plugins none    skip step 2. Other --plugins values are deprecated and ignored (apm always installs its share).
-# One run at a time (flock on ~/.apm/.fleet-install.lock). If apm fails, or the run is interrupted, the previous
-# ~/.apm/apm.yml is restored and any native plugin this run removed is installed again.
+# One run at a time (flock on ~/.apm/.fleet-install.lock). It must also be the only plugin operation on the host: it does
+# not detect another claude process installing or removing plugins, and ~/.claude/plugins/installed_plugins.json is not locked. If apm fails, or the run is interrupted, the previous
+# ~/.apm/apm.yml is restored, any native plugin this run removed is installed again, and ~/.claude/plugins/installed_plugins.json
+# is put back from the copy taken before the first uninstall. Each uninstall is journaled (~/.apm/.fleet-install.journal) before it
+# runs; rollback reinstalls every journaled plugin that is no longer installed, and a journal left by a killed run blocks the next.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY=0 MIGRATE=0 NATIVE=1 REF=
-work="" txn=0 committed=0 swapped=0 had=0 bak="" dst="" removed=()
+work="" txn=0 committed=0 swapped=0 had=0 bak="" dst="" removed=() pbak="" pdst="$HOME/.claude/plugins/installed_plugins.json"
+jrn="$HOME/.apm/.fleet-install.journal"
 die() { echo "fleet-install: $*" >&2; exit 1; }
+q() { printf '%q' "$1"; }   # shell-escape anything printed as a command to copy
+# no component of the given paths may be a symlink (they are checked, never followed)
+nofollow() { local p; for p in "$@"; do [ ! -L "$p" ] || return 1; done; }
 
 rollback() {
   echo "fleet-install: rolling back" >&2
@@ -22,10 +32,20 @@ rollback() {
       && echo "fleet-install: restored $dst from $bak" >&2 || echo "fleet-install: could not restore $dst; the previous copy is $bak" >&2
   elif [ "$had" = 0 ] && [ "$swapped" = 1 ]; then rm -f "$dst"; fi
   if [ "${#removed[@]}" -gt 0 ]; then
-    local id
+    # Reconcile every journaled id (an uninstall may have died half way) with what is installed now; reinstall by full id.
+    local id now ok=1 cur=""
+    now="$(claude plugin list --json 2>/dev/null)" && jq -e 'type=="array"' <<<"$now" >/dev/null 2>&1 || now=""
     for id in "${removed[@]}"; do
-      claude plugin install "$id" --scope user >&2 || echo "fleet-install: could not reinstall $id; run: claude plugin install $id --scope user" >&2
+      if [ -n "$now" ] && jq -e --arg id "$id" 'any(.[]; .id==$id and .scope=="user")' <<<"$now" >/dev/null; then continue; fi
+      claude plugin install "$id" --scope user >&2 || { ok=0; echo "fleet-install: could not reinstall $id; run: claude plugin install $(q "$id") --scope user" >&2; }
     done
+    [ "$ok" = 1 ] && rm -f "$jrn" || echo "fleet-install: journal kept at $jrn" >&2
+  fi
+  if [ -n "$pbak" ]; then
+    if nofollow "$HOME/.claude" "$HOME/.claude/plugins" "$pdst"; then
+      local ptmp; ptmp="$(mktemp "$pdst.rollback.XXXXXX")" && cp -p "$pbak" "$ptmp" && mv -f "$ptmp" "$pdst" \
+        && echo "fleet-install: restored $pdst from $pbak" >&2 || echo "fleet-install: could not restore $pdst; the previous copy is $pbak" >&2
+    else echo "fleet-install: $pdst or its directory became a symlink; not restoring it. The previous copy is $pbak" >&2; fi
   fi
 }
 cleanup() {
@@ -50,7 +70,7 @@ while [ $# -gt 0 ]; do
       echo "fleet-install: --plugins is deprecated; apm installs its plugins and the rest are installed natively. Ignoring '$2'$([ "$2" = none ] && echo ' (none still skips native plugins)')." >&2
       [ "$2" = none ] && NATIVE=0
       shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -83,40 +103,128 @@ jq -r '.[]|select(.marketplace_id!=null)|[.name,.marketplace,.marketplace_id,(.l
   || die "cannot parse claude-plugins"
 apm_has() { [ "$1" != "-" ] && grep -qxF -- "$1" "$work/covered.txt"; }
 
-# --- 1. native copies of plugins apm now installs would run their hooks twice (godmode SessionStart x2) ----------
-user_dups=() other_dups=()
+# --- 1. native copies of plugins apm now installs: hooks would run twice, skills would exist twice -------------------
+# A duplicate is matched by FULL plugin id (name@marketplace, plus the pre-rename marketplace id), never by bare name.
+# Candidates, all read from the selected ref: a plugin whose apm_dependency apm installs, an apm_skills_only plugin
+# (apm ships its skill folders), and each plugins/<name> of this repo that apm.yml installs (in this repo's marketplaces).
+# "hooks": a native copy shipping hooks that apm installs too. "skills": every other copy, which only doubles skills.
+cand="$work/cand.tsv"; : >"$cand"
+while IFS=$'\t' read -r pname pmkt pid plid pskills pdep; do
+  if [ "$pskills" = skills ]; then kind=skills; elif apm_has "$pdep"; then kind=hooks; else continue; fi
+  printf '%s@%s\t%s\n' "$pname" "$pid" "$kind" >>"$cand"
+  [ "$plid" = "-" ] || printf '%s@%s\t%s\n' "$pname" "$plid" "$kind" >>"$cand"
+done <"$work/plugins.tsv"
+own_ids="$(jq -r '.[]|select(.marketplace=="stevengonsalvez/plugly-toolkit" and .marketplace_id!=null)|.marketplace_id,.legacy_marketplace_id|strings' "$work/plugins.json" | sort -u)"
+while IFS= read -r dep; do
+  n="${dep#stevengonsalvez/plugly-toolkit/plugins/}"; [ "$n" != "$dep" ] && [ -n "$n" ] && [[ "$n" != */* ]] || continue
+  for m in $own_ids; do printf '%s@%s\thooks\n' "$n" "$m" >>"$cand"; done
+done <"$work/covered.txt"
+awk '!seen[$0]++' "$cand" >"$cand.u" && mv -f "$cand.u" "$cand"   # dedupe, keeping manifest order
+
+# The skills apm installs, lower-cased, one per line, from the selected ref only:
+#  - the folder name of every dependency that points inside a repo (owner/repo/<path>/<skill>), the form apm takes skill folders in;
+#  - this repo's own skills/ and the skills/ of each plugins/<name> that apm.yml installs, listed from the commit;
+#  - apm_skills declared in external-dependencies.yaml for a dependency that is a whole repo, which cannot be listed offline.
+provided="$work/provided.txt"; : >"$provided"
+awk -F/ 'NF>=3 {print $NF}' "$work/covered.txt" >>"$provided"
+git -C "$ROOT" ls-tree --name-only "$REF:skills" 2>/dev/null >>"$provided"
+while IFS= read -r dep; do
+  n="${dep#stevengonsalvez/plugly-toolkit/plugins/}"; [ "$n" != "$dep" ] && [ -n "$n" ] && [[ "$n" != */* ]] || continue
+  git -C "$ROOT" ls-tree --name-only "$REF:plugins/$n/skills" 2>/dev/null >>"$provided"
+done < <(jq -r '.[]|strings|sub("#.*$";"")' "$work/deps.json")
+while IFS=$'\t' read -r dep sk; do apm_has "$dep" && printf '%s\n' "$sk" >>"$provided"; done \
+  < <(jq -r '.[]|select(.apm_dependency and .apm_skills)|.apm_dependency as $d|.apm_skills[]|[($d|ascii_downcase),ascii_downcase]|@tsv' "$work/plugins.json")
+tr 'A-Z' 'a-z' <"$provided" | sort -u >"$provided.u" && mv -f "$provided.u" "$provided"
+
+native_skills() { # <installPath>: the skill folders a native copy ships, lower-cased
+  [ -d "$1" ] || return 0
+  local f d
+  find "$1" -name SKILL.md -not -path '*/node_modules/*' -not -path '*/evals/*' -print 2>/dev/null | while IFS= read -r f; do
+    d="$(dirname "$f")"; [ "$d" = "${1%/}" ] || basename "$d"
+  done | tr 'A-Z' 'a-z' | sort -u
+}
+native_extras() { # <installPath>: what besides skills a native copy ships, which apm skill folders do not replace
+  local p="$1" out=()
+  { [ -e "$p/hooks/hooks.json" ] || jq -e '.hooks' "$p/.claude-plugin/plugin.json" >/dev/null 2>&1; } && out+=(hooks)
+  { [ -e "$p/.mcp.json" ] || jq -e '(.mcpServers//empty)|length>0' "$p/.claude-plugin/plugin.json" >/dev/null 2>&1; } && out+=("MCP servers")
+  [ -n "$(ls -A "$p/commands" 2>/dev/null)" ] && out+=(commands)
+  local IFS=,; echo "${out[*]-}" | sed 's/,/, /g'
+}
+
+hook_dups=() skill_dups=() keep_dups=() block_dups=() other_dups=() other_skill_dups=()
 if [ "$HAVE_CLAUDE" = 1 ]; then
-  listing="$(claude plugin list --json 2>/dev/null)" || die "claude plugin list --json failed: cannot tell whether native plugins would double the apm hooks"
+  listing="$(claude plugin list --json 2>/dev/null)" || die "claude plugin list --json failed: cannot tell whether native plugins would double what apm installs"
   jq -e 'type=="array" and all(.[]; type=="object" and (.id|type=="string") and (.scope|type=="string"))' <<<"$listing" >/dev/null \
-    || die "claude plugin list --json returned something unexpected: cannot check for duplicate hooks"
-  while IFS=$'\t' read -r pname _ pid plid _ pdep; do
-    apm_has "$pdep" || continue
-    ids="$pname@$pid"; [ "$plid" = "-" ] || ids="$ids $pname@$plid"
-    for id in $ids; do
-      while IFS=$'\t' read -r scope path proj; do
-        [ -e "$path/hooks/hooks.json" ] || continue
-        if [ "$scope" = user ]; then user_dups+=("$id"); else other_dups+=("$id"$'\t'"$scope"$'\t'"$proj"); fi
-      done < <(jq -r --arg id "$id" '.[]|select(.id==$id)|[.scope,(.installPath//"-"),(.projectPath//"-")]|@tsv' <<<"$listing")
-    done
-  done <"$work/plugins.tsv"
+    || die "claude plugin list --json returned something unexpected: cannot check for duplicate plugins"
+  while IFS=$'\t' read -r id kind; do
+    while IFS=$'\t' read -r scope path proj; do
+      has_hooks=0; [ "$kind" = hooks ] && [ -e "$path/hooks/hooks.json" ] && has_hooks=1
+      missing=""; mine="$(native_skills "$path")"
+      for sk in $mine; do grep -qxF -- "$sk" "$provided" || missing="$missing $sk"; done
+      if [ "$scope" != user ]; then
+        if [ "$has_hooks" = 1 ]; then other_dups+=("$id"$'\t'"$scope"$'\t'"$proj"); else other_skill_dups+=("$id"$'\t'"$scope"$'\t'"$proj"); fi
+      elif [ "$has_hooks" = 1 ]; then
+        # apm installs these hooks; the copy may go only if apm also installs every skill it ships
+        if [ -z "$missing" ]; then hook_dups+=("$id"); else block_dups+=("$id"$'\t'"ships skills apm does not install:$missing"); fi
+      else
+        extras="$(native_extras "$path")"; why=""
+        if [ -n "$extras" ]; then why="ships $extras that apm does not replace"
+        elif [ -z "$mine" ]; then why="ships no skills"
+        elif [ -n "$missing" ]; then why="ships skills apm does not install:$missing"; fi
+        if [ -z "$why" ]; then skill_dups+=("$id"); else keep_dups+=("$id"$'\t'"$why"); fi
+      fi
+    done < <(jq -r --arg id "$id" '.[]|select(.id==$id)|[.scope,(.installPath//"-"),(.projectPath//"-")]|@tsv' <<<"$listing")
+  done <"$work/cand.tsv"
 fi
+scoped_cmd() { # <id> <scope> <project|->
+  if [ "$3" != "-" ]; then echo "  (cd $(q "$3") && claude plugin uninstall $(q "$1") --scope $(q "$2"))"
+  else echo "  claude plugin uninstall $(q "$1") --scope $(q "$2")   # run it in the project that installed it"; fi
+}
+user_cmd() { echo "  claude plugin uninstall $(q "$1") --scope user${2:+   # $2}"; }
+
+# What stops a real run, printed first. Everything after it is remediation when a real run would stop here.
+blocking=0
 if [ "${#other_dups[@]}" -gt 0 ]; then
-  echo "fleet-install: these plugins are also installed outside user scope, and apm now installs them with the same hooks:" >&2
-  for d in "${other_dups[@]}"; do
-    IFS=$'\t' read -r id scope proj <<<"$d"
-    if [ "$proj" != "-" ]; then echo "  (cd $proj && claude plugin uninstall $id --scope $scope)" >&2
-    else echo "  claude plugin uninstall $id --scope $scope   # run it in the project that installed it" >&2; fi
-  done
-  if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) continuing" >&2; else die "uninstall them first: --migrate-native only removes user-scope copies"; fi
+  blocking=1
+  echo "fleet-install: BLOCKS: these plugins are also installed outside user scope, and apm now installs them with the same hooks:" >&2
+  for d in "${other_dups[@]}"; do IFS=$'\t' read -r id scope proj <<<"$d"; scoped_cmd "$id" "$scope" "$proj" >&2; done
+  echo "fleet-install: --migrate-native only removes user-scope copies; remove these first" >&2
 fi
-if [ "${#user_dups[@]}" -gt 0 ]; then
-  if [ "$MIGRATE" = 1 ]; then
-    if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) would uninstall: ${user_dups[*]}" >&2; fi
-  else
-    echo "fleet-install: these native plugins also come from apm and would register their hooks twice:" >&2
-    printf '  claude plugin uninstall %s --scope user\n' "${user_dups[@]}" >&2
-    if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) continuing" >&2; else die "uninstall them, or re-run with --migrate-native"; fi
+if [ "${#block_dups[@]}" -gt 0 ]; then
+  blocking=1
+  echo "fleet-install: BLOCKS: these user-scope plugins ship hooks apm installs too, but removing them would lose skills apm does not install:" >&2
+  for d in "${block_dups[@]}"; do IFS=$'\t' read -r id why <<<"$d"; user_cmd "$id" "$why" >&2; done
+fi
+if [ "${#hook_dups[@]}" -gt 0 ] && [ "$MIGRATE" = 0 ]; then
+  blocking=1
+  echo "fleet-install: BLOCKS: these native plugins also come from apm and would register their hooks twice (re-run with --migrate-native, or remove them):" >&2
+  for id in "${hook_dups[@]}"; do user_cmd "$id" hooks >&2; done
+fi
+if [ "${#other_skill_dups[@]}" -gt 0 ]; then
+  echo "fleet-install: warning: these plugins are also installed outside user scope, and apm now installs their skills, so each skill exists twice there:" >&2
+  for d in "${other_skill_dups[@]}"; do IFS=$'\t' read -r id scope proj <<<"$d"; scoped_cmd "$id" "$scope" "$proj" >&2; done
+fi
+if [ "$DRY" = 1 ]; then
+  if [ "$MIGRATE" = 1 ] && [ "$blocking" = 0 ] && [ "$(( ${#hook_dups[@]} + ${#skill_dups[@]} ))" -gt 0 ]; then
+    echo "fleet-install: (dry run) --migrate-native would run, in this order, then apm install -g:" >&2
+    for id in ${hook_dups[@]+"${hook_dups[@]}"}; do user_cmd "$id" hooks >&2; done
+    for id in ${skill_dups[@]+"${skill_dups[@]}"}; do user_cmd "$id" "skills only" >&2; done
+  elif [ "$(( ${#hook_dups[@]} + ${#skill_dups[@]} ))" -gt 0 ]; then
+    echo "fleet-install: (dry run) remediation only, a real run would not remove these ($([ "$blocking" = 1 ] && echo "it stops at the BLOCKS above" || echo "no --migrate-native")):" >&2
+    for id in ${hook_dups[@]+"${hook_dups[@]}"}; do user_cmd "$id" hooks >&2; done
+    for id in ${skill_dups[@]+"${skill_dups[@]}"}; do user_cmd "$id" "skills only" >&2; done
   fi
+elif [ "$MIGRATE" = 0 ] && [ "${#skill_dups[@]}" -gt 0 ]; then
+  echo "fleet-install: warning: these native plugins also come from apm, so each of their skills exists twice (re-run with --migrate-native to remove them):" >&2
+  for id in "${skill_dups[@]}"; do user_cmd "$id" >&2; done
+fi
+if [ "${#keep_dups[@]}" -gt 0 ]; then
+  echo "fleet-install: kept, never removed by --migrate-native (remediation, remove by hand if wanted):" >&2
+  for d in "${keep_dups[@]}"; do IFS=$'\t' read -r id why <<<"$d"; user_cmd "$id" "$why" >&2; done
+fi
+if [ "$blocking" = 1 ]; then
+  if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) a real run would stop here, before changing anything" >&2; exit 0; fi
+  die "resolve the BLOCKS above first, or re-run with --migrate-native for user-scope hooks copies apm fully replaces"
 fi
 
 # --- 2. apm reads one manifest, ~/.apm/apm.yml: lock, back it up, remove doubled natives, swap it in, install ---------
@@ -138,10 +246,27 @@ else
   new="$(mktemp "$dst.new.XXXXXX")" || die "cannot stage the new manifest"
   cp "$src" "$new" || { rm -f "$new"; die "cannot stage the new manifest"; }
   txn=1
-  if [ "$MIGRATE" = 1 ]; then
-    for id in ${user_dups[@]+"${user_dups[@]}"}; do
-      claude plugin uninstall "$id" --scope user || die "could not uninstall $id"
+  if [ "$MIGRATE" = 1 ] && [ "$(( ${#hook_dups[@]} + ${#skill_dups[@]} ))" -gt 0 ]; then
+    [ ! -L "$jrn" ] || die "$jrn is a symlink; refusing to use it"
+    [ ! -s "$jrn" ] || die "a previous run was killed while uninstalling plugins; they may still be missing: $(tr '\n' ' ' <"$jrn")
+  reinstall each with: claude plugin install <id> --scope user, then delete $jrn"
+    # Claude Code's own record of installed plugins: copy it first, so a failed run can put it back exactly. The copy is
+    # built beside the real name, compared with the original, and only then published under a unique name.
+    if [ -e "$pdst" ]; then
+      nofollow "$HOME/.claude" "$HOME/.claude/plugins" "$pdst" || die "$pdst or one of its directories is a symlink; refusing to back it up or restore it"
+      ptmp="$(mktemp "$pdst.bak-tmp.XXXXXX")" || die "cannot create a backup file for $pdst"
+      { cp -p "$pdst" "$ptmp" && cmp -s "$pdst" "$ptmp"; } || { rm -f "$ptmp"; die "backup of $pdst failed; nothing was uninstalled"; }
+      pfinal="$pdst.bak-$(date +%Y%m%d%H%M%S)-$$"
+      ln "$ptmp" "$pfinal" 2>/dev/null || { rm -f "$ptmp"; die "cannot publish the backup $pfinal; nothing was uninstalled"; }
+      rm -f "$ptmp"; pbak="$pfinal"
+      echo "fleet-install: backed up $pdst to $pbak" >&2
+    fi
+    # Rollback is armed (txn=1) and knows the backup; now each uninstall is journaled BEFORE claude runs, so an uninstall
+    # that fails or dies half way is reconciled by rollback too.
+    for id in ${hook_dups[@]+"${hook_dups[@]}"} ${skill_dups[@]+"${skill_dups[@]}"}; do
+      printf '%s\n' "$id" >>"$jrn" || die "cannot write the journal $jrn"
       removed+=("$id")
+      claude plugin uninstall "$id" --scope user || die "could not uninstall $id"
     done
   fi
   mv -f "$new" "$dst" || { rm -f "$new"; die "could not install $dst"; }
@@ -159,6 +284,7 @@ else
   fi
   [ "$rc" = 0 ] || die "apm install -g failed (exit $rc)"
   committed=1
+  rm -f "$jrn"
 fi
 
 # --- 3. Claude plugins apm does not install, natively (caveman, ponytail, egm, plugly-memory, ...) --------------------------
