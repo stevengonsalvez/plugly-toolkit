@@ -2,6 +2,8 @@
 #   skills  : skills/ (root bundle, read natively by apm)
 #   agents  : .apm/agents/
 #   hooks   : godmode, through the plugins/godmode dependency below
+#   MCP     : context7 lives in apm/apm.yml, not here: a package that declares MCP makes apm exit 1 for
+#             targets with no MCP client (opencode, agent-skills) when they are the only target
 #   scripts : shared bash libs live inside the skills that source them (see skills/*/scripts/)
 # Third-party entries are pinned to a commit; scripts/apm-pin.py refreshes the pins.
 # Not resolvable by apm, installed natively: reflect (agents-in-a-box), mcporter, graphify, claude-peers; caveman-stats (hook-only) and agytoggle also stay native.
@@ -220,11 +222,3 @@ dependencies:
     - cloudflare/skills/skills/workers-profiling#86505e44f87d801aa1864a3c4109e9a8ae5c409f
     - cloudflare/skills/skills/wrangler#86505e44f87d801aa1864a3c4109e9a8ae5c409f
     - browser-use/browser-harness/skills/browser-harness#c6a941287424f32e2d20c7b7b892c8493f46808d
-  mcp:
-    - name: context7
-      registry: false
-      transport: stdio
-      command: npx
-      args:
-        - -y
-        - '@upstash/context7-mcp'
