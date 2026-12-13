@@ -113,7 +113,10 @@ if [ "$WITH_WORKTREE" = true ]; then
     TASK_SLUG=$(echo "$TASK" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 -]//g' | tr -s ' ' '-' | cut -c1-40 | sed 's/-$//')
 
     # Source worktree utilities
-    source "scripts/git-worktree-utils.sh"
+    # Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
+    SPAWN_SCRIPTS=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" ] && { echo "$(cd "$r" && pwd)/spawn-agent/scripts"; break; }; done)
+    [ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+    source "$SPAWN_SCRIPTS/git-worktree-utils.sh"
 
     # Create worktree with task slug
     echo "Creating isolated git worktree..."
@@ -252,31 +255,17 @@ echo "To kill session:"
 echo "  tmux kill-session -t $SESSION"
 echo ""
 
-# Source spawn-agent-lib for enhanced metadata functions
-if [ -f "scripts/spawn-agent-lib.sh" ]; then
-    source "scripts/spawn-agent-lib.sh"
+# Source spawn-agent-lib for enhanced metadata functions (fail loud: no silent fallback)
+# Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
+SPAWN_SCRIPTS=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" ] && { echo "$(cd "$r" && pwd)/spawn-agent/scripts"; break; }; done)
+[ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+source "$SPAWN_SCRIPTS/spawn-agent-lib.sh"
 
-    # Save enhanced metadata with transcript path support
-    save_agent_metadata "$SESSION" "$TASK" "$WORK_DIR" "$WITH_HANDOVER" "$WITH_WORKTREE" "$AGENT_BRANCH"
+# Save enhanced metadata with transcript path support
+save_agent_metadata "$SESSION" "$TASK" "$WORK_DIR" "$WITH_HANDOVER" "$WITH_WORKTREE" "$AGENT_BRANCH"
 
-    # Try to update transcript path after a brief delay (transcript may not exist immediately)
-    (sleep 5 && update_agent_transcript "$SESSION" "$WORK_DIR" 2>/dev/null) &
-else
-    # Fallback: save basic metadata if library not found
-    mkdir -p /.claude/agents
-    cat > /.claude/agents/${SESSION}.json <<EOF
-{
-  "session": "$SESSION",
-  "task": "$TASK",
-  "directory": "$WORK_DIR",
-  "created": "$(date -Iseconds)",
-  "status": "running",
-  "with_handover": $WITH_HANDOVER,
-  "with_worktree": $WITH_WORKTREE,
-  "worktree_branch": "$AGENT_BRANCH"
-}
-EOF
-fi
+# Try to update transcript path after a brief delay (transcript may not exist immediately)
+(sleep 5 && update_agent_transcript "$SESSION" "$WORK_DIR" 2>/dev/null) &
 
 exit 0
 ```

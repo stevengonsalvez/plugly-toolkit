@@ -33,7 +33,10 @@ When you receive this command:
 
 2. **Validate Team Exists**
    ```bash
-   source ../swarm-orchestration/scripts/swarm-lib.sh
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   source "$SWARM_LIB"
 
    if ! swarm_get_team "$TEAM_ID" > /dev/null 2>&1; then
      echo "Error: Team $TEAM_ID not found"
@@ -101,7 +104,10 @@ When you receive this command:
 /swarm-join swarm-1738585396 --as agent-3
 
 # List available teams first
-../swarm-orchestration/scripts/swarm-lib.sh list-teams
+# Resolve the installed swarm lib by absolute path; cwd stays the project directory
+SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+[ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+bash "$SWARM_LIB" list-teams
 ```
 
 ## Post-Join Behavior

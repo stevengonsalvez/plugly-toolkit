@@ -26,7 +26,10 @@ When you receive this command:
 
 1. **Load Team Data**
    ```bash
-   source ../swarm-orchestration/scripts/swarm-lib.sh
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   source "$SWARM_LIB"
 
    if [ -n "$TEAM_ID" ]; then
      STATUS=$(swarm_get_status "$TEAM_ID")

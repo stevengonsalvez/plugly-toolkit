@@ -89,7 +89,10 @@ When you receive this command:
 4. **Auto-detect verify command**
    ```bash
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash ../swarm-orchestration/scripts/swarm-lib.sh detect-verify-cmd "$PWD")
+     # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+     SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+     [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+     VERIFY_CMD=$(bash "$SWARM_LIB" detect-verify-cmd "$PWD")
      echo "Auto-detected verify cmd: $VERIFY_CMD"
    fi
    ```
@@ -108,13 +111,19 @@ When you receive this command:
 
 7. **Initialize Team Directory** (v1 helper)
    ```bash
-   source ../swarm-orchestration/scripts/swarm-lib.sh
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   source "$SWARM_LIB"
    TEAM_ID=$(swarm_create_team "$EPIC_ID" "$AGENT_COUNT" "$ISOLATION_MODE")
    ```
 
 8. **Initialize v2 team.json schema fields**
    ```bash
-   bash ../swarm-orchestration/scripts/swarm-lib.sh init-v2-team-json \
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   bash "$SWARM_LIB" init-v2-team-json \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN" "$AUTO_PR" "$USE_LOOP" "$PWD"
    ```
 
@@ -134,7 +143,10 @@ When you receive this command:
 11. **Spawn Watchdog Daemon** (unless `--no-watchdog`)
     ```bash
     if [[ "$USE_WATCHDOG" == "true" ]]; then
-      WATCHDOG_SESSION=$(bash ../swarm-orchestration/scripts/swarm-lib.sh spawn-watchdog "$TEAM_ID")
+      # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+      SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+      [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+      WATCHDOG_SESSION=$(bash "$SWARM_LIB" spawn-watchdog "$TEAM_ID")
       echo "Watchdog spawned: $WATCHDOG_SESSION"
     fi
     ```
@@ -171,8 +183,9 @@ When you receive this command:
     echo "  Attach to leader:    tmux attach -t ${TEAM_ID}-leader"
     if [[ "$USE_WATCHDOG" == "true" ]]; then
       echo "  Attach to watchdog:  tmux attach -t ${TEAM_ID}-watchdog"
-      echo "  Watchdog log:        tail -f {{HOME_TOOL_DIR}}/swarm/${TEAM_ID}/watchdog.log"
-      echo "  Kill watchdog only:  bash ../swarm-orchestration/scripts/swarm-lib.sh kill-watchdog ${TEAM_ID}"
+      echo "  Watchdog log:        tail -f ${SWARM_BASE_DIR:-$PWD/.agents/swarm}/${TEAM_ID}/watchdog.log"
+      SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+      echo "  Kill watchdog only:  bash $SWARM_LIB kill-watchdog ${TEAM_ID}"
     fi
     echo "  Status:              /swarm-status ${TEAM_ID}"
     echo "  Shutdown:            /swarm-shutdown ${TEAM_ID}"
@@ -199,7 +212,7 @@ Auto-PR:         off
 Use-loop:        off
 
 Would create:
-  - Team directory: {{HOME_TOOL_DIR}}/swarm/swarm-XXXXXXXXXX/
+  - Team directory: .agents/swarm/swarm-XXXXXXXXXX/
   - team.json with v2 schema (provider, commands, ci, watchdog, finalize)
   - Inbox files: leader.jsonl, agent-1.jsonl, agent-2.jsonl, agent-3.jsonl
   - Worktrees (worktree mode): agent-1, agent-2, agent-3
@@ -240,17 +253,20 @@ When using worktree isolation, after the swarm completes (finalize runs):
 
 ```bash
 # 1. Watchdog writes finalize-report.md to shared/
-cat {{HOME_TOOL_DIR}}/swarm/<team-id>/shared/finalize-report.md
+cat .agents/swarm/<team-id>/shared/finalize-report.md
 
 # 2. Inspect conflict report. If clean, do the actual merge:
-bash ../swarm-orchestration/scripts/swarm-lib.sh merge-worktrees <team-id>
+# Resolve the installed swarm lib by absolute path; cwd stays the project directory
+SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+[ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+bash "$SWARM_LIB" merge-worktrees <team-id>
 
 # 3. Review the merged changes
 git log --oneline -10
 
 # 4. Push and open PR (if not done via --auto-pr)
 git push -u origin HEAD
-gh pr create --title "..." --body-file {{HOME_TOOL_DIR}}/swarm/<team-id>/shared/finalize-report.md
+gh pr create --title "..." --body-file .agents/swarm/<team-id>/shared/finalize-report.md
 
 # 5. Shutdown the swarm (you own this — watchdog never does it)
 /swarm-shutdown <team-id>
@@ -284,7 +300,7 @@ Same as v1:
 ## Files Created at Swarm Creation
 
 ```
-{{HOME_TOOL_DIR}}/swarm/<team-id>/
+.agents/swarm/<team-id>/
 ├── team.json                       # v2 schema (provider, commands, ci, watchdog, finalize, ...)
 ├── inbox/
 │   ├── leader.jsonl

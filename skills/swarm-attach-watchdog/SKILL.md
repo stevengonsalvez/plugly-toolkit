@@ -37,7 +37,7 @@ When the user runs this command:
 
 2. **Validate team exists**
    ```bash
-   TEAM_DIR="${HOME}/.claude/swarm/${TEAM_ID}"
+   TEAM_DIR="${SWARM_BASE_DIR:-$PWD/.agents/swarm}/${TEAM_ID}"
    if [[ ! -d "$TEAM_DIR" || ! -f "${TEAM_DIR}/team.json" ]]; then
      echo "Error: team not found at $TEAM_DIR"
      exit 1
@@ -65,7 +65,10 @@ When the user runs this command:
 4. **Auto-detect verify command if not specified**
    ```bash
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash ../swarm-orchestration/scripts/swarm-lib.sh detect-verify-cmd "$PWD")
+     # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+     SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+     [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+     VERIFY_CMD=$(bash "$SWARM_LIB" detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
    fi
    ```
@@ -80,7 +83,10 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
-   bash ../swarm-orchestration/scripts/swarm-lib.sh attach-watchdog \
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills" .claude/skills .agents/skills; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   bash "$SWARM_LIB" attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```
 
@@ -99,8 +105,8 @@ When the user runs this command:
 
    Commands:
      Attach to watchdog:  tmux attach -t swarm-XXXXXXXXXX-watchdog
-     Watchdog log:        tail -f {{HOME_TOOL_DIR}}/swarm/swarm-XXXXXXXXXX/watchdog.log
-     Kill watchdog only:  bash ../swarm-orchestration/scripts/swarm-lib.sh kill-watchdog swarm-XXXXXXXXXX
+     Watchdog log:        tail -f .agents/swarm/swarm-XXXXXXXXXX/watchdog.log
+     Kill watchdog only:  bash $SWARM_LIB kill-watchdog swarm-XXXXXXXXXX
      Status:              /swarm-status swarm-XXXXXXXXXX
 
    The watchdog will:
@@ -131,7 +137,7 @@ When the user runs this command:
 ## Troubleshooting
 
 **Watchdog session dies immediately**
-- Check `{{HOME_TOOL_DIR}}/swarm/<team-id>/watchdog.log` for the error
+- Check `.agents/swarm/<team-id>/watchdog.log` for the error
 - Common: `team.json` not found, `jq` missing, `tmux` not on PATH
 
 **False-stuck detections**
@@ -139,5 +145,5 @@ When the user runs this command:
 - Set `--provider generic` to fall back to pure pane-hash heuristic
 
 **Two watchdog sessions accidentally spawned**
-- Run `bash ../swarm-orchestration/scripts/swarm-lib.sh kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
+- Run `kill-watchdog <team-id>` from the swarm-orchestration skill (`scripts/swarm-lib.sh`) once, then `/swarm-attach-watchdog <team-id>` again
 - The kill-watchdog command only targets `<team-id>-watchdog` — never touches workers
