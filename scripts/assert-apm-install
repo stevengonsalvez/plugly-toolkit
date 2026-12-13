@@ -62,29 +62,10 @@ trace="$(cd "$work" && HOME="$home" bash -x "$home/$skills_dir/swarm-orchestrati
   || miss "swarm-lib.sh list-teams exited non-zero"
 grep -q 'source .*spawn-agent/scripts/spawn-agent-lib.sh' <<<"$trace" || miss "swarm-lib.sh did not source spawn-agent-lib.sh"
 
-# Run each SKILL.md resolver snippet the way a harness does: cwd is the user's project, not the skill dir.
-proj="$(mktemp -d)"; tmpdirs+=("$proj"); snippets=0
-for skill_md in "$root"/skills/*/SKILL.md; do
-  snip="$(grep -E '^[[:space:]]*(SWARM_LIB|SPAWN_SCRIPTS)=\$\(for r in ' "$skill_md" | sort -u)" || true
-  [ -n "$snip" ] || continue
-  name="$(basename "$(dirname "$skill_md")")"
-  res="$(cd "$proj" && env -u AGENT_HOME HOME="$home" bash -c "$snip"$'\n''printf "%s\n%s\n" "${SWARM_LIB:-}" "${SPAWN_SCRIPTS:-}"' 2>&1)" || { miss "$name resolver snippet failed: $res"; continue; }
-  snippets=$((snippets + 1))
-  swarm_lib="$(sed -n 1p <<<"$res")" spawn_dir="$(sed -n 2p <<<"$res")"
-  if grep -q 'SWARM_LIB=' <<<"$snip"; then
-    case "$swarm_lib" in "$home"/*) ;; *) miss "$name: SWARM_LIB resolved to '$swarm_lib', not under the install" ;; esac
-    (cd "$proj" && env -u AGENT_HOME HOME="$home" bash "$swarm_lib" list-teams >/dev/null 2>&1) || miss "$name: swarm-lib.sh list-teams failed from a project dir"
-  fi
-  if grep -q 'SPAWN_SCRIPTS=' <<<"$snip"; then
-    case "$spawn_dir" in "$home"/*) ;; *) miss "$name: SPAWN_SCRIPTS resolved to '$spawn_dir', not under the install" ;; esac
-    (cd "$proj" && env -u AGENT_HOME HOME="$home" bash -c 'source "$1/spawn-agent-lib.sh" && source "$1/git-worktree-utils.sh" && type save_agent_metadata >/dev/null' _ "$spawn_dir" >/dev/null 2>&1) || miss "$name: spawn-agent libs did not source from a project dir"
-  fi
-done
-[ "$snippets" -gt 0 ] || miss "no resolver snippet found in any SKILL.md"
-
-# The same snippets with the AGENT_HOME resolver in front, the way each harness runs them: its marker env set, cwd the
-# user's project. A host whose skills live only under ~/.agents/skills (codex, copilot, gemini, agent-skills here) must
-# resolve through that dir; nothing may resolve to a harness dir the target did not install.
+# Run each SKILL.md resolver block the way a harness does: the AGENT_HOME resolver, the lookup and its not-found guard,
+# with the marker env of the harness under test and nothing else set, cwd the user's project. A host whose skills live
+# only under ~/.agents/skills (codex, copilot, gemini, agent-skills here) must resolve through that dir; nothing may
+# resolve outside the install.
 case "$target" in
   claude)       marker=CLAUDECODE=1 ;;
   codex)        marker=CODEX_THREAD_ID=t ;;
@@ -94,38 +75,53 @@ case "$target" in
   opencode)     marker=OPENCODE=1 ;;
   agent-skills) marker=UNSET_MARKER=1 ;;
 esac
-blocks=0
 unset_markers=()
 for v in AGENT_HOME CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR CODEX_HOME CODEX_SANDBOX CODEX_THREAD_ID \
          CODEX_COMPANION_SESSION_ID GEMINI_CLI COPILOT_CLI COPILOT_HOME AGY_HOME AGY_SESSION OPENCODE XDG_CONFIG_HOME; do
   unset_markers+=(-u "$v")
 done
+# Prints the four-line blocks (resolver, guard, lookup, not-found guard) of one SKILL.md, each ended by a form feed.
+resolver_blocks() {
+  awk '
+    /^[[:space:]]*AGENT_HOME="\$\{AGENT_HOME:-\$\(h=; if/ {a = $0; getline b; want = 1; next}
+    want && /^[[:space:]]*(SWARM_LIB|SPAWN_SCRIPTS)=\$\(for r in / {c = $0; getline d; if (d ~ /^[[:space:]]*\[ -[fd] "\$(SWARM_LIB|SPAWN_SCRIPTS)" \]/) printf "%s\n%s\n%s\n%s\n\f", a, b, c, d; want = 0}
+  ' "$1"
+}
+proj="$(mktemp -d)"; tmpdirs+=("$proj"); snippets=0
 for skill_md in "$root"/skills/*/SKILL.md; do
   name="$(basename "$(dirname "$skill_md")")"
   while IFS= read -r -d $'\f' block; do
     res="$(cd "$proj" && env "${unset_markers[@]}" "$marker" HOME="$home" bash -c "$block"$'\n''printf "%s\n%s\n" "${SWARM_LIB:-}" "${SPAWN_SCRIPTS:-}"' 2>&1)" \
       || { miss "$name: resolver block failed under $marker with skills in ~/$skills_dir: $res"; continue; }
-    blocks=$((blocks + 1))
-    case "$res" in *"$home"/*) ;; *) miss "$name: resolver block resolved outside the install: $res" ;; esac
-  done < <(awk '
-    /^[[:space:]]*AGENT_HOME="\$\{AGENT_HOME:-\$\(h=; if/ {a = $0; getline b; want = 1; next}
-    want && /^[[:space:]]*(SWARM_LIB|SPAWN_SCRIPTS)=\$\(for r in / {c = $0; getline d; printf "%s\n%s\n%s\n%s\n\f", a, b, c, d; want = 0}
-  ' "$skill_md")
+    snippets=$((snippets + 1))
+    swarm_lib="$(sed -n 1p <<<"$res")" spawn_dir="$(sed -n 2p <<<"$res")"
+    if grep -q 'SWARM_LIB=' <<<"$block"; then
+      case "$swarm_lib" in "$home"/*) ;; *) miss "$name: SWARM_LIB resolved to '$swarm_lib', not under the install" ;; esac
+      (cd "$proj" && env "${unset_markers[@]}" "$marker" HOME="$home" bash "$swarm_lib" list-teams >/dev/null 2>&1) || miss "$name: swarm-lib.sh list-teams failed from a project dir"
+    fi
+    if grep -q 'SPAWN_SCRIPTS=' <<<"$block"; then
+      case "$spawn_dir" in "$home"/*) ;; *) miss "$name: SPAWN_SCRIPTS resolved to '$spawn_dir', not under the install" ;; esac
+      (cd "$proj" && env "${unset_markers[@]}" "$marker" HOME="$home" bash -c 'source "$1/spawn-agent-lib.sh" && source "$1/git-worktree-utils.sh" && type save_agent_metadata >/dev/null' _ "$spawn_dir" >/dev/null 2>&1) || miss "$name: spawn-agent libs did not source from a project dir"
+    fi
+  done < <(resolver_blocks "$skill_md")
 done
-[ "$blocks" -gt 0 ] || miss "no resolver block found in any SKILL.md"
+[ "$snippets" -gt 0 ] || miss "no resolver block found in any SKILL.md"
 
 # A project's own skills dirs are not install roots: with nothing installed under HOME, a decoy lib planted in the
-# project must not resolve (it would run project-controlled code from a skill snippet).
+# project must not resolve (it would run project-controlled code from a skill snippet), whether the resolver finds the
+# project dir by default or AGENT_HOME is pointed into it.
 bare="$(mktemp -d)"; tmpdirs+=("$bare"); decoy="$(mktemp -d)"; tmpdirs+=("$decoy")
 for d in .claude/skills .agents/skills; do
   mkdir -p "$decoy/$d/swarm-orchestration/scripts" "$decoy/$d/spawn-agent/scripts"
   : >"$decoy/$d/swarm-orchestration/scripts/swarm-lib.sh"; : >"$decoy/$d/spawn-agent/scripts/spawn-agent-lib.sh"
 done
 for skill_md in "$root"/skills/*/SKILL.md; do
-  snip="$(grep -E '^[[:space:]]*(SWARM_LIB|SPAWN_SCRIPTS)=\$\(for r in ' "$skill_md" | sort -u)" || true
-  [ -n "$snip" ] || continue
-  res="$(cd "$decoy" && env -u AGENT_HOME HOME="$bare" bash -c "$snip"$'\n''printf "%s%s" "${SWARM_LIB:-}" "${SPAWN_SCRIPTS:-}"' 2>&1)" || true
-  [ -z "$res" ] || miss "$(basename "$(dirname "$skill_md")"): resolver picked a project-local lib: $res"
+  while IFS= read -r -d $'\f' block; do
+    for pointed in "" "$decoy/.claude"; do
+      res="$(cd "$decoy" && env "${unset_markers[@]}" ${pointed:+AGENT_HOME="$pointed"} CLAUDECODE=1 HOME="$bare" bash -c "$block"$'\n''printf "%s%s" "${SWARM_LIB:-}" "${SPAWN_SCRIPTS:-}"' 2>/dev/null)" || true
+      [ -z "$res" ] || miss "$(basename "$(dirname "$skill_md")"): resolver picked a project-local lib${pointed:+ through AGENT_HOME}: $res"
+    done
+  done < <(resolver_blocks "$skill_md")
 done
 
 if [ -n "$log" ]; then
@@ -135,4 +131,4 @@ if [ -n "$log" ]; then
 fi
 
 [ "$fail" = 0 ] || exit 1
-echo "OK $target: $snippets resolver snippets, $blocks resolver blocks, $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}, hooks: ${hooks_file:-(none at user scope)}"
+echo "OK $target: $snippets resolver blocks, $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}, hooks: ${hooks_file:-(none at user scope)}"
