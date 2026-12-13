@@ -15,19 +15,26 @@ setup() {
   cat >"$STUBS/apm" <<'EOF'
 #!/usr/bin/env bash
 echo "apm $*" >>"$CALLS"
+[ "$*" = "install -g" ] && echo "apm-env COLUMNS=$COLUMNS TERM=$TERM NO_COLOR=$NO_COLOR" >>"$CALLS"
 case "${APM_MODE:-ok}" in
   ok) exit 0 ;;
   fail) echo "[x] boom"; exit 1 ;;
   hang) echo $$ >"$APM_PID"; exec sleep 30 ;;
   mismatch-root)
     case "$*" in *--update*) exit 0 ;; esac
-    echo "[x] Failed to install APM dependencies: Content hash mismatch for"; echo "stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
+    echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
   mismatch-subpath)
     case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b."; exit 1 ;;
   mismatch-wrapped)
     case "$*" in *--update*) exit 0 ;; esac
-    printf '%s\n' "[x] Failed to install APM dependencies: Content hash" "mismatch for" "  stevengonsalvez/plugly-toolkit:" "expected a, got b. Content hash mismatch" "for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected c, got d."; exit 1 ;;
+    printf '%s\n' "[x] Failed to install APM dependencies: Content hash mismatch for" "stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
+  mismatch-split-lookalike)
+    case "$*" in *--update*) exit 0 ;; esac
+    printf '%s\n' "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit" "-evil/x: expected a, got b."; exit 1 ;;
+  mismatch-split-own)
+    case "$*" in *--update*) exit 0 ;; esac
+    printf '%s\n' "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit: expected a, got b. Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agy" "toggle: expected c, got d."; exit 1 ;;
   mismatch-mixed)
     case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b. Content hash mismatch for steveyegge/beads: expected c, got d."; exit 1 ;;
@@ -254,10 +261,19 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   grep -q "^apm install -g --update$" "$CALLS"
 }
 
-@test "a wrapped multi-line mismatch message with several own keys parses and retries" {
-  APM_MODE=mismatch-wrapped run "$FI" --ref $SHA --plugins none
+@test "apm runs unwrapped so its message stays on one line" {
+  run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
-  grep -q "^apm install -g --update$" "$CALLS"
+  grep -q "^apm-env COLUMNS=1000 TERM=dumb NO_COLOR=1$" "$CALLS"
+}
+
+@test "a wrapped mismatch message is refused, never joined" {
+  for m in mismatch-wrapped mismatch-split-lookalike mismatch-split-own; do
+    : >"$CALLS"
+    APM_MODE=$m run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    absent "--update"
+  done
 }
 
 @test "own and third-party mismatches together refuse, no --update, manifest restored" {
