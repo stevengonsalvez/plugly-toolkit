@@ -1357,5 +1357,131 @@ expect "138 event: an Actions job API error is NOT_READY" 1 "api-error=required-
 
 # ---- issue #138 end ----------------------------------------------------------------------------
 
+# ---- compare read (a tests-only or docs-only delta after a review: no new review, never a CLEAN with no read behind it) --------
+# The reviewed head BASE40 has a journal entry: its findings comment (id 8000) is a real review and its machine line (id 8001) a
+# receipt of it. The head under test H carries a compare-read verdict and the exact receipt "compare-read APPROVED at <40 hex head>".
+BASE40=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+BASE12=${BASE40:0:12}
+cu() { c "$2" "$3" "$4" | jq -c --arg u "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-$1" '. + {url: $u}'; }
+BASE_RV="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: MINOR
+reviewer: sonnet
+one minor")"
+BASE_RCPT="$(cu 8001 OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $BASE40")"
+CMP_BODY="Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE40..$H12
+The delta since the reviewed head holds only tests and docs; read in full."
+CMP_OK="$(c OWNER acme-fleet-bot "$CMP_BODY")"
+CMP_LINE="$(c OWNER acme-fleet-bot "in-session review: compare-read APPROVED at $H")"
+# cmpview <findings comment> <machine-line comment>: the base pair is journaled unless NOJ is set; BASEC overrides the base comments,
+# BLINE the base's line= id
+cmpview() {
+  view "$GUARD" "$LOCAL_GATES,${BASEC:-$BASE_RV,$BASE_RCPT},$1,$2" ''
+  [ -n "${NOJ:-}" ] || jappend pr-sweeper "review #1 $BASE12 findings=8000 line=${BLINE:-8001}"
+}
+cmpbody() { c OWNER acme-fleet-bot "$1"; }
+cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: CLEAN, one reviewer line, one compared line, the exact receipt and a journaled reviewed head pass (codex=DEGRADED)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+expect "compare read: pr-evidence reads it as MERGE_READY" 0 "MERGE_READY" "$EV" 1 "$H"
+NOJ=1 cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a reviewed head with no journal entry is COMPARE-INVALID" 1 "COMPARE-INVALID codex=NONE head=$H" "$RV" 1 "$H"
+expect "compare read: that refusal says why (one hint line)" 1 "hint: a compare read needs the word CLEAN" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+The delta is docs only.")" "$CMP_LINE"
+expect "compare read: no compared line is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "$CMP_BODY
+compared: $BASE40..$H12")" "$CMP_LINE"
+expect "compare read: two compared lines are COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "$CMP_BODY
+compared: soon")" "$CMP_LINE"
+expect "compare read: a second compared line that is not even well formed is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "$CMP_BODY
+\`\`\`
+compared: $BASE40..$H12
+\`\`\`")" "$CMP_LINE"
+expect "compare read: a compared line inside a code fence is not counted (the one outside decides)" 0 "CLEAN codex=DEGRADED" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+\`\`\`\`
+\`\`\`
+compared: $BASE40..$H12
+\`\`\`\`")" "$CMP_LINE"
+expect "compare read: a 4-backtick fence is not closed by a 3-backtick line, so the compared line is hidden" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "$CMP_BODY
+reviewer: opus")" "$CMP_LINE"
+expect "compare read: a second reviewer line is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE40..cccccccccccc")" "$CMP_LINE"
+expect "compare read: a range that does not end at this head is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE12..$H12")" "$CMP_LINE"
+expect "compare read: a reviewed head of 12 hex (not the full sha) is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..$H12")" "$CMP_LINE"
+expect "compare read: a reviewed head with no journal entry of its own is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $H..$H12")" "$CMP_LINE"
+expect "compare read: a range from the head to itself is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# the reviewed head must carry a real review and its receipt
+BASE_CMP="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: CLEAN
+reviewer: compare-read
+compared: dddddddddddddddddddddddddddddddddddddddd..$BASE12")"
+BASEC="$BASE_CMP,$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a reviewed head whose findings are themselves a compare read is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BLINE=8005 cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a reviewed head whose machine line names no comment is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at cccccccccccccccccccccccccccccccccccccccc")" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a receipt of another head is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: compare-read APPROVED at $BASE40")" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a receipt that is itself a compare-read line is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$BASE_RV,$(cu 8001 OWNER someone-else "in-session review: /codex:review APPROVED at $BASE40")" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a receipt from a login outside the fleet authors is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: /codex:review CHANGES_REQUESTED at $BASE12")" cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE12..$H12")" "$CMP_LINE"
+expect "compare read: a 12-hex reviewed head is COMPARE-INVALID even beside a receipt that names those 12 hex" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$(cu 8000 OWNER acme-fleet-bot "just a note"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a reviewed head whose findings id names a comment that is not a verdict is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$(cu 8000 OWNER acme-fleet-bot "Review verdict @cccccccccccc: MINOR"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a reviewed head whose verdict is for another head is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$(cu 8000 OWNER acme-fleet-bot "just a note"),$(cu 8010 OWNER acme-fleet-bot "Review verdict @$BASE12: MINOR"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: a verdict of the reviewed head that the journal does not name does not count (COMPARE-INVALID)" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# the verdict word and the receipt
+cmpview "$(cmpbody "Review verdict @$H12: MINOR
+reviewer: compare-read
+compared: $BASE40..$H12")" "$CMP_LINE"
+expect "compare read: MINOR is not CLEAN: COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: MAJOR
+reviewer: compare-read
+compared: $BASE40..$H12
+a test the delta added is wrong")" "$CMP_LINE"
+expect "compare read: MAJOR is COMPARE-INVALID (take a review)" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$(c OWNER acme-fleet-bot "in-session review: compare-read CHANGES_REQUESTED at $H")"
+expect "compare read: a CHANGES_REQUESTED compare-read line is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$(c OWNER acme-fleet-bot "in-session review: compare-read APPROVED at $H12")"
+expect "compare read: APPROVED needs the full 40-hex head: COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")"
+expect "compare read: a /review line is not the compare-read receipt: COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$(c OWNER acme-fleet-bot "no receipt here")"
+expect "compare read: no machine line is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# a compare-read line beside a verdict that is not a compare read counts for nothing
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+reviewer: sonnet
+compared: $BASE40..$H12")" "$CMP_LINE"
+expect "compare read: the machine line beside a verdict with no compare-read marker counts for nothing" 1 "CLEAN codex=NONE" "$RV" 1 "$H"
+cmpview "$(cmpbody "Review verdict @$H12: CLEAN
+\`\`\`
+reviewer: compare-read
+compared: $BASE40..$H12
+\`\`\`")" "$CMP_LINE"
+expect "compare read: the marker inside a code fence makes no compare read" 1 "CLEAN codex=NONE" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
+
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$FAILS FAILED"; exit 1
