@@ -15,12 +15,18 @@
 # One run at a time (flock on ~/.apm/.fleet-install.lock). It must also be the only plugin operation on the host: it does
 # not detect another claude process installing or removing plugins, and ~/.claude/plugins/installed_plugins.json is not locked. If apm fails, or the run is interrupted, the previous
 # ~/.apm/apm.yml is restored, any native plugin this run removed is installed again, and ~/.claude/plugins/installed_plugins.json
-# is put back from the copy taken before the first uninstall. Each uninstall is journaled (~/.apm/.fleet-install.journal) before it
+# is put back from the copy taken before the first uninstall. The same goes for ~/.apm/apm.lock.yaml, copied (verified) before apm runs.
+# On a hash mismatch that names only our own packages, the lock is moved aside into that copy and a plain apm install -g runs again;
+# apm install -g --update is never used (apm 0.29.0 then deleted the deployed skills of our own plugins). After apm succeeds, the
+# skill and agent names deployed before the run are compared with those after: anything gone that the selected ref still ships for
+# that target is a loss, printed, and the run rolls back and exits non-zero. Gone and no longer shipped by the ref (read with
+# git ls-tree, e.g. Codex agents since issue #330) was dropped on purpose and is not a loss. Each uninstall is journaled (~/.apm/.fleet-install.journal) before it
 # runs; rollback reinstalls every journaled plugin that is no longer installed, and a journal left by a killed run blocks the next.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY=0 MIGRATE=0 NATIVE=1 REF=
 work="" txn=0 committed=0 swapped=0 had=0 bak="" dst="" removed=() pbak="" pdst="$HOME/.claude/plugins/installed_plugins.json"
+alock="$HOME/.apm/apm.lock.yaml" lbak="" hadlock=0 lockmoved=0
 jrn="$HOME/.apm/.fleet-install.journal"
 die() { echo "fleet-install: $*" >&2; exit 1; }
 q() { printf '%q' "$1"; }   # shell-escape anything printed as a command to copy
@@ -33,6 +39,10 @@ rollback() {
     local tmp; tmp="$(mktemp "$dst.rollback.XXXXXX")" && cp -p "$bak" "$tmp" && mv -f "$tmp" "$dst" \
       && echo "fleet-install: restored $dst from $bak" >&2 || echo "fleet-install: could not restore $dst; the previous copy is $bak" >&2
   elif [ "$had" = 0 ] && [ "$swapped" = 1 ]; then rm -f "$dst"; fi
+  if [ -n "$lbak" ]; then
+    local ltmp; ltmp="$(mktemp "$alock.rollback.XXXXXX")" && cp -p "$lbak" "$ltmp" && mv -f "$ltmp" "$alock" \
+      && echo "fleet-install: restored $alock from $lbak" >&2 || echo "fleet-install: could not restore $alock; the previous copy is $lbak" >&2
+  elif [ "$hadlock" = 0 ] && [ "$swapped" = 1 ]; then rm -f "$alock"; fi
   if [ "${#removed[@]}" -gt 0 ]; then
     # Reconcile every journaled id (an uninstall may have died half way) with what is installed now; reinstall by full id.
     local id now ok=1 cur=""
@@ -231,12 +241,55 @@ if [ "$blocking" = 1 ]; then
   die "resolve the BLOCKS above first, or re-run with --migrate-native for user-scope hooks copies apm fully replaces"
 fi
 
+# --- loss check inputs: where apm deploys skills and agents (from the manifest's targets) and what the ref still ships ------
+# slots.txt: "<kind> <dir under HOME> <target>". exp-skills.txt: every skill name the ref ships, lower-cased. exp-agents.<target>:
+# the agent names (no extension) the ref ships for that target, from each own package's targets. Third-party packages cannot be
+# listed offline, so a skill or agent the ref's own packages do not name is treated as dropped on purpose, never as a loss.
+slots="$work/slots.txt"; : >"$slots"
+slot() { grep -qF -- "$1 $2 " "$slots" || echo "$1 $2 $3" >>"$slots"; }
+yq '.targets[]' "$work/wrapper.yml" >"$work/targets.txt" 2>/dev/null && [ -s "$work/targets.txt" ] || die "cannot read targets from apm/apm.yml at $REF"
+while IFS= read -r t; do
+  case "$t" in
+    claude)       slot skills .claude/skills "$t"; slot agents .claude/agents "$t" ;;
+    codex)        slot skills .agents/skills "$t"; slot skills .codex/skills "$t"; slot agents .codex/agents "$t" ;;
+    copilot)      slot skills .agents/skills "$t"; slot skills .copilot/skills "$t"; slot agents .copilot/agents "$t" ;;
+    gemini)       slot skills .agents/skills "$t"; slot skills .gemini/skills "$t" ;;
+    antigravity)  slot skills .gemini/antigravity-cli/skills "$t" ;;
+    opencode)     slot skills .config/opencode/skills "$t"; slot agents .config/opencode/agents "$t" ;;
+    agent-skills) slot skills .agents/skills "$t" ;;
+  esac
+  : >"$work/exp-agents.$t"
+done <"$work/targets.txt"
+exp_skills="$work/exp-skills.txt"; cp "$provided" "$exp_skills"
+while IFS= read -r dep; do
+  pd="${dep#stevengonsalvez/plugly-toolkit/}"
+  [ "$pd" != "$dep" ] && [[ "$pd" == packages/?* || "$pd" == plugins/?* ]] && [[ "${pd#*/}" != */* ]] || continue
+  for sd in .apm/skills skills; do git -C "$ROOT" ls-tree --name-only "$REF:$pd/$sd" 2>/dev/null; done | tr 'A-Z' 'a-z' >>"$exp_skills"
+  ptargets="$(git -C "$ROOT" show "$REF:$pd/apm.yml" 2>/dev/null | yq '.targets[]' 2>/dev/null)"
+  stems="$(git -C "$ROOT" ls-tree -r --name-only "$REF" -- "$pd/.apm/agents" "$pd/agents" 2>/dev/null | grep '\.md$' | sed 's|.*/||; s|\.agent\.md$||; s|\.md$||' | tr 'A-Z' 'a-z')"
+  while IFS= read -r t; do
+    { [ -z "$ptargets" ] || grep -qxF -- "$t" <<<"$ptargets"; } && printf '%s\n' "$stems" >>"$work/exp-agents.$t"
+  done <"$work/targets.txt"
+done < <(jq -r '.[]|strings|sub("#.*$";"")' "$work/deps.json")
+snapshot() { # <out>: "<kind>\t<target>\t<dir>/<name>" for every skill dir and agent file in the deploy dirs, sorted
+  local kind dir t
+  while read -r kind dir t; do
+    [ -d "$HOME/$dir" ] || continue
+    if [ "$kind" = skills ]; then ls -A "$HOME/$dir" 2>/dev/null
+    else (cd "$HOME/$dir" 2>/dev/null && find . -mindepth 1 ! -type d 2>/dev/null | sed 's|^\./||'); fi \
+      | awk -v k="$kind" -v t="$t" -v d="$dir" '{print k "\t" t "\t" d "/" $0}'
+  done <"$slots" | LC_ALL=C sort -u >"$1"
+}
+run_apm() { # <log>: no wrapping, rich wraps to $COLUMNS when output is piped and a wrapped key cannot be trusted (see the parse below)
+  COLUMNS=1000 TERM=dumb NO_COLOR=1 apm install -g 2>&1 | tee "$1"; rc=${PIPESTATUS[0]}
+}
+
 # --- 2. apm reads one manifest, ~/.apm/apm.yml: lock, back it up, remove doubled natives, swap it in, install ---------
 src="$work/wrapper.yml" dst="$HOME/.apm/apm.yml"
 if [ "$DRY" = 1 ]; then
-  echo "+ install the wrapper pinned to $REF as $dst, then apm install -g"
+  echo "+ install the wrapper pinned to $REF as $dst, then apm install -g, then check no deployed skill or agent the ref still ships was lost"
 else
-  { [ ! -L "$HOME/.apm" ] && [ ! -L "$dst" ]; } || die "$dst (or its directory) is a symlink; refusing to replace it"
+  { [ ! -L "$HOME/.apm" ] && [ ! -L "$dst" ] && [ ! -L "$alock" ]; } || die "$dst, $alock or their directory is a symlink; refusing to replace it"
   mkdir -p "$HOME/.apm" || die "cannot create $HOME/.apm"
   lock="$HOME/.apm/.fleet-install.lock"
   [ ! -L "$lock" ] || die "$lock is a symlink; refusing to use it"
@@ -246,6 +299,11 @@ else
   if [ "$had" = 1 ] && ! cmp -s "$src" "$dst"; then
     bak="$(mktemp "$dst.bak-$(date +%Y%m%d%H%M%S).XXXXXX")" || die "cannot create a backup file for $dst"
     { cp -p "$dst" "$bak" && cmp -s "$dst" "$bak"; } || die "backup of $dst failed; manifest left untouched"
+  fi
+  if [ -e "$alock" ]; then
+    hadlock=1; lt="$(mktemp "$alock.bak-$(date +%Y%m%d%H%M%S).XXXXXX")" || die "cannot create a backup file for $alock"
+    { cp -p "$alock" "$lt" && cmp -s "$alock" "$lt"; } || { rm -f "$lt"; die "backup of $alock failed; lock left untouched"; }
+    lbak="$lt"
   fi
   new="$(mktemp "$dst.new.XXXXXX")" || die "cannot stage the new manifest"
   cp "$src" "$new" || { rm -f "$new"; die "cannot stage the new manifest"; }
@@ -276,11 +334,13 @@ else
   mv -f "$new" "$dst" || { rm -f "$new"; die "could not install $dst"; }
   swapped=1
   log="$work/apm.log"
-  # No wrapping: rich wraps to $COLUMNS when output is piped, and a wrapped key cannot be trusted (see the parse below).
-  COLUMNS=1000 TERM=dumb NO_COLOR=1 apm install -g 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+  snapshot "$work/before.txt"
+  run_apm "$log"
   if [ "$rc" != 0 ]; then
     # apm 0.29.0 re-fetches and fails its own integrity check on our own packages: the root, or one of our subpath plugins
-    # whose lockfile entry predates a toolkit change. Retry with --update only when EVERY mismatched key is ours.
+    # whose lockfile entry predates a toolkit change. Recover only when EVERY mismatched key is ours, and never with --update:
+    # that run reported "Installed 18 APM dependencies (345 stale files cleaned)" and deleted the deployed skills of our plugins.
+    # Move the lock aside (its verified copy is $lbak) and run a plain install again.
     # Parse line by line, never join lines: a joined wrap could glue 'plugly-toolkit' to '-evil/x'. Every occurrence of
     # 'mismatch' must be a complete 'Content hash mismatch for <key>:' on one line; a wrapped or truncated one refuses.
     pat='Content hash mismatch for [^ :]+(:| --)'
@@ -296,13 +356,34 @@ else
       esac
     done <<<"$keys"
     if [ "$own" = 1 ]; then
-      echo "fleet-install: known own-package hash mismatch (${keys//$'\n'/ }), retrying with --update" >&2
-      apm install -g --update; rc=$?
+      echo "fleet-install: known own-package hash mismatch (${keys//$'\n'/ }), moving $alock aside and running a plain apm install -g again" >&2
+      if [ -e "$alock" ]; then
+        rm -f -- "$alock" || die "could not move $alock aside (its copy is $lbak)"
+        lockmoved=1
+      fi
+      run_apm "$work/apm-retry.log"
     fi
   fi
   [ "$rc" = 0 ] || die "apm install -g failed (exit $rc)"
+  # Loss check: every skill and agent name present before must still be there, unless the selected ref no longer ships it for its target.
+  snapshot "$work/after.txt"
+  : >"$work/lost.txt"; dropped=0
+  while IFS=$'\t' read -r kind t path; do
+    nm="$(printf '%s' "${path##*/}" | tr 'A-Z' 'a-z')"
+    if [ "$kind" = skills ]; then listf="$exp_skills"; else nm="${nm%.agent.md}"; nm="${nm%.md}"; nm="${nm%.toml}"; listf="$work/exp-agents.$t"; fi
+    if grep -qxF -- "$nm" "$listf"; then printf '%s\n' "$path" >>"$work/lost.txt"; else dropped=$((dropped+1)); fi
+  done < <(LC_ALL=C comm -23 "$work/before.txt" "$work/after.txt")
+  if [ -s "$work/lost.txt" ]; then
+    echo "fleet-install: LOSS: apm install removed $(wc -l <"$work/lost.txt" | tr -d ' ') skill/agent(s) the selected ref still ships (relative to $HOME):" >&2
+    head -50 "$work/lost.txt" | sed 's|^|  |' >&2
+    [ "$(wc -l <"$work/lost.txt")" -le 50 ] || echo "  ... and $(( $(wc -l <"$work/lost.txt") - 50 )) more" >&2
+    die "apm install -g lost deployed skills or agents; rolled back. The files apm deleted are not restored"
+  fi
+  [ "$dropped" = 0 ] || echo "fleet-install: $dropped deployed skill/agent entr(ies) are gone because the selected ref no longer ships them for that target; not a loss" >&2
   committed=1
   rm -f "$jrn"
+  # the lock copy is evidence only when the lock was moved aside; otherwise it is just the previous state
+  if [ -z "$lbak" ]; then :; elif [ "$lockmoved" = 1 ]; then echo "fleet-install: the previous $alock is kept at $lbak" >&2; else rm -f "$lbak"; fi
 fi
 
 # --- 2b. Codex gets skills only (issue #330): move aside the toolkit agents an earlier run left in ~/.codex/agents ------------
