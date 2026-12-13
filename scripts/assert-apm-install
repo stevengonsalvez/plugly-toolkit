@@ -3,7 +3,7 @@
 # put the toolkit skills, agents and hooks where that harness reads them.
 # Skills: every dir under skills/ with a SKILL.md. Agents: every file of the target's agent package under packages/. Hooks: the
 # godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. Codex gets skills only (interim, issue
-# #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold no file at all. The resolver snippet in
+# #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold nothing but directories (absent is fine; a symlink there, or a scan error, fails). The resolver snippet in
 # each SKILL.md must find the shipped libs from a project directory. With an apm log, an OpenCode agent warning fails the check.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ tmpdirs=()
 trap '[ "${#tmpdirs[@]}" -eq 0 ] || rm -rf "${tmpdirs[@]}"' EXIT
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-agents_dir="" agents_ext="" hooks_file="" agents_none=""
+agents_dir="" agents_ext="" hooks_file="" agents_none="" agents_note=""
 # OpenCode rejects the Claude-format agents, so its agents come from the generated opencode package.
 agents_src="$root/packages/toolkit-agents/.apm/agents"
 [ "$target" != opencode ] || agents_src="$root/packages/toolkit-agents-opencode/.apm/agents"
@@ -48,8 +48,23 @@ done
 want_agents=0
 if [ -n "$agents_none" ]; then
   # Any file there is an agent apm deployed to a target that must not get one; read-only agents would run with full tools.
-  stray="$({ find "$home/$agents_dir" -type f 2>/dev/null || true; } | sed "s|^$home/||" | sort | tr '\n' ' ')"
-  [ -z "$stray" ] || miss "$target must get no agents (interim, issue #330) but ~/$agents_dir holds: $stray"
+  # Files, symlinks (dangling ones too) and anything else but directories count. A missing dir is the expected pass; a symlinked
+  # or unreadable one, or any traversal error while scanning, fails: it could hide agents.
+  adir="$home/$agents_dir"; aparent="$(dirname "$adir")"
+  if [ -L "$aparent" ] || [ -L "$adir" ]; then
+    miss "~/$agents_dir is behind a symlink, which could hide agents (interim, issue #330)"
+  elif [ -d "$aparent" ] && [ ! -x "$aparent" ]; then
+    miss "cannot traverse ~/$(dirname "$agents_dir"): permission denied, so ~/$agents_dir cannot be checked"
+  elif [ ! -e "$adir" ]; then
+    agents_note=" (dir absent, as expected)"
+  else
+    scan_err="$(mktemp)"; tmpdirs+=("$scan_err")
+    if ! listing="$(find "$adir" -mindepth 1 ! -type d -print 2>"$scan_err")"; then
+      miss "scanning ~/$agents_dir failed: $(head -1 "$scan_err" | cut -c1-160)"
+    fi
+    stray="$(sed "s|^$home/||" <<<"$listing" | sort | tr '\n' ' ')"
+    [ -z "${stray// /}" ] || miss "$target must get no agents (interim, issue #330) but ~/$agents_dir holds: $stray"
+  fi
 elif [ -n "$agents_dir" ]; then
   while IFS= read -r f; do
     want_agents=$((want_agents + 1))
@@ -155,4 +170,4 @@ if [ -n "$log" ]; then
 fi
 
 [ "$fail" = 0 ] || exit 1
-echo "OK $target: $snippets resolver blocks, $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}${agents_none:+ (none by design)}, hooks: ${hooks_file:-(none at user scope)}"
+echo "OK $target: $snippets resolver blocks, $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}${agents_none:+ (none by design)}${agents_note}, hooks: ${hooks_file:-(none at user scope)}"
