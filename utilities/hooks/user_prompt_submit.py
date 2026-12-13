@@ -81,21 +81,27 @@ def main():
         session_id = input_data.get('session_id', 'unknown')
         prompt = input_data.get('prompt', '')
         
-        # Log the user prompt
-        log_user_prompt(session_id, input_data)
+        # Validate first so a logging failure (disk full) cannot skip it
+        blocked_reason = None
+        if args.validate and not args.log_only:
+            is_valid, reason = validate_prompt(prompt)
+            if not is_valid:
+                blocked_reason = reason
+
+        try:
+            log_user_prompt(session_id, input_data)
+        except Exception:
+            pass
 
         # Log to Langfuse (no-op if not configured)
         tracer = get_tracer()
         if tracer:
             tracer.log_user_prompt(session_id, prompt)
 
-        # Validate prompt if requested and not in log-only mode
-        if args.validate and not args.log_only:
-            is_valid, reason = validate_prompt(prompt)
-            if not is_valid:
-                # Exit code 2 blocks the prompt with error message
-                print(f"Prompt blocked: {reason}", file=sys.stderr)
-                sys.exit(2)
+        if blocked_reason is not None:
+            # Exit code 2 blocks the prompt with error message
+            print(f"Prompt blocked: {blocked_reason}", file=sys.stderr)
+            sys.exit(2)
         
         # Add context information (optional)
         # You can print additional context that will be added to the prompt
