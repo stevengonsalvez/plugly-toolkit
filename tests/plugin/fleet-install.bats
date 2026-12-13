@@ -15,40 +15,47 @@ setup() {
   cat >"$STUBS/apm" <<'EOF'
 #!/usr/bin/env bash
 echo "apm $*" >>"$CALLS"
-[ "$*" = "install -g" ] && echo "apm-env COLUMNS=$COLUMNS TERM=$TERM NO_COLOR=$NO_COLOR" >>"$CALLS"
+LOCK="$HOME/.apm/apm.lock.yaml"
+if [ "$*" = "install -g" ]; then
+  echo "apm-env COLUMNS=$COLUMNS TERM=$TERM NO_COLOR=$NO_COLOR" >>"$CALLS"
+  if [ -e "$LOCK" ]; then echo "apm-lock present" >>"$CALLS"; else echo "apm-lock absent" >>"$CALLS"; fi
+fi
+# a good run: apm rewrites its lock, and its stale cleanup deletes the paths (relative to HOME) in APM_REMOVE
+good() {
+  # a lock like apm's: our own package changed its hash, the third-party one keeps its commit and (unless a test says otherwise) its hash
+  printf 'lockfile_version: "1"\ndependencies:\n- repo_url: stevengonsalvez/plugly-toolkit\n  resolved_commit: aaa\n  content_hash: sha256:own2\n- repo_url: vercel-labs/agent-skills\n  resolved_commit: %s\n  content_hash: %s\n' \
+    "${APM_TP_COMMIT:-ccc}" "${APM_TP_HASH:-sha256:tp1}" >"$LOCK"
+  for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
+  for p in ${APM_DANGLE:-}; do rm -rf "${HOME:?}/$p"; ln -s /nonexistent-fleet-install-target "$HOME/$p"; done
+  exit 0
+}
 case "${APM_MODE:-ok}" in
-  ok) exit 0 ;;
+  ok) good ;;
   fail) echo "[x] boom"; exit 1 ;;
   hang) echo $$ >"$APM_PID"; exec sleep 30 ;;
   mismatch-root)
-    case "$*" in *--update*) exit 0 ;; esac
+    [ -e "$LOCK" ] || good
     echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
   mismatch-subpath)
-    case "$*" in *--update*) exit 0 ;; esac
+    [ -e "$LOCK" ] || good
+    echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b."; exit 1 ;;
+  mismatch-stubborn)
     echo "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b."; exit 1 ;;
   mismatch-wrapped)
-    case "$*" in *--update*) exit 0 ;; esac
     printf '%s\n' "[x] Failed to install APM dependencies: Content hash mismatch for" "stevengonsalvez/plugly-toolkit: expected a, got b."; exit 1 ;;
   mismatch-split-lookalike)
-    case "$*" in *--update*) exit 0 ;; esac
     printf '%s\n' "[x] Failed to install APM dependencies: Content hash mismatch for stevengonsalvez/plugly-toolkit" "-evil/x: expected a, got b."; exit 1 ;;
   mismatch-split-own)
-    case "$*" in *--update*) exit 0 ;; esac
     printf '%s\n' "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit: expected a, got b. Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agy" "toggle: expected c, got d."; exit 1 ;;
   mismatch-mixed)
-    case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit/plugins/agytoggle: expected a, got b. Content hash mismatch for steveyegge/beads: expected c, got d."; exit 1 ;;
   mismatch-lookalike-repo)
-    case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for stevengonsalvez/plugly-toolkit-evil/x: expected a, got b."; exit 1 ;;
   mismatch-lookalike-owner)
-    case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for evil/plugly-toolkit: expected a, got b."; exit 1 ;;
   mismatch-case)
-    case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for Stevengonsalvez/Plugly-Toolkit/plugins/x: expected a, got b."; exit 1 ;;
   mismatch-other)
-    case "$*" in *--update*) exit 0 ;; esac
     echo "[x] Content hash mismatch for steveyegge/beads: expected a, got b."; exit 1 ;;
 esac
 EOF
@@ -81,7 +88,7 @@ EOF
   git -C "$FIX" init -q
   cp "$ROOT/scripts/fleet-install.sh" "$FIX/scripts/"; cp "$ROOT/apm.yml" "$ROOT/external-dependencies.yaml" "$FIX/"; cp "$ROOT/apm/apm.yml" "$FIX/apm/"
   for ps in orchestrate/spawn demo/export illustration/illustration; do mkdir -p "$FIX/plugins/${ps%/*}/skills/${ps#*/}"; echo "# ${ps#*/}" >"$FIX/plugins/${ps%/*}/skills/${ps#*/}/SKILL.md"; done
-  mkdir -p "$FIX/packages/toolkit-agents"; cp -R "$ROOT/packages/toolkit-agents/.apm" "$FIX/packages/toolkit-agents/"
+  mkdir -p "$FIX/packages/toolkit-agents"; cp -R "$ROOT/packages/toolkit-agents/.apm" "$ROOT/packages/toolkit-agents/apm.yml" "$FIX/packages/toolkit-agents/"
   git -C "$FIX" add -A
   SHA="$(commit_fix base)"
   FI="$FIX/scripts/fleet-install.sh"
@@ -259,16 +266,95 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   grep -q "claude plugin uninstall godmode@plugly-toolkit --scope user" "$CALLS"
 }
 
-@test "a hash mismatch naming only the root package retries with --update" {
-  APM_MODE=mismatch-root run "$FI" --ref $SHA --plugins none
-  [ "$status" -eq 0 ]
-  grep -q "^apm install -g --update$" "$CALLS"
+seed_lock() {
+  mkdir -p "$HOME/.apm"
+  printf 'lockfile_version: "1"\ndependencies:\n- repo_url: stevengonsalvez/plugly-toolkit\n  resolved_commit: aaa\n  content_hash: sha256:own1\n- repo_url: vercel-labs/agent-skills\n  resolved_commit: ccc\n  content_hash: sha256:tp1\n' >"$HOME/.apm/apm.lock.yaml"
+}
+lock_old() { grep -q 'sha256:own1' "$HOME/.apm/apm.lock.yaml"; }
+lock_new() { grep -q 'sha256:own2' "$HOME/.apm/apm.lock.yaml"; }
+one_apm_call() { [ "$(grep -c '^apm install' "$CALLS")" -eq 1 ]; }
+
+@test "an own-package hash mismatch moves the lock into the backup and runs a plain install again, never --update" {
+  for m in mismatch-root mismatch-subpath; do
+    : >"$CALLS"; rm -f "$HOME"/.apm/apm.lock.yaml.bak-*; seed_lock
+    APM_MODE=$m run "$FI" --ref $SHA --plugins none
+    [ "$status" -eq 0 ]
+    absent "--update"
+    [ "$(grep -c '^apm install -g$' "$CALLS")" -eq 2 ]
+    [ "$(grep -c '^apm-env COLUMNS=1000 TERM=dumb NO_COLOR=1$' "$CALLS")" -eq 2 ]
+    [ "$(grep '^apm-lock' "$CALLS" | tr '\n' ' ')" = "apm-lock present apm-lock absent " ]
+    grep -q 'sha256:own1' "$HOME"/.apm/apm.lock.yaml.bak-*
+    lock_new
+  done
 }
 
-@test "a hash mismatch on one of our own subpath packages retries with --update" {
-  APM_MODE=mismatch-subpath run "$FI" --ref $SHA --plugins none
+@test "a lock apm replaces on a good run is not left behind as a backup" {
+  seed_lock
+  run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
-  grep -q "^apm install -g --update$" "$CALLS"
+  lock_new
+  ! ls "$HOME"/.apm/apm.lock.yaml.bak-* 2>/dev/null
+  # the run leaves nothing behind: no backup dir, no journal
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
+}
+
+@test "an own-package mismatch whose plain retry also fails restores the lock and the manifest" {
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
+  APM_MODE=mismatch-stubborn run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "--update"
+  lock_old
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+}
+
+# the commit the ref's apm.yml pins for a third-party dependency the stub lock carries (vercel-labs/agent-skills)
+tp_pin() { grep -o 'vercel-labs/agent-skills#[0-9a-f]\{40\}' "$FIX/apm.yml" | head -1 | sed 's/.*#//'; }
+
+# an own mismatch: one failing apm call, then one reinstall. A refusal after the reinstall makes no further call.
+two_apm_calls() { [ "$(grep -c '^apm install -g$' "$CALLS")" -eq 2 ]; }
+
+@test "after an own mismatch, a third-party hash that changed under the same commit refuses and restores" {
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
+  APM_MODE=mismatch-subpath APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"vercel-labs/agent-skills"* ]]
+  absent "--update"
+  two_apm_calls
+  lock_old
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+}
+
+@test "after an own mismatch, a third-party commit that moved without a matching pin at the ref refuses and restores" {
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
+  for hash in sha256:tp1 sha256:tp2; do   # a moved commit refuses whether or not the hash changed with it
+    : >"$CALLS"
+    APM_MODE=mismatch-subpath APM_TP_COMMIT=ddd APM_TP_HASH=$hash run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"vercel-labs/agent-skills"* ]]
+    absent "--update"
+    two_apm_calls
+    lock_old
+    [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+  done
+}
+
+@test "after an own mismatch, a third-party commit that moved to a different commit than the ref pins refuses" {
+  seed_lock
+  pin="$(tp_pin)"; [ -n "$pin" ]
+  other="${pin:0:39}$([ "${pin:39:1}" = 0 ] && echo 1 || echo 0)"
+  APM_MODE=mismatch-subpath APM_TP_COMMIT=$other APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  lock_old
+}
+
+@test "after an own mismatch, a third-party commit that moved to exactly the commit the ref pins is a pin bump and is allowed" {
+  seed_lock
+  pin="$(tp_pin)"; [ -n "$pin" ]
+  APM_MODE=mismatch-subpath APM_TP_COMMIT=$pin APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  two_apm_calls
+  lock_new
 }
 
 @test "apm runs unwrapped so its message stays on one line" {
@@ -279,42 +365,53 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
 
 @test "a wrapped mismatch message is refused, never joined" {
   for m in mismatch-wrapped mismatch-split-lookalike mismatch-split-own; do
-    : >"$CALLS"
+    : >"$CALLS"; seed_lock
     APM_MODE=$m run "$FI" --ref $SHA --plugins none
     [ "$status" -ne 0 ]
     absent "--update"
+    one_apm_call
+    lock_old
   done
 }
 
 @test "own and third-party mismatches together refuse, no --update, manifest restored" {
-  mkdir -p "$HOME/.apm"; echo "name: previous" >"$HOME/.apm/apm.yml"
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
   APM_MODE=mismatch-mixed run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   absent "--update"
+  one_apm_call
+  lock_old
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
 @test "lookalike or differently-cased owner/repo mismatches refuse" {
   for m in mismatch-lookalike-repo mismatch-lookalike-owner mismatch-case; do
-    : >"$CALLS"
+    : >"$CALLS"; seed_lock
     APM_MODE=$m run "$FI" --ref $SHA --plugins none
     [ "$status" -ne 0 ]
     absent "--update"
+    one_apm_call
+    lock_old
   done
 }
 
-@test "a hash mismatch on any other package fails, no --update, manifest restored" {
-  mkdir -p "$HOME/.apm"; echo "name: previous" >"$HOME/.apm/apm.yml"
+@test "a hash mismatch on any other package fails, no --update, manifest and lock restored" {
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
   APM_MODE=mismatch-other run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   absent "--update"
+  one_apm_call
+  lock_old
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
 @test "any other apm failure exits non-zero and rolls the manifest back" {
   mkdir -p "$HOME/.apm"; echo "name: previous" >"$HOME/.apm/apm.yml"
+  seed_lock
   APM_MODE=fail run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
+  one_apm_call
+  lock_old
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
@@ -639,6 +736,244 @@ SKILL_ONLY="illustration@plugly-toolkit beads@beads-marketplace debug-bridge@age
 codex_agents_dir() { echo "$HOME/.codex/agents"; }
 toolkit_codex_names() { find "$ROOT/packages/toolkit-agents/.apm/agents" -name '*.md' | while IFS= read -r f; do echo "$(basename "$f" .md).toml"; done | sort; }
 
+# --- loss check: what a previous install deployed must survive an install, unless the ref dropped it ---------------
+
+# deployed <relative path>...: a file (and its parents) under HOME, as a previous apm install left it
+deployed() { local p; for p in "$@"; do mkdir -p "$HOME/$(dirname "$p")"; echo "orig $p" >"$HOME/$p"; done; }
+
+@test "loss: a skill apm deletes although we ship it restores the dirs, lock, manifest and natives, names it, one apm call" {
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
+  seed_installed
+  native_plugin godmode@plugly-toolkit
+  deployed .claude/skills/spawn/SKILL.md .claude/skills/export/SKILL.md
+  APM_REMOVE=".claude/skills/spawn" run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"* ]]
+  [[ "$output" == *".claude/skills/spawn"* ]]
+  [[ "$output" != *".claude/skills/export  "* ]]
+  one_apm_call
+  [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig .claude/skills/spawn/SKILL.md" ]   # the deleted skill is back, with its content
+  lock_old
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+  [ "$(tail -1 "$CALLS")" = "claude plugin install godmode@plugly-toolkit --scope user" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
+}
+
+@test "loss: a skill whose SKILL.md vanished counts as lost and is restored" {
+  seed_lock
+  deployed .claude/skills/spawn/SKILL.md .claude/skills/spawn/notes.txt
+  APM_REMOVE=".claude/skills/spawn/SKILL.md" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".claude/skills/spawn"* ]]
+  one_apm_call
+  [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
+  lock_old
+}
+
+@test "loss: a skill or agent that became a dangling link counts as lost and is restored" {
+  seed_lock
+  deployed .claude/skills/spawn/SKILL.md .claude/agents/code-reviewer.md
+  APM_DANGLE=".claude/skills/spawn .claude/agents/code-reviewer.md" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".claude/skills/spawn"* ]]
+  [[ "$output" == *".claude/agents/code-reviewer.md"* ]]
+  [ ! -L "$HOME/.claude/skills/spawn" ]
+  [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
+  [ -f "$HOME/.claude/agents/code-reviewer.md" ]
+}
+
+@test "loss: a skill that was already broken before the run is not blamed on apm" {
+  seed_lock
+  mkdir -p "$HOME/.claude/skills/spawn"; echo x >"$HOME/.claude/skills/spawn/notes.txt"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+}
+
+@test "loss: a third-party skill that vanishes is a loss, and only --accept-drop <name> lets it go" {
+  seed_lock
+  deployed .claude/skills/some-third-party/SKILL.md
+  APM_REMOVE=".claude/skills/some-third-party" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"some-third-party"* ]]
+  [[ "$output" == *"--accept-drop some-third-party"* ]]
+  [ -f "$HOME/.claude/skills/some-third-party/SKILL.md" ]
+  : >"$CALLS"
+  APM_REMOVE=".claude/skills/some-third-party" run "$FI" --ref $SHA --plugins none --accept-drop some-third-party
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.claude/skills/some-third-party" ]
+  lock_new
+}
+
+@test "loss: --accept-drop takes one plain name" {
+  for bad in "" "a/b" "a b" ".." ; do
+    run "$FI" --ref $SHA --plugins none --accept-drop "$bad"
+    [ "$status" -eq 2 ]
+  done
+  run "$FI" --ref $SHA --plugins none --accept-drop
+  [ "$status" -eq 2 ]
+  absent "^apm"
+}
+
+@test "loss: a skill our own packages dropped at the selected ref is no loss; the same removal is one at the ref that ships it" {
+  git -C "$FIX" rm -rq plugins/demo/skills/export
+  DROPPED="$(commit_fix "drop the export skill")"
+  seed_lock
+  run "$FI" --ref $SHA --plugins none      # the last install pinned $SHA: that is the ref the drop is measured against
+  [ "$status" -eq 0 ]
+  deployed .claude/skills/export/SKILL.md .agents/skills/export/SKILL.md
+  APM_REMOVE=".claude/skills/export .agents/skills/export" run "$FI" --ref $DROPPED --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]]
+  [ ! -e "$HOME/.claude/skills/export" ]
+  deployed .claude/skills/export/SKILL.md
+  APM_REMOVE=".claude/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".claude/skills/export"* ]]
+}
+
+@test "loss: with no previous ref to measure against, a vanished skill is a loss even if the ref no longer has it" {
+  git -C "$FIX" rm -rq plugins/demo/skills/export
+  DROPPED="$(commit_fix "drop the export skill")"
+  deployed .claude/skills/export/SKILL.md
+  APM_REMOVE=".claude/skills/export" run "$FI" --ref $DROPPED --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".claude/skills/export"* ]]
+}
+
+@test "loss: Codex agents the ref no longer ships for Codex are not a loss; the same name is one for Claude" {
+  seed_lock
+  deployed .codex/agents/code-reviewer.toml .claude/agents/code-reviewer.md
+  APM_REMOVE=".codex/agents/code-reviewer.toml" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]]
+  [ ! -e "$HOME/.codex/agents/code-reviewer.toml" ]
+  [ -e "$HOME/.claude/agents/code-reviewer.md" ]
+  deployed .claude/agents/code-reviewer.md
+  APM_REMOVE=".claude/agents/code-reviewer.md" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+}
+
+@test "loss: a loss after the own-mismatch recovery restores the lock that was moved aside" {
+  seed_lock
+  deployed .claude/skills/spawn/SKILL.md
+  APM_MODE=mismatch-subpath APM_REMOVE=".claude/skills/spawn" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "--update"
+  [ "$(grep -c '^apm install -g$' "$CALLS")" -eq 2 ]
+  [[ "$output" == *".claude/skills/spawn"* ]]
+  lock_old
+  [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
+}
+
+@test "loss: skills and agents apm leaves alone, or adds, are no loss" {
+  deployed .claude/skills/spawn/SKILL.md .claude/agents/code-reviewer.md .agents/skills/spawn/SKILL.md .config/opencode/agents/code-reviewer.md
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]]
+}
+
+@test "loss: only the dirs of the manifest's targets are compared" {
+  deployed .vibe/skills/spawn/SKILL.md
+  APM_REMOVE=".vibe/skills/spawn" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+}
+
+@test "inventory: an unreadable deploy dir aborts before apm runs" {
+  [ "$(id -u)" -ne 0 ] || skip "root reads everything"
+  deployed .claude/skills/spawn/SKILL.md
+  chmod 000 "$HOME/.claude/skills"
+  run "$FI" --ref $SHA --plugins none
+  chmod 755 "$HOME/.claude/skills"
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  [ ! -e "$HOME/.apm/apm.yml" ]
+}
+
+@test "inventory: a deploy dir behind a symlink aborts before apm runs" {
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.claude"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.claude/skills"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
+}
+
+@test "inventory: a target this script cannot map aborts before anything changes" {
+  sed -i 's/^targets: \[claude, /targets: [mystery, claude, /' "$FIX/apm/apm.yml"
+  UNK="$(commit_fix "unknown target")"
+  run "$FI" --ref $UNK --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"mystery"* ]]
+  absent "^apm"
+  [ ! -e "$HOME/.apm/apm.yml" ]
+}
+
+@test "a symlinked lock is refused before apm runs" {
+  mkdir -p "$HOME/.apm"; echo x >"$BATS_TEST_TMPDIR/real-lock"; ln -s "$BATS_TEST_TMPDIR/real-lock" "$HOME/.apm/apm.lock.yaml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  [ "$(cat "$BATS_TEST_TMPDIR/real-lock")" = x ]
+}
+
+# --- the journal: a run killed after its backup is undone at the next start --------------------------------------------
+
+# killed_run <complete 1|0>: the state a SIGKILLed run leaves: a journaled backup, skills apm then deleted, a lock apm rewrote
+killed_run() {
+  local b="$HOME/.apm/.fleet-install-backup.abc123"
+  mkdir -p "$b/tree/.claude/skills/spawn" "$HOME/.claude/skills"
+  echo "orig skill" >"$b/tree/.claude/skills/spawn/SKILL.md"
+  echo "skills .claude/skills claude" >"$b/slots"
+  printf 'lock=1\nmanifest=1\n' >"$b/meta"
+  printf 'lockfile_version: "1"\ndependencies: []\n# own1\n' >"$b/apm.lock.yaml"; echo "name: previous" >"$b/apm.yml"
+  [ "$1" = 1 ] && : >"$b/complete"
+  printf 'backup lock=1 manifest=1 path=%s\n' "$b" >"$HOME/.apm/.fleet-install.journal"
+  echo "name: half-written" >"$HOME/.apm/apm.yml"; echo "garbage" >"$HOME/.apm/apm.lock.yaml"
+}
+
+@test "journal: a run killed after its backup is restored from the journal at the next start, then the install goes on" {
+  mkdir -p "$HOME/.apm"; killed_run 1
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"killed"* ]]
+  [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig skill" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  [ ! -d "$HOME/.apm/.fleet-install-backup.abc123" ]
+}
+
+@test "journal: the backup of a run killed while still copying is discarded, nothing is restored from it" {
+  mkdir -p "$HOME/.apm"; killed_run 0
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"incomplete"* ]]
+  [ ! -e "$HOME/.claude/skills/spawn" ]
+  [ ! -d "$HOME/.apm/.fleet-install-backup.abc123" ]
+}
+
+@test "journal: a backup path outside ~/.apm is refused, nothing is deleted or restored" {
+  mkdir -p "$HOME/.apm" "$BATS_TEST_TMPDIR/precious"; echo keep >"$BATS_TEST_TMPDIR/precious/f"
+  printf 'backup lock=0 manifest=0 path=%s\n' "$BATS_TEST_TMPDIR/precious" >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  [ "$(cat "$BATS_TEST_TMPDIR/precious/f")" = keep ]
+}
+
+@test "journal: the backup path is journaled before the dirs are copied" {
+  # a stub that watches the journal at the time apm runs: the backup record must be there, and complete
+  cat >"$STUBS/apm" <<'EOF'
+#!/usr/bin/env bash
+echo "apm $*" >>"$CALLS"
+j="$HOME/.apm/.fleet-install.journal"
+line="$(grep '^backup ' "$j")" && b="${line#*path=}" && [ -f "$b/complete" ] && echo "journaled-and-complete" >>"$CALLS"
+echo lock-v2 >"$HOME/.apm/apm.lock.yaml"
+exit 0
+EOF
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q '^journaled-and-complete$' "$CALLS"
+}
+
 @test "codex: toolkit agents left by an earlier run are moved to a dated backup, foreign agents stay" {
   d="$(codex_agents_dir)"; mkdir -p "$d"
   [ "$(toolkit_codex_names | wc -l)" -eq 16 ]
@@ -676,7 +1011,7 @@ toolkit_codex_names() { find "$ROOT/packages/toolkit-agents/.apm/agents" -name '
   [ ! -e "${bk[0]}" ]
 }
 
-@test "codex: a toolkit agent that is a symlink moves as the link, its target stays, a symlinked agents dir is not followed" {
+@test "codex: a toolkit agent that is a symlink moves as the link, its target stays, a symlinked agents dir is refused, not followed" {
   d="$(codex_agents_dir)"; mkdir -p "$d" "$BATS_TEST_TMPDIR/elsewhere"
   echo keep >"$BATS_TEST_TMPDIR/elsewhere/real.toml"; ln -s "$BATS_TEST_TMPDIR/elsewhere/real.toml" "$d/deep-reasoner.toml"
   run "$FI" --ref $SHA
@@ -687,10 +1022,12 @@ toolkit_codex_names() { find "$ROOT/packages/toolkit-agents/.apm/agents" -name '
   [ -L "${bk[0]}/deep-reasoner.toml" ]
   rm -rf "$HOME/.codex"; mkdir -p "$BATS_TEST_TMPDIR/linked"; echo x >"$BATS_TEST_TMPDIR/linked/code-reviewer.toml"
   mkdir -p "$HOME/.codex"; ln -s "$BATS_TEST_TMPDIR/linked" "$HOME/.codex/agents"
+  : >"$CALLS"
   run "$FI" --ref $SHA
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]                       # a deploy dir behind a symlink cannot be inventoried or restored safely: refused before apm runs
+  absent "^apm"
   [ -f "$BATS_TEST_TMPDIR/linked/code-reviewer.toml" ]
-  [[ "$output" == *"behind a symlink"* ]]
+  [[ "$output" == *"symlink"* ]]
 }
 
 @test "codex: --dry-run names the toolkit agents it would move and moves nothing" {
