@@ -136,6 +136,16 @@ removing plugins. Duplicates are matched by full plugin id (`name@marketplace`, 
 from the selected ref's manifests: a same-name plugin from another marketplace is never touched. The skills apm installs
 come from that ref: skill-folder dependencies in `apm.yml`, this repo's `skills/` and `plugins/<name>/skills/`, and
 `apm_skills` in `external-dependencies.yaml` for a dependency that is a whole repo (it cannot be listed offline).
+apm 0.29.0 can fail a second run with `Content hash mismatch` on our own packages. When every mismatched key is
+`stevengonsalvez/plugly-toolkit` or one of its subpaths, the script moves `~/.apm/apm.lock.yaml` into a verified, unique
+backup and runs a plain `apm install -g` again. It never runs `apm install -g --update`: that run once deleted the deployed
+skills of our own plugins. Any other mismatch refuses. After apm succeeds, the names of the skills and agents in every
+deploy dir of the manifest's targets (`~/.claude/skills`, `~/.agents/skills`, `~/.claude/agents`, `~/.codex/agents`, ...) are
+compared with the names from before the run. A name that is gone while the selected ref still ships it for that target is a
+loss: the names are printed, the lock, manifest and removed native plugins are put back, and the run exits non-zero (the
+files apm deleted are not restored). A name the ref no longer ships for that target (read with `git ls-tree`, for example
+Codex agents since issue #330) was dropped on purpose and is not a loss. Skills and agents of third-party packages cannot be
+listed offline, so one the ref's own packages do not name is never counted as a loss.
 `--dry-run` prints blockers first, then only what a real run would do, and labels the rest remediation. Only plugins named
 by an `apm_dependency` or `apm_skills_only` in `external-dependencies.yaml`, or by a `plugins/<name>` entry of this repo in
 `apm.yml`, count as installed by apm. One run at a
