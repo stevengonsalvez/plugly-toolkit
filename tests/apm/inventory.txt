@@ -19,11 +19,16 @@ file  .claude/skills/godmode/SKILL.md
 file  .agents/skills/swarm-create/SKILL.md
 file  .agents/skills/swarm-orchestration/scripts/swarm-lib.sh
 file  .gemini/antigravity-cli/skills/swarm-create/SKILL.md
+file  .config/opencode/skills/swarm-create/SKILL.md
+file  .config/opencode/skills/swarm-orchestration/scripts/swarm-lib.sh
 file  .claude/agents/code-reviewer.md
 file  .claude/agents/leader.md
 file  .claude/agents/worker.md
 file  .codex/agents/code-reviewer.toml
 file  .copilot/agents/code-reviewer.agent.md
+file  .config/opencode/agents/code-reviewer.md
+file  .config/opencode/agents/swarm-leader.md
+grep  .config/opencode/agents/code-reviewer.md  mode: subagent
 grep  .claude/settings.json  sync.sh
 grep  .codex/hooks.json  sync.sh
 grep  .gemini/settings.json  sync.sh
@@ -35,5 +40,7 @@ grep  .codex/config.toml  [mcp_servers.context7]
 min-dirs   .claude/skills  300
 min-dirs   .agents/skills  300
 min-dirs   .gemini/antigravity-cli/skills  300
+min-dirs   .config/opencode/skills  300
 min-files  .claude/agents  16
 min-files  .codex/agents  16
+min-files  .config/opencode/agents  16
