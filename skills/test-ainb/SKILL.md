@@ -6,12 +6,18 @@ user-invocable: true
 
 # /test-ainb — ainb 5-layer test runner
 
-When invoked, parse the user's arguments and dispatch to `scripts/run.sh`. The script does all the work — argv parsing, workspace autodetect, layer dispatch, formatted output. Do not narrate; just run it and surface output.
+> Scripts run by absolute path from the installed skill directory (`$SKILL_DIR`). Keep the user's working directory: the runner detects the ainb worktree from it.
+
+When invoked, parse the user's arguments and dispatch to `"$SKILL_DIR/scripts/run.sh"`. The script does all the work — argv parsing, workspace autodetect, layer dispatch, formatted output. Do not narrate; just run it and surface output.
 
 ## Invocation
 
 ```bash
-{{HOME_TOOL_DIR}}/skills/test-ainb/scripts/run.sh [FLAGS]
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/test-ainb"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "test-ainb skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
+"$SKILL_DIR/scripts/run.sh" [FLAGS]
 ```
 
 Pass the user's arguments straight through. If user typed `/test-ainb` with no args, run with no args (defaults to `--layer quick` = L1 + L2).
@@ -20,14 +26,14 @@ Pass the user's arguments straight through. If user typed `/test-ainb` with no a
 
 | User typed | Forward as |
 |------------|-----------|
-| `/test-ainb` | `scripts/run.sh` |
-| `/test-ainb --layer L1` | `scripts/run.sh --layer L1` |
-| "run ainb tests" | `scripts/run.sh` |
-| "snapshot the session_list component" | `scripts/run.sh --component session_list` |
-| "test ainb at layer all" | `scripts/run.sh --layer all` |
-| "regenerate vhs tapes" | `scripts/run.sh --vhs all --update` |
-| "run ci tests" | `scripts/run.sh --ci` |
-| "spawn burndown plugin test" | `scripts/run.sh --plugin burndown` |
+| `/test-ainb` | `"$SKILL_DIR/scripts/run.sh"` |
+| `/test-ainb --layer L1` | `"$SKILL_DIR/scripts/run.sh" --layer L1` |
+| "run ainb tests" | `"$SKILL_DIR/scripts/run.sh"` |
+| "snapshot the session_list component" | `"$SKILL_DIR/scripts/run.sh" --component session_list` |
+| "test ainb at layer all" | `"$SKILL_DIR/scripts/run.sh" --layer all` |
+| "regenerate vhs tapes" | `"$SKILL_DIR/scripts/run.sh" --vhs all --update` |
+| "run ci tests" | `"$SKILL_DIR/scripts/run.sh" --ci` |
+| "spawn burndown plugin test" | `"$SKILL_DIR/scripts/run.sh" --plugin burndown` |
 
 ## Layers (quick reference)
 

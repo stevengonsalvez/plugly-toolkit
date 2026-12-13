@@ -6,6 +6,8 @@ user-invocable: true
 
 # Critique Command
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Brutally honest, constructive Distinguished-Engineer critique of an approach/implementation. Output: a structured JSON verdict in one `<output>` block, then saved to disk.
 
 ## When NOT to use
@@ -21,17 +23,16 @@ Brutally honest, constructive Distinguished-Engineer critique of an approach/imp
 
 ## Step 0: Prior-art check (MANDATORY, run first)
 
-Build `<QUERY>` = short summary of the approach + domain keywords (e.g. `event-sourced migration rollback strategy`). Run:
+Build `<QUERY>` = short summary of the approach + domain keywords (e.g. `event-sourced migration rollback strategy`).
 
-```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" "<QUERY>" --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 | recall result | Do this |
 |--------|---------|
 | Names a constraint / anti-pattern / prior decision relevant to the task | Surface it to the user BEFORE the main critique |
 | Nothing relevant | Proceed silently, don't mention the check |
-| Empty output OR non-zero exit | Treat as "no prior art" — never block, never call it an error (KB may be absent) |
+| Skill unavailable or empty output | Treat as "no prior art", never block (KB may be absent) |
+| Recall call errors | Report "recall failed: <reason>" in one line, continue without prior art |
 
 <!-- recall:end -->
 
@@ -67,7 +68,7 @@ uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" "<QUERY>" --limit 5 -
    | `REJECT` | Do not proceed as-is |
 
 4. **Emit** the critique as JSON inside one `<output>`…`</output>` block (schema below).
-5. **Save** to `{{HOME_TOOL_DIR}}/critiques/critique_[TIMESTAMP]_[TYPE].json` — `[TIMESTAMP]` = `date +%Y%m%dT%H%M%S`, `[TYPE]` = requested type. Run `mkdir -p {{HOME_TOOL_DIR}}/critiques` first.
+5. **Save** to `$AGENT_HOME/critiques/critique_[TIMESTAMP]_[TYPE].json` — `[TIMESTAMP]` = `date +%Y%m%dT%H%M%S`, `[TYPE]` = requested type. Run `mkdir -p $AGENT_HOME/critiques` first.
 
 ## Output schema (JSON inside `<output>` block)
 

@@ -1,11 +1,15 @@
 ---
 name: token-usage
-description: 'Show Claude Code token usage across sessions — daily, weekly, per-project, and per-session breakdowns. Parses {{HOME_TOOL_DIR}}/projects/**/*.jsonl for consumption data. Use when the user asks about token usage, costs, how many tokens were used, session statistics, or wants a usage report.'
+description: 'Show Claude Code token usage across sessions — daily, weekly, per-project, and per-session breakdowns. Parses the session transcripts under the harness projects directory (projects/**/*.jsonl) for consumption data. Use when the user asks about token usage, costs, how many tokens were used, session statistics, or wants a usage report.'
 user-invocable: true
 argument-hint: "[--days N] [--since YYYY-MM-DD] [--project NAME]"
 ---
 
 # Token Usage
+
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
+> Scripts run by absolute path from the installed skill directory (`$SKILL_DIR`), so the working directory stays where the user is.
 
 Analyze Claude Code token consumption across all sessions.
 
@@ -16,7 +20,11 @@ Analyze Claude Code token consumption across all sessions.
 Run the script and display the FULL output as-is:
 
 ```bash
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --format markdown [ARGS]
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/token-usage"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "token-usage skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
+python3 "$SKILL_DIR/scripts/token_usage.py" --format markdown [ARGS]
 ```
 
 Pass through any user-provided arguments (--days, --since, --project, --top-sessions).
@@ -24,23 +32,27 @@ Pass through any user-provided arguments (--days, --since, --project, --top-sess
 ### Examples
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/token-usage"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "token-usage skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
 # All time usage
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --format markdown
 
 # Last 7 days
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --days 7 --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --days 7 --format markdown
 
 # Since a specific date
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --since 2026-04-01 --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --since 2026-04-01 --format markdown
 
 # Filter to a specific project
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --project shotclubhouse --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --project shotclubhouse --format markdown
 
 # Top 20 costliest sessions
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --days 30 --top-sessions 20 --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --days 30 --top-sessions 20 --format markdown
 
 # JSON output (for piping to jq)
-python3 {{HOME_TOOL_DIR}}/skills/token-usage/scripts/token_usage.py --format json | jq '.grand_total'
+python3 "$SKILL_DIR/scripts/token_usage.py" --format json | jq '.grand_total'
 ```
 
 ## Display Instructions
@@ -60,11 +72,11 @@ After running the script:
 | `--project NAME` | Filter to project (substring match) | All projects |
 | `--top-sessions N` | Number of top sessions to show | 10 |
 | `--format text\|markdown\|json` | Output format | text |
-| `--projects-dir PATH` | Override projects directory | `{{HOME_TOOL_DIR}}/projects` |
+| `--projects-dir PATH` | Override projects directory | `$AGENT_HOME/projects` |
 
 ## Data Source
 
-Parses `{{HOME_TOOL_DIR}}/projects/**/*.jsonl` — Claude Code's session transcript files. Each `assistant` message contains a `usage` block with `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, and `output_tokens`.
+Parses `$AGENT_HOME/projects/**/*.jsonl` — Claude Code's session transcript files. Each `assistant` message contains a `usage` block with `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, and `output_tokens`.
 
 ## Integration with ainb-tui
 

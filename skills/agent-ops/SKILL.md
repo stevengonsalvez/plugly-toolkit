@@ -12,6 +12,8 @@ description: |
 
 # Agent Ops — SRE for AI Agents
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 ## Quick Reference
 
 | Pattern | Purpose |
@@ -27,8 +29,10 @@ description: |
 Set maximum spend per session or per agent:
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Check current session cost
-METRICS_FILE="$HOME/{{TOOL_DIR}}/metrics/costs.jsonl"
+METRICS_FILE="$AGENT_HOME/metrics/costs.jsonl"
 if [[ -f "$METRICS_FILE" ]]; then
     SESSION_ID="${CLAUDE_SESSION_ID:-default}"
     TOTAL=$(grep "$SESSION_ID" "$METRICS_FILE" | \
@@ -147,6 +151,8 @@ Quick command to check agent health:
 
 ```bash
 #!/usr/bin/env bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # agent-health.sh — Quick health check for running agents
 
 echo "=== Agent Health Dashboard ==="
@@ -159,7 +165,7 @@ echo ""
 
 # Cost metrics
 echo "## Cost Metrics (last 24h)"
-METRICS="$HOME/{{TOOL_DIR}}/metrics/costs.jsonl"
+METRICS="$AGENT_HOME/metrics/costs.jsonl"
 if [[ -f "$METRICS" ]]; then
     CUTOFF=$(date -u -v-24H +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%S)
     python3 -c "
@@ -185,7 +191,7 @@ echo ""
 # Disk usage
 echo "## Knowledge Base Size"
 du -sh "$HOME/.learnings/" 2>/dev/null || echo "  No knowledge base"
-du -sh "$HOME/{{TOOL_DIR}}/metrics/" 2>/dev/null || echo "  No metrics"
+du -sh "$AGENT_HOME/metrics/" 2>/dev/null || echo "  No metrics"
 ```
 
 ## Runbook: Common Agent Incidents
@@ -197,7 +203,7 @@ du -sh "$HOME/{{TOOL_DIR}}/metrics/" 2>/dev/null || echo "  No metrics"
 4. Restart with more specific instructions
 
 ### Cost Spike
-1. Check `{{HOME_TOOL_DIR}}/metrics/costs.jsonl` for recent sessions
+1. Check `$AGENT_HOME/metrics/costs.jsonl` for recent sessions
 2. Identify high-cost session IDs
 3. Set cost cap: `export AGENT_COST_CAP=2.00`
 4. Consider using haiku for sub-tasks: model parameter in Agent tool
@@ -209,7 +215,7 @@ du -sh "$HOME/{{TOOL_DIR}}/metrics/" 2>/dev/null || echo "  No metrics"
 4. Consider /reflect to capture the correction
 
 ### Swarm Coordination Failure
-1. Check team config: `cat {{HOME_TOOL_DIR}}/teams/*/config.json`
+1. Check team config: `cat $AGENT_HOME/teams/*/config.json`
 2. Verify task list: use TaskList tool
 3. Check for blocked tasks with unresolved dependencies
 4. Send broadcast to all agents if needed

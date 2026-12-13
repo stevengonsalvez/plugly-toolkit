@@ -24,11 +24,7 @@ Validate REQUIRES a plan with success criteria. No plan → ask for one or use `
 
 Before validating, recall prior learnings from the global knowledge base so we don't re-learn or re-decide something already captured:
 
-```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
-  "<QUERY>" \
-  --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 **Query construction for `/validate`**: the feature/change being validated + relevant verification keywords (e.g. `"OAuth callback validation edge cases"`).
 
@@ -36,7 +32,7 @@ uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
 
 - If a returned learning names a constraint, anti-pattern, or prior decision directly relevant to the task — surface it to the user BEFORE proceeding with this skill's main flow.
 - If nothing relevant returns — proceed silently, no need to mention the check.
-- Never block on recall failure. Empty output / non-zero exit is expected when the KB is absent or the subprocess errors — treat it as "no prior art found", not as an error.
+- Never block on recall. Skill unavailable or empty output means "no prior art found" (KB absent). A recall call that errors is reported in one line ("recall failed: <reason>"), then continue without prior art.
 
 <!-- recall:end -->
 

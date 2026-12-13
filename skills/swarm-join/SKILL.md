@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-join
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Join an existing swarm team as a worker agent.
 
 ## Usage
@@ -33,7 +35,9 @@ When you receive this command:
 
 2. **Validate Team Exists**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+   source "$AGENT_HOME/utils/swarm-lib.sh"
 
    if ! swarm_get_team "$TEAM_ID" > /dev/null 2>&1; then
      echo "Error: Team $TEAM_ID not found"
@@ -85,7 +89,7 @@ When you receive this command:
    echo "Agent Name: $AGENT_NAME"
    echo "Session: $AGENT_SESSION"
    echo ""
-   echo "Your inbox: {{HOME_TOOL_DIR}}/swarm/$TEAM_ID/inbox/$AGENT_NAME.jsonl"
+   echo "Your inbox: $SWARM_BASE_DIR/$TEAM_ID/inbox/$AGENT_NAME.jsonl"
    echo ""
    echo "Commands:"
    echo "  Check inbox:    /swarm-inbox"
@@ -97,11 +101,13 @@ When you receive this command:
 ## Example
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Join an existing team as agent-3
 /swarm-join swarm-1738585396 --as agent-3
 
 # List available teams first
-{{HOME_TOOL_DIR}}/utils/swarm-lib.sh list-teams
+$AGENT_HOME/utils/swarm-lib.sh list-teams
 ```
 
 ## Post-Join Behavior
@@ -119,7 +125,7 @@ As a team member, you must:
 1. **Monitor Your Inbox**
    ```bash
    # Your inbox location
-   {{HOME_TOOL_DIR}}/swarm/{team-id}/inbox/{agent-name}.jsonl
+   $SWARM_BASE_DIR/{team-id}/inbox/{agent-name}.jsonl
    ```
 
 2. **Execute Assigned Tasks**

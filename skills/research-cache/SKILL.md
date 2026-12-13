@@ -6,17 +6,19 @@ user-invocable: true
 
 # Research Cache
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Manage the global repository analysis cache used by the `/research` command.
 
 ## Overview
 
 The research cache stores analysis results from external repositories discovered during web research. This prevents re-analyzing the same repositories and speeds up research workflows.
 
-**Cache Location**: `{{HOME_TOOL_DIR}}/research-cache/`
+**Cache Location**: `$AGENT_HOME/research-cache/`
 
 **Cache Structure**:
 ```
-{{HOME_TOOL_DIR}}/research-cache/
+$AGENT_HOME/research-cache/
   <owner>-<repo>-<commit-short>/
     analysis.md          # Focused analysis document
     metadata.json        # Cache metadata (timestamps, query hash)
@@ -45,14 +47,16 @@ When the `/research` command discovers external repositories:
 ### View Cache Statistics
 
 ```bash
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" stats
 ```
 
 **Output**:
 ```
 Cache Statistics
 
-Directory: {{HOME_TOOL_DIR}}/research-cache
+Directory: $AGENT_HOME/research-cache
 
 Entries:
   Total:   15
@@ -71,16 +75,18 @@ Configuration:
 ### List Cache Entries
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # List valid entries only
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh list
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" list
 
 # Include expired entries
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh list --expired
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" list --expired
 ```
 
 **Output**:
 ```
-Cache Directory: {{HOME_TOOL_DIR}}/research-cache
+Cache Directory: $AGENT_HOME/research-cache
 
 CACHE KEY                      STATUS          CREATED              QUERY HASH
 ----------                     ------          -------              ----------
@@ -92,11 +98,10 @@ golang-go-i7j8k9l              EXPIRED         2025-12-20T09:15:00  3c1e5f2a
 ### Purge Expired Entries
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Purge only expired entries (older than max age)
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge
-
-# Force purge all entries
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" purge
 ```
 
 **Output**:
@@ -112,9 +117,11 @@ Purge Summary:
 ### Get Cached Analysis
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Get path to cached analysis
 CACHE_KEY="facebook-react-a1b2c3d"
-ANALYSIS_PATH=$(bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh get "$CACHE_KEY")
+ANALYSIS_PATH=$(bash "$AGENT_HOME/utils/repo-analysis-cache.sh" get "$CACHE_KEY")
 
 if [ $? -eq 0 ]; then
     echo "Found cached analysis: $ANALYSIS_PATH"
@@ -127,9 +134,11 @@ fi
 ### Check Cache Existence
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Check if cache entry exists
 CACHE_KEY="facebook-react-a1b2c3d"
-if bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists "$CACHE_KEY"; then
+if bash "$AGENT_HOME/utils/repo-analysis-cache.sh" exists "$CACHE_KEY"; then
     echo "Cache hit: $CACHE_KEY"
 else
     echo "Cache miss: $CACHE_KEY"
@@ -137,7 +146,7 @@ fi
 
 # Check with query hash matching
 QUERY_HASH="f3a8c91e"
-if bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists "$CACHE_KEY" "$QUERY_HASH"; then
+if bash "$AGENT_HOME/utils/repo-analysis-cache.sh" exists "$CACHE_KEY" "$QUERY_HASH"; then
     echo "Cache hit with matching query"
 else
     echo "Cache miss or query mismatch"
@@ -147,11 +156,13 @@ fi
 ### Generate Cache Key
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Generate cache key from repo URL and commit
 REPO_URL="https://github.com/facebook/react"
 COMMIT_HASH="a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0"
 
-CACHE_KEY=$(bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh key "$REPO_URL" "$COMMIT_HASH")
+CACHE_KEY=$(bash "$AGENT_HOME/utils/repo-analysis-cache.sh" key "$REPO_URL" "$COMMIT_HASH")
 echo "Cache key: $CACHE_KEY"
 # Output: facebook-react-a1b2c3d
 ```
@@ -182,7 +193,7 @@ Each cache entry includes `metadata.json`:
 
 1. **Regular Maintenance**: Run `purge` monthly to remove old entries
 2. **Disk Space**: Purge when cache size exceeds reasonable limits
-3. **Forced Purge**: Use `--force` when resetting research state
+3. **Resetting state**: Ask the user to delete the cache directory themselves; this skill never deletes it
 
 ### Cache Invalidation
 
@@ -195,17 +206,16 @@ Cache entries are automatically invalidated when:
 ### Manual Cache Management
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # View what's cached
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh list
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" list
 
 # Check stats before purging
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" stats
 
 # Purge expired only
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge
-
-# Force clean slate
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" purge
 ```
 
 ## Configuration
@@ -213,15 +223,17 @@ bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
 ### Environment Variables
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Override cache directory
 export CLAUDE_RESEARCH_CACHE="/custom/cache/path"
 
-# Default: {{HOME_TOOL_DIR}}/research-cache
+# Default: $AGENT_HOME/research-cache
 ```
 
 ### Cache Settings
 
-Edit `{{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh`:
+Edit `$AGENT_HOME/utils/repo-analysis-cache.sh`:
 
 ```bash
 # Cache TTL in seconds (7 days)
@@ -239,11 +251,13 @@ MAX_CACHE_AGE=$((30 * 24 * 60 * 60))
 
 **Check**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Verify cache exists
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" stats
 
 # Check if entry is valid
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists <cache-key>
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" exists <cache-key>
 ```
 
 **Fix**:
@@ -257,30 +271,29 @@ bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh exists <cache-key>
 
 **Check**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # View cache size
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" stats
 ```
 
 **Fix**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Purge expired entries
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge
-
-# Or force purge all
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh purge --force
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" purge
 ```
 
 ### Corrupted Cache Entry
 
 **Symptom**: Cache entry exists but cannot be read
 
-**Fix**:
+**Fix**: Report the entry path (`<cache dir>/<cache-key>`) to the user and ask them to delete it. This skill never removes cache directories itself. Then reinitialize:
 ```bash
-# Manually remove corrupted entry
-rm -rf {{HOME_TOOL_DIR}}/research-cache/<cache-key>
-
-# Reinitialize cache
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh init
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" init
 ```
 
 ## Integration with /research Command
@@ -313,12 +326,14 @@ No manual intervention required for normal research workflows.
 ### Batch Cache Operations
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Get all valid cache keys
-for cache_dir in {{HOME_TOOL_DIR}}/research-cache/*; do
+for cache_dir in "$AGENT_HOME"/research-cache/*; do
     if [ -f "$cache_dir/metadata.json" ]; then
         CACHE_KEY=$(basename "$cache_dir")
         AGE=$(jq -r '.created_at' "$cache_dir/metadata.json")
-        echo "$CACHE_KEY: created $(date -r $AGE)"
+        echo "$CACHE_KEY: created $(date -r "$AGE")"
     fi
 done
 ```
@@ -326,8 +341,10 @@ done
 ### Export Cache Statistics
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Export to JSON
-bash {{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh stats > cache-stats.txt
+bash "$AGENT_HOME/utils/repo-analysis-cache.sh" stats > cache-stats.txt
 
 # Parse for monitoring
 grep "Total:" cache-stats.txt
@@ -336,15 +353,17 @@ grep "Total:" cache-stats.txt
 ### Custom Cache Queries
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 # Find all React-related analyses
-grep -r "React" {{HOME_TOOL_DIR}}/research-cache/*/analysis.md
+grep -r "React" "$AGENT_HOME"/research-cache/*/analysis.md
 
 # Find analyses newer than N days
-find {{HOME_TOOL_DIR}}/research-cache -name "metadata.json" -mtime -7 -exec jq -r '.repo_url' {} \;
+find "$AGENT_HOME/research-cache" -name "metadata.json" -mtime -7 -exec jq -r '.repo_url' {} \;
 ```
 
 ## See Also
 
 - `/research` - Main research command that uses cache
 - `code-archaeologist` - Agent that generates cached analyses
-- `{{HOME_TOOL_DIR}}/utils/repo-analysis-cache.sh` - Cache utility script
+- `$AGENT_HOME/utils/repo-analysis-cache.sh` - Cache utility script

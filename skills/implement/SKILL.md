@@ -18,10 +18,7 @@ Execute an approved technical plan from `plans/`. Plans contain phases; each pha
 <!-- recall:begin -->
 Run before implementing so you don't re-decide something already captured:
 
-```bash
-uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
-  "<QUERY>" --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 - `<QUERY>` = current phase name + touched module names, e.g. `"auth middleware session token storage"`.
 - Skip if the calling `/plan` already ran recall.
@@ -30,7 +27,8 @@ uv run "{{HOME_TOOL_DIR}}/skills/recall/scripts/recall.py" \
   |--------|--------|
   | Learning names a constraint/anti-pattern/prior decision relevant to this task | Surface to user BEFORE proceeding |
   | Nothing relevant | Proceed silently, don't mention it |
-  | Empty output / non-zero exit | Treat as "no prior art" — never block, never call it an error |
+  | Skill unavailable / empty output | Treat as "no prior art", never block |
+  | Recall call errors | Report "recall failed: <reason>" in one line, continue without prior art |
 <!-- recall:end -->
 
 ## Step 1: Load the plan

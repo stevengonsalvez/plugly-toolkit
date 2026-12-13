@@ -247,7 +247,7 @@ Sessions talk to each other ONLY through the Plugly CLI, never through Claude's 
 For large/scrolled screenshots (height > 4000px), blurry text, or "focus on X" requests: use the `media-processing` skill (ImageMagick) to split into ~3000px sections, crop the relevant region, zoom 150%, and `-auto-level -adaptive-sharpen 0x1.5` before analyzing. Work in a temp dir and clean it up. Skip for small/clear images or when told "analyze as-is".
 </image_manipulation_protocol>
 
-@{{HOME_TOOL_DIR}}/skills/cost-aware-pipeline/SKILL.md
+@~/.claude/skills/cost-aware-pipeline/SKILL.md
 
 # Commit Hygiene
 
