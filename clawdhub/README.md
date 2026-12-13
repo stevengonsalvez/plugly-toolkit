@@ -6,7 +6,7 @@ ClawdHub-ready skill packages. Each subdirectory here is a published (or publish
 
 | Skill | Purpose |
 |-------|---------|
-| `reflect/` | The reflect plugin packaged for ClawdHub distribution (mirror of the agents-in-a-box repo's `plugins/reflect/`) |
+| `reflect/` | The reflect skill packaged for ClawdHub distribution (legacy name of plugly-memory, see stevengonsalvez/plugly-memory) |
 
 ## Adding a skill
 

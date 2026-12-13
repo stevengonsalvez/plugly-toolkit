@@ -240,12 +240,12 @@ Per-tool config trees (`claude-code-4.5/`, `codex/`, `copilot/`,
 `gemini/`, `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, …) and
 the shared `general-rules/` also live at the repo root.
 
-> The **reflect** Claude Code plugin and the **reflect-kb** retrieval CLI
-> are NOT in this repo: they live in the
-> [agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box)
-> monorepo (`plugins/reflect/` and `reflect-kb/`). `bootstrap.js` installs
-> reflect-kb via `uv tool install` by cloning that monorepo; see the
-> `installReflectKb()` function for details.
+> The **plugly-memory** Claude Code plugin and its retrieval CLI are NOT in
+> this repo: they live in
+> [stevengonsalvez/plugly-memory](https://github.com/stevengonsalvez/plugly-memory)
+> and replace the retired `reflect` plugin and `reflect-kb` CLI. Install with
+> `claude plugin marketplace add stevengonsalvez/plugly-memory && claude plugin install plugly-memory@plugly-memory`;
+> `scripts/fleet-install.sh` does this from `external-dependencies.yaml`.
 
 ### Skills at a glance (91 total, grouped by purpose)
 
