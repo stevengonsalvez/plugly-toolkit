@@ -27,15 +27,15 @@ Snapshot session state (git, todos, next steps) into a markdown file so another 
 
 ## Step 1 — Parse mode, set variables
 
-`{{TOOL_DIR}}` is substituted at deploy time by bootstrap.js to the project-relative tool dir (`.claude`) — NOT `~/.claude` (that is `{{HOME_TOOL_DIR}}`). Leave both tokens literal — never replace by hand. Then route: `standard` → Step 2, `agent` → Step 3.
+Handovers are written under the project-relative `.agents/handover/` directory, which is the same for every harness. Then route: `standard` → Step 2, `agent` → Step 3.
 
 ```bash
 MODE="standard"; AGENT_TASK=""; NOTES="${1:-}"
 if [[ "$1" == "--agent-spawn" ]]; then MODE="agent"; AGENT_TASK="${2:-}"; NOTES=""; fi
 DISPLAY_TIME=$(date +"%Y-%m-%d %H:%M:%S")
 FILENAME="handover-$(date +"%Y-%m-%d-%H-%M-%S").md"
-PRIMARY_LOCATION="{{TOOL_DIR}}/session/${FILENAME}"; BACKUP_LOCATION="./${FILENAME}"
-mkdir -p "{{TOOL_DIR}}/session"
+PRIMARY_LOCATION=".agents/handover/${FILENAME}"; BACKUP_LOCATION="./${FILENAME}"
+mkdir -p ".agents/handover"
 ```
 
 ## Step 2 — Standard handover content
@@ -128,7 +128,7 @@ $(git log --name-only -5 --oneline)
 
 ## Step 4 — Write both files
 
-The cwd backup survives if `{{TOOL_DIR}}` is on another volume or gets cleaned.
+The cwd backup survives if `.agents/handover` is on another volume or gets cleaned.
 
 ```bash
 # Bind the filled template for the active mode into CONTENT first — printf on an
@@ -146,9 +146,9 @@ echo "Handover -> $PRIMARY_LOCATION (backup: $BACKUP_LOCATION)"
 
 Gate — expect both files non-empty.
 - `git branch --show-current` empty → detached HEAD / not a repo. Leave Branch blank, continue (do NOT abort).
-- Write fails / file empty → confirm `{{TOOL_DIR}}/session` exists (Step 1 `mkdir`) and disk is writable, then retry.
+- Write fails / file empty → confirm `.agents/handover` exists (Step 1 `mkdir`) and disk is writable, then retry.
 
-**Output location (contract)**: primary `{{TOOL_DIR}}/session/handover-{timestamp}.md`, backup `./handover-{timestamp}.md`.
+**Output location (contract)**: primary `.agents/handover/handover-{timestamp}.md`, backup `./handover-{timestamp}.md`.
 
 ## Step 5 — Integration with spawn-agent (contract — do not change)
 

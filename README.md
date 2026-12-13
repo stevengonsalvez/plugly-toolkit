@@ -67,7 +67,7 @@ listed in [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change.
 
 | Repo | What it holds |
 |---|---|
-| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
+| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`.apm/agents/`), workflows, utilities, the `external-dependencies.yaml` manifest, the `bootstrap.js` legacy installer, and the generated `catalog.yaml`. |
 | [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) | The `ainb` TUI/CLI unit manager (Rust). Installs/browses skills from this repo as a pinned external source, generates the enriched `catalog-index.json` release asset, and ships the `reflect` plugin + `reflect-kb` retrieval CLI. |
 
 ---
@@ -98,24 +98,44 @@ See the agents-in-a-box repo for `ainb` install (homebrew tap or
 
 ## Install with `apm` (fleet hosts)
 
+One command installs the toolkit's skills, agents, hooks and plugins for Claude, Codex, Copilot, Gemini and
+Antigravity, and its skills for any harness that reads `~/.agents/skills` (OpenCode, Kimi Code):
+
 ```bash
-scripts/fleet-install.sh                  # skills + MCP via apm, plugins via native `claude plugin install`
-scripts/fleet-install.sh --plugins apm    # everything through apm, one tool
-scripts/fleet-install.sh --dry-run        # print what would run
+apm install -g stevengonsalvez/plugly-toolkit#<sha> -t claude,codex,copilot,gemini,antigravity,agent-skills
 ```
 
-Third-party entries in `apm/apm.yml` are pinned to a commit (`scripts/apm-pin.py` refreshes the pins from
-`~/.apm/apm.lock.yaml` after an `apm install -g`); pinned is not reviewed, so read a skill before trusting it
-with credentials (the Google Workspace, gogcli and cookie skills do touch them).
+`scripts/fleet-install.sh` does the same from a checkout, adds the context7 MCP server (declared in the
+`apm/apm.yml` wrapper), and installs natively the Claude plugins apm cannot carry (caveman, ponytail, egm, reflect,
+ainb-fleet, codex, caveman-stats):
+
+```bash
+scripts/fleet-install.sh                    # apm install -g at this checkout's commit, then native plugins
+scripts/fleet-install.sh --ref <sha>        # a specific full 40-hex commit of this checkout; its manifests decide what is installed
+scripts/fleet-install.sh --migrate-native   # first uninstall native copies of plugins apm now installs
+scripts/fleet-install.sh --dry-run          # print what would run
+```
+
+It refuses to run while a native copy of a plugin apm installs (godmode, beads, ...) still ships hooks, in any scope,
+because both copies would register them; `--migrate-native` removes user-scope copies (project and local scope copies
+are listed with the command to remove them) and puts them back if apm fails. Only plugins named by an `apm_dependency`
+in `external-dependencies.yaml` count as installed by apm; a skill-only dependency never hides a plugin. One run at a
+time (`flock`); a failed or interrupted run restores the previous `~/.apm/apm.yml`. `--plugins native|apm` is deprecated and
+ignored; `--plugins none` still skips the native plugins. Every entry in `apm.yml` is pinned to a commit
+(`scripts/apm-pin.py` refreshes the pins from `~/.apm/apm.lock.yaml` after an `apm install -g`, and CI runs
+`scripts/apm-pin.py --check apm.yml`, which also rejects branch, tag and short-sha refs); pinned is not reviewed, so read a skill before trusting it with credentials
+(the Google Workspace, gogcli and cookie skills do touch them).
+
+OpenCode is not a default target: apm would copy the Claude-format agents into `~/.config/opencode/agents`, and
+OpenCode rejects agents whose `tools` is not a name-to-boolean mapping (apm warns "OpenCode will reject this agent at
+load time"), while Claude Code reads that mapping as all tools. OpenCode still gets every skill from `~/.agents/skills`.
 
 Skills deliberately not installed by apm, so a diff against a long-lived host shows them as extra: the NanoClaw
 and OpenClaw sets (handled separately), plugin-owned skills (caveman, beads, higgsfield, cloudflare,
 browser-harness; Orca's own skills ship with Orca), the plugly project skills, and the machine-local
 `concertmaster`, `review-this` and `orca-model-fleet`. The fpl skills live in `stevengonsalvez/fpl`.
 
-`apm/apm.yml` holds the skills and MCP servers for Claude and Codex; `apm/plugins.apm.yml` is the apm
-alternative to the native plugin installs listed in `external-dependencies.yaml`. Use one plugin path per
-host. apm can only relocate a hook written as `"${CLAUDE_PLUGIN_ROOT}/path"`, so a plugin whose hooks build
+`apm.yml` at the repo root is the package; `apm/apm.yml` is the thin wrapper that adds the MCP servers. apm can only relocate a hook written as `"${CLAUDE_PLUGIN_ROOT}/path"`, so a plugin whose hooks build
 the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (see
 `plugins/godmode/scripts/gen-claude-codex-hooks.cjs`); the native runtimes keep reading `hooks/hooks.json`.
 
@@ -123,7 +143,7 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 
 ## Nix
 
-The flattened `skills/` and `agents/` trees are exposed as Nix packages:
+The flattened `skills/` and `.apm/agents/` trees are exposed as Nix packages:
 
 ```nix
 inputs.plugly-toolkit.url = "github:stevengonsalvez/plugly-toolkit";
@@ -197,7 +217,7 @@ by `ainb`).
 
 ```
 skills/                 91 skills: agent-invokable SKILL.md bundles
-agents/                 16 agents across 5 categories
+.apm/agents/            16 agents across 5 categories
 ├── (root)              distinguished-engineer, web-search-researcher
 ├── engineering/        code-archaeologist, code-reviewer, docs, perf, security, test-engineer
 ├── meta/               agentmaker (create new agents)
@@ -372,7 +392,7 @@ Continue only after `backup OK` or the skip message. `diff -r` proves file conte
 npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli
 ```
 
-**apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq` and `jq`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. That script can exit 0 even when `apm install -g` failed, so the next check is required.
+**apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq`, `jq`, `git` and `flock`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. The script exits non-zero when `apm install -g` fails (and restores your previous `~/.apm/apm.yml`); the next check is still required.
 
 **3. Check the new skill before calling the migration done.** It needs `SKILL.md` and the shipped `validate-findings.cjs` to be regular files (symlinks to regular files pass; a FIFO or other special file fails before `grep` can block on it), then looks for two markers from the pinned upstream `SKILL.md` that the old bundled skill lacks. A missing file or any `grep` error counts as failure:
 

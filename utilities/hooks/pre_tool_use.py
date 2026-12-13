@@ -12,6 +12,8 @@ import sys
 import re
 from pathlib import Path
 
+from utils.bounded_event_log import append_event
+
 # Langfuse integration (optional - no-op if not configured)
 _langfuse_enabled = os.getenv('LANGFUSE_ENABLED', 'false').lower() == 'true'
 if _langfuse_enabled:
@@ -124,24 +126,9 @@ def main():
         # every directory a session happened to run in.
         log_dir = Path.home() / '.claude' / 'logs'
         log_dir.mkdir(parents=True, exist_ok=True)
-        log_path = log_dir / 'pre_tool_use.json'
+        log_path = log_dir / 'pre_tool_use.jsonl'
         
-        # Read existing log data or initialize empty list
-        if log_path.exists():
-            with open(log_path, 'r') as f:
-                try:
-                    log_data = json.load(f)
-                except (json.JSONDecodeError, ValueError):
-                    log_data = []
-        else:
-            log_data = []
-        
-        # Append new data
-        log_data.append(input_data)
-        
-        # Write back to file with formatting
-        with open(log_path, 'w') as f:
-            json.dump(log_data, f, indent=2)
+        append_event(log_path, input_data)
 
         # Log to Langfuse (no-op if not configured)
         tracer = get_tracer()

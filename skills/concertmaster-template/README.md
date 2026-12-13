@@ -114,7 +114,7 @@ needs `telemetry.project_id` (a `p_<owner>` id), else the sink refuses every eve
 
 ## Adopt in a new project
 
-1. **Copy.** `cp -r {{HOME_TOOL_DIR}}/skills/concertmaster-template <repo>/.agents/skills/concertmaster`;
+1. **Copy.** `cp -r <path to this skill's directory> <repo>/.agents/skills/concertmaster`;
    set the frontmatter `name:` to `concertmaster` and rewrite the
    `description:` triggers for the project.
 2. **Configure.** `cp config.example.yaml config.yaml` and fill every key:

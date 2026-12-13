@@ -48,7 +48,7 @@
 
 1. **Load Session State**
    ```
-   Check {{TOOL_DIR}}/session/current-session.yaml
+   Check the project's session state file (`current-session.yaml`), if one exists
    ```
 
 2. **Verify Git Branch**

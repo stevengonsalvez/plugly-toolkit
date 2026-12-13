@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from datetime import datetime
 
+from utils.bounded_event_log import append_event
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
@@ -37,24 +39,9 @@ def log_user_prompt(session_id, input_data):
     # Ensure logs directory exists
     log_dir = Path("logs")
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / 'user_prompt_submit.json'
+    log_file = log_dir / 'user_prompt_submit.jsonl'
     
-    # Read existing log data or initialize empty list
-    if log_file.exists():
-        with open(log_file, 'r') as f:
-            try:
-                log_data = json.load(f)
-            except (json.JSONDecodeError, ValueError):
-                log_data = []
-    else:
-        log_data = []
-    
-    # Append the entire input data
-    log_data.append(input_data)
-    
-    # Write back to file with formatting
-    with open(log_file, 'w') as f:
-        json.dump(log_data, f, indent=2)
+    append_event(log_file, input_data)
 
 
 def validate_prompt(prompt):
@@ -94,21 +81,27 @@ def main():
         session_id = input_data.get('session_id', 'unknown')
         prompt = input_data.get('prompt', '')
         
-        # Log the user prompt
-        log_user_prompt(session_id, input_data)
+        # Validate first so a logging failure (disk full) cannot skip it
+        blocked_reason = None
+        if args.validate and not args.log_only:
+            is_valid, reason = validate_prompt(prompt)
+            if not is_valid:
+                blocked_reason = reason
+
+        try:
+            log_user_prompt(session_id, input_data)
+        except Exception:
+            pass
 
         # Log to Langfuse (no-op if not configured)
         tracer = get_tracer()
         if tracer:
             tracer.log_user_prompt(session_id, prompt)
 
-        # Validate prompt if requested and not in log-only mode
-        if args.validate and not args.log_only:
-            is_valid, reason = validate_prompt(prompt)
-            if not is_valid:
-                # Exit code 2 blocks the prompt with error message
-                print(f"Prompt blocked: {reason}", file=sys.stderr)
-                sys.exit(2)
+        if blocked_reason is not None:
+            # Exit code 2 blocks the prompt with error message
+            print(f"Prompt blocked: {blocked_reason}", file=sys.stderr)
+            sys.exit(2)
         
         # Add context information (optional)
         # You can print additional context that will be added to the prompt

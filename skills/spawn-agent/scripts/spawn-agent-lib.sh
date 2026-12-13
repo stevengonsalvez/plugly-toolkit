@@ -8,7 +8,8 @@
 set -euo pipefail
 
 # Constants
-AGENTS_DIR="${HOME}/.claude/agents"
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENTS_DIR="${AGENT_HOME}/agents"
 REGISTRY_FILE="${AGENTS_DIR}/registry.jsonl"
 ARCHIVED_DIR="${AGENTS_DIR}/archived"
 
@@ -29,7 +30,7 @@ ensure_agent_dirs() {
 # Returns: Path to transcript file or empty string if not found
 find_transcript_path() {
     local WORK_DIR="$1"
-    local PROJECTS_DIR="${HOME}/.claude/projects"
+    local PROJECTS_DIR="${AGENT_HOME}/projects"
 
     # Claude encodes paths by replacing / with - and removing leading slash
     # Example: /Users/foo/bar -> -Users-foo-bar

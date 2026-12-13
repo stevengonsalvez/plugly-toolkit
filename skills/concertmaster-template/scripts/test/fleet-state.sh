@@ -235,7 +235,7 @@ setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:30:00Z)"
 [ "$RC" = 0 ] && pass "check: exactly 30 minutes old is still fresh" || fail "boundary fresh" "rc=$RC"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:29:00Z)"
 OUT="$("$F" check --worktree name:lane-a 2>&1)"; RC=$?
-[ "$RC" = 1 ] && grep -q 'cm:state stale' <<<"$OUT" && grep -q 'act as freeze=on' <<<"$OUT" && pass "check: 31 minutes old is stale: act as freeze=on, post 'cm:blocked cm:state stale'" || fail "stale" "rc=$RC $OUT"
+[ "$RC" = 1 ] && grep -q 'cm:state stale;' <<<"$OUT" && grep -q 'act as freeze=on' <<<"$OUT" && pass "check: 31 minutes old is stale: act as freeze=on, post 'cm:blocked cm:state stale'" || fail "stale" "rc=$RC $OUT"
 CM_STATE_STALE_MIN=60 "$F" check --worktree name:lane-a >/dev/null 2>&1; RC=$?
 [ "$RC" = 0 ] && pass "fleet_state.stale_minutes / CM_STATE_STALE_MIN moves the limit" || fail "stale cfg" "rc=$RC"
 setcm "cm:running no state line here"
@@ -246,7 +246,7 @@ OUT="$("$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'invalid' <<<"$OUT" && pass "check: a malformed line is invalid, so BLOCK" || fail "invalid" "rc=$RC $OUT"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T11:00:00Z)"
 OUT="$("$F" check --worktree name:lane-a 2>&1)"; RC=$?
-[ "$RC" = 1 ] && grep -q 'future' <<<"$OUT" && pass "check: a line dated an hour in the future (clock skew) is not trusted" || fail "future" "rc=$RC $OUT"
+[ "$RC" = 1 ] && grep -q 'cm:state future;' <<<"$OUT" && pass "check: a line dated an hour in the future (clock skew) is not trusted" || fail "future" "rc=$RC $OUT"
 # the status text is "cm:state <status>;": a future line's BLOCK also names the stale blocker it posts, so a bare 'stale' match cannot tell the two apart
 grep -q 'stale' <<<"$OUT" && ! grep -q 'cm:state stale;' <<<"$OUT" && pass "check: the exact status 'cm:state stale;' tells a stale line from a future one (a bare 'stale' matches both)" || fail "status text" "$OUT"
 mv "$CMF" "$ROOT/cm.keep"
@@ -332,35 +332,35 @@ OUT="$(CM_SELF_HOST=host-b CM_FLEET_RETRY_S=0 "$F" check --worktree name:lane-a 
 # The wait and the clock, with a fake clock: `date -u +%FT%TZ` reads it, `sleep N` advances it by N and logs N. CM_NOW is unset
 # so the script reads the clock itself. The line (at=09:58) is 30 minutes old before the wait (fresh at a 30 minute limit)
 # and 32 minutes old after a 120 s wait (stale): the decision must use the clock AFTER the wait.
-# The clock path travels in the environment (FAKE_CLOCK), never inside the fake scripts, so no path is ever written into a
-# double-quoted string of generated code. The cases need GNU `date -d @<epoch>`; where it does not work (macOS) they are
-# skipped with a note, never counted as passed.
-CLK="$ROOT/clock"; FB="$ROOT/fakebin"; mkdir -p "$FB"; export FAKE_CLOCK="$CLK"
+# The clock file and the real date travel in the environment (FAKE_CLOCK, FAKE_REAL_DATE), so the fake date and sleep
+# scripts hold no path. The clock cases need GNU `date -d @<epoch>`; where it does not work (macOS) they are skipped with a
+# note, never counted as passed. The CM_FLEET_RETRY_S value cases need only the fake sleep and CM_NOW, so they run everywhere.
+CLK="$ROOT/clock"; FB="$ROOT/fakebin"; mkdir -p "$FB"; export FAKE_CLOCK="$CLK" FAKE_REAL_DATE="$(command -v date)"
 cat > "$FB/date" <<'FAKE'
 #!/usr/bin/env bash
-if [ "$*" = "-u +%FT%TZ" ]; then /bin/date -u -d "@$(cat "$FAKE_CLOCK")" +%FT%TZ; else exec /bin/date "$@"; fi
+if [ "$*" = "-u +%FT%TZ" ]; then "$FAKE_REAL_DATE" -u -d "@$(cat "$FAKE_CLOCK")" +%FT%TZ; else exec "$FAKE_REAL_DATE" "$@"; fi
 FAKE
 cat > "$FB/sleep" <<'FAKE'
 #!/usr/bin/env bash
 echo "$1" >> "$FAKE_CLOCK.sleeps"; echo $(( $(cat "$FAKE_CLOCK") + $1 )) > "$FAKE_CLOCK"
 FAKE
 chmod +x "$FB/date" "$FB/sleep"
-! grep -q "$ROOT" "$FB/date" "$FB/sleep" && pass "the fake date and sleep hold no path: the clock file comes from FAKE_CLOCK" || fail "fake clock" "a path is written into the fake scripts"
-if /bin/date -u -d @0 +%s >/dev/null 2>&1; then
-fakeclk() { /bin/date -u -d "$1" +%s > "$CLK"; : > "$CLK.sleeps"; }
+! grep -qF "$ROOT" "$FB/date" "$FB/sleep" && pass "the fake date and sleep hold no path: the clock file comes from FAKE_CLOCK" || fail "fake clock" "a path is written into the fake scripts"
+for v in 0:0 300:300 301:10 999:10 -1:10 1e9:10 ' 5':10 '5;id':10; do
+  echo 0 > "$CLK"; : > "$CLK.sleeps"; touch "$FX/host-b.fail-once"
+  env PATH="$FB:$PATH" CM_SELF_HOST=host-b CM_FLEET_RETRY_S="${v%%:*}" "$F" check --worktree name:lane-a >/dev/null 2>&1
+  [ "$(cat "$CLK.sleeps")" = "${v##*:}" ] && pass "CM_FLEET_RETRY_S='${v%%:*}' waits ${v##*:} s" || fail "m6b retry value '${v%%:*}'" "slept: $(cat "$CLK.sleeps")"
+done
+if "$FAKE_REAL_DATE" -u -d @0 +%s >/dev/null 2>&1; then
+fakeclk() { "$FAKE_REAL_DATE" -u -d "$1" +%s > "$CLK"; : > "$CLK.sleeps"; }
 fakeclk 2026-11-01T10:28:00Z; touch "$FX/host-b.fail-once"
 OUT="$(env -u CM_NOW PATH="$FB:$PATH" CM_STATE_STALE_MIN=30 CM_SELF_HOST=host-b CM_FLEET_RETRY_S=120 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cm:state stale;' <<<"$OUT" && [ "$(cat "$CLK.sleeps")" = 120 ] && pass "a line fresh before the retry wait and stale after it is stale, never GO (the clock is read again)" || fail "m6b clock after wait" "rc=$RC sleeps=$(cat "$CLK.sleeps") $OUT"
 fakeclk 2026-11-01T10:20:00Z; touch "$FX/host-b.fail-once"
 OUT="$(env -u CM_NOW PATH="$FB:$PATH" CM_STATE_STALE_MIN=30 CM_SELF_HOST=host-b CM_FLEET_RETRY_S=120 "$F" check --worktree name:lane-a 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "the same wait on a line still fresh after it: GO" || fail "m6b clock fresh" "rc=$RC $OUT"
-for v in 0:0 300:300 301:10 999:10 -1:10 1e9:10 ' 5':10 '5;id':10; do
-  fakeclk 2026-11-01T10:00:00Z; touch "$FX/host-b.fail-once"
-  env -u CM_NOW PATH="$FB:$PATH" CM_SELF_HOST=host-b CM_FLEET_RETRY_S="${v%%:*}" "$F" check --worktree name:lane-a >/dev/null 2>&1
-  [ "$(cat "$CLK.sleeps")" = "${v##*:}" ] && pass "CM_FLEET_RETRY_S='${v%%:*}' waits ${v##*:} s" || fail "m6b retry value '${v%%:*}'" "slept: $(cat "$CLK.sleeps")"
-done
 else
-  echo "note: the fake-clock cases are skipped here: date -d @0 does not work (not GNU date)"
+  echo "note: the two fake-clock cases are skipped here: date -d @0 does not work (not GNU date)"
 fi
 mv -f "$FX/host-b.json" "$FX/host-b.json.off"
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:58:00Z)"

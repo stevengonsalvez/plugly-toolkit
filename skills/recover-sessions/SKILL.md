@@ -6,6 +6,8 @@ user-invocable: true
 
 # /recover-sessions - Recover Orphaned Agent Sessions
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Recover agent sessions after tmux crash, system shutdown, or disconnect. Lists orphaned sessions (tmux dead, worktree exists), allows resuming with transcript, or cleanup.
 
 ## Usage
@@ -27,10 +29,14 @@ Recover agent sessions after tmux crash, system shutdown, or disconnect. Lists o
 set -euo pipefail
 
 # Source the spawn-agent library
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/../utils/spawn-agent-lib.sh"
+# Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SPAWN_SCRIPTS=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" ] && { echo "$(cd "$r" && pwd)/spawn-agent/scripts"; break; }; done)
+[ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+source "$SPAWN_SCRIPTS/spawn-agent-lib.sh"
 
-AGENTS_DIR="${HOME}/.claude/agents"
+AGENTS_DIR="${AGENT_HOME:-$HOME/.claude}/agents"
 ARCHIVED_DIR="${AGENTS_DIR}/archived"
 
 # Ensure directories exist
@@ -280,8 +286,8 @@ exit 0
 ## Notes
 
 - Orphaned sessions are detected by checking if tmux session exists for each metadata file
-- Resume requires a valid transcript file (stored by Claude at `{{HOME_TOOL_DIR}}/projects/`)
-- Archiving moves metadata to `{{HOME_TOOL_DIR}}/agents/archived/` - worktrees are NOT auto-removed
+- Resume requires a valid transcript file (stored by Claude at `$AGENT_HOME/projects/`)
+- Archiving moves metadata to `$AGENT_HOME/agents/archived/` - worktrees are NOT auto-removed
 - Use `/cleanup-agent-worktree` or manual git commands to remove worktrees after archiving
 
 ## Recovery Workflow

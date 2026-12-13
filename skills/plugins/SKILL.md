@@ -6,6 +6,8 @@ user-invocable: true
 
 # /plugins - Extension Manager
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Unified view and management of all external dependencies across the toolkit ecosystem.
 
 ## Subcommands
@@ -32,7 +34,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
     manual copy              manual copy             manual copy
          │                       │                       │
          ▼                       ▼                       ▼
-    {{HOME_TOOL_DIR}}/skills/       ~/.codex/skills/       ~/.copilot/skills/
+    $AGENT_HOME/skills/       ~/.codex/skills/       ~/.copilot/skills/
          │                       │                       │
          └───────────┬───────────┘───────────────────────┘
                      │
@@ -52,11 +54,11 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
          └───────────┬───────────┘
                      │
                      ▼
-              bootstrap.js             ◄── generates tool-specific output
+           apm install -g              ◄── deploys tool-specific output
                      │
           ┌──────────┼──────────┐
           ▼          ▼          ▼
-     {{HOME_TOOL_DIR}}/  ~/.codex/  ~/.copilot/
+     $AGENT_HOME/  ~/.codex/  ~/.copilot/
       skills/     skills/     skills/     ◄── ALL tools get ALL skills
           │          │          │
           ▼          ▼          ▼
@@ -74,7 +76,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
     │ skills/ │ skills/   │ only (not in repo)   │
     │                  │ + external-source  │                      │
     │ Deployed by      │ Deployed by        │ Installed by         │
-    │ bootstrap copy   │ setup-external.sh  │ tool-native command  │
+    │ apm install      │ setup-external.sh  │ tool-native command  │
     │                  │ (git clone)        │                      │
     └─────────────────┴────────────────────┴──────────────────────┘
 
@@ -85,7 +87,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
     1. Install skill via ANY tool ──► lands in ~/.{tool}/skills/
     2. /sync-learnings ──────────────► copies to skills/ (canonical)
     3. /plugins sync ────────────────► updates external-dependencies.yaml
-    4. bootstrap.js ─────────────────► deploys to ALL tools universally
+    4. apm install -g ───────────────► deploys to ALL tools universally
     5. Repeat from any tool
 ```
 
@@ -103,8 +105,8 @@ When adding a new skill, determine its type:
 
 | Source | Location | Format |
 |--------|----------|--------|
-| Claude Plugins | `{{HOME_TOOL_DIR}}/plugins/installed_plugins.json` | JSON |
-| Marketplaces | `{{HOME_TOOL_DIR}}/plugins/known_marketplaces.json` | JSON |
+| Claude Plugins | `$AGENT_HOME/plugins/installed_plugins.json` | JSON |
+| Marketplaces | `$AGENT_HOME/plugins/known_marketplaces.json` | JSON |
 | Bundled Skills | `skills/*/SKILL.md` | Markdown |
 | Unified Manifest | `external-dependencies.yaml` | YAML |
 
@@ -171,7 +173,7 @@ Add a new skill to the toolkit ecosystem. Handles all three skill types.
 
 ```
 /plugins add <name>                     # interactive — detects source
-/plugins add <name> --from {{HOME_TOOL_DIR}}/skills/<name>   # from installed skill
+/plugins add <name> --from $AGENT_HOME/skills/<name>   # from installed skill
 /plugins add <name> --from https://github.com/org/repo  # from git repo
 ```
 
@@ -188,7 +190,7 @@ Source provided?
   ├─ Git URL ──► Agent-skill
   │
   └─ No source ──► Scan all tool skill dirs for <name>:
-       {{HOME_TOOL_DIR}}/skills/<name>/
+       $AGENT_HOME/skills/<name>/
        ~/.codex/skills/<name>/
        ~/.copilot/skills/<name>/
        If found: use that path and re-enter detection
@@ -211,14 +213,14 @@ SKILL_FILE="<source>/SKILL.md"
 
 1. Copy skill directory to `skills/<name>/`
 2. Add entry to `external-dependencies.yaml` under `bundled-skills`
-3. Re-run `node toolkit/bootstrap.js` for each tool
+3. Install from the edited checkout so verification sees the local edits: `apm install -g "$PWD/skills/<name>"` (adds a local-path entry to `~/.apm/apm.yml`; remove it afterwards). The published `stevengonsalvez/plugly-toolkit` install only carries the change after the PR merges, so re-run `apm install -g stevengonsalvez/plugly-toolkit` then
 4. Verify skill appears in `~/.{tool}/skills/<name>/`
 
 **Agent-skill** (external git repo):
 
 1. Create stub `skills/<name>/SKILL.md` with `external-source:` frontmatter
 2. Add entry to `external-dependencies.yaml` under `agent-skills` with repo URL
-3. Re-run `node toolkit/bootstrap.js` for each tool
+3. Install from the edited checkout so verification sees the local edits: `apm install -g "$PWD/skills/<name>"` (adds a local-path entry to `~/.apm/apm.yml`; remove it afterwards). The published `stevengonsalvez/plugly-toolkit` install only carries the change after the PR merges, so re-run `apm install -g stevengonsalvez/plugly-toolkit` then
 4. Run `setup-external.sh` for each tool (or just git clone directly)
 5. Verify skill cloned into `~/.{tool}/skills/<name>/`
 
@@ -266,8 +268,8 @@ Update `external-dependencies.yaml` from current installed state.
 ### Workflow
 
 1. **Read Current State**
-   - Parse `{{HOME_TOOL_DIR}}/plugins/installed_plugins.json`
-   - Parse `{{HOME_TOOL_DIR}}/plugins/known_marketplaces.json`
+   - Parse `$AGENT_HOME/plugins/installed_plugins.json`
+   - Parse `$AGENT_HOME/plugins/known_marketplaces.json`
    - Scan `skills/*/SKILL.md`
 
 2. **Compare with Manifest**
@@ -421,8 +423,8 @@ If plugin changes detected:
 | File | Purpose |
 |------|---------|
 | `external-dependencies.yaml` | Unified manifest (versioned) |
-| `{{HOME_TOOL_DIR}}/plugins/installed_plugins.json` | Claude's plugin state |
-| `{{HOME_TOOL_DIR}}/plugins/known_marketplaces.json` | Registered marketplaces |
+| `$AGENT_HOME/plugins/installed_plugins.json` | Claude's plugin state |
+| `$AGENT_HOME/plugins/known_marketplaces.json` | Registered marketplaces |
 | `skills/*/SKILL.md` | Bundled skill definitions |
 
 ## Best Practices

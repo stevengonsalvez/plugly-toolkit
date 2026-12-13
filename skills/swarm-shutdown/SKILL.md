@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-shutdown
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Gracefully shutdown a swarm team with optional force flag.
 
 ## Usage
@@ -29,7 +31,12 @@ When you receive this command:
 
 1. **Broadcast Shutdown Message**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   source "$SWARM_LIB"
 
    echo "Initiating graceful shutdown of $TEAM_ID..."
 
@@ -48,8 +55,9 @@ When you receive this command:
 
 3. **Verify Agent Status**
    ```bash
-   # Check if agents have acknowledged
-   TEAM_DIR="{{HOME_TOOL_DIR}}/swarm/$TEAM_ID"
+   # Check if agents have acknowledged (same default as the swarm-create writer)
+   SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
+   TEAM_DIR="$SWARM_BASE_DIR/$TEAM_ID"
 
    for inbox in "$TEAM_DIR"/inbox/*.jsonl; do
      AGENT=$(basename "$inbox" .jsonl)
@@ -152,11 +160,11 @@ Phase 5: Updating team state...
   SHUTDOWN COMPLETE
 ================================================================
 
-  Team data preserved at: {{HOME_TOOL_DIR}}/swarm/swarm-1738585396/
+  Team data preserved at: $SWARM_BASE_DIR/swarm-1738585396/
 
   Options:
     Archive team:    swarm-lib.sh archive swarm-1738585396
-    View final state: cat {{HOME_TOOL_DIR}}/swarm/swarm-1738585396/team.json
+    View final state: cat $SWARM_BASE_DIR/swarm-1738585396/team.json
     Restart:         /swarm-create --epic bd-epic-123
 
 ================================================================
@@ -208,12 +216,6 @@ When agents receive a shutdown message, they should:
 ```bash
 # Move team to .archive/ directory
 swarm-lib.sh archive swarm-1738585396
-```
-
-### Delete Team
-```bash
-# Permanently remove team data
-rm -rf {{HOME_TOOL_DIR}}/swarm/swarm-1738585396
 ```
 
 ### Restart Team

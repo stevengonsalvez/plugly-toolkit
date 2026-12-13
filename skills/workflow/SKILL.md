@@ -6,6 +6,8 @@ user-invocable: true
 
 # Workflow
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 You are tasked with orchestrating the complete research->plan->implement workflow for a given task or requirement. This command manages the entire pipeline from initial research through implementation.
 
 ## Initial Setup
@@ -44,7 +46,7 @@ Before starting any workflow phase, check for persistent project state:
      ```bash
      mkdir -p .planning/phases .planning/todos
      ```
-   - Copy templates from `{{HOME_TOOL_DIR}}/templates/planning/` to `.planning/`
+   - Copy templates from `$AGENT_HOME/templates/planning/` to `.planning/`
    - Guide user through filling in PROJECT.md (vision + constraints)
    - If no: Continue with standard workflow (backward compatible)
 

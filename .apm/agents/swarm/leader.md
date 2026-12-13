@@ -33,7 +33,7 @@ Find ready work and assign to idle agents:
 bd ready --unassigned --json
 
 # Assign to idle agent via inbox message
-source .claude/utils/swarm-lib.sh
+source <swarm-orchestration skill>/scripts/swarm-lib.sh
 swarm_send_message "$TEAM_ID" "leader" "agent-1" "task" \
   '{"task_id": "bd-task-007", "action": "start", "context": "Implement user auth endpoint"}'
 ```

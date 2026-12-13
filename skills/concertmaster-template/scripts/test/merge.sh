@@ -23,16 +23,17 @@ L="$ROOT/calls.log"
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/gh" <<GH
 #!/usr/bin/env bash
-if [ "\$1 \$2" = "api graphql" ]; then printf '%s\n' "\$*" >> "$ROOT/api.log"
+if [ "\$1 \$2" = "api graphql" ]; then printf '%s\n' "\$*" >> "$ROOT/api.log"; printf '%s\n' "\${GH_TOKEN:-}" >> "$ROOT/api.env"
   case "\$*" in *dequeuePullRequest*) exit "\${GH_DEQ_RC:-0}" ;; esac
   [ -z "\${GH_API_RC:-}" ] || exit "\$GH_API_RC"
-  if [ -r "$ROOT/q.json" ]; then cat "$ROOT/q.json"; else echo '{"data":{"repository":{"pullRequest":{"id":"PR_n1","autoMergeRequest":null,"mergeQueueEntry":null}}}}'; fi; exit 0
+  if [ -r "$ROOT/q.json" ]; then cat "$ROOT/q.json"; else echo '{"data":{"repository":{"pullRequest":{"id":"PR_n1","state":"OPEN","headRefOid":"0123456789abcdef0123456789abcdef01234567","autoMergeRequest":null,"mergeQueueEntry":null}}}}'; fi; exit 0
 fi
 if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_TOKEN:-}" > "$ROOT/view.env"; printf '%s|' "\$@" >> "$ROOT/view.args"; echo >> "$ROOT/view.args"
   # view.seq, when it has lines, answers one read per line (OPEN, then MERGED ...); else view.json answers every read
   if [ -s "$ROOT/view.seq" ]; then head -n 1 "$ROOT/view.seq"; sed -i 1d "$ROOT/view.seq"; exit 0; fi; [ -z "\${GH_NOTICE:-}" ] || echo "a notice from gh" >&2; [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
-printf '%s\n' "\$@" > "\${CM_TEST_ARGV:-$ROOT/gh.argv}"; printf '%s\n' "\$*" >> "$L"
+printf '%s\n' "\$@" > "\${CM_TEST_ARGV:-$ROOT/gh.argv}"; printf '%s\n' "\$*" >> "$L"; printf '%s %s\n' "\${GH_TOKEN:-}" "\$*" >> "$ROOT/tok.log"
 [ -z "\${GH_MERGE_RUN:-}" ] || exec bash "\$GH_MERGE_RUN"
+case "\$*" in *--disable-auto*) exit "\${GH_DISABLE_RC:-0}" ;; esac   # the disarm call answers apart from the merge
 exit "\${GH_MERGE_RC:-0}"
 GH
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %s\n' "$L" > "$ROOT/bin/rec"
@@ -49,7 +50,7 @@ merge:
   env_prefix: "${5:-}"
   gates: { evidence: "$1", ready_value: "${READY_V-MERGE_READY}", ci_gate: "$2", verify_merged: "$4" }
 CFG
-  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/api.log"; rm -f -- "$ROOT/q.json"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; : > "$ROOT/view.seq"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
+  export CM_CONFIG="$ROOT/config.yaml"; : > "$L"; : > "$ROOT/api.log"; : > "$ROOT/api.env"; : > "$ROOT/tok.log"; rm -f -- "$ROOT/q.json"; : > "$ROOT/view.args"; : > "$ROOT/rv.args"; : > "$ROOT/view.seq"; view MERGED "$H"   # the PR read after the merge: MERGED at this head unless a test says otherwise
 }
 H=0123456789abcdef0123456789abcdef01234567
 TOK=ghp_abcdefghijklmnop0123456789   # a fake token, never real
@@ -121,17 +122,17 @@ J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'not merged at this head' <<<"$OUT" && ! grep -q '^merged #' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(wc -l < "$ROOT/view.args")" = 3 ] \
   && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
-  && grep -qx 'disarm: nothing armed or queued' <<<"$OUT" && [ "$(tail -n 1 <<<"$OUT")" = "REFUSED #12: merge (not merged at this head)" ] \
+  && grep -qx "disarm: nothing armed or queued (PR head ${H:0:12})" <<<"$OUT" && grep -qx 'api graphql -f query=.* -f o=Acme -f r=app -F n=12' "$ROOT/api.log" && [ "$(tail -n 1 <<<"$OUT")" = "REFUSED #12: merge (not merged at this head)" ] \
   && pass "a merge command that exits 0 but leaves the PR open (a merge queue) is read 3 times, then exit 3: no verify, nothing journaled" || fail "ok but open" "rc=$RC reads=$(wc -l < "$ROOT/view.args") $OUT"
 # an OPEN PR is disarmed before exit 3: taken out of a merge queue, auto-merge turned off, each failure said and still exit 3
-qj() { printf '{"data":{"repository":{"pullRequest":{"id":"%s","autoMergeRequest":%s,"mergeQueueEntry":%s}}}}\n' "$1" "$2" "$3" > "$ROOT/q.json"; }
+qj() { printf '{"data":{"repository":{"pullRequest":{"id":"%s","state":"%s","headRefOid":"%s","autoMergeRequest":%s,"mergeQueueEntry":%s}}}}\n' "$1" "${4:-OPEN}" "${5:-$H}" "$2" "$3" > "$ROOT/q.json"; }   # qj <id> <auto> <queue> [state] [head]
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null '{"id":"MQE_1"}'
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && grep -qx 'disarm: removed from the merge queue' <<<"$OUT" && grep -q 'dequeuePullRequest.* -f id=PR_n1$' "$ROOT/api.log" && ! grep -q -- '--disable-auto' "$L" \
+[ "$RC" = 3 ] && grep -qx "disarm: removed from the merge queue (PR head ${H:0:12})" <<<"$OUT" && grep -q 'dequeuePullRequest.* -f id=PR_n1$' "$ROOT/api.log" && ! grep -q -- '--disable-auto' "$L" \
   && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] && pass "a PR left in a merge queue is dequeued, then exit 3 and nothing journaled" || fail "dequeue" "rc=$RC $OUT $(cat "$ROOT/api.log")"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && grep -qx 'disarm: auto-merge turned off' <<<"$OUT" && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+[ "$RC" = 3 ] && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
   && pass "a PR armed for auto-merge has it turned off, then exit 3" || fail "disable auto" "rc=$RC $OUT $(cat "$L")"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"
 OUT="$(GH_API_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
@@ -142,16 +143,70 @@ OUT="$(GH_DEQ_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q '^disarm: FAIL the PR is still in the merge queue' <<<"$OUT" && pass "a dequeue that fails is said, still exit 3" || fail "dequeue fail" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj 'PR n1;x' null '{"id":"MQE_1"}'
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
-[ "$RC" = 3 ] && grep -q '^disarm: FAIL the PR is in a merge queue and its id is unreadable' <<<"$OUT" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+[ "$RC" = 3 ] && grep -qx "disarm: FAIL the PR is in a merge queue (PR head ${H:0:12}) and its id is unreadable: look now" <<<"$OUT" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
   && pass "a queued PR whose id is not a plain node id is never sent to the dequeue call" || fail "bad node id" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && [ ! -s "$ROOT/api.log" ] && ! grep -q '^disarm' <<<"$OUT" && pass "a merged PR is never disarmed (no queue read)" || fail "no disarm when merged" "rc=$RC $OUT"
+# armed and queued together, with an env_prefix token: both undone, every disarm call carries the token and the right PR
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V" "GH_TOKEN=fixture-token-3"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' '{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" && grep -qx "disarm: removed from the merge queue (PR head ${H:0:12})" <<<"$OUT" \
+  && grep -qx 'api graphql -f query=.* -f o=Acme -f r=app -F n=12' "$ROOT/api.log" && grep -q 'pullRequest(number:$n){id state headRefOid autoMergeRequest{enabledAt} mergeQueueEntry{id}}' "$ROOT/api.log" \
+  && [ "$(sort -u "$ROOT/api.env")" = fixture-token-3 ] && [ "$(wc -l < "$ROOT/api.env")" = 2 ] \
+  && grep -qx 'fixture-token-3 pr merge 12 -R Acme/app --disable-auto' "$ROOT/tok.log" \
+  && pass "armed and queued together: both undone, each call with the env_prefix token, the PR's repo and number, the query asks state and head" || fail "armed and queued" "rc=$RC $OUT $(cat "$ROOT/api.log" "$ROOT/api.env" "$ROOT/tok.log")"
+# a merge command that failed while the PR stays OPEN is disarmed too
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null
+OUT="$(GH_MERGE_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^merge: FAIL' <<<"$OUT" && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" \
+  && pass "a failed merge command with the PR still OPEN is disarmed, then exit 3" || fail "failed merge disarm" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null
+OUT="$(GH_DISABLE_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q "^disarm: FAIL auto-merge is still armed (PR head ${H:0:12}).*look now$" <<<"$OUT" && pass "a --disable-auto that fails is said (look now), still exit 3" || fail "disable fail" "rc=$RC $OUT"
+# the PR was closed (or the queue landed it) between the last read and the disarm query: even with an arm and a queue entry
+# still reported, nothing is touched and the state is named
+for st in CLOSED MERGED; do
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' '{"id":"MQE_1"}' "$st" "$H"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 3 ] && grep -qx "disarm: the PR is now $st at ${H:0:12}, nothing disarmed: look now" <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+    && ! grep -qE '^disarm: (auto-merge turned off|removed from the merge queue)' <<<"$OUT" \
+    && pass "a PR now $st at the disarm query, still armed and queued, is named (look now), nothing undone" || fail "not open at disarm $st" "rc=$RC $OUT"
+done
+# a state or head that does not read as one is never trusted: an unreadable state disarms nothing, a head that is not 40 hex
+# (here token-shaped) is printed as unknown and never echoed
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' '{"id":"MQE_1"}' open "$H"   # lower case: never a state GitHub sends
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: the PR is now unknown at ${H:0:12}, nothing disarmed: look now" <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" && ! grep -q dequeuePullRequest "$ROOT/api.log" \
+  && pass "a state that does not read as one (lower case open) is named unknown, nothing undone" || fail "state unknown" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null OPEN "$TOK"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx 'disarm: auto-merge turned off (PR head unknown)' <<<"$OUT" && ! grep -q 'ghp_' <<<"$OUT" \
+  && pass "a head that is not 40 hex is printed as unknown, never echoed" || fail "head unknown" "rc=$RC $OUT"
+# two JSON documents from the query are refused as read_pr refuses them: nothing undone
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null; cat "$ROOT/q.json" "$ROOT/q.json" > "$ROOT/q2.json"; mv -- "$ROOT/q2.json" "$ROOT/q.json"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL auto-merge and the merge queue could not be read' <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" \
+  && pass "a disarm answer of two JSON documents is not read, nothing undone" || fail "two documents" "rc=$RC $OUT"
+# the state check runs in the C locale: in a locale where [A-Z] matches an accented letter, OP\303\211N is still not a state
+BITE=""; for l in $(locale -a 2>/dev/null); do LC_ALL="$l" bash -c '[[ "$1" =~ ^[A-Z]$ ]]' _ $'\303\211' 2>/dev/null && { BITE="$l"; break; }; done
+if [ -n "$BITE" ]; then
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null $'OP\303\211N' "$H"
+  OUT="$(LC_ALL="$BITE" "$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 3 ] && grep -qx "disarm: the PR is now unknown at ${H:0:12}, nothing disarmed: look now" <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" \
+    && pass "an accented state is unknown under $BITE too (the disarm checks run in the C locale)" || fail "disarm locale" "rc=$RC $OUT"
+else printf 'NOTE no locale here lets [A-Z] match an accented letter: the disarm C-locale case cannot bite on this host\n'; fi
+# the disarm names the PR's own head: one a person armed at another head is said so
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null OPEN fedcba9876543210fedcba9876543210fedcba98
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: auto-merge turned off (PR head fedcba987654)" <<<"$OUT" && pass "the disarm line names the PR's own head" || fail "disarm head" "rc=$RC $OUT"
 J0="$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')"
-cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; rm -f -- "$ROOT/view.json"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; rm -f -- "$ROOT/view.json"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' '{"id":"MQE_1"}'
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && ! grep -q '^verify 12' "$L" && [ "$(cat "$CM_HOME"/lanes/*/* 2>/dev/null | grep -c 'merged #12')" = "$J0" ] \
-  && pass "a merge command that exits 0 whose PR cannot be read is exit 3, outcome unknown: no verify, nothing journaled" || fail "ok but unread" "rc=$RC $OUT"
+  && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" && grep -qx "disarm: removed from the merge queue (PR head ${H:0:12})" <<<"$OUT" \
+  && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" && grep -q 'dequeuePullRequest.* -f id=PR_n1$' "$ROOT/api.log" \
+  && pass "a merge command that exits 0 whose PR cannot be read is disarmed, then exit 3, outcome unknown: no verify, nothing journaled" || fail "ok but unread" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; printf '{"state":"OPEN","headRefOid":"%s"}\n{"state":"MERGED","headRefOid":"%s"}\n' "$H" "$H" > "$ROOT/view.json"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && pass "a PR read that holds two JSON objects is exit 3, outcome unknown (never the last one)" || fail "two objects" "rc=$RC $OUT"
@@ -559,10 +614,18 @@ for c in 137 142; do
   OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
   [ "$RC" = 1 ] && grep -q '^evidence: FAIL timed out after' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "an evidence step that exits $c is named timed out" || fail "evidence timeout $c" "rc=$RC $OUT"
 done
-# a step that ignores TERM is still bounded: SIGKILL 10 s after the timeout, named timed out
+# the kill grace is merge.sh's own: a step never sees CM_TIMEOUT_KILL_S, unset in the caller or exported there
+cfg "$GOOD_E" 'echo kill=${CM_TIMEOUT_KILL_S-unset} >> '"$L" "$GOOD_M" "$GOOD_V"
+OUT="$(env -u CM_TIMEOUT_KILL_S "$M" 12 "$H" 2>&1)"; RC=$?; OUT2="$(CM_TIMEOUT_KILL_S=30 "$M" 12 "$H" 2>&1)"; RC2=$?
+[ "$RC" = 0 ] && [ "$RC2" = 0 ] && [ "$(grep -c '^kill=unset$' "$L")" = 2 ] && ! grep -q '^kill=[0-9]' "$L" \
+  && pass "the kill grace never reaches a step's environment" || fail "kill grace env" "rc=$RC/$RC2 $(grep '^kill=' "$L") $OUT $OUT2"
+# a step that ignores TERM is still bounded: SIGKILL 10 s after the timeout, named timed out, and no shell job notice or
+# source line reaches the output (stdout and stderr are both read here). The bound is wall clock around the whole run (about
+# 11 s measured): it tells a 10 s grace from a 30 s one, not from a 20 s one.
 cfg "$GOOD_E" "trap '' TERM; sleep 60" "$GOOD_M" "$GOOD_V"
 t0=$(date +%s); OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?; t1=$(date +%s)
-[ "$RC" = 1 ] && grep -q '^ci gate: FAIL timed out after 1s' <<<"$OUT" && [ $((t1 - t0)) -lt 40 ] && ! grep -q '^pr merge' "$L" \
+[ "$RC" = 1 ] && grep -q '^ci gate: FAIL timed out after 1s (exit 137)' <<<"$OUT" && [ $((t1 - t0)) -ge 10 ] && [ $((t1 - t0)) -le 25 ] && ! grep -q '^pr merge' "$L" \
+  && ! grep -qE 'Killed|CM_TIMEOUT_KILL_S|cm_timeout' <<<"$OUT" \
   && pass "a step that ignores TERM is killed after the grace and named timed out ($((t1 - t0))s)" || fail "term ignored" "rc=$RC $((t1 - t0))s $OUT"
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?

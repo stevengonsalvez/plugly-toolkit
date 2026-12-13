@@ -4,7 +4,9 @@ Cross-project learnings extracted from Claude Code sessions via the `/reflect` c
 
 ## Setup
 
-1. Copy `session/reflect-state.yaml` to `{{HOME_TOOL_DIR}}/session/reflect-state.yaml`
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
+1. Copy `session/reflect-state.yaml` to `$AGENT_HOME/session/reflect-state.yaml`
 2. Set `auto_reflect: true` to enable automatic reflection on context limit
 3. Run `/reflect on` in a Claude Code session to enable
 
@@ -33,7 +35,7 @@ Cross-project learnings extracted from Claude Code sessions via the `/reflect` c
 
 ```
 # Project-level (versioned with repo)
-{{TOOL_DIR}}/reflections/
+<project-agent-dir>/reflections/
 ├── 2026-01-18_10-30-00.md
 ├── 2026-01-18_14-45-00.md
 ├── index.md
@@ -41,7 +43,7 @@ Cross-project learnings extracted from Claude Code sessions via the `/reflect` c
     └── {skill-name}/SKILL.md
 
 # Global (cross-project)
-{{HOME_TOOL_DIR}}/reflections/
+$AGENT_HOME/reflections/
 ├── by-project/{project}/
 ├── by-agent/{agent}/learnings.md
 ├── index.md

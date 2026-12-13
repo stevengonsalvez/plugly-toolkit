@@ -236,7 +236,7 @@ Messages are stored as JSONL (one JSON object per line):
 
 ## Library Functions
 
-The core library is at `.claude/utils/swarm-lib.sh`:
+The core library ships with this skill at `scripts/swarm-lib.sh` (sibling swarm skills locate the installed copy by absolute path into `$SWARM_LIB`, so the project stays the working directory). It reads `AGENT_HOME` (default `$HOME/.claude`) and keeps team state under `$SWARM_BASE_DIR` (default `$PWD/.agents/swarm`, or `$PWD/.claude/swarm` when only that one exists):
 
 ### Team Management
 
@@ -412,10 +412,10 @@ If you used worktree isolation, merge agent branches back:
 
 ```bash
 # Merge all agent branches to current branch
-bash .claude/utils/swarm-lib.sh merge-worktrees swarm-1738585396
+bash scripts/swarm-lib.sh merge-worktrees swarm-1738585396
 
 # Keep worktrees after merge (for debugging)
-bash .claude/utils/swarm-lib.sh merge-worktrees swarm-1738585396 --no-delete
+bash scripts/swarm-lib.sh merge-worktrees swarm-1738585396 --no-delete
 
 # Check what was merged
 git log --oneline -10
@@ -425,8 +425,8 @@ git log --oneline -10
 
 ```
 .claude/
-├── utils/
-│   └── swarm-lib.sh           # Core library functions
+├── skills/swarm-orchestration/scripts/
+│   └── swarm-lib.sh           # Core library functions (shipped with this skill)
 ├── commands/
 │   ├── swarm-create.md        # Create swarm command
 │   ├── swarm-join.md          # Join swarm command

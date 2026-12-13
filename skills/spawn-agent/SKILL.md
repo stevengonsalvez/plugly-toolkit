@@ -6,6 +6,8 @@ user-invocable: true
 
 # /spawn-agent - Spawn Claude Agent in tmux Session
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Spawn a Claude Code agent in a separate tmux session with optional handover context.
 
 > **Prefer `ainb run` for coding work in a git repo.** See `/coding-agent`
@@ -113,8 +115,12 @@ if [ "$WITH_WORKTREE" = true ]; then
     TASK_SLUG=$(echo "$TASK" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 -]//g' | tr -s ' ' '-' | cut -c1-40 | sed 's/-$//')
 
     # Source worktree utilities
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    source "$SCRIPT_DIR/../utils/git-worktree-utils.sh"
+    # Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
+    AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+    case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+    SPAWN_SCRIPTS=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" ] && { echo "$(cd "$r" && pwd)/spawn-agent/scripts"; break; }; done)
+    [ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+    source "$SPAWN_SCRIPTS/git-worktree-utils.sh"
 
     # Create worktree with task slug
     echo "Creating isolated git worktree..."
@@ -253,32 +259,19 @@ echo "To kill session:"
 echo "  tmux kill-session -t $SESSION"
 echo ""
 
-# Source spawn-agent-lib for enhanced metadata functions
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/../utils/spawn-agent-lib.sh" ]; then
-    source "$SCRIPT_DIR/../utils/spawn-agent-lib.sh"
+# Source spawn-agent-lib for enhanced metadata functions (fail loud: no silent fallback)
+# Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SPAWN_SCRIPTS=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" ] && { echo "$(cd "$r" && pwd)/spawn-agent/scripts"; break; }; done)
+[ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+source "$SPAWN_SCRIPTS/spawn-agent-lib.sh"
 
-    # Save enhanced metadata with transcript path support
-    save_agent_metadata "$SESSION" "$TASK" "$WORK_DIR" "$WITH_HANDOVER" "$WITH_WORKTREE" "$AGENT_BRANCH"
+# Save enhanced metadata with transcript path support
+save_agent_metadata "$SESSION" "$TASK" "$WORK_DIR" "$WITH_HANDOVER" "$WITH_WORKTREE" "$AGENT_BRANCH"
 
-    # Try to update transcript path after a brief delay (transcript may not exist immediately)
-    (sleep 5 && update_agent_transcript "$SESSION" "$WORK_DIR" 2>/dev/null) &
-else
-    # Fallback: save basic metadata if library not found
-    mkdir -p /.claude/agents
-    cat > /.claude/agents/${SESSION}.json <<EOF
-{
-  "session": "$SESSION",
-  "task": "$TASK",
-  "directory": "$WORK_DIR",
-  "created": "$(date -Iseconds)",
-  "status": "running",
-  "with_handover": $WITH_HANDOVER,
-  "with_worktree": $WITH_WORKTREE,
-  "worktree_branch": "$AGENT_BRANCH"
-}
-EOF
-fi
+# Try to update transcript path after a brief delay (transcript may not exist immediately)
+(sleep 5 && update_agent_transcript "$SESSION" "$WORK_DIR" 2>/dev/null) &
 
 exit 0
 ```
@@ -346,10 +339,10 @@ tmux send-keys -t "$SESSION" C-m
 - Agent runs in tmux session named `agent-{timestamp}`
 - Use `tmux attach -t agent-{timestamp}` to monitor
 - Use `tmux send-keys` to send additional prompts
-- Metadata saved to `{{HOME_TOOL_DIR}}/agents/agent-{timestamp}.json`
+- Metadata saved to `$AGENT_HOME/agents/agent-{timestamp}.json`
 - **Session Recovery**: If tmux dies (crash/shutdown), use `/recover-sessions` to resume
 - Transcript path tracked for `--resume` capability
-- Session events logged to `{{HOME_TOOL_DIR}}/agents/registry.jsonl`
+- Session events logged to `$AGENT_HOME/agents/registry.jsonl`
 - Robust readiness detection with 30s timeout
 - Multi-line input handled correctly via line-by-line sending
 - Verification that task was received and processing started
