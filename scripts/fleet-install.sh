@@ -276,13 +276,27 @@ else
   mv -f "$new" "$dst" || { rm -f "$new"; die "could not install $dst"; }
   swapped=1
   log="$work/apm.log"
-  apm install -g 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+  # No wrapping: rich wraps to $COLUMNS when output is piped, and a wrapped key cannot be trusted (see the parse below).
+  COLUMNS=1000 TERM=dumb NO_COLOR=1 apm install -g 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
   if [ "$rc" != 0 ]; then
-    # apm 0.29.0 re-fetches and fails its own integrity check on the root package (its plugin
-    # normalization rewrites apm.yml in apm_modules). Retry with --update only when that is the sole mismatch.
-    keys="$(tr '\n' ' ' <"$log" | sed 's/  */ /g' | grep -oE 'Content hash mismatch for [^ :]+' | sed 's/.* //' | sort -u)"
-    if [ "$keys" = "stevengonsalvez/plugly-toolkit" ]; then
-      echo "fleet-install: known root-package hash mismatch, retrying with --update" >&2
+    # apm 0.29.0 re-fetches and fails its own integrity check on our own packages: the root, or one of our subpath plugins
+    # whose lockfile entry predates a toolkit change. Retry with --update only when EVERY mismatched key is ours.
+    # Parse line by line, never join lines: a joined wrap could glue 'plugly-toolkit' to '-evil/x'. Every occurrence of
+    # 'mismatch' must be a complete 'Content hash mismatch for <key>:' on one line; a wrapped or truncated one refuses.
+    pat='Content hash mismatch for [^ :]+(:| --)'
+    seen="$(grep -oi 'mismatch' "$log" | wc -l)"
+    full="$(grep -oE "$pat" "$log" | wc -l)"
+    keys="$(grep -oE "$pat" "$log" | sed -E 's/^Content hash mismatch for //; s/(:| --)$//' | sort -u)"
+    own=1
+    [ -n "$keys" ] && [ "$seen" -eq "$full" ] || own=0
+    while IFS= read -r key; do
+      case "$key" in
+        stevengonsalvez/plugly-toolkit | stevengonsalvez/plugly-toolkit/?*) ;;   # anchored and case-sensitive: no lookalike repo or owner
+        *) own=0 ;;
+      esac
+    done <<<"$keys"
+    if [ "$own" = 1 ]; then
+      echo "fleet-install: known own-package hash mismatch (${keys//$'\n'/ }), retrying with --update" >&2
       apm install -g --update; rc=$?
     fi
   fi
