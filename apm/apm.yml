@@ -1,8 +1,8 @@
 # Thin wrapper: one dependency on the root package (skills, agents, hooks, plugins) plus the MCP servers, which are
 # declared here because apm refuses a package that declares MCP when the only target has no MCP client.
 # Copy to ~/.apm/apm.yml and run `apm install -g` (scripts/fleet-install.sh does this), or run
-#   apm install -g stevengonsalvez/plugly-toolkit
-# for everything except the MCP servers.
+#   apm install -g stevengonsalvez/plugly-toolkit#<sha>
+# for everything except the MCP servers. fleet-install.sh pins the dependency below to this checkout's commit (--ref).
 name: ainb-fleet-user
 version: 0.2.0
 targets: [claude, codex, copilot, gemini, antigravity, opencode, agent-skills]
