@@ -228,7 +228,7 @@ tick:
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
     - { name: watch-check, cmd: 'scripts/watch-check.sh' }   # a dead or missing event watch (lane-watch, pr-watch): re-arm it; it exits 1 every tick until lane-watch is armed
     - { name: unlinked-prs, needs: [rate], cmd: 'scripts/unlinked-prs.sh', requires: [gh] }
-    - { name: review-plan, needs: [rate], cmd: 'scripts/review-plan.sh audit', requires: [gh, jq] }   # an `OPUS xN` line: a PR with 2 or more Opus reviews (owner rule: one per PR); read only
+    - { name: review-plan, needs: [rate], cmd: 'scripts/review-plan.sh audit', requires: [gh, jq] }   # an `OPUS xN` line: a PR with 2 or more Opus reviews (owner rule: one per PR); read only; a PR unchanged since the last run is not read again
     - { name: automations, cmd: 'scripts/automations-audit.sh', requires: [cli] }
     - { name: journal-rotate, cmd: 'scripts/lane-journal.sh rotate' }
     - { name: lessons-due, cmd: 'scripts/lessons-recon.sh --due' }
@@ -422,7 +422,8 @@ owner:
 # the threat model and the full acceptance list; later rounds read the delta only. At the cap the concertmaster writes
 # the residual risk on the PR and proceeds, or stops; it never opens another round. The rule the template runs is TWO
 # rounds (round 1: Opus and Codex on the full diff; round 2: one review of the fix delta by Sonnet, agy or Codex; only one
-# Opus review per PR, ever), so max_rounds is the counter's ceiling and the rule does not reach it. [script]
+# Opus review per PR, ever), so max_rounds is the counter's ceiling and the rule does not reach it. No hook enforces the Opus rule:
+# scripts/review-plan.sh (plan before a review, audit in the tick) is the guard. [script]
 review:
   max_rounds: 3                    # [script] whole number, 1 or more; env CM_REVIEW_MAX_ROUNDS wins
   journal_lane: pr-sweeper         # [script] the merging lane whose journal holds the review ids review-verdict.sh counts

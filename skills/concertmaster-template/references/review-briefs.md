@@ -19,7 +19,7 @@ below stop that.
 The template runs TWO rounds (owner rule, 2026-12-13). Round 1 is one Opus review and one Codex review of the full diff. The author fixes
 every Critical and Major finding (and the cheap Minors) in ONE push. Round 2 is ONE review of the fix delta by the concertmaster's pick of
 a Sonnet `code-reviewer` (`model sonnet`), `/agy:reviewer` or `/codex:review`, and the last. **Only one Opus review per PR, ever** (the owner may
-ask for another; `scripts/review-plan.sh plan <repo> <pr>` counts them and says who reviews next). A tests-only or docs-only delta after a review gets a compare read by the concertmaster and no review.
+ask for another; `scripts/review-plan.sh plan <repo> <pr>` counts them and says who reviews next). A tests-only or docs-only delta after a review gets a compare read by the concertmaster and no review (its grammar: `references/lanes.md` § Review of record step 4).
 
 `review.max_rounds` (default 3) in the config is the ceiling of the round counter, and the two-round rule never reaches it. Before a review starts, the merging lane (pr-sweeper) records it:
 

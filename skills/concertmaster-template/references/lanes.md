@@ -862,12 +862,14 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    fixes); it gets the previous verdict and the delta only (`references/review-briefs.md`, reviewer brief). **Only one Opus
    review per PR, ever**; the owner may ask for another. After round 2 the concertmaster rules each remaining point from the
    code and a security Critical goes to the owner (`scripts/owner-ask.sh`). A tests-only or docs-only delta after a review gets
-   a compare read by the concertmaster and no review.
+   a compare read by the concertmaster and no review: it clears the gate honestly, in its own grammar (step 4), never as a CLEAN
+   with no read behind it.
 3. Post ONE findings comment per head, after the round's reviewers returned (round 1: both families, or Codex is noted unavailable, step 4; round 2: the one reviewer): first line
    `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass), then
    every finding of the round's reviewers, each tagged with its family and severity, and a line `reviewer: opus` when an Opus review
    is in it (round 1) or `reviewer: sonnet|agy|codex` (round 2): `scripts/review-plan.sh` counts Opus reviews from that line, and
-   runs before every review (`review-plan.sh plan <repo> <pr>`). When the two families disagree on a
+   runs before every review (`review-plan.sh plan <repo> <pr>`). A verdict that only POINTS at another PR's combined list (one list
+   for a pair of PRs) carries the same `reviewer:` line on each covered PR: the count of a PR is what its own record says. When the two families disagree on a
    finding, the comment carries the ruling on its own line, `ruling: <finding>: stands|dropped, <the evidence read in
    the code>`, so the author gets one list and never two that contradict.
 4. Then the machine line, a comment of its own, exactly:
@@ -882,6 +884,21 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
    Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
    source of this grammar.
+
+   **A compare read** (a tests-only or docs-only delta after a review: you read `git diff <reviewed-head>..<head>` and find no
+   code change) has its own grammar and is journaled like any review (step 5): the findings comment
+
+   ```text
+   Review verdict @<head>: CLEAN
+   reviewer: compare-read
+   compared: <reviewed-head>..<head>
+   ```
+
+   (then what you read, in a line or two) and the machine line `in-session review: compare-read APPROVED at <the 40-character head>`.
+   `scripts/review-verdict.sh` accepts it only when there is exactly one `compared:` line (12 to 40 hex each, outside a code
+   fence), its right side is this head, and its left side is a head with a journal entry of its own whose findings comment is a real
+   review (a verdict line, and not itself a compare read); anything else prints `COMPARE-INVALID` and blocks. The gate reports it
+   as `codex=DEGRADED` (the word the callers pin). A delta that touches code is a review, never a compare read.
 5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
    so the merging lane never accepts a verdict or machine line it did not
    post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal
