@@ -50,7 +50,7 @@ When called, this command will:
    ```
 
 5. **Store Service Mapping**
-   - Save to `${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json`:
+   - Save to `${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json` (a legacy `${AGENT_HOME:-$HOME/.claude}/tailscale-services.json` is moved there once):
    ```json
    {
      "root_service": {
@@ -148,6 +148,17 @@ auto_detect_dev_server() {
     fi
 }
 
+# Registry path (XDG). Migrates once from the legacy harness-home location.
+services_file() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
+    local old="${AGENT_HOME:-$HOME/.claude}/tailscale-services.json"
+    mkdir -p "$(dirname "$f")"
+    if [ ! -f "$f" ] && [ -f "$old" ]; then
+        mv "$old" "$f"
+    fi
+    printf '%s' "$f"
+}
+
 expose_service() {
     local PORT=$1
     local SERVICE_NAME=$2
@@ -199,10 +210,10 @@ expose_service() {
     tailscale serve --set-path ${PATH_NAME} --bg http://localhost:${PORT}
 
     # Save to tracking file
-    SERVICES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
+    local SERVICES_FILE
+    SERVICES_FILE="$(services_file)"
 
     # Create file if doesn't exist
-    mkdir -p "$(dirname "$SERVICES_FILE")"
     if [ ! -f "$SERVICES_FILE" ]; then
         echo '{"root_service": null, "services": []}' > "$SERVICES_FILE"
     fi
@@ -239,20 +250,24 @@ list_services() {
     tailscale serve status
 
     # Show tracked services
-    if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json" ]; then
+    local SERVICES_FILE
+    SERVICES_FILE="$(services_file)"
+    if [ -f "$SERVICES_FILE" ]; then
         echo ""
         echo "📋 Service Registry:"
-        jq -r '.services[] | "  \(.name): \(.direct) (path: \(.path))"' "${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
+        jq -r '.services[] | "  \(.name): \(.direct) (path: \(.path))"' "$SERVICES_FILE"
     fi
 }
 
 # Remove service
 unexpose_service() {
     local PATH_OR_PORT=$1
+    local SERVICES_FILE
+    SERVICES_FILE="$(services_file)"
 
     if [[ "$PATH_OR_PORT" =~ ^[0-9]+$ ]]; then
         # It's a port, find the path
-        PATH_NAME=$(jq -r ".services[] | select(.port == \"$PATH_OR_PORT\") | .path" "${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json")
+        PATH_NAME=$(jq -r ".services[] | select(.port == \"$PATH_OR_PORT\") | .path" "$SERVICES_FILE")
     else
         PATH_NAME="$PATH_OR_PORT"
     fi
@@ -266,7 +281,7 @@ unexpose_service() {
     tailscale serve clear ${PATH_NAME}
 
     # Remove from tracking
-    jq "del(.services[] | select(.path == \"$PATH_NAME\"))" "${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json" > "${SERVICES_FILE}.tmp" && mv "${SERVICES_FILE}.tmp" "$SERVICES_FILE"
+    jq "del(.services[] | select(.path == \"$PATH_NAME\"))" "$SERVICES_FILE" > "${SERVICES_FILE}.tmp" && mv "${SERVICES_FILE}.tmp" "$SERVICES_FILE"
 
     echo "✅ Service removed from ${PATH_NAME}"
 }
