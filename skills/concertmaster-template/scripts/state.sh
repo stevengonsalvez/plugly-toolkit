@@ -77,7 +77,7 @@ break_stale() {
 release() { [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ] || return 0; rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }
 lock() {
   local n=0 holder
-  HAVE_MVT=0; mv -T -- /nonexistent-cm-1 /nonexistent-cm-2 2>&1 | grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' || HAVE_MVT=1
+  HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
   while ! take; do
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a writer that died

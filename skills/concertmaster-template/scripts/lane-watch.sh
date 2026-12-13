@@ -72,7 +72,7 @@ LOCK="$DIR/lane-watch.lock"
 alive_watch() { cm_watch_pid "${1:-}" '(^|/)lane-watch\.sh$'; }
 # GNU ln and mv take -T (never into a directory); without it (BSD) a name that exists is checked first. Probed in the C
 # locale, and every failure below is judged by the filesystem, never by the text of a message (it may be translated).
-GNU_T=1; LC_ALL=C ln -sT -- 1 /nonexistent-cm-1/x 2>&1 | LC_ALL=C grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' && GNU_T=0
+GNU_T=0; cm_takes_T ln && GNU_T=1
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 # mklock <pid> <path>: 0 created; 1 the name exists; 2 another failure (no space, no permission), already warned.
 # A name that existed when ln failed and was removed before the check (another starter broke it) is tried again.

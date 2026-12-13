@@ -24,6 +24,18 @@ cm_warn() { printf 'concertmaster: %s\n' "$*" >&2; }
 cm_proc_root() {
   if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_PROC_ROOT:-}" ]; then printf '%s' "$CM_PROC_ROOT"; else printf '/proc'; fi
 }
+# cm_takes_T <ln|mv>: 0 when the command takes -T (GNU coreutils), 1 when it refuses the option (BSD, macOS), 2 for
+# another command. The probe's output is captured before it is matched: in a `cmd | grep -q` pipe under pipefail the
+# pipe takes the probe's own failure (it always fails, on a path that does not exist), so BSD read as GNU (#300).
+cm_takes_T() {
+  local out
+  case "${1:-}" in
+    ln) out="$(LC_ALL=C ln -sT -- 1 /nonexistent-cm-1/x 2>&1)" ;;
+    mv) out="$(LC_ALL=C mv -T -- /nonexistent-cm-1 /nonexistent-cm-2 2>&1)" ;;
+    *) return 2 ;;
+  esac
+  ! LC_ALL=C grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' <<<"$out"
+}
 
 # cm_claude_pids <proc-root> [pgrep options]: pids of real claude agents, one per line. `pgrep -x claude`
 # matches the process NAME (comm) only, and Claude Code's Bash tool runs its embedded grep and find helpers
