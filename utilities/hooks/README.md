@@ -9,7 +9,7 @@ These files live canonically here in `utilities/hooks/` and are synced to `~/.cl
 | Hook | Event | Purpose |
 |---|---|---|
 | `notification.py` | Notification | Log notification, optionally announce via TTS |
-| `stop.py` | Stop | Optional chat copy (`--chat`, off by default), cost-track, optional Langfuse close, optional TTS completion |
+| `stop.py` | Stop | Save chat, cost-track, optional Langfuse close, optional TTS completion |
 | `subagent_stop.py` | SubagentStop | Same as stop, scoped to a subagent |
 | `session_start.py` | SessionStart | Load session context, optional Langfuse trace start |
 | `pre_tool_use.py` | PreToolUse | Pre-tool gates / logging |
