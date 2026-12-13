@@ -140,7 +140,8 @@ apm 0.29.0 can fail a second run with `Content hash mismatch` on our own package
 `stevengonsalvez/plugly-toolkit` or one of its subpaths, the script moves `~/.apm/apm.lock.yaml` aside and runs a plain
 `apm install -g` once more. It never runs `apm install -g --update`: that run once deleted the deployed skills of our own
 plugins. Any other failure, including a mismatch on a third-party package, is final after one apm call. After the
-reinstall, a third-party package that kept its resolved commit but changed its content hash in the new lock refuses the run.
+reinstall, any third-party package whose resolved commit or content hash differs from the backed-up lock refuses the run
+and restores the backup, unless the selected ref's `apm.yml` pins that dependency to exactly the new resolved commit (a pin bump).
 
 Before anything changes, the script copies (`cp -a`) the skill and agent dirs of every target in the manifest
 (`~/.claude/skills`, `~/.agents/skills`, `~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/...`, ...), the apm lock

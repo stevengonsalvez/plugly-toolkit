@@ -308,21 +308,52 @@ one_apm_call() { [ "$(grep -c '^apm install' "$CALLS")" -eq 1 ]; }
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
-@test "after an own mismatch, a third-party package whose hash changed under the same commit refuses and restores the lock" {
+# the commit the ref's apm.yml pins for a third-party dependency the stub lock carries (vercel-labs/agent-skills)
+tp_pin() { grep -o 'vercel-labs/agent-skills#[0-9a-f]\{40\}' "$FIX/apm.yml" | head -1 | sed 's/.*#//'; }
+
+# an own mismatch: one failing apm call, then one reinstall. A refusal after the reinstall makes no further call.
+two_apm_calls() { [ "$(grep -c '^apm install -g$' "$CALLS")" -eq 2 ]; }
+
+@test "after an own mismatch, a third-party hash that changed under the same commit refuses and restores" {
   seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
   APM_MODE=mismatch-subpath APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   [[ "$output" == *"vercel-labs/agent-skills"* ]]
   absent "--update"
-  [ "$(grep -c '^apm install -g$' "$CALLS")" -eq 2 ]   # one reinstall, then the refusal: no loop
+  two_apm_calls
   lock_old
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
-@test "after an own mismatch, a third-party package whose pin moved may have a new hash" {
+@test "after an own mismatch, a third-party commit that moved without a matching pin at the ref refuses and restores" {
+  seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
+  for hash in sha256:tp1 sha256:tp2; do   # a moved commit refuses whether or not the hash changed with it
+    : >"$CALLS"
+    APM_MODE=mismatch-subpath APM_TP_COMMIT=ddd APM_TP_HASH=$hash run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"vercel-labs/agent-skills"* ]]
+    absent "--update"
+    two_apm_calls
+    lock_old
+    [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
+  done
+}
+
+@test "after an own mismatch, a third-party commit that moved to a different commit than the ref pins refuses" {
   seed_lock
-  APM_MODE=mismatch-subpath APM_TP_COMMIT=ddd APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
+  pin="$(tp_pin)"; [ -n "$pin" ]
+  other="${pin:0:39}$([ "${pin:39:1}" = 0 ] && echo 1 || echo 0)"
+  APM_MODE=mismatch-subpath APM_TP_COMMIT=$other APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  lock_old
+}
+
+@test "after an own mismatch, a third-party commit that moved to exactly the commit the ref pins is a pin bump and is allowed" {
+  seed_lock
+  pin="$(tp_pin)"; [ -n "$pin" ]
+  APM_MODE=mismatch-subpath APM_TP_COMMIT=$pin APM_TP_HASH=sha256:tp2 run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
+  two_apm_calls
   lock_new
 }
 

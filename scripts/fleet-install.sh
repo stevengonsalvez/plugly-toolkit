@@ -21,7 +21,7 @@
 # first. If apm fails, a skill or agent is lost, or the run is interrupted, all of it is restored from that backup; a run killed outright is
 # undone from the journal at the next start. A hash mismatch that names only our own packages moves the lock aside and runs a plain
 # apm install -g once more (never --update: apm 0.29.0 then deleted the deployed skills of our own plugins); any third-party package
-# that kept its commit but changed its hash refuses the run. After apm succeeds, every skill (folder with a SKILL.md) and agent
+# whose commit or hash changed, unless the ref pins exactly the new commit, refuses the run. After apm succeeds, every skill (folder with a SKILL.md) and agent
 # file that was healthy before and is gone or broken now is a loss, unless one of our own packages dropped it at the selected ref
 # (read with git ls-tree) or --accept-drop names it. Each uninstall is journaled (~/.apm/.fleet-install.journal) before it
 # runs; rollback reinstalls every journaled plugin that is no longer installed, and a journal left by a killed run blocks the next.
@@ -331,15 +331,19 @@ dropped_by_ref() {
   if [ "$1" = skills ]; then ! has "$3" "$work/now.skills" && has "$3" "$work/prev.skills"
   else ! has "$3" "$work/now.agents.$2" && { has "$3" "$work/now.agents.any" || has "$3" "$work/prev.agents.any"; }; fi
 }
-# tp_changes <old lock> <new lock>: third-party packages (any repo but ours) that kept their resolved commit and changed their hash.
+# tp_changes <old lock> <new lock>: third-party packages (any repo but ours) whose resolved_commit or content_hash differs between the
+# backed-up lock and the new one, unless the selected ref's apm.yml pins that dependency to exactly the new resolved commit (a legitimate
+# pin bump). A hash that changed under the same commit is never legitimate. Keys are repo_url[/virtual_path], lower-cased.
 tp_changes() {
   yq -o=json '.dependencies // []' "$1" >"$work/lock-old.json" && yq -o=json '.dependencies // []' "$2" >"$work/lock-new.json" || return 2
-  jq -rn --slurpfile o "$work/lock-old.json" --slurpfile n "$work/lock-new.json" '
-    def k: "\(.repo_url)|\(.virtual_path // "")";
+  jq 'map(strings | select(contains("#")) | {(sub("#.*$";"") | ascii_downcase): sub("^[^#]*#";"")}) | add // {}' "$work/deps.json" >"$work/pins.json" || return 2
+  jq -rn --slurpfile o "$work/lock-old.json" --slurpfile n "$work/lock-new.json" --slurpfile pins "$work/pins.json" '
+    def k: ("\(.repo_url)" + (if (.virtual_path // "") != "" then "/\(.virtual_path)" else "" end)) | ascii_downcase;
     def third: select((.repo_url // "" | ascii_downcase) != "stevengonsalvez/plugly-toolkit");
     ($n[0] | map(third | {(k): .}) | add // {}) as $new
-    | $o[0][] | third | k as $key | select($new[$key] != null)
-    | select(($new[$key].resolved_commit // "") == (.resolved_commit // "") and ($new[$key].content_hash // "") != (.content_hash // ""))
+    | $o[0][] | third | k as $key | select($new[$key] != null) | $new[$key] as $nw
+    | select(((.resolved_commit // "") != ($nw.resolved_commit // "")) or ((.content_hash // "") != ($nw.content_hash // "")))
+    | select(((.resolved_commit // "") == ($nw.resolved_commit // "")) or (($pins[0][$key] // "") != ($nw.resolved_commit // "")) or (($nw.resolved_commit // "") == ""))
     | $key' || return 2
 }
 
@@ -499,13 +503,14 @@ else
     fi
   fi
   [ "$rc" = 0 ] || die "apm install -g failed (exit $rc)"
-  # The reinstall may have re-resolved third-party packages. Their pins are not ours to change: any third-party entry that kept its
-  # resolved commit and changed its hash refuses the run, and the backup is restored.
+  # The reinstall may have re-resolved third-party packages. Their pins are not ours to change: any third-party entry whose
+  # resolved commit or hash differs from the backed-up lock refuses the run and the backup is restored, unless the selected ref's
+  # apm.yml pins that dependency to exactly the new resolved commit (a legitimate pin bump).
   if [ "$lockmoved" = 1 ] && [ "$hadlock" = 1 ]; then
     [ -e "$alock" ] || die "apm install -g left no $alock to compare with the previous one"
     tp_changes "$bkdir/apm.lock.yaml" "$alock" >"$work/tp-changed.txt"; r=$?
     [ "$r" = 0 ] || die "cannot compare the third-party hashes in $alock with the previous lock"
-    [ ! -s "$work/tp-changed.txt" ] || die "the reinstall changed the hash of third-party package(s) that kept their commit: $(tr '\n' ' ' <"$work/tp-changed.txt")"
+    [ ! -s "$work/tp-changed.txt" ] || die "the reinstall changed third-party package(s) the selected ref does not pin to the new commit: $(tr '\n' ' ' <"$work/tp-changed.txt")"
   fi
   # Loss check: a healthy skill or agent before that is gone or broken now is a loss, unless one of our own packages dropped it
   # at the selected ref, or --accept-drop names it. The names are printed and the backup is put back.
