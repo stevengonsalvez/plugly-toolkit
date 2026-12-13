@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # brief-dod.sh (test): the definition-of-done rule (SKILL.md hard rule 31). Structure only (every marked brief template
 # in references/lanes.md ends with the DONE: and NOT DONE: placeholder lines) plus behaviour cases for
