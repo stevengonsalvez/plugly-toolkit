@@ -175,8 +175,9 @@ Ensure the following files exist before Langfuse tracing will work:
     ~/.claude/hooks/pre_tool_use.py
     ~/.claude/hooks/post_tool_use.py
 
-These are typically deployed by the toolkit bootstrap process. Run the toolkit
-installer or copy them manually from the repository.
+apm does not install them. Run `scripts/install-home-config` from the toolkit
+checkout (it never overwrites an existing file) or copy them manually from
+`utilities/hooks/` in the repository.
 ```
 
 ### Step 5: Test Connection

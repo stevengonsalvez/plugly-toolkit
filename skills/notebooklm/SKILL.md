@@ -7,6 +7,6 @@ external-source: https://github.com/PleasePrompto/notebooklm-skill
 # NotebookLM Research Assistant
 
 This is a reference stub for the external agent-skill. The actual skill is installed
-via `setup-external.sh` (git clone) to `~/.{tool}/skills/notebooklm/`.
+as a pinned apm dependency (`apm install -g`, see `apm.yml`) into `~/.{tool}/skills/notebooklm/`.
 
 See the [source repo](https://github.com/PleasePrompto/notebooklm-skill) for full documentation.

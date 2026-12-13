@@ -101,9 +101,9 @@ Notes:
 
 `settings.json` (no `.local`) IS synced — canonical shared config; neutralize paths.
 
-### Files bootstrap will NOT redeploy over (`PRESERVE_IF_EXISTS`)
+### Files the archived installer did NOT redeploy over (`PRESERVE_IF_EXISTS`)
 
-Legacy behaviour of the superseded `bootstrap.js` (pre-cleanup copy at tag and branch `archive/pre-apm-cleanup`); kept as the reference list of machine-owned files that a deploy must not overwrite.
+Legacy behaviour of the superseded `bootstrap.js` (pre-cleanup copy at tag and branch `archive/pre-apm-cleanup`); kept as the reference list of machine-owned files that a deploy must not overwrite. `scripts/install-home-config` keeps the same rule: it copies only what is missing and never overwrites.
 
 Keyed **per tool**, not by bare filename:
 
@@ -115,9 +115,9 @@ Keyed **per tool**, not by bare filename:
 
 Everything else still deploys normally.
 
-On a machine that already has one of these, bootstrap keeps the live file and prints what it skipped,
-naming the differing top-level keys for JSON. It keeps exactly **one** backup
-(`<file>.pre-bootstrap-backup-<stamp>`, older ones pruned) and writes **no** backup when the live file
+On a machine that already had one of these, the archived installer kept the live file and printed what it skipped,
+naming the differing top-level keys for JSON. It kept exactly **one** backup
+(`<file>.pre-bootstrap-backup-<stamp>`, older ones pruned) and wrote **no** backup when the live file
 is byte-identical to the repo copy or was authored by that same run — otherwise routine re-runs would
 pile up full copies of a file holding `env` vars and hook commands.
 
@@ -165,7 +165,7 @@ A skill appearing in `external-dependencies.yaml` does NOT mean "don't sync". Th
 | Manifest shape | Meaning | Sync? |
 |----------------|---------|-------|
 | `bundled-skills:` with `path: skills/<name>` | committed in repo, deployed FROM repo | **YES — both directions** |
-| `agent-skills:` with `repo:` + `multi-subpath:` | git-cloned into `~/.{tool}/skills` at bootstrap | NO — external; use update-externals |
+| `agent-skills:` with `repo:` + `multi-subpath:` | installed from its own repo (apm or git clone) | NO (external); bump its pin in `external-dependencies.yaml` |
 | `nanoclaw-skills:` | synced from nanoclaw fork (`container/skills/`) | NO — edit in the fork |
 
 Discriminator = **`path:` → bundled → sync** vs **`repo:`/`multi-subpath:` → cloned → skip**. `source:` is provenance ONLY, never an exclusion marker (e.g. `media-processing` has both `source:` and `path:` — it IS bundled and DOES sync). Before dropping a skill that exists in BOTH `~/.claude` and repo `skills/`, grep its manifest entry: if it has `path:`, sync it.
@@ -174,9 +174,9 @@ Discriminator = **`path:` → bundled → sync** vs **`repo:`/`multi-subpath:` �
 
 | Manifest shape | Meaning | Sync? |
 |----------------|---------|-------|
-| `claude-plugins:` with `own-plugin: true` | source of truth in THIS repo under `plugins/<name>/`; deployed via `claude plugin install`, not bootstrap | NO copy-diff — git flow via Step 0b (`own-plugin-sync.sh`) |
+| `claude-plugins:` with `own-plugin: true` | source of truth in THIS repo under `plugins/<name>/`; deployed via `claude plugin install`, not copied as a skill | NO copy-diff: git flow via Step 0b (`own-plugin-sync.sh`) |
 
-A lingering `~/.claude/skills/<name>` copy of an own-plugin skill is a MIGRATION LEFTOVER, not a sync candidate: bootstrap removes it when pristine and backs it up (`.godmode.pre-plugin-backup-<date>/`) when locally edited. Reconcile backups by porting their edits into `plugins/<name>/` in the repo, then delete the backup.
+A lingering `~/.claude/skills/<name>` copy of an own-plugin skill is a MIGRATION LEFTOVER, not a sync candidate. The archived installer (tag `archive/pre-apm-cleanup`) removed it automatically; nothing does now, so check it with `diff -r` against `plugins/<name>/skills/<name>/`, move it aside to `.<name>.pre-plugin-backup-<date>/` if it has local edits, and delete it if pristine. Reconcile backups by porting their edits into `plugins/<name>/` in the repo, then delete the backup.
 
 ## Step 2 — Reverse scan (orphan detection)
 

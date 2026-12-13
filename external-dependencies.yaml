@@ -16,9 +16,9 @@ version: "1.0.0"
 updated: "2026-08-02"
 
 # Internal toolkit components (skills, plugins, agents, workflows, utilities)
-# are catalogued in catalog.yaml — auto-generated from filesystem
-# by `bash bin/generate-catalog.sh`. This file tracks ONLY external
-# dependencies (plugins, npx skills, nanoclaw skills, MCP servers).
+# are catalogued in catalog.yaml (frozen; its generator was retired with the
+# legacy installers, see tag archive/pre-apm-cleanup). This file tracks ONLY
+# external dependencies (plugins, npx skills, nanoclaw skills, MCP servers).
 # The legacy `bundled-skills:` section below is kept as install metadata
 # for skills with non-trivial setup (e.g. media-processing's apt deps);
 # the canonical "what we ship" list is catalog.yaml.
@@ -26,10 +26,10 @@ updated: "2026-08-02"
 # =============================================================================
 # EXTERNAL PACKAGES (Python/Node packages installed globally per machine)
 # =============================================================================
-# Packages bootstrap installs once per machine (not per-project / per-harness).
-# These are CLI-level dependencies that multiple harnesses share. Bootstrap
-# detects an existing install via `<cli> --version` and skips reinstall when
-# present, unless --force is set.
+# Packages installed once per machine (not per-project / per-harness).
+# These are CLI-level dependencies that multiple harnesses share. The archived
+# installer (tag archive/pre-apm-cleanup) skipped reinstall when `<cli> --version`
+# succeeded; install them by hand or with scripts/fleet-install.sh.
 external-packages:
   - name: plugly-memory
     source: git+https://github.com/stevengonsalvez/plugly-memory.git
@@ -206,9 +206,9 @@ bundled-skills:
 # =============================================================================
 # AGENT SKILLS (cross-agent git repos — agentskills.io standard)
 # =============================================================================
-# Installed by bootstrap via git clone to ~/.{tool}/skills/{name}/
+# Installed as pinned apm git dependencies (root apm.yml) into ~/.{tool}/skills/{name}/
 # These follow the SKILL.md standard and work across Claude, Codex, Copilot.
-# Reference is committed here; actual files pulled at bootstrap time.
+# Reference is committed here; actual files pulled at apm install time.
 agent-skills:
   - name: oracle
     repo: https://github.com/steipete/oracle
@@ -306,7 +306,7 @@ agent-skills:
 
   # ---------------------------------------------------------------------------
   # Catalog-only entries below — listed for discoverability / alternatives
-  # consideration but NOT installed by bootstrap. Flip `catalog-only: true` to
+  # consideration but NOT installed. Flip `catalog-only: true` to
   # a proper `applies-to` list if you want to start installing one.
   # ---------------------------------------------------------------------------
   - name: architecture-diagram
@@ -402,11 +402,11 @@ agent-skills:
 # Installed via `claude plugin install`. Tracked in ~/.claude/plugins/
 claude-plugins:
   - name: godmode
-    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    own-plugin: true  # source of truth is THIS repo; never copy its skills flat into ~/.claude/skills
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
     apm_dependency: stevengonsalvez/plugly-toolkit/plugins/godmode  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
-    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; machines still registered under it update in place, see README 'Renamed from ainb-toolkit'
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/godmode/.claude-plugin/plugin.json"
     install: |
@@ -424,7 +424,7 @@ claude-plugins:
       claude plugin marketplace add steveyegge/beads
       claude plugin install beads
     purpose: "Git-backed issue tracking for multi-session work"
-    has_skills: true  # Plugin includes skills/ dir that bootstrap copies to ~/.claude/skills/
+    has_skills: true  # Plugin includes skills/ dir that its install deploys to ~/.claude/skills/
     features:
       - Persistent issue tracking across sessions
       - Dependency management between issues
@@ -547,10 +547,10 @@ claude-plugins:
     has_skills: true
 
   - name: caveman-stats
-    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    own-plugin: true  # source of truth is THIS repo; never copy its skills flat into ~/.claude/skills
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
-    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; machines still registered under it update in place, see README 'Renamed from ainb-toolkit'
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/caveman-stats/.claude-plugin/plugin.json"
     version: "1.0.0"
@@ -560,11 +560,11 @@ claude-plugins:
     purpose: "Statusline token-savings badge for caveman mode (own plugin)"
 
   - name: illustration
-    own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
+    own-plugin: true  # source of truth is THIS repo; never copy its skills flat into ~/.claude/skills
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
     apm_dependency: stevengonsalvez/plugly-toolkit/plugins/illustration  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
-    legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
+    legacy_marketplace_id: ainb-toolkit  # pre-rename id; machines still registered under it update in place, see README 'Renamed from ainb-toolkit'
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/illustration/.claude-plugin/plugin.json"
     version: "1.0.0"
