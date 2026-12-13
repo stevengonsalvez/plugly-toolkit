@@ -69,6 +69,10 @@ jobs:
           fi
           echo "validator correctly rejected the invalid fixture"
 
+      # apm copies agent files unchanged and OpenCode rejects the Claude format, so the OpenCode agents are generated.
+      - name: Check the OpenCode agents are in sync with the Claude agents
+        run: scripts/generate-opencode-agents --check
+
       - name: pytest
         working-directory: tests
         run: python -m pytest e2e -m "not heavy"
@@ -96,9 +100,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [claude, codex, copilot, gemini, antigravity, agent-skills]
+        target: [claude, codex, copilot, gemini, antigravity, opencode, agent-skills]
     env:
       APM_VERSION: 0.29.0
+      OPENCODE_VERSION: 1.19.6
       GITHUB_TOKEN: ${{ github.token }}
       ROOT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -130,6 +135,37 @@ jobs:
             exit 1
           fi
           echo "assert-apm-install correctly rejected an empty HOME"
+
+      # OpenCode runs headless, so the check is the real CLI: it aborts on one agent that fails its schema.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: matrix.target == 'opencode'
+        with:
+          node-version: '22'
+
+      - name: Install the OpenCode CLI
+        if: matrix.target == 'opencode'
+        run: npm install --prefix "$RUNNER_TEMP/opencode" "opencode-ai@${OPENCODE_VERSION}" --no-audit --no-fund
+
+      - name: OpenCode loads every installed agent, read-only ones stay read-only
+        if: matrix.target == 'opencode'
+        run: scripts/assert-opencode-agents "$RUNNER_TEMP/home-opencode" "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
+
+      - name: Prove the OpenCode check fails on a Claude-format agent
+        if: matrix.target == 'opencode'
+        run: |
+          bad="$(mktemp -d)"
+          mkdir -p "$bad/.config/opencode"
+          cp -R "$RUNNER_TEMP/home-opencode/.config/opencode/agents" "$bad/.config/opencode/agents"
+          cp packages/toolkit-agents/.apm/agents/engineering/code-reviewer.md "$bad/.config/opencode/agents/code-reviewer.md"
+          if scripts/assert-opencode-agents "$bad" "$RUNNER_TEMP/opencode/node_modules/.bin/opencode" 2>/dev/null; then
+            echo "assert-opencode-agents passed a Claude-format agent" >&2
+            exit 1
+          fi
+          echo "assert-opencode-agents correctly rejected a Claude-format agent"
+
+      - name: Prove the OpenCode check rejects Bash or Edit added to a read-only agent, and scoped allows
+        if: matrix.target == 'opencode'
+        run: scripts/check-opencode-policy-mutations "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
 
   apm-pins:
     name: APM manifest pins
@@ -176,12 +212,19 @@ jobs:
       - name: fleet-install, twice, on a fresh HOME
         run: |
           export HOME="$RUNNER_TEMP/home-wrapper"
-          mkdir -p "$HOME"/.claude "$HOME"/.codex "$HOME"/.copilot "$HOME"/.gemini/antigravity-cli "$HOME"/.agents
+          mkdir -p "$HOME"/.claude "$HOME"/.codex "$HOME"/.copilot "$HOME"/.gemini/antigravity-cli "$HOME"/.config/opencode "$HOME"/.agents
           scripts/fleet-install.sh --ref "$ROOT_SHA" --plugins none
           scripts/fleet-install.sh --ref "$ROOT_SHA" --plugins none
 
       - name: Context7 registered and the fixed artifact inventory present
         run: scripts/assert-apm-inventory "$RUNNER_TEMP/home-wrapper" tests/apm/inventory.txt
+
+      # Exactly the agent files of each format at any depth, every installed agent in its target's format.
+      - name: Exact agent sets and formats on the wrapper HOME
+        run: |
+          for t in claude codex copilot opencode; do
+            scripts/assert-apm-install "$t" "$RUNNER_TEMP/home-wrapper"
+          done
 
   apm-audit:
     name: APM install and audit

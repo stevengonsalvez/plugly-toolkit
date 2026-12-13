@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Generate the OpenCode-format agents from the Claude-format agents.
+
+Usage: generate-opencode-agents           write packages/toolkit-agents-opencode/.apm/agents
+       generate-opencode-agents --check   exit 1 if the checked-in tree differs from what would be written
+
+Source of truth: packages/toolkit-agents/.apm/agents (Claude format, left as it is). OpenCode refuses to load
+an agent whose tools is not a name-to-boolean mapping, and Claude Code reads such a mapping as "all tools", so
+the two formats cannot share a file. apm 0.29 copies agent files unchanged, so the OpenCode copies are generated
+here and shipped by their own package, packages/toolkit-agents-opencode, whose manifest declares only the opencode target.
+
+What changes per agent:
+  permission   A writer (lists Write, Edit or MultiEdit) gets deny rules for every OpenCode tool its Claude source does not
+               list; the tools it lists are left unset, so the user's own policy (ask for bash, edit, ...) still applies:
+               an allow written into the agent would override it, because agent rules merge after the user's. OpenCode has
+               one edit permission for write, edit and patch. A read-only agent gets "*": deny, so nothing unmapped or
+               added by an MCP server can reach it, then only what its Claude source grants: read, grep, glob, list, with
+               OpenCode's ask rules for env files kept, and ask for bash, webfetch, websearch, todowrite and task. Writers
+               do not mirror Claude's exclusion of MCP tools: those stay under the user's policy.
+  tools        not written: OpenCode deprecates it in favour of permission
+  mode         subagent, as every Claude agent here is one
+  color        a named color becomes the hex OpenCode requires
+  model        dropped: Claude aliases (opus, sonnet) are not OpenCode provider/model ids
+  name         dropped from the frontmatter; OpenCode names an agent after its file, so the file is <name>.md
+  description  re-quoted: some Claude descriptions are not valid YAML as written
+The body is copied as it is, so it still names Claude tools (Task, TodoWrite, ...) where the prompt mentions them; the
+permissions above are what OpenCode enforces. scripts/opencode-agent-policy.json pins the expected tools per agent.
+Stdlib only, so CI needs no install step.
+"""
+import difflib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "packages" / "toolkit-agents" / ".apm" / "agents"
+DST = ROOT / "packages" / "toolkit-agents-opencode" / ".apm" / "agents"
+
+# OpenCode permission names, in the order they are written. Write, Edit and MultiEdit share the single edit permission.
+PERMISSIONS = ["bash", "read", "grep", "glob", "list", "edit", "webfetch", "websearch", "todowrite", "task", "skill", "lsp"]
+CLAUDE_TO_OPENCODE = {
+    "Bash": "bash",
+    "Read": "read",
+    "Grep": "grep",
+    "Glob": "glob",
+    "LS": "list",
+    "Write": "edit",
+    "Edit": "edit",
+    "MultiEdit": "edit",
+    "WebFetch": "webfetch",
+    "WebSearch": "websearch",
+    "TodoWrite": "todowrite",
+    "Task": "task",
+}
+COLORS = {
+    "red": "#EF4444", "orange": "#F97316", "yellow": "#EAB308", "green": "#22C55E",
+    "blue": "#3B82F6", "purple": "#A855F7", "pink": "#EC4899", "cyan": "#06B6D4", "gray": "#6B7280",
+}
+KEY = re.compile(r"^([A-Za-z_][\w-]*):[ \t]*(.*)$")
+
+
+class GenerateError(Exception):
+    pass
+
+
+def split_frontmatter(text, path):
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        raise GenerateError(f"{path}: no frontmatter")
+    return m.group(1), text[m.end():]
+
+
+def parse_frontmatter(block, path):
+    """Top-level keys only. Claude descriptions are not always valid YAML, so a YAML parser cannot be used."""
+    fields, key = {}, None
+    for line in block.split("\n"):
+        m = KEY.match(line)
+        if m and not line[0].isspace():
+            key = m.group(1)
+            if key in fields:
+                raise GenerateError(f"{path}: duplicate key {key}")
+            fields[key] = [m.group(2)]
+        elif key is not None and (line.startswith((" ", "\t")) or not line.strip()):
+            fields[key].append(line)
+        else:
+            raise GenerateError(f"{path}: cannot read frontmatter line {line!r}")
+    return fields
+
+
+def scalar(lines, path, key):
+    first, rest = lines[0].strip(), [ln.strip() for ln in lines[1:]]
+    while rest and not rest[-1]:
+        rest.pop()
+    if first in (">", ">-", "|", "|-"):
+        if not rest:
+            raise GenerateError(f"{path}: empty {key}")
+        return " ".join(rest) if first.startswith(">") else "\n".join(rest)
+    if rest:
+        raise GenerateError(f"{path}: {key} spans several lines but is not a block scalar")
+    if len(first) >= 2 and first[0] == first[-1] == '"':
+        try:
+            return json.loads(first)
+        except ValueError:
+            raise GenerateError(f"{path}: {key} is a double-quoted string this generator cannot read")
+    if len(first) >= 2 and first[0] == first[-1] == "'":
+        return first[1:-1].replace("''", "'")
+    if not first:
+        raise GenerateError(f"{path}: empty {key}")
+    return first
+
+
+def tool_names(lines, path):
+    first = lines[0].strip()
+    if first:
+        return [t.strip() for t in first.split(",") if t.strip()]
+    names = []
+    for ln in lines[1:]:
+        if ln.strip():
+            if not ln.strip().startswith("- "):
+                raise GenerateError(f"{path}: tools is neither a comma list nor a block list")
+            names.append(ln.strip()[2:].strip())
+    return names
+
+
+def enabled_permissions(claude_tools, path):
+    unknown = [t for t in claude_tools if t not in CLAUDE_TO_OPENCODE]
+    if unknown:
+        raise GenerateError(f"{path}: no OpenCode counterpart for tool(s) {unknown}: add them to CLAUDE_TO_OPENCODE")
+    return {CLAUDE_TO_OPENCODE[t] for t in claude_tools}
+
+
+# What a read-only agent may do, written as an allow-list behind a deny-all so that no tool OpenCode or an MCP server adds
+# later can reach it. read keeps OpenCode's own protection for env files; every other granted tool asks, except the
+# search tools that cannot change anything.
+READ_ONLY_ACTIONS = {"grep": "allow", "glob": "allow", "list": "allow", "bash": "ask", "webfetch": "ask", "websearch": "ask", "todowrite": "ask", "task": "ask"}
+READ_RULES = ['    "*": allow', '    "*.env": ask', '    "*.env.*": ask', '    "*.env.example": allow']
+
+
+def read_only_permission(enabled):
+    lines = ['  "*": deny']
+    for p in PERMISSIONS:
+        if p == "read" and p in enabled:
+            lines += ["  read:"] + READ_RULES
+        elif p in READ_ONLY_ACTIONS and p in enabled:
+            lines.append(f"  {p}: {READ_ONLY_ACTIONS[p]}")
+    return lines
+
+
+def render(path):
+    text = path.read_text(encoding="utf-8")
+    block, body = split_frontmatter(text, path)
+    fields = parse_frontmatter(block, path)
+    unknown = set(fields) - {"name", "description", "model", "tools", "color"}
+    if unknown:
+        raise GenerateError(f"{path}: frontmatter field(s) {sorted(unknown)} have no OpenCode mapping: handle them in the generator")
+    for need in ("name", "description"):
+        if need not in fields:
+            raise GenerateError(f"{path}: missing {need}")
+    name = scalar(fields["name"], path, "name")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        raise GenerateError(f"{path}: name {name!r} is not a lowercase slug")
+    out = [
+        "---",
+        f"# Generated from {path.relative_to(ROOT).as_posix()} by scripts/generate-opencode-agents. Do not edit.",
+        f"description: {json.dumps(scalar(fields['description'], path, 'description'))}",
+        "mode: subagent",
+    ]
+    if "color" in fields:
+        color = scalar(fields["color"], path, "color")
+        color = COLORS.get(color.lower(), color)
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise GenerateError(f"{path}: color {color!r} has no hex mapping: add it to COLORS")
+        out.append(f'color: "{color}"')
+    if "tools" in fields:
+        enabled = enabled_permissions(tool_names(fields["tools"], path), path)
+        out.append("permission:")
+        if "edit" in enabled:
+            out += [f"  {p}: deny" for p in PERMISSIONS if p not in enabled]
+        else:
+            out += read_only_permission(enabled)
+    out.append("---")
+    return name, "\n".join(out) + "\n" + body
+
+
+def generate():
+    files = {}
+    for path in sorted(SRC.rglob("*.md")):
+        name, content = render(path)
+        if name + ".md" in files:
+            raise GenerateError(f"{path}: two agents are named {name}")
+        files[name + ".md"] = content
+    if not files:
+        raise GenerateError(f"no agents found under {SRC}")
+    return files
+
+
+def main():
+    check = sys.argv[1:] == ["--check"]
+    if sys.argv[1:] and not check:
+        sys.exit(__doc__)
+    try:
+        want = generate()
+    except GenerateError as e:
+        sys.exit(f"generate-opencode-agents: {e}")
+    have = {p.relative_to(DST).as_posix(): p.read_text(encoding="utf-8") for p in sorted(DST.rglob("*")) if p.is_file()} if DST.is_dir() else {}
+    if check:
+        drift = False
+        for name in sorted(set(want) | set(have)):
+            if want.get(name) != have.get(name):
+                drift = True
+                print(f"drift: {name} " + ("is not generated" if name not in want else "is missing" if name not in have else "differs"), file=sys.stderr)
+                if name in want and name in have:
+                    sys.stderr.writelines(difflib.unified_diff(have[name].splitlines(True), want[name].splitlines(True), "checked in", "generated"))
+        if drift:
+            sys.exit("OpenCode agents are out of date. Run: scripts/generate-opencode-agents")
+        print(f"OpenCode agents match their Claude sources ({len(want)} agents).")
+        return
+    DST.mkdir(parents=True, exist_ok=True)
+    for stale in set(have) - set(want):
+        (DST / stale).unlink()
+    for d in sorted((p for p in DST.rglob("*") if p.is_dir()), reverse=True):
+        if not any(d.iterdir()):
+            d.rmdir()
+    for name, content in want.items():
+        (DST / name).write_text(content, encoding="utf-8")
+    print(f"wrote {len(want)} OpenCode agents to {DST.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

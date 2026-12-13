@@ -19,11 +19,16 @@ file  .claude/skills/godmode/SKILL.md
 file  .agents/skills/swarm-create/SKILL.md
 file  .agents/skills/swarm-orchestration/scripts/swarm-lib.sh
 file  .gemini/antigravity-cli/skills/swarm-create/SKILL.md
+file  .config/opencode/skills/swarm-create/SKILL.md
+file  .config/opencode/skills/swarm-orchestration/scripts/swarm-lib.sh
 file  .claude/agents/code-reviewer.md
 file  .claude/agents/leader.md
 file  .claude/agents/worker.md
 file  .codex/agents/code-reviewer.toml
 file  .copilot/agents/code-reviewer.agent.md
+file  .config/opencode/agents/code-reviewer.md
+file  .config/opencode/agents/swarm-leader.md
+grep  .config/opencode/agents/code-reviewer.md  mode: subagent
 grep  .claude/settings.json  sync.sh
 grep  .codex/hooks.json  sync.sh
 grep  .gemini/settings.json  sync.sh
@@ -35,5 +40,24 @@ grep  .codex/config.toml  [mcp_servers.context7]
 min-dirs   .claude/skills  300
 min-dirs   .agents/skills  300
 min-dirs   .gemini/antigravity-cli/skills  300
+min-dirs   .config/opencode/skills  300
 min-files  .claude/agents  16
 min-files  .codex/agents  16
+min-files  .config/opencode/agents  16
+# The two agent formats never cross: OpenCode-format agents (named swarm-leader, generated, permission block) must not
+# reach claude/codex/copilot, and the Claude-format ones (leader.md, tools:) must not reach opencode. Exact counts catch strays.
+count-files  .claude/agents  16
+count-files  .codex/agents  16
+count-files  .copilot/agents  16
+count-files  .config/opencode/agents  16
+absent  .claude/agents/swarm-leader.md
+absent  .codex/agents/swarm-leader.toml
+absent  .copilot/agents/swarm-leader.agent.md
+nogrep  .claude/agents/code-reviewer.md  scripts/generate-opencode-agents
+nogrep  .claude/agents/code-reviewer.md  mode: subagent
+nogrep  .copilot/agents/code-reviewer.agent.md  scripts/generate-opencode-agents
+nogrep  .codex/agents/code-reviewer.toml  scripts/generate-opencode-agents
+absent  .config/opencode/agents/leader.md
+absent  .config/opencode/agents/worker.md
+nogrep  .config/opencode/agents/code-reviewer.md  tools:
+grep  .config/opencode/agents/code-reviewer.md  permission:

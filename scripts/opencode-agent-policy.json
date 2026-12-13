@@ -1,0 +1,354 @@
+{
+  "agentmaker": {
+    "inherit": [
+      "edit",
+      "glob",
+      "grep",
+      "list",
+      "read"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "backend-developer": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "list",
+      "read",
+      "webfetch",
+      "websearch"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "code-archaeologist": {
+    "inherit": [],
+    "mode": "read-only",
+    "rules": [
+      [
+        "read",
+        "*",
+        "allow"
+      ],
+      [
+        "read",
+        "*.env",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.*",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.example",
+        "allow"
+      ],
+      [
+        "grep",
+        "*",
+        "allow"
+      ],
+      [
+        "glob",
+        "*",
+        "allow"
+      ],
+      [
+        "list",
+        "*",
+        "allow"
+      ],
+      [
+        "bash",
+        "*",
+        "ask"
+      ]
+    ]
+  },
+  "code-reviewer": {
+    "inherit": [],
+    "mode": "read-only",
+    "rules": [
+      [
+        "read",
+        "*",
+        "allow"
+      ],
+      [
+        "read",
+        "*.env",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.*",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.example",
+        "allow"
+      ],
+      [
+        "grep",
+        "*",
+        "allow"
+      ],
+      [
+        "glob",
+        "*",
+        "allow"
+      ],
+      [
+        "list",
+        "*",
+        "allow"
+      ],
+      [
+        "bash",
+        "*",
+        "ask"
+      ]
+    ]
+  },
+  "deep-reasoner": {
+    "inherit": [],
+    "mode": "read-only",
+    "rules": [
+      [
+        "read",
+        "*",
+        "allow"
+      ],
+      [
+        "read",
+        "*.env",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.*",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.example",
+        "allow"
+      ],
+      [
+        "grep",
+        "*",
+        "allow"
+      ],
+      [
+        "glob",
+        "*",
+        "allow"
+      ],
+      [
+        "list",
+        "*",
+        "allow"
+      ],
+      [
+        "bash",
+        "*",
+        "ask"
+      ],
+      [
+        "webfetch",
+        "*",
+        "ask"
+      ],
+      [
+        "websearch",
+        "*",
+        "ask"
+      ]
+    ]
+  },
+  "distinguished-engineer": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "list",
+      "read"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "documentation-specialist": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "list",
+      "read"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "fast-worker": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "list",
+      "read"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "frontend-developer": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "list",
+      "read",
+      "webfetch"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "performance-optimizer": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "read"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "security-agent": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "read",
+      "todowrite",
+      "webfetch"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "superstar-engineer": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "read",
+      "task",
+      "todowrite"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "swarm-leader": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "read",
+      "task",
+      "todowrite"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "swarm-worker": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "read",
+      "task",
+      "todowrite"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "test-engineer": {
+    "inherit": [
+      "bash",
+      "edit",
+      "glob",
+      "grep",
+      "read"
+    ],
+    "mode": "writer",
+    "rules": []
+  },
+  "web-search-researcher": {
+    "inherit": [],
+    "mode": "read-only",
+    "rules": [
+      [
+        "read",
+        "*",
+        "allow"
+      ],
+      [
+        "read",
+        "*.env",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.*",
+        "ask"
+      ],
+      [
+        "read",
+        "*.env.example",
+        "allow"
+      ],
+      [
+        "grep",
+        "*",
+        "allow"
+      ],
+      [
+        "glob",
+        "*",
+        "allow"
+      ],
+      [
+        "list",
+        "*",
+        "allow"
+      ],
+      [
+        "webfetch",
+        "*",
+        "ask"
+      ],
+      [
+        "websearch",
+        "*",
+        "ask"
+      ],
+      [
+        "todowrite",
+        "*",
+        "ask"
+      ]
+    ]
+  }
+}

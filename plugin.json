@@ -9,6 +9,5 @@
   "homepage": "https://github.com/stevengonsalvez/plugly-toolkit",
   "repository": "https://github.com/stevengonsalvez/plugly-toolkit",
   "license": "MIT",
-  "skills": "./skills/",
-  "agents": "./.apm/agents/"
+  "skills": "./skills/"
 }

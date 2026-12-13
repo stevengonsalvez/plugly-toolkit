@@ -70,7 +70,7 @@ def toolkit_plugin_names(manifest: Path) -> list[str]:
 def shipped_roots() -> dict[str, Path]:
     roots: dict[str, Path] = {
         "skills": REPO_ROOT / "skills",
-        "agents": REPO_ROOT / ".apm" / "agents",
+        "agents": REPO_ROOT / "packages" / "toolkit-agents" / ".apm" / "agents",
         "utilities": REPO_ROOT / "utilities",
         "baselines": REPO_ROOT / "baselines",
     }
