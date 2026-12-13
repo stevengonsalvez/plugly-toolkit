@@ -7,9 +7,9 @@ argument-hint: "[--days N] [--since YYYY-MM-DD] [--project NAME]"
 
 # Token Usage
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Resolve it for the running harness before running the commands below.
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
 
-> Script and asset paths below are relative to this skill's directory.
+> Scripts run by absolute path from the installed skill directory (`$SKILL_DIR`), so the working directory stays where the user is.
 
 Analyze Claude Code token consumption across all sessions.
 
@@ -20,7 +20,9 @@ Analyze Claude Code token consumption across all sessions.
 Run the script and display the FULL output as-is:
 
 ```bash
-python3 scripts/token_usage.py --format markdown [ARGS]
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/token-usage" ] && { echo "$d/skills/token-usage"; break; }; done)"
+: "${SKILL_DIR:?token-usage skill not found under a harness config dir}"
+python3 "$SKILL_DIR/scripts/token_usage.py" --format markdown [ARGS]
 ```
 
 Pass through any user-provided arguments (--days, --since, --project, --top-sessions).
@@ -28,23 +30,25 @@ Pass through any user-provided arguments (--days, --since, --project, --top-sess
 ### Examples
 
 ```bash
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/token-usage" ] && { echo "$d/skills/token-usage"; break; }; done)"
+: "${SKILL_DIR:?token-usage skill not found under a harness config dir}"
 # All time usage
-python3 scripts/token_usage.py --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --format markdown
 
 # Last 7 days
-python3 scripts/token_usage.py --days 7 --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --days 7 --format markdown
 
 # Since a specific date
-python3 scripts/token_usage.py --since 2026-04-01 --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --since 2026-04-01 --format markdown
 
 # Filter to a specific project
-python3 scripts/token_usage.py --project shotclubhouse --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --project shotclubhouse --format markdown
 
 # Top 20 costliest sessions
-python3 scripts/token_usage.py --days 30 --top-sessions 20 --format markdown
+python3 "$SKILL_DIR/scripts/token_usage.py" --days 30 --top-sessions 20 --format markdown
 
 # JSON output (for piping to jq)
-python3 scripts/token_usage.py --format json | jq '.grand_total'
+python3 "$SKILL_DIR/scripts/token_usage.py" --format json | jq '.grand_total'
 ```
 
 ## Display Instructions

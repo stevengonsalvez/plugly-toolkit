@@ -70,7 +70,9 @@ One script does the whole pipeline (publish → optional lock → mount at
 index — it fetches live `data.json`, appends/updates one entry, republishes.
 
 ```bash
-python3 scripts/publish_explainer.py ./explainers/<slug>.html \
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/explain-to-me" ] && { echo "$d/skills/explain-to-me"; break; }; done)"
+: "${SKILL_DIR:?explain-to-me skill not found under a harness config dir}"
+python3 "$SKILL_DIR/scripts/publish_explainer.py" ./explainers/<slug>.html \
   --path <mount-path> --title "<title>" --desc "<one-liner>" \
   --category <key> [--lock] [--date YYYY-MM-DD] [--dry-run]
 ```
@@ -90,8 +92,15 @@ Removal / repoint:
 
 Standalone `https://<3-word-slug>.here.now/` URL, no domain, no index. This is
 what the default target does when `~/.herenow/explainers.json` is missing, or
-when Stevie asks for a throwaway link. Use
-`../here-now/scripts/publish.sh` (no `--slug` on first publish).
+when Stevie asks for a throwaway link. Find the `here-now` skill under the
+active harness config dir (it is a separate skill, not a sibling of this one)
+and run its `publish.sh` (no `--slug` on first publish):
+
+```bash
+HERE_NOW_PUBLISH="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -f "$d/skills/here-now/scripts/publish.sh" ] && { echo "$d/skills/here-now/scripts/publish.sh"; break; }; done)"
+: "${HERE_NOW_PUBLISH:?here-now skill not found under a harness config dir}"
+bash "$HERE_NOW_PUBLISH" ./explainers/<slug>.html
+```
 
 After a plain publish caused by *missing config*, offer setup **once per
 session**: "Want a custom-domain index for these? One-time setup." If yes →

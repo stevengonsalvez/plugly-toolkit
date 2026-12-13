@@ -168,8 +168,10 @@ need real provenance, switch the Site to restricted access with an email allowli
 3. Replace all placeholder content (acme/*, ADR-0023, PR #247, "rate limiting" strings, sample names) with the real topic.
 4. Strip regions you couldn't fill. No file paths for the nav rail → delete the `nav .files` block.
 5. Inject the Claude theme — from the skill directory run:
-   ```
-   python3 scripts/inject_theme.py ./explainers/<slug>.html
+   ```bash
+   SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/explain-to-me" ] && { echo "$d/skills/explain-to-me"; break; }; done)"
+   : "${SKILL_DIR:?explain-to-me skill not found under a harness config dir}"
+   python3 "$SKILL_DIR/scripts/inject_theme.py" ./explainers/<slug>.html
    ```
    Inserts `assets/claude-theme.css` as a second `<style>` block (`data-claude-theme="injected"`) after the template's `</style>`. Idempotent; touches only typography, focus states, and the brand badge — layout untouched.
 6. Preserve every `<script>` block verbatim unless you're changing the demo's data shape.
@@ -212,8 +214,10 @@ names the password it would use, so check it there when unsure.
 
 For here.now domain mode, the whole pipeline is one script:
 
-```
-python3 scripts/publish_explainer.py ./explainers/<slug>.html \
+```bash
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/explain-to-me" ] && { echo "$d/skills/explain-to-me"; break; }; done)"
+: "${SKILL_DIR:?explain-to-me skill not found under a harness config dir}"
+python3 "$SKILL_DIR/scripts/publish_explainer.py" ./explainers/<slug>.html \
   --path <mount-path-≤30-chars> --title "<title>" --desc "<one-liner>" \
   --category <key-from-config> [--lock]
 ```

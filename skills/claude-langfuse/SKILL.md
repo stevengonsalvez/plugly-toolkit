@@ -19,7 +19,7 @@ allowed-tools:
 
 # Claude Langfuse Observability Skill
 
-> Script and asset paths below are relative to this skill's directory.
+> Script paths below resolve from the installed skill directory (`$SKILL_DIR`), so the commands run from any working directory and never pick up a `utils/` in the current project.
 
 Analyze Claude Code session traces stored in Langfuse to extract learnings, identify patterns, and drive continuous improvement.
 
@@ -76,7 +76,9 @@ When this skill is invoked, execute the appropriate sub-command:
 3. Show summary statistics
 
 ```bash
-source ~/.secrets && python3 utils/status.py
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/claude-langfuse" ] && { echo "$d/skills/claude-langfuse"; break; }; done)"
+: "${SKILL_DIR:?claude-langfuse skill not found under a harness config dir}"
+source "$HOME/.secrets" && python3 "$SKILL_DIR/utils/status.py"
 ```
 
 ### For `/claude-langfuse:reflect`:
@@ -89,13 +91,17 @@ source ~/.secrets && python3 utils/status.py
 6. Present for user approval
 
 ```bash
-source ~/.secrets && python3 utils/reflect.py $ARGUMENTS
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/claude-langfuse" ] && { echo "$d/skills/claude-langfuse"; break; }; done)"
+: "${SKILL_DIR:?claude-langfuse skill not found under a harness config dir}"
+source "$HOME/.secrets" && python3 "$SKILL_DIR/utils/reflect.py" $ARGUMENTS
 ```
 
 ### For `/claude-langfuse:insights <trace_id>`:
 
 ```bash
-source ~/.secrets && python3 utils/insights.py $ARGUMENTS
+SKILL_DIR="$(for d in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.copilot" "$HOME/.gemini"; do [ -n "$d" ] && [ -d "$d/skills/claude-langfuse" ] && { echo "$d/skills/claude-langfuse"; break; }; done)"
+: "${SKILL_DIR:?claude-langfuse skill not found under a harness config dir}"
+source "$HOME/.secrets" && python3 "$SKILL_DIR/utils/insights.py" $ARGUMENTS
 ```
 
 ## Signal Detection Patterns
