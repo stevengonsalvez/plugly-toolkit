@@ -6,6 +6,8 @@ user-invocable: true
 
 # /swarm-create
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 Create a tmux-persistent multi-agent swarm team for parallel task execution,
 backed by a cross-provider bash watchdog that prevents agents from getting
 stuck indefinitely and writes a notify-only finalize report when the epic
@@ -88,6 +90,8 @@ When you receive this command:
 
 4. **Auto-detect verify command**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
    if [[ -z "$VERIFY_CMD" ]]; then
      # Resolve the installed swarm lib by absolute path; cwd stays the project directory
      SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
@@ -112,6 +116,8 @@ When you receive this command:
 7. **Initialize Team Directory** (v1 helper)
    ```bash
    # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
    SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
    [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
    source "$SWARM_LIB"
@@ -121,6 +127,8 @@ When you receive this command:
 8. **Initialize v2 team.json schema fields**
    ```bash
    # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+   AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+   case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
    SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
    [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
    bash "$SWARM_LIB" init-v2-team-json \
@@ -142,6 +150,8 @@ When you receive this command:
 
 11. **Spawn Watchdog Daemon** (unless `--no-watchdog`)
     ```bash
+    AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+    case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
     if [[ "$USE_WATCHDOG" == "true" ]]; then
       # Resolve the installed swarm lib by absolute path; cwd stays the project directory
       SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
@@ -160,6 +170,9 @@ When you receive this command:
 13. **Verify & Report**
 
     ```bash
+    AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+    case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+    SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
     swarm_get_status "$TEAM_ID" | jq .
 
     echo ""
@@ -184,6 +197,8 @@ When you receive this command:
     if [[ "$USE_WATCHDOG" == "true" ]]; then
       echo "  Attach to watchdog:  tmux attach -t ${TEAM_ID}-watchdog"
       echo "  Watchdog log:        tail -f ${SWARM_BASE_DIR:-$PWD/.agents/swarm}/${TEAM_ID}/watchdog.log"
+      AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+      case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
       SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
       echo "  Kill watchdog only:  bash $SWARM_LIB kill-watchdog ${TEAM_ID}"
     fi
@@ -212,7 +227,7 @@ Auto-PR:         off
 Use-loop:        off
 
 Would create:
-  - Team directory: .agents/swarm/swarm-XXXXXXXXXX/
+  - Team directory: $SWARM_BASE_DIR/swarm-XXXXXXXXXX/
   - team.json with v2 schema (provider, commands, ci, watchdog, finalize)
   - Inbox files: leader.jsonl, agent-1.jsonl, agent-2.jsonl, agent-3.jsonl
   - Worktrees (worktree mode): agent-1, agent-2, agent-3
@@ -252,8 +267,11 @@ No changes made.
 When using worktree isolation, after the swarm completes (finalize runs):
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
 # 1. Watchdog writes finalize-report.md to shared/
-cat .agents/swarm/<team-id>/shared/finalize-report.md
+cat $SWARM_BASE_DIR/<team-id>/shared/finalize-report.md
 
 # 2. Inspect conflict report. If clean, do the actual merge:
 # Resolve the installed swarm lib by absolute path; cwd stays the project directory
@@ -266,7 +284,7 @@ git log --oneline -10
 
 # 4. Push and open PR (if not done via --auto-pr)
 git push -u origin HEAD
-gh pr create --title "..." --body-file .agents/swarm/<team-id>/shared/finalize-report.md
+gh pr create --title "..." --body-file $SWARM_BASE_DIR/<team-id>/shared/finalize-report.md
 
 # 5. Shutdown the swarm (you own this — watchdog never does it)
 /swarm-shutdown <team-id>
@@ -300,7 +318,7 @@ Same as v1:
 ## Files Created at Swarm Creation
 
 ```
-.agents/swarm/<team-id>/
+$SWARM_BASE_DIR/<team-id>/
 ├── team.json                       # v2 schema (provider, commands, ci, watchdog, finalize, ...)
 ├── inbox/
 │   ├── leader.jsonl

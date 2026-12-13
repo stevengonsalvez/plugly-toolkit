@@ -4,7 +4,10 @@
 # 1. Opus review: the newest comment from a login in cfg.merge.in_session_review_authors whose first line is
 #    "Review verdict @<sha>: <severity>" for this head (posted after /code-review; findings may
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
-#    only CLEAN or MINOR with at least 12 hex passes.
+#    only CLEAN or MINOR with at least 12 hex passes. The word ends at a space, "(", ":" or the line end (LF, CRLF or
+#    the end of the body): a word run on into other characters (`CLEAN-ish`, `MINOR-but-BLOCK`, `CLEAN.`, `**CLEAN**`), or
+#    a bare CR inside the line (`CLEAN<CR>BLOCKER`), is MALFORMED, never a pass, and as the newest line it blocks; a
+#    "hint: " line on stderr says how to repost it.
 # 2. Codex review: the ONE comment the journal entry's line= names (rule 3), whose whole body is
 #    "in-session review: <tool> <APPROVED|CHANGES_REQUESTED> at <sha>" for this head (APPROVED needs
 #    the full 40-character sha). A /codex:review line decides; a /review APPROVED line counts only beside the
@@ -19,7 +22,7 @@
 # no synonyms. When the newest Opus line for the head uses a near miss (APPROVE, APPROVED, LGTM, OK, PASS,
 # PASSED, GOOD, SHIP, any case) it stays a failure and a "hint: ..." line on STDERR says to repost it
 # with CLEAN or MINOR. The hint is printed only then (never for CLEAN or MINOR, or when the expected
-# head moved), never changes stdout or the exit code, is always exactly one line starting "hint: ", and
+# head moved; a MALFORMED word gets its own), never changes stdout or the exit code, is always exactly one line starting "hint: ", and
 # is worded so it can not be read as a verdict line. pr-evidence.sh runs this script for the pinned head
 # itself and is NOT_READY (review=<first line>) unless it exits 0 with a passing first line.
 # <head sha> is required (40 hex): the sha pr-evidence.sh --json reported, which the merge then pins
@@ -37,8 +40,9 @@
 #    per head, in the exact text (references/lanes.md § Review of record step 5). A row that still names this PR
 #    (#<pr>, any leading zeros) and the head's first 7 hex (contiguous, any case) but is not exact adds one
 #    "WARNING: ..." line after the verdict (and after the head-moved line, or the gh-failed verdict, on those
-#    paths); it never voids and never decides. Any other ignored row (another PR number, a typo or a NUL inside
-#    those 7 hex) is ignored silently. A NUL byte in a
+#    paths); it never voids and never decides. Both are matched anywhere in the row, so a row for another PR that
+#    also mentions #<pr> warns too. Any other ignored row (one that lacks either this PR or those 7 hex, a typo or
+#    a NUL inside them) is ignored silently. A NUL byte in a
 #    row makes it not exact (it is read as a control byte, never dropped). Each id counts only for its own role: findings= only as the "Review verdict" line, line= only
 #    as the machine line, unavailable= only
 #    as the "Codex review unavailable" note. The id is the number after "#issuecomment-" in the comment's url (the id
@@ -103,9 +107,10 @@ RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$L
   | [$all[] | select(.cid as $n | $fids | index($n))] as $fv
   | [$all[] | select(.cid as $n | $lids | index($n))] as $lv
   | [$all[] | select(.cid as $n | $uids | index($n))] as $uv
-  | ([$fv[] | .body | capture("^Review verdict @(?<s>[0-9a-fA-F]{7,40}): *(?<v>[A-Za-z]+)")?
+  | ([$fv[] | .body | capture("^Review verdict @(?<s>[0-9a-fA-F]{7,40}): *(?<v>[^ (:\r\n]+)(?<r>\r?)(?<x>[^\n]?)")?
       | select(.s as $s | $head | startswith($s | ascii_downcase))] | last) as $ov
   | (if $ov == null then "NONE"
+     elif ($ov.v | test("^[A-Za-z]+$") | not) or (($ov.r // "") == "\r" and ($ov.x // "") != "") then "MALFORMED"
      else ($ov.v | ascii_upcase) as $v
        | if ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
   | [$lv[] | .body | capture("\\Ain-session review: (?<tool>/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
@@ -120,6 +125,8 @@ RAW="$(jq -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjson lids "$L
      else "UNNOTED" end) as $codex
   | (if $ov != null and (($ov.v | ascii_upcase) | IN("APPROVE", "APPROVED", "LGTM", "OK", "PASS", "PASSED", "GOOD", "SHIP"))
      then "\nhint: the Opus line for this head used a non-canonical word (\($ov.v | ascii_upcase)); repost it with the word CLEAN (no findings) or MINOR (nits only)."
+     elif $opus == "MALFORMED"
+     then "\nhint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end; repost it with the word CLEAN (no findings) or MINOR (nits only)."
      else "" end) as $hint
   | "\($opus) codex=\($codex) head=\($head)\($hint)"' <<<"$VIEW" 2>/dev/null || true)"
 # The verdict is the first line on stdout (callers parse it). A hint, when there is one, goes to stderr:

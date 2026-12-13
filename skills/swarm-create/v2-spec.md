@@ -363,18 +363,18 @@ Commands:
 ### File Layout (after v2 ship)
 
 ```
-{{HOME_TOOL_DIR}}/skills/swarm-create/
+$AGENT_HOME/skills/swarm-create/
 ├── SKILL.md                  (rewritten — v2 instructions)
 ├── watchdog.sh               (NEW — bash daemon)
 ├── finalize.sh               (NEW — notify-only finalize)
 └── v2-spec.md                (this file)
 
-{{HOME_TOOL_DIR}}/skills/swarm-attach-watchdog/
+$AGENT_HOME/skills/swarm-attach-watchdog/
 └── SKILL.md                  (NEW — retrofit command)
 
 ../swarm-orchestration/scripts/swarm-lib.sh  (extended with new functions)
 
-{{HOME_TOOL_DIR}}/swarm/<team-id>/
+$SWARM_BASE_DIR/<team-id>/
 ├── team.json                 (v2 schema)
 ├── watchdog.state            (NEW — per-pane stuck counters)
 ├── watchdog.log              (NEW — tick log)

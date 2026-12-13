@@ -260,6 +260,32 @@ view "$GUARD" "$OPUS_CLEAN,$CODEX_OK,$(c OWNER acme-fleet-bot "Review verdict @$
 expect "hint: the newest Opus line decides (CLEAN then APPROVE: hint)" 1 'non-canonical word (APPROVE)' rv_err 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: APPROVE"),$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: APPROVE then a newer CLEAN passes with no hint" 0 "hint:" "$RV" 1 "$H"
+# the verdict word ends at a space, "(", ":" or the line end: a word run on into other characters is MALFORMED, never a pass
+for w in CLEAN-ish MINOR-but-BLOCK CLEAN.; do
+  view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: $w"),$CODEX_OK" ''
+  expect "verdict word: '$w' is MALFORMED and fails" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+done
+view "$GUARD" "$OPUS_CLEAN,$CODEX_OK,$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR-ish")" ''
+expect "verdict word: a newer run-on word blocks an older journaled CLEAN" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+for w in "MINOR (nits only)" "CLEAN: no findings" "MINOR"; do
+  view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: $w"),$CODEX_OK" ''
+  expect "verdict word: '$w' still passes" 0 "${w%%[ :]*} codex=APPROVED head=$H" "$RV" 1 "$H"
+done
+# a bare CR inside the line is not the end of the word; CRLF and LF are
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r'"BLOCKER"),$CODEX_OK" ''
+expect "verdict word: CLEAN, a bare CR, then BLOCKER is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r\n'"No findings."),$CODEX_OK" ''
+expect "verdict word: CLEAN then CRLF passes" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\t'"x"),$CODEX_OK" ''
+expect "verdict word: CLEAN then a tab is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: clean"),$CODEX_OK" ''
+expect "verdict word: lower case clean passes as CLEAN" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: "),$CODEX_OK" ''
+expect "verdict word: an empty word is no verdict (NONE)" 1 "NONE codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @${H:0:7}: CLEAN-ish"),$CODEX_OK" ''
+expect "verdict word: a short sha with a run-on word is MALFORMED, not SHORT-SHA" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: **CLEAN**"),$CODEX_OK" ''
+expect "hint: a MALFORMED word says how to repost it" 1 'has no whole word' rv_err 1 "$H"
 view "$GUARD" "$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: no hint when the verdict is fine (CLEAN)" 0 "hint:" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MINOR"),$CODEX_OK" ''
@@ -913,6 +939,9 @@ expect_not "journal (j): exact rows only, nothing else about #1: no WARNING" 0 "
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:04Z review #12 %s findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 expect_not "journal (j): a row for another PR (#12) at this head is no WARNING for #1" 0 "WARNING" "$RV" 1 "$H"
+# both are matched anywhere in the row: a #12 row that also mentions #1 at this head warns for #1 (and never decides)
+printf '2026-12-11T00:00:05Z review #12 %s stray #1\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect "journal (j): a #12 row that also mentions #1 warns for #1, the verdict unchanged" 0 "WARNING: 1 journal row(s) mention #1 at ${H12:0:7}" rv_out 1 "$H"
 # the WARNING on stdout alone: exactly one line, printable, the newest row cut at 120 bytes, after the verdict on every path
 rvout() { # rvout <name> <rc> <stdout lines> <WARNING lines> <cmd...>: stderr dropped; the stdout is left in RVO
   local name="$1" rc="$2" nl="$3" nw="$4" got; shift 4
@@ -1176,9 +1205,15 @@ expect_not "config-check merge line: ... and the long flag-shaped word is never 
 mlc "a flag of 24 characters is still shown" "gh pr merge {pr} -R {org}/{repo} --abcdefghijklmnopqrstuv" "" "outside its allowlist: --abcdefghijklmnopqrstuv"
 # under en_US.UTF-8 bash's [a-z] matches an accented letter: the word check runs in the C locale, so it is never shown
 MLC_C="gh pr merge {pr} -R {org}/{repo} --s"$'\303\251'"cret" MLC_E="" yq '.github.only_repos = ["acme-app"] | .merge.command = strenv(MLC_C) | .merge.env_prefix = strenv(MLC_E)' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"
-if locale -a 2>/dev/null | grep -qix 'en_US.utf8'; then
-  expect "config-check merge line: a flag with a non-ASCII letter is not shown under en_US.UTF-8" 1 "outside its allowlist: (a word not shown)" env LC_ALL=en_US.UTF-8 "$CC" --config "$ROOT/ml.yaml"
-else printf 'SKIP the non-ASCII flag case (no en_US.UTF-8 locale on this host)\n'; fi
+# the locale is the first one on this host in which [a-z] matches the accented letter; with none, the word check cannot show
+# it under any locale here, which the case says instead of skipping
+BITE=""; for l in $(locale -a 2>/dev/null); do LC_ALL="$l" bash -c '[[ "$1" =~ ^[a-z]$ ]]' _ $'\303\251' 2>/dev/null && { BITE="$l"; break; }; done
+if [ -n "$BITE" ]; then
+  expect "config-check merge line: a flag with a non-ASCII letter is not shown under $BITE" 1 "outside its allowlist: (a word not shown)" env LC_ALL="$BITE" "$CC" --config "$ROOT/ml.yaml"
+else
+  printf 'NOTE no locale here lets [a-z] match an accented letter: the caller-locale case cannot bite on this host\n'
+  expect_not "config-check merge line: no locale here lets [a-z] match a non-ASCII letter, and the word is not shown" 1 $'--s\303\251cret' "$CC" --config "$ROOT/ml.yaml"
+fi
 yq '.github.only_repos = ["acme-app"] | .merge.command = ["gh", "pr", "merge", "{pr}", "-R", "{org}/{repo}"]' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"
 expect "config-check merge line: a merge.command list is not a string" 1 "FAIL merge line: merge.command is not a string" "$CC" --config "$ROOT/ml.yaml"
 yq '.github.only_repos = ["acme-app"] | .merge.command = "gh pr merge {pr} -R {org}/{repo}" | .merge.env_prefix = ["GH_TOKEN=x1"]' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"

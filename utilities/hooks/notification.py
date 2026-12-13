@@ -13,6 +13,8 @@ import sys
 import subprocess
 from pathlib import Path
 
+from utils.bounded_event_log import append_event
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
@@ -129,24 +131,9 @@ def main():
         import os
         log_dir = os.path.join(os.getcwd(), 'logs')
         os.makedirs(log_dir, exist_ok=True)
-        log_file = os.path.join(log_dir, 'notification.json')
+        log_file = os.path.join(log_dir, 'notification.jsonl')
         
-        # Read existing log data or initialize empty list
-        if os.path.exists(log_file):
-            with open(log_file, 'r') as f:
-                try:
-                    log_data = json.load(f)
-                except (json.JSONDecodeError, ValueError):
-                    log_data = []
-        else:
-            log_data = []
-        
-        # Append new data
-        log_data.append(input_data)
-        
-        # Write back to file with formatting
-        with open(log_file, 'w') as f:
-            json.dump(log_data, f, indent=2)
+        append_event(log_file, input_data)
         
         # Announce notification via TTS only if --notify flag is set
         if args.notify:

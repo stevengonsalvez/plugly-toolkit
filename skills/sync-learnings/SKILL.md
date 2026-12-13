@@ -6,17 +6,17 @@ user-invocable: true
 
 # Sync Learnings
 
-Bidirectionally sync `{{HOME_TOOL_DIR}}/` (deployed user-level config) with the **plugly-toolkit repo** (canonical source). Skills/agents/utilities live flattened at the repo root. `/reflect` writes learnings into user-level files; this skill pushes them back to the repo (and pulls newer repo files down).
+Bidirectionally sync `$AGENT_HOME/` (deployed user-level config) with the **plugly-toolkit repo** (canonical source). Skills/agents/utilities live flattened at the repo root. `/reflect` writes learnings into user-level files; this skill pushes them back to the repo (and pulls newer repo files down).
 
-- **→repo**: new/richer file in `{{HOME_TOOL_DIR}}` → plugly-toolkit repo
-- **→home**: newer file in plugly-toolkit repo → `{{HOME_TOOL_DIR}}`
+- **→repo**: new/richer file in `$AGENT_HOME` → plugly-toolkit repo
+- **→home**: newer file in plugly-toolkit repo → `$AGENT_HOME`
 
 ```
-{{HOME_TOOL_DIR}}/  <--sync-->  plugly-toolkit repo  --bootstrap.js deploys-->  {{HOME_TOOL_DIR}}/
+$AGENT_HOME/  <--sync-->  plugly-toolkit repo  --apm install deploys-->  $AGENT_HOME/
  (deployed copy)     (canonical: skills/ agents/ utilities/ + claude-code-4.5/)
 ```
 
-`bootstrap.js` deploys repo → home, substituting `{{TOOL_DIR}}`/`{{HOME_TOOL_DIR}}` placeholders per tool. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
+`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the legacy `bootstrap.js` flow is superseded; its pre-cleanup copy is kept at tag and branch `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
 
 ## When NOT to use
 
@@ -43,7 +43,7 @@ cd "$TOOLKIT_REPO"
 git fetch origin   # compare against origin/main, not just local HEAD
 ```
 
-TO_REPO commits land in THIS repo. The `{{HOME_TOOL_DIR}}/` side is NOT a git repo — with ONE exception: own-marketplace plugin clones (see Step 0b). Ship via branch → PR → merge on `main`, then redeploy: `node "$TOOLKIT_REPO/bootstrap.js"`.
+TO_REPO commits land in THIS repo. The `$AGENT_HOME/` side is NOT a git repo, with ONE exception: own-marketplace plugin clones (see Step 0b). Ship via branch → PR → merge on `main`, then redeploy: `apm install -g stevengonsalvez/plugly-toolkit`.
 
 ### Step 0b — Own-plugin git flow (v2)
 
@@ -59,12 +59,12 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 
 ## Runbook
 
-1. **Refresh catalog**: `bash bin/generate-catalog.sh` (regenerates `catalog.yaml` snapshot of the internal set to HEAD).
+1. **List the internal set**: `skills/*/` dirs + `agents/**/*.md` straight from the checkout. There is no catalog or generator step.
 2. **Diff** each category (Step 5 commands). Decide direction by CONTENT ASYMMETRY, never mtime (Step 4).
 3. **Reverse scan** for orphans (Step 2).
 4. **Plugin audit** against `external-dependencies.yaml` (Step 3).
 5. **Emit the assessment** in the exact tidied format (Step 6). Ask `Proceed? [Y/n]` ONCE.
-6. On `Y`: copy files (Step 7 interpolation rules), commit, print the receipt.
+6. On `Y`: copy files (Step 7 path rules), commit, print the receipt.
 
 ---
 
@@ -72,17 +72,17 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 
 | Source (user-level) | Target (repo) |
 |---------------------|---------------|
-| `{{HOME_TOOL_DIR}}/agents/{engineering,universal,orchestrators,design,meta,swarm}/` | `agents/<same>/` |
-| `{{HOME_TOOL_DIR}}/agents/*.md` (root) | `agents/` |
-| `{{HOME_TOOL_DIR}}/skills/` | `skills/` |
-| `{{HOME_TOOL_DIR}}/utils/` | `utilities/utils/` |
-| `{{HOME_TOOL_DIR}}/hooks/` | `utilities/hooks/` |
-| `{{HOME_TOOL_DIR}}/output-styles/` | `utilities/output-styles/` |
-| `{{HOME_TOOL_DIR}}/CLAUDE.md` | `claude-code-4.5/CLAUDE.md` (reverse-interp, Step 7) |
-| `{{HOME_TOOL_DIR}}/settings.json` | `claude-code-4.5/settings.json` (reverse-interp) |
-| `{{HOME_TOOL_DIR}}/statusline.sh` | `claude-code-4.5/statusline.sh` (+x preserved) |
-| `~/.gemini/settings.json` | `gemini/settings.json` (reverse-interp) |
-| `~/.gemini/GEMINI.md` | `gemini/GEMINI.md` (symlink/reverse-interp) |
+| `$AGENT_HOME/agents/{engineering,universal,orchestrators,design,meta,swarm}/` | `agents/<same>/` |
+| `$AGENT_HOME/agents/*.md` (root) | `agents/` |
+| `$AGENT_HOME/skills/` | `skills/` |
+| `$AGENT_HOME/utils/` | `utilities/utils/` |
+| `$AGENT_HOME/hooks/` | `utilities/hooks/` |
+| `$AGENT_HOME/output-styles/` | `utilities/output-styles/` |
+| `$AGENT_HOME/CLAUDE.md` | `claude-code-4.5/CLAUDE.md` (neutralize paths, Step 7) |
+| `$AGENT_HOME/settings.json` | `claude-code-4.5/settings.json` (neutralize paths) |
+| `$AGENT_HOME/statusline.sh` | `claude-code-4.5/statusline.sh` (+x preserved) |
+| `~/.gemini/settings.json` | `gemini/settings.json` (neutralize paths) |
+| `~/.gemini/GEMINI.md` | `gemini/GEMINI.md` (symlink/neutralize paths) |
 | `~/.codex/config.toml` | `codex/config.toml` — sole Codex preferences file; repo-ward only through the filter below |
 
 Notes:
@@ -99,9 +99,11 @@ Notes:
 | Machine-local override | `settings.local.json` | host-specific; NEVER sync |
 | Plugin-managed | `plugins/` cache, skills provided by plugins | tracked in `external-dependencies.yaml`, not in `skills/`+`agents/` |
 
-`settings.json` (no `.local`) IS synced — canonical shared config; reverse-interpolate paths.
+`settings.json` (no `.local`) IS synced — canonical shared config; neutralize paths.
 
 ### Files bootstrap will NOT redeploy over (`PRESERVE_IF_EXISTS`)
+
+Legacy behaviour of the superseded `bootstrap.js` (pre-cleanup copy at tag and branch `archive/pre-apm-cleanup`); kept as the reference list of machine-owned files that a deploy must not overwrite.
 
 Keyed **per tool**, not by bare filename:
 
@@ -178,9 +180,9 @@ A lingering `~/.claude/skills/<name>` copy of an own-plugin skill is a MIGRATION
 
 ## Step 2 — Reverse scan (orphan detection)
 
-Enumerate `{{HOME_TOOL_DIR}}/` items not owned by this repo, surface ONLY genuine orphans. Internal set = `skills/*/` (dirs) ∪ `agents/**/*.md`. The **reflect** plugin sub-skills (`reflect`, `recall`, `consolidate`, `ingest`, `reflect-status`) live in agents-in-a-box `plugins/reflect/`, deploy via that plugin → treat as external (in `REFLECT_SUBSKILLS`).
+Enumerate `$AGENT_HOME/` items not owned by this repo, surface ONLY genuine orphans. Internal set = `skills/*/` (dirs) ∪ `agents/**/*.md`. The **reflect** plugin sub-skills (`reflect`, `recall`, `consolidate`, `ingest`, `reflect-status`) live in agents-in-a-box `plugins/reflect/`, deploy via that plugin → treat as external (in `REFLECT_SUBSKILLS`).
 
-Run `bash bin/generate-catalog.sh` FIRST, then:
+Build the internal set from the checkout first, then:
 
 ```bash
 REFLECT_SUBSKILLS=$'reflect\nrecall\nconsolidate\ningest\nreflect-status'
@@ -188,8 +190,7 @@ REFLECT_SUBSKILLS=$'reflect\nrecall\nconsolidate\ningest\nreflect-status'
 internal_skills=$(
   {
     find skills -mindepth 1 -maxdepth 1 -type d -exec basename {} \;
-    # own-plugin sub-skills (plugins/<name>/skills/*) are internal too:
-    # catalog.yaml components.plugins mirrors this on regen
+    # own-plugin sub-skills (plugins/<name>/skills/*) are internal too
     find plugins -mindepth 3 -maxdepth 3 -path 'plugins/*/skills/*' -type d -exec basename {} \; 2>/dev/null
     echo "$REFLECT_SUBSKILLS"
   } | sort -u
@@ -216,10 +217,10 @@ Classify surviving orphans:
 
 | Class | Meaning | Action |
 |-------|---------|--------|
-| SYNC TO REPO | generic reusable skill/agent | copy to matching dir, re-run catalog generator |
+| SYNC TO REPO | generic reusable skill/agent | copy to matching dir |
 | EXTERNAL (untracked) | real external missing from manifest | add entry to `external-dependencies.yaml` |
 | PERSONAL | user-specific tooling | ignore |
-| DEPRECATED | no longer needed | candidate for removal from `{{HOME_TOOL_DIR}}/` |
+| DEPRECATED | no longer needed | candidate for removal from `$AGENT_HOME/` |
 
 ## Step 3 — Plugin & external-dependency audit
 
@@ -248,9 +249,9 @@ Why: bulk deploys cluster-touch mtimes, so "newer→older" is wrong. Canonicaliz
 
 ```bash
 canon() { perl -pe '
-  s|\{\{HOME_TOOL_DIR\}\}|@H@|g; s|\$HOME/\{\{TOOL_DIR\}\}|@H@|g;
+  s|\$AGENT_HOME|@H@|g;
   s|/Users/[^/]+/\.(claude|gemini|codex|copilot)|@H@|g; s|~/\.(claude|gemini|codex|copilot)|@H@|g; s|\$HOME/\.(claude|gemini|codex|copilot)|@H@|g;
-  s|\{\{TOOL_DIR\}\}|@T@|g; s|(?<!/)\.(claude|gemini|codex|copilot)|@T@|g;' "$1"; }
+  s|(?<!/)\.(claude|gemini|codex|copilot)|@T@|g;' "$1"; }
 
 only_repo=$(diff <(canon REPO_FILE) <(canon HOME_FILE) | grep -c '^<')
 only_home=$(diff <(canon REPO_FILE) <(canon HOME_FILE) | grep -c '^>')
@@ -325,75 +326,34 @@ Receipt:
 
 **Anti-patterns (never emit):** top-level count-only summary table; `### 1. file.md (NEW)` + multi-bullet blocks; "✓ none" placeholders; per-section Y/n; per-`cp` echo during execution.
 
-## Step 7 — Execution & interpolation
+## Step 7 — Execution & path neutralization
 
-### Reverse interpolation (→repo — CRITICAL)
+Repo files carry no deploy-time placeholders. Home paths in repo files are written as `$AGENT_HOME` (the harness's user-level config dir) and resolved at runtime, so →home copies need no substitution.
 
-User-level files have resolved paths (`~/.claude`, `$HOME/.claude`). Convert them BACK to placeholders before writing to the repo.
+### Neutralize paths (→repo — CRITICAL)
 
-**Two files are EXEMPT and must keep literal paths: `claude-code-4.5/statusline.sh` and
-`claude-code-4.5/settings.json`.** `bootstrap.js` deploys `toolSpecificFiles` with the lookup
-`templateSubstitutions[fileName] || (fileName.endsWith('.md') ? templateSubstitutions['**/*.md'] : null)`.
-There is no `statusline.sh` / `settings.json` key and neither is `.md`, so the `**/*.sh` and
-`**/*.json` globs never apply: those two are copied VERBATIM. A placeholder written into them
-ships as a literal `$HOME/\{\{TOOL_DIR\}\}/...` that no substitution ever resolves, and every use of
-it is guarded by `[[ -f ]]` / `grep -qs` / `2>/dev/null`, so the feature dies SILENTLY on a fresh
-install. Check with `grep -c TOOL_DIR claude-code-4.5/statusline.sh` after syncing: expect 0.
-`CLAUDE.md` IS templated (it is `.md`) and does take placeholders.
+User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harness dirs). Convert them to `$AGENT_HOME` before writing to the repo.
 
-> The replacement side MUST emit literal `{{HOME_TOOL_DIR}}`/`{{TOOL_DIR}}`. In THIS SKILL.md source those placeholders are written ESCAPED (`\{\{HOME_TOOL_DIR\}\}`) so the deploy-time (TO_HOME) perl pass does NOT eat the example. If you ever see `s|...|~/.claude|g` in this section, the example was corrupted by a buggy reverse-interp pass — restore from git history.
+**Two files are EXEMPT and keep literal paths: `claude-code-4.5/statusline.sh` and `claude-code-4.5/settings.json`.** They are copied verbatim and read by one harness only.
 
 ```bash
-# .md docs (use ~/ form):
-perl -pe 's|~/\.claude|\{\{HOME_TOOL_DIR\}\}|g' \
-  "$HOME/.claude/CLAUDE.md" > claude-code-4.5/CLAUDE.md
-
-# .sh/.py code (use $HOME form):
-perl -pe 's|\$HOME/\.claude\b|\$HOME/\{\{TOOL_DIR\}\}|g; s|~/\.claude\b|\{\{HOME_TOOL_DIR\}\}|g' \
-  "$HOME/.claude/skills/some-skill/scripts/script.sh" > skills/some-skill/scripts/script.sh
-
-# Mixed files (doc text + bash, like CLAUDE.md) — order: $HOME first (most specific), then ~/, then bare:
-perl -pe '
-  s|\$HOME/\.claude\b|\$HOME/\{\{TOOL_DIR\}\}|g;
-  s|~/\.claude\b|\{\{HOME_TOOL_DIR\}\}|g;
-  s|`\.claude/|`\{\{TOOL_DIR\}\}/|g;
-  s|"\.claude/|"\{\{TOOL_DIR\}\}/|g;
-' SOURCE > DEST
+# .md docs and skill scripts (home forms only). Run from this skill's directory, or give the script's full path.
+bash scripts/neutralize-home-paths.sh "$HOME/.claude/skills/some-skill/SKILL.md" > skills/some-skill/SKILL.md
 ```
 
-Verify (must return ZERO hits in the toolkit-side file):
+The script lifts every `${VAR:-...}` fallback expression out whole (for example `${AGENT_HOME:-$HOME/.claude}` or `${CODEX_HOME:-"$HOME/.codex"}`, and the resolver line) and rewrites only the bare paths around it: the fallbacks are what make a block run when `AGENT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` are all unset.
+
+Verify (must return ZERO hits in the repo-side file):
 
 ```bash
-grep -nE '~/\.claude\b|\$HOME/\.claude\b' claude-code-4.5/CLAUDE.md
+grep -nE '(~|\$HOME)/\.(claude|codex|copilot|gemini)\b' skills/some-skill/SKILL.md | grep -vE ':-"?\$HOME/\.|\$\{AGENT_HOME:-'
 ```
 
-Bulk fixup when a regression stripped placeholders from many synced files (review `git diff` before committing):
+Do NOT rewrite `.claude` used as a plain directory-name segment (e.g. `Check .claude/session/`), nor `.claude` inside an unrelated word/domain.
 
-```bash
-perl -i -pe '
-  s|\$HOME/\.claude\b|\$HOME/\{\{TOOL_DIR\}\}|g;
-  s|~/\.claude\b|\{\{HOME_TOOL_DIR\}\}|g;
-' skills/*/SKILL.md skills/*/scripts/*.sh
-```
+### →home
 
-Do NOT reverse-interpolate `.claude` used as a plain directory-name segment (e.g. `Check .claude/session/`), nor `.claude` inside an unrelated word/domain.
-
-### Forward interpolation (→home — CRITICAL)
-
-Repo files use `{{HOME_TOOL_DIR}}`/`{{TOOL_DIR}}` cross-tool placeholders. Substitute BEFORE writing to a tool's home dir — never leave literals.
-
-| Template | Claude Code | Codex | Copilot | Antigravity / Gemini |
-|----------|-------------|-------|---------|----------------------|
-| `{{HOME_TOOL_DIR}}` | `$HOME/.claude` | `~/.codex` | `~/.copilot` | `~/.gemini` |
-| `{{TOOL_DIR}}` | `.claude` | `.codex` | `.copilot` | `.gemini` |
-
-```bash
-# Claude Code target:
-perl -pi -e 's/\{\{HOME_TOOL_DIR\}\}/$ENV{HOME}\/.claude/g; s/\{\{TOOL_DIR\}\}/.claude/g' \
-  "$HOME/.claude/path/to/SKILL.md"
-```
-
-Verify: `grep -n "HOME_TOOL_DIR\|TOOL_DIR" "$HOME/.claude/..."` must return nothing.
+Copy verbatim. Never leave `$AGENT_HOME` literal inside a file that is executed directly by a harness hook or settings entry (those need a resolved path); skill docs and commands may keep it.
 
 ### Copy operations (use `\cp` to bypass the `cp -i` alias)
 
@@ -419,7 +379,7 @@ chore: sync learnings to repo
 - **Bundled vs pulled before any drop** — `bundled-skills` + `path:` DOES sync; only `agent-skills`/`nanoclaw-skills` are external. `source:` is provenance (Category 5b).
 - **Compare against `origin/main`** when local is behind (`git fetch` done in Step 0) to avoid clobbering syncs.
 - **Tool-specific files (statusline.sh, settings.json, CLAUDE.md) can diverge BOTH ways** — if each side has unique blocks, do a surgical per-block merge by content anchor; never overwrite.
-- **Deleting a bundled skill = 4 steps:** (1) remove skill dir, (2) remove its `bundled-skills` entry from `external-dependencies.yaml`, (3) remove skill-specific handling in `bootstrap.js`, (4) regenerate `catalog.yaml`. Then grep the toolkit for dangling refs.
+- **Deleting a bundled skill = 3 steps:** (1) remove skill dir, (2) remove its `bundled-skills` entry from `external-dependencies.yaml`, (3) grep the toolkit for dangling refs.
 - **Skip binaries** — never `perl -i` a compiled file; copy raw.
 - **Validate** markdown frontmatter before copying agent files.
 
@@ -435,7 +395,7 @@ Claude:
 |-------|-------------------------------------|-------------------------------------------|-------|
 | →repo | agents/engineering/new-validator.md | agents/engineering/                       | new   |
 | →repo | skills/new-helper/SKILL.md          | skills/new-helper/                        | new   |
-| →home | skills/sync-learnings/SKILL.md      | {{HOME_TOOL_DIR}}/skills/sync-learnings/  | newer |
+| →home | skills/sync-learnings/SKILL.md      | $AGENT_HOME/skills/sync-learnings/  | newer |
 
 Proceed? [Y/n]
 

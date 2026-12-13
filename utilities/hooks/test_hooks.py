@@ -10,9 +10,11 @@
 # ABOUTME: Test suite for Claude Code hooks to ensure they trigger expected behaviors
 # Tests the pre_compact handover trigger and session_start git status functionality
 
+import io
 import json
 import subprocess
 import os
+import sys
 import pytest
 import importlib.util
 from pathlib import Path
@@ -29,6 +31,7 @@ def load_module(module_name: str, path: Path):
 
 HOOKS_DIR = Path(__file__).parent
 UTILS_DIR = HOOKS_DIR / "utils"
+sys.path.insert(0, str(HOOKS_DIR))
 
 
 class TestPreCompactHook:
@@ -377,6 +380,509 @@ class TestContextAwareMessages:
 
         assert message.startswith("explorer complete in")
         assert "1 in progress" in message
+
+RSS_PROBE = """
+import subprocess, sys
+try:
+    import resource
+except ImportError:  # Windows has no resource module
+    resource = None
+hook, cwd, payload = sys.argv[1], sys.argv[2], sys.argv[3]
+p = subprocess.run([sys.executable, hook, *sys.argv[4:]], input=payload, text=True, cwd=cwd, capture_output=True)
+peak_kb = -1
+if resource is not None:
+    peak_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    if sys.platform == "darwin":  # macOS reports bytes, Linux reports KiB
+        peak_kb //= 1024
+print(p.returncode, peak_kb)
+"""
+
+RSS_CEILING_KB = 100 * 1024
+
+
+def run_hook_peak_rss_kb(hook_name, cwd, payload, *args):
+    """Run a hook in a fresh process tree; return (exit code, peak RSS in KiB or None where unmeasurable)."""
+    out = subprocess.run(
+        [sys.executable, "-c", RSS_PROBE, str(HOOKS_DIR / hook_name), str(cwd), json.dumps(payload), *args],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    peak_kb = int(out[1])
+    return int(out[0]), (peak_kb if peak_kb >= 0 else None)
+
+
+def assert_rss_bounded(peak_kb):
+    """RSS is only measurable off Windows; the behavioural assertions beside it run everywhere."""
+    if peak_kb is not None:
+        assert peak_kb < RSS_CEILING_KB
+
+
+def write_transcript(path, size_mb):
+    """Write a JSONL transcript of many small objects (costly to json.loads, cheap to copy)."""
+    line = json.dumps({
+        "type": "user",
+        "message": {"content": [{"id": i, "k": "v%d" % i, "ok": True, "n": None} for i in range(40)]},
+    }) + "\n"
+    with open(path, "w") as f:
+        for _ in range(size_mb * 1024 * 1024 // len(line)):
+            f.write(line)
+
+
+APPENDER = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from utils.bounded_event_log import append_event
+log, proc, max_bytes, start = Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), Path(sys.argv[5])
+while not start.exists():
+    time.sleep(0.001)
+for i in range(20):
+    append_event(log, {"p": proc, "i": i, "pad": "x" * 60}, max_bytes=max_bytes)
+"""
+
+
+def run_concurrent_appenders(log, max_bytes):
+    """Two processes append 20 records each, released together by a start file."""
+    start = log.parent / "start"
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", APPENDER, str(HOOKS_DIR), str(log), str(p), str(max_bytes), str(start)],
+            stderr=subprocess.PIPE, text=True,
+        )
+        for p in (0, 1)
+    ]
+    start.write_text("go")
+    for proc in procs:
+        _, err = proc.communicate(timeout=120)
+        assert proc.returncode == 0, err
+
+
+CONVERTER = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from utils.bounded_event_log import stream_jsonl_to_array
+src, dst, start = sys.argv[2], sys.argv[3], Path(sys.argv[4])
+while not start.exists():
+    time.sleep(0.001)
+for _ in range(20):
+    stream_jsonl_to_array(src, dst)
+"""
+
+
+def write_numbered_transcript(path, who, count):
+    records = [{"who": who, "n": n, "pad": "y" * 40} for n in range(count)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    return records
+
+
+class TestBoundedEventLog:
+    """Hook logs are append-only, size-capped JSONL; transcripts are never loaded whole."""
+
+    def test_append_event_writes_one_json_line_per_call(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "logs" / "stop.jsonl"
+        append_event(log, {"n": 1})
+        append_event(log, {"n": 2})
+
+        assert [json.loads(l) for l in log.read_text().splitlines()] == [{"n": 1}, {"n": 2}]
+
+    def test_append_event_rotates_past_cap_and_keeps_one_generation(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "stop.jsonl"
+        for i in range(200):
+            append_event(log, {"i": i, "pad": "x" * 100}, max_bytes=4096)
+
+        rotated = tmp_path / "stop.jsonl.1"
+        assert rotated.exists()
+        assert not (tmp_path / "stop.jsonl.2").exists()
+        assert log.stat().st_size <= 4096
+        assert rotated.stat().st_size <= 4096
+        assert json.loads(log.read_text().splitlines()[-1])["i"] == 199
+
+    def test_rotation_uses_projected_size_so_the_cap_always_holds(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        line_len = len(json.dumps({"n": 0, "pad": "x" * 20})) + 1
+        for n in range(3):
+            append_event(log, {"n": n, "pad": "x" * 20}, max_bytes=line_len * 2 + 5)
+
+        assert [json.loads(l)["n"] for l in (tmp_path / "e.jsonl.1").read_text().splitlines()] == [0, 1]
+        assert [json.loads(l)["n"] for l in log.read_text().splitlines()] == [2]
+
+    def test_oversized_record_is_replaced_by_a_marker_and_never_exceeds_the_cap(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        append_event(log, {"session_id": "s", "blob": "x" * 5000}, max_bytes=1000, max_record_bytes=1000)
+
+        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000, "keys": ["blob", "session_id"]}]
+        assert log.stat().st_size <= 1000
+        assert not (tmp_path / "e.jsonl.1").exists()
+
+    def test_concurrent_appenders_lose_nothing_without_rotation(self, tmp_path):
+        log = tmp_path / "e.jsonl"
+        run_concurrent_appenders(log, max_bytes=10 * 1024 * 1024)
+
+        records = read_jsonl(log)
+        assert len(records) == 40
+        for proc in (0, 1):
+            assert [r["i"] for r in records if r["p"] == proc] == list(range(20))
+
+    def test_unavailable_lock_appends_without_rotating(self, tmp_path, monkeypatch):
+        from utils import bounded_event_log
+
+        log = tmp_path / "e.jsonl"
+        log.write_text("old\n" * 50)
+        real_open = os.open
+
+        def no_lock_file(path, *args, **kwargs):
+            if str(path).endswith(".lock"):
+                raise PermissionError(13, "denied")
+            return real_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(bounded_event_log.os, "open", no_lock_file)
+        bounded_event_log.append_event(log, {"n": 1}, max_bytes=100)
+
+        assert not (tmp_path / "e.jsonl.1").exists()
+        assert log.read_text().endswith(json.dumps({"n": 1}) + "\n")
+
+    def test_rotation_race_cannot_rotate_the_fresh_log_over_retained_history(self, tmp_path, monkeypatch):
+        import threading
+        import time
+        from utils import bounded_event_log
+
+        log = tmp_path / "e.jsonl"
+        original = "".join(json.dumps({"old": n}) + "\n" for n in range(10))
+        log.write_text(original)
+        cap = len(original) + 5
+        real_replace = os.replace
+
+        def slow_replace(*args):
+            time.sleep(0.05)  # widen the window between the size check and the rotation
+            return real_replace(*args)
+
+        monkeypatch.setattr(bounded_event_log.os, "replace", slow_replace)
+        barrier = threading.Barrier(2)
+
+        def writer(n):
+            barrier.wait()
+            bounded_event_log.append_event(log, {"new": n}, max_bytes=cap)
+
+        threads = [threading.Thread(target=writer, args=(n,)) for n in (0, 1)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+
+        assert (tmp_path / "e.jsonl.1").read_text() == original
+        assert sorted(r["new"] for r in read_jsonl(log)) == [0, 1]
+
+    def test_concurrent_rotation_keeps_valid_capped_history(self, tmp_path):
+        log = tmp_path / "e.jsonl"
+        cap = 2048
+        run_concurrent_appenders(log, max_bytes=cap)
+
+        rotated = tmp_path / "e.jsonl.1"
+        assert not (tmp_path / "e.jsonl.2").exists()
+        assert log.stat().st_size <= cap and rotated.stat().st_size <= cap
+        # Unlocked, a second writer rotates the fresh log over .1 and erases retained history.
+        assert rotated.stat().st_size >= cap - 200
+        identities = []
+        for path in (log, rotated):
+            for record in read_jsonl(path):
+                assert set(record) == {"p", "i", "pad"}
+                identities.append((record["p"], record["i"]))
+        assert sorted(identities) == [(p, i) for p in (0, 1) for i in range(20)]
+
+    @pytest.mark.parametrize("hook,log_name", [
+        ("stop.py", "stop.jsonl"),
+        ("subagent_stop.py", "subagent_stop.jsonl"),
+        ("notification.py", "notification.jsonl"),
+        ("user_prompt_submit.py", "user_prompt_submit.jsonl"),
+    ])
+    def test_hook_log_appends_without_reading_existing_log(self, tmp_path, hook, log_name):
+        logs = tmp_path / "logs"
+        logs.mkdir()
+        # A pre-existing log past the cap must be rotated, not loaded (json.load would reject it as invalid anyway).
+        (logs / log_name).write_text("not json\n" * (6 * 1024 * 1024 // 9))
+        payload = {"session_id": "s", "prompt": "hi", "cwd": str(tmp_path)}
+
+        for _ in range(2):
+            code, peak_kb = run_hook_peak_rss_kb(hook, tmp_path, payload)
+            assert code == 0
+            assert_rss_bounded(peak_kb)
+
+        assert (logs / (log_name + ".1")).exists()
+        lines = (logs / log_name).read_text().splitlines()
+        assert [json.loads(l)["session_id"] for l in lines] == ["s", "s"]
+
+
+def run_hook(hook_name, tmp_path, payload, *args):
+    """Run a hook as a subprocess with HOME and cwd isolated in tmp_path."""
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE", "TTS"))}
+    env["HOME"] = str(home)
+    return subprocess.run(
+        [sys.executable, str(HOOKS_DIR / hook_name), *args],
+        input=json.dumps(payload), text=True, capture_output=True, cwd=work, env=env, timeout=60,
+    )
+
+
+def read_jsonl(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+class TestHookLoggingBehaviour:
+    """End to end: each hook logs append-only to the right place and keeps its contract."""
+
+    def test_pre_compact_logs_event_and_backs_up_transcript(self, tmp_path):
+        transcript = tmp_path / "sess.jsonl"
+        transcript.write_text('{"a":1}\n{"a":2}\n')
+        payload = {"session_id": "s1", "transcript_path": str(transcript), "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--backup", "--verbose")
+
+        assert result.returncode == 0
+        assert read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl") == [payload]
+        backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
+        assert [b.read_text() for b in backups] == [transcript.read_text()]
+        assert "backed up" in result.stdout
+
+    def test_pre_compact_appends_across_runs_and_handover_still_emits_context(self, tmp_path):
+        payload = {"session_id": "s1", "transcript_path": "", "trigger": "manual"}
+
+        first = run_hook("pre_compact.py", tmp_path, payload, "--handover")
+        second = run_hook("pre_compact.py", tmp_path, payload)
+
+        assert first.returncode == second.returncode == 0
+        assert json.loads(first.stdout)["hookSpecificOutput"]["hookEventName"] == "PreCompact"
+        assert len(read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl")) == 2
+
+    def test_session_start_logs_event_and_reports_git_status(self, tmp_path):
+        work = tmp_path / "work"
+        work.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=work, check=True)
+        (work / "dirty.txt").write_text("x")
+        payload = {"session_id": "s2", "source": "startup"}
+
+        result = run_hook("session_start.py", tmp_path, payload, "--git-status")
+
+        assert result.returncode == 0
+        assert read_jsonl(work / "logs" / "session_start.jsonl") == [payload]
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert "dirty.txt" in context
+
+    def test_session_start_never_touches_real_home(self, tmp_path):
+        result = run_hook("session_start.py", tmp_path, {"session_id": "s3", "source": "resume"})
+
+        assert result.returncode == 0
+        assert not (tmp_path / "home" / ".claude" / "logs").exists()
+
+    def test_pre_tool_use_appends_to_home_log_not_cwd(self, tmp_path):
+        for i in range(3):
+            result = run_hook("pre_tool_use.py", tmp_path, {"tool_name": "Bash", "tool_input": {"n": i}})
+            assert result.returncode == 0
+
+        events = read_jsonl(tmp_path / "home" / ".claude" / "logs" / "pre_tool_use.jsonl")
+        assert [e["tool_input"]["n"] for e in events] == [0, 1, 2]
+        assert not (tmp_path / "work" / "logs").exists()
+
+    def test_pre_tool_use_rotates_oversize_log_instead_of_loading_it(self, tmp_path):
+        logs = tmp_path / "home" / ".claude" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "pre_tool_use.jsonl").write_text("not json\n" * (6 * 1024 * 1024 // 9))
+
+        result = run_hook("pre_tool_use.py", tmp_path, {"tool_name": "Read", "tool_input": {}})
+
+        assert result.returncode == 0
+        assert (logs / "pre_tool_use.jsonl.1").exists()
+        assert [e["tool_name"] for e in read_jsonl(logs / "pre_tool_use.jsonl")] == ["Read"]
+
+    def test_post_tool_use_logs_with_timestamp_to_home(self, tmp_path):
+        payload = {"tool_name": "Read", "tool_input": {"file_path": "x"}, "tool_response": {}}
+
+        result = run_hook("post_tool_use.py", tmp_path, payload)
+
+        assert result.returncode == 0
+        (event,) = read_jsonl(tmp_path / "home" / ".claude" / "logs" / "post_tool_use.jsonl")
+        assert event["tool_name"] == "Read"
+        assert "logged_at" in event
+        assert not (tmp_path / "work" / "logs").exists()
+
+    def test_post_tool_use_todowrite_reflects_once_per_distinct_list(self, tmp_path):
+        todos = {"tool_name": "TodoWrite", "tool_input": {"todos": [{"content": "a"}, {"content": "b"}]}}
+
+        first = run_hook("post_tool_use.py", tmp_path, todos)
+        repeat = run_hook("post_tool_use.py", tmp_path, todos)
+
+        assert "Parallelize" in json.loads(first.stdout)["hookSpecificOutput"]["additionalContext"]
+        assert repeat.returncode == 0 and repeat.stdout == ""
+        assert len(read_jsonl(tmp_path / "home" / ".claude" / "logs" / "post_tool_use.jsonl")) == 2
+
+    def test_user_prompt_validation_blocks_even_when_logging_fails(self, tmp_path, monkeypatch):
+        hook = load_module("user_prompt_submit_under_test", HOOKS_DIR / "user_prompt_submit.py")
+
+        def disk_full(*_):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(hook, "log_user_prompt", disk_full)
+        monkeypatch.setattr(hook, "validate_prompt", lambda prompt: (False, "nope"))
+        monkeypatch.setattr(sys, "argv", ["user_prompt_submit.py", "--validate"])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s", "prompt": "bad"})))
+
+        with pytest.raises(SystemExit) as exit_info:
+            hook.main()
+
+        assert exit_info.value.code == 2
+
+
+TRANSCRIPT_RECORDS = [
+    {"type": "user", "text": "h\u00e9llo \u2603 \"quoted\"\nnewline"},
+    {"nested": {"a": [1, 2, {"b": None}], "empty": {}, "list": []}},
+    5,
+    "plain string",
+    {"big": "x" * (2 * 1024 * 1024)},
+    {"last": True},
+]
+
+
+def write_messy_transcript(path):
+    """Valid records interleaved with blank, malformed and non-UTF-8 lines, ending in a partial line."""
+    lines = [
+        json.dumps(TRANSCRIPT_RECORDS[0]).encode(),
+        b"",
+        b"not json {",
+        json.dumps(TRANSCRIPT_RECORDS[1]).encode(),
+        b"\xff\xfe\xfa",
+        b"   " + json.dumps(TRANSCRIPT_RECORDS[2]).encode() + b"  ",
+        json.dumps(TRANSCRIPT_RECORDS[3]).encode(),
+        json.dumps(TRANSCRIPT_RECORDS[4]).encode(),
+        json.dumps(TRANSCRIPT_RECORDS[5]).encode(),
+    ]
+    path.write_bytes(b"\n".join(lines) + b'\n{"partial": ')
+
+
+class TestChatArrayConversion:
+    """--chat output stays the chat.json array it always was, written with bounded memory."""
+
+    def test_output_equals_json_dump_of_the_valid_records(self, tmp_path):
+        from utils.bounded_event_log import stream_jsonl_to_array
+
+        src = tmp_path / "t.jsonl"
+        write_messy_transcript(src)
+        stream_jsonl_to_array(src, tmp_path / "logs" / "chat.json")
+
+        assert (tmp_path / "logs" / "chat.json").read_text() == json.dumps(TRANSCRIPT_RECORDS, indent=2)
+        assert [p.name for p in (tmp_path / "logs").iterdir()] == ["chat.json"]
+
+    @pytest.mark.parametrize("content", [b"", b"\n\n", b'{"partial": '])
+    def test_transcript_without_valid_records_gives_empty_array(self, tmp_path, content):
+        from utils.bounded_event_log import stream_jsonl_to_array
+
+        src = tmp_path / "t.jsonl"
+        src.write_bytes(content)
+        stream_jsonl_to_array(src, tmp_path / "chat.json")
+
+        assert (tmp_path / "chat.json").read_text() == json.dumps([], indent=2)
+
+    def test_failed_conversion_keeps_previous_output_and_leaves_no_temp(self, tmp_path):
+        from utils.bounded_event_log import stream_jsonl_to_array
+
+        dst = tmp_path / "chat.json"
+        dst.write_text("previous")
+        with pytest.raises(FileNotFoundError):
+            stream_jsonl_to_array(tmp_path / "missing.jsonl", dst)
+
+        assert dst.read_text() == "previous"
+        assert [p.name for p in tmp_path.iterdir()] == ["chat.json"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+    def test_preplaced_symlink_at_the_old_temp_name_is_not_followed(self, tmp_path):
+        from utils.bounded_event_log import stream_jsonl_to_array
+
+        victim = tmp_path / "victim.txt"
+        victim.write_text("precious")
+        (tmp_path / "chat.json.tmp").symlink_to(victim)
+        src = tmp_path / "t.jsonl"
+        src.write_text('{"a": 1}\n')
+        stream_jsonl_to_array(src, tmp_path / "chat.json")
+
+        assert victim.read_text() == "precious"
+        assert json.loads((tmp_path / "chat.json").read_text()) == [{"a": 1}]
+
+    def test_concurrent_conversions_publish_one_complete_output(self, tmp_path):
+        records = {who: write_numbered_transcript(tmp_path / f"{who}.jsonl", who, 4000) for who in ("a", "b")}
+        dst = tmp_path / "out" / "chat.json"
+        start = tmp_path / "start"
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", CONVERTER, str(HOOKS_DIR), str(tmp_path / f"{who}.jsonl"), str(dst), str(start)],
+                stderr=subprocess.PIPE, text=True,
+            )
+            for who in ("a", "b")
+        ]
+        start.write_text("go")
+        for proc in procs:
+            _, err = proc.communicate(timeout=120)
+            assert proc.returncode == 0, err
+
+        assert dst.read_text() in {json.dumps(r, indent=2) for r in records.values()}
+        assert [p.name for p in dst.parent.iterdir()] == ["chat.json"]
+
+    def test_conversion_never_holds_more_than_a_record_in_memory(self, tmp_path):
+        import tracemalloc
+        from utils.bounded_event_log import stream_jsonl_to_array
+
+        src = tmp_path / "t.jsonl"
+        write_transcript(src, 16)
+        tracemalloc.start()
+        try:
+            stream_jsonl_to_array(src, tmp_path / "chat.json")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        # A whole-file read() of this 16 MiB transcript alone exceeds the bound.
+        assert peak < 4 * 1024 * 1024
+        assert (tmp_path / "chat.json").stat().st_size > 16 * 1024 * 1024
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_chat_flag_writes_chat_json_with_bounded_memory(self, tmp_path, hook):
+        work = tmp_path / "work"
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        write_transcript(transcript, 40)
+        payload = {"session_id": "s", "transcript_path": str(transcript), "cwd": str(work)}
+
+        code, peak_kb = run_hook_peak_rss_kb(hook, work, payload, "--chat")
+
+        chat = work / "logs" / "chat.json"
+        assert code == 0
+        assert not (work / "logs" / "chat.jsonl").exists()
+        with open(chat, "rb") as f:
+            assert f.read(6) == b"[\n  {\n"
+            f.seek(-5, os.SEEK_END)
+            assert f.read() == b"  }\n]"[-5:]
+        # json.loads of this 40 MB transcript peaks above 200 MB; streaming stays near interpreter baseline.
+        assert_rss_bounded(peak_kb)
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_without_chat_flag_no_transcript_copy_is_written(self, tmp_path, hook):
+        work = tmp_path / "work"
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        transcript.write_text('{"a": 1}\n')
+
+        code, _ = run_hook_peak_rss_kb(hook, work, {"session_id": "s", "transcript_path": str(transcript)})
+
+        assert code == 0
+        assert not (work / "logs" / "chat.json").exists()
 
 
 if __name__ == "__main__":

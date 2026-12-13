@@ -19,6 +19,8 @@ allowed-tools:
 
 # Claude Langfuse Observability Skill
 
+> Script paths below resolve from the installed skill directory (`$SKILL_DIR`), so the commands run from any working directory and never pick up a `utils/` in the current project.
+
 Analyze Claude Code session traces stored in Langfuse to extract learnings, identify patterns, and drive continuous improvement.
 
 ## Sub-Commands
@@ -74,7 +76,11 @@ When this skill is invoked, execute the appropriate sub-command:
 3. Show summary statistics
 
 ```bash
-source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/status.py
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/claude-langfuse"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "claude-langfuse skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
+source "$HOME/.secrets" && python3 "$SKILL_DIR/utils/status.py"
 ```
 
 ### For `/claude-langfuse:reflect`:
@@ -87,13 +93,21 @@ source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/stat
 6. Present for user approval
 
 ```bash
-source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/reflect.py $ARGUMENTS
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/claude-langfuse"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "claude-langfuse skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
+source "$HOME/.secrets" && python3 "$SKILL_DIR/utils/reflect.py" $ARGUMENTS
 ```
 
 ### For `/claude-langfuse:insights <trace_id>`:
 
 ```bash
-source ~/.secrets && python3 {{HOME_TOOL_DIR}}/skills/claude-langfuse/utils/insights.py $ARGUMENTS
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+SKILL_DIR="$AGENT_HOME/skills/claude-langfuse"
+[ -f "$SKILL_DIR/SKILL.md" ] || { echo "claude-langfuse skill not found at $SKILL_DIR" >&2; return 1 2>/dev/null || exit 1; }
+source "$HOME/.secrets" && python3 "$SKILL_DIR/utils/insights.py" $ARGUMENTS
 ```
 
 ## Signal Detection Patterns

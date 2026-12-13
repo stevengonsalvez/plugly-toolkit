@@ -6,6 +6,8 @@ version: 1.0.0
 
 # tmux-monitor Skill
 
+> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+
 ## Purpose
 
 Provide comprehensive visibility into all active tmux sessions, running processes, and spawned agents. This skill enables checking what's running where without needing to manually inspect each session.
@@ -109,14 +111,17 @@ if [ -f ".tmux-dev-session.json" ]; then
 fi
 ```
 
-**Agent Metadata** (`{{HOME_TOOL_DIR}}/agents/*.json`):
+**Agent Metadata** (`$AGENT_HOME/agents/*.json`):
 ```bash
-if [ -f "/.claude/agents/${SESSION}.json" ]; then
-    AGENT_TYPE=$(jq -r '.agent_type' "/.claude/agents/${SESSION}.json")
-    TASK=$(jq -r '.task' "/.claude/agents/${SESSION}.json")
-    STATUS=$(jq -r '.status' "/.claude/agents/${SESSION}.json")
-    DIRECTORY=$(jq -r '.directory' "/.claude/agents/${SESSION}.json")
-    CREATED=$(jq -r '.created' "/.claude/agents/${SESSION}.json")
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
+AGENT_META="$AGENT_HOME/agents/${SESSION}.json"
+if [ -f "$AGENT_META" ]; then
+    AGENT_TYPE=$(jq -r '.agent_type' "$AGENT_META")
+    TASK=$(jq -r '.task' "$AGENT_META")
+    STATUS=$(jq -r '.status' "$AGENT_META")
+    DIRECTORY=$(jq -r '.directory' "$AGENT_META")
+    CREATED=$(jq -r '.created' "$AGENT_META")
 fi
 ```
 
@@ -175,7 +180,7 @@ fi
 - **Panes**: 2 (agent | monitoring)
 - **Last Output**: "Analyzing auth.py dependencies..."
 - **Attach**: `tmux attach -t agent-1705160000`
-- **Metadata**: `{{HOME_TOOL_DIR}}/agents/agent-1705160000.json`
+- **Metadata**: `$AGENT_HOME/agents/agent-1705160000.json`
 
 ### 3. agent-1705161000
 - **Agent Type**: aider
@@ -216,8 +221,10 @@ tmux ls
 
 **Kill all completed agents**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 for session in $(tmux ls | grep "^agent-" | cut -d: -f1); do
-    STATUS=$(jq -r '.status' "{{HOME_TOOL_DIR}}/agents/${session}.json" 2>/dev/null)
+    STATUS=$(jq -r '.status' "$AGENT_HOME/agents/${session}.json" 2>/dev/null)
     if [ "$STATUS" = "completed" ]; then
         tmux kill-session -t "$session"
     fi
@@ -311,7 +318,7 @@ Full report with all metadata, sample output, recommendations.
       "runtime": "15m",
       "directory": "/workspace/myapp",
       "worktree": "worktrees/agent-1705160000",
-      "metadata_file": "{{HOME_TOOL_DIR}}/agents/agent-1705160000.json"
+      "metadata_file": "$AGENT_HOME/agents/agent-1705160000.json"
     }
   ],
   "summary": {
@@ -347,7 +354,7 @@ This skill is used by:
 ## File Structure
 
 ```
-{{HOME_TOOL_DIR}}/agents/
+$AGENT_HOME/agents/
   agent-{timestamp}.json           # Agent metadata
 
 .tmux-dev-session.json             # Dev environment metadata (per project)
