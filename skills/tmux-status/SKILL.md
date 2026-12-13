@@ -6,7 +6,7 @@ user-invocable: true
 
 # /tmux-status - Overview of All tmux Sessions
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `skills/`, `agents/`, `utils/`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+> `$AGENT_HOME` is this harness's user-level config directory. Commands below resolve it when unset from the active harness's session marker (Claude, Codex, Antigravity, Gemini, Copilot or OpenCode; `~/.agents` when none), and look for installed skills only in `$AGENT_HOME/skills` and `~/.agents/skills`. Set `AGENT_HOME` to override; a directory inside the working directory is refused.
 
 Show status of all tmux sessions including dev environments, spawned agents, and running processes.
 
