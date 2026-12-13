@@ -36,6 +36,8 @@ manifest() { printf 'dependencies:\n  apm:\n    - %s\n' "$1" >"$BATS_TEST_TMPDIR
 
 @test "the committed manifests pass" {
   cd "$ROOT"
+  # own plugin pins are compared with git history; the CI job APM manifest pins runs this on a full clone
+  [ "$(git rev-parse --is-shallow-repository)" = false ] || skip "shallow clone"
   run python3 scripts/apm-pin.py --check apm.yml
   [ "$status" -eq 0 ]
   run python3 scripts/apm-pin.py --check --wrapper apm/apm.yml
