@@ -213,16 +213,9 @@ utilities/
 ├── output-styles/      Custom output formatters
 ├── reflections/        Session reflection templates
 └── utils/              Shell utility libraries
-workflows/
-├── single-agent/       Guided plan → implement → validate flows
-└── multi-agent/        Swarm/DAG orchestration commands
-knowledge/
-└── docs-solutions-template/
 ```
 
-Per-tool config trees (`claude-code-4.5/`, `codex/`, `copilot/`,
-`gemini/`, `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, …) and
-the shared `general-rules/` also live at the repo root.
+Per-tool config trees (`claude-code-4.5/`, `codex/`, `copilot/`, `gemini/`) also live at the repo root.
 
 > The **plugly-memory** Claude Code plugin and its retrieval CLI are NOT in
 > this repo: they live in
@@ -413,7 +406,7 @@ fi
 | `antigravity` | `~/.gemini/antigravity-cli/` | Antigravity CLI |
 | `agent-skills` | `~/.agents/skills/` | Skills only |
 
-Not served by the current installer, archived at tag `archive/pre-apm-cleanup` (the rule directories `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/` and `general-rules/` stay in the tree for reference): Amazon Q, Cursor, Cline, Roo and Clawdhub. Copy their rule files by hand, or check out the tag and run its `bootstrap.js`.
+Not served by the current installer, archived at tag `archive/pre-apm-cleanup` (the rule directories `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, `general-rules/`, `claude-desktop/`, `ccstatusline/`, `otel/`, `knowledge/` and `workflows/` were removed from main and live in that tag): Amazon Q, Cursor, Cline, Roo and Clawdhub. Copy their rule files by hand, or check out the tag and run its `bootstrap.js`.
 
 ---
 

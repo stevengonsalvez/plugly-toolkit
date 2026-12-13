@@ -37,7 +37,7 @@ scratch project and copying the output, not by hand-editing.
 | Instruction | `applyTo` | Source |
 |---|---|---|
 | `test-strategy` | test and spec files | `copilot/AGENTS.md` Engineering Defaults, `agents/engineering/test-engineer.md` |
-| `playwright-reports` | Playwright configs, specs, package.json, shell scripts | `general-rules/no-playwright-show-report-rule.mdc`, `copilot/AGENTS.md` |
+| `playwright-reports` | Playwright configs, specs, package.json, shell scripts | `general-rules/no-playwright-show-report-rule.mdc` (tag `archive/pre-apm-cleanup`), `copilot/AGENTS.md` |
 | `ci-wait-discipline` | workflow files, Makefiles, shell scripts | `copilot/AGENTS.md` never_idle_while_waiting |
 
 ### MCP servers (1)

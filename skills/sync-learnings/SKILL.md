@@ -86,7 +86,7 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 | `~/.codex/config.toml` | `codex/config.toml` — sole Codex preferences file; repo-ward only through the filter below |
 
 Notes:
-- **Commands are NOT synced.** No `commands/` or `workflows/*/commands/` in the repo — they migrated to skills. Workflows are single files at `workflows/<name>/WORKFLOW.md`.
+- **Commands are NOT synced.** No `commands/` in the repo: they migrated to skills. The old `workflows/` tree is archived at tag `archive/pre-apm-cleanup` and is not synced.
 - **No `utilities/templates/`.** Skill-owned templates live inside the skill (e.g. `skills/explain-to-me/assets/templates/`) and sync as part of that skill.
 
 ## Exclusion Categories (never sync)
