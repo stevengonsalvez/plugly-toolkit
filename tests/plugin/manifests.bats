@@ -318,7 +318,8 @@ SHIM
   done
   [ ! -e "$REPO_ROOT/.apm/agents" ] || { echo "root .apm/agents would deploy Claude-format agents to opencode" >&2; return 1; }
   [ "$(yq -o=json -I0 '.targets' "$REPO_ROOT/packages/toolkit-agents-opencode/apm.yml")" = '["opencode"]' ]
-  ! yq -r '.targets[]' "$REPO_ROOT/packages/toolkit-agents/apm.yml" | grep -qx opencode
+  # exact lists: a negated pipeline (! a | grep) never fails a bats test, so compare the whole value
+  [ "$(yq -o=json -I0 '.targets' "$REPO_ROOT/packages/toolkit-agents/apm.yml")" = '["claude","codex","copilot","gemini","antigravity","agent-skills"]' ]
   for p in toolkit-agents toolkit-agents-opencode; do
     yq -r '.dependencies.apm[]' "$REPO_ROOT/apm.yml" | grep -q "^stevengonsalvez/plugly-toolkit/packages/$p#" \
       || { echo "root apm.yml does not depend on packages/$p" >&2; return 1; }
@@ -326,13 +327,21 @@ SHIM
   n=0
   while IFS= read -r f; do
     n=$((n + 1))
-    [ "$(yq --front-matter=extract -r '.tools | type' "$f")" = "!!map" ] || { echo "$f: tools is not a mapping" >&2; return 1; }
+    [ "$(yq --front-matter=extract -r '.permission | type' "$f")" = "!!map" ] || { echo "$f: permission is not a mapping" >&2; return 1; }
+    [ "$(yq --front-matter=extract -r 'has("tools")' "$f")" = false ] || { echo "$f: a tools mapping would be written as allow rules" >&2; return 1; }
     [ "$(yq --front-matter=extract -r '.mode' "$f")" = subagent ] || { echo "$f: mode is not subagent" >&2; return 1; }
-  done < <(find "$REPO_ROOT/packages/toolkit-agents-opencode/.apm/agents" -name '*.md')
+  done < <(find "$REPO_ROOT/packages/toolkit-agents-opencode/.apm/agents" -type f)
   [ "$n" -eq "$(find "$REPO_ROOT/packages/toolkit-agents/.apm/agents" -name '*.md' | wc -l)" ]
   while IFS= read -r f; do
     # not yq: several Claude descriptions are not valid YAML, which Claude Code tolerates
     awk '/^---$/ {n++} n == 1 && /^tools:/ {t = 1; next} t && /^[[:space:]]+"?[A-Za-z*]+"?: *(true|false)/ {bad = 1} t && /^[^[:space:]]/ {t = 0} END {exit bad}' "$f" \
       || { echo "$f: a tools mapping makes Claude Code grant all tools" >&2; return 1; }
   done < <(find "$REPO_ROOT/packages/toolkit-agents/.apm/agents" -name '*.md')
+}
+
+@test "the root plugin.json names no agents: apm would deploy them to every target, opencode included" {
+  # apm reads plugin.json as a package manifest and copies what its agents key names to every target of the install. The
+  # agents reach each target through packages/toolkit-agents (Claude format) and packages/toolkit-agents-opencode.
+  [ "$(jq -r 'has("agents")' "$REPO_ROOT/plugin.json")" = false ]
+  [ "$(jq -r '.skills' "$REPO_ROOT/plugin.json")" = "./skills/" ]
 }
