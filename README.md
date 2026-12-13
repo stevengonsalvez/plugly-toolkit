@@ -98,6 +98,26 @@ Notes:
 
 ---
 
+## Home config
+
+apm installs skills, agents, plugin hooks and MCP servers. It does not install tool home config. `baselines/` holds reference copies of it (Claude Code, Codex, Copilot, Gemini, Antigravity); apm reads nothing in that folder. See [`baselines/README.md`](baselines/README.md).
+
+`scripts/install-home-config` copies the supported files and never overwrites an existing file or symlink:
+
+- Claude Code: `CLAUDE.md`, `settings.json`, `statusline.sh`, `output-styles/`, plus `utilities/hooks`, `utilities/utils` and `utilities/reflections`
+- Codex: `config.toml`, and `AGENTS.md` as a link to the Claude `CLAUDE.md` (an existing `AGENTS.md` is kept)
+
+```bash
+scripts/install-home-config --dry-run   # list what would be copied or kept
+scripts/install-home-config             # copy only what is missing
+```
+
+`HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` must be absolute (the last two override `~/.claude` and `~/.codex`). It checks every source before the first write, refuses to write through a symlinked directory below the config root, and renames each file into place. The Copilot, Gemini and Antigravity baselines are copied by hand.
+
+Going the other way, the `sync-learnings` skill writes machine changes back into `baselines/`, neutralizing machine paths and filtering Codex `config.toml`. It finds this checkout through `PLUGLY_TOOLKIT_DIR` (the pre-rename `AINB_TOOLKIT_DIR` is still read). A file that already exists on a machine is not updated by a repo change: adopting it is a hand merge.
+
+---
+
 ## Upgrading
 
 ### From the old installer
