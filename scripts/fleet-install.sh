@@ -1,17 +1,45 @@
 #!/usr/bin/env bash
 # fleet-install: bring a host to the toolkit's skills, agents, hooks, plugins and MCP servers.
-#   1. apm install -g, from apm/apm.yml (a wrapper around the root package, apm.yml)
+#   1. apm install -g, from apm/apm.yml (a wrapper around the root package, apm.yml), pinned to --ref
 #   2. native 'claude plugin install' for the Claude plugins apm does not install (external-dependencies.yaml)
-# Usage: scripts/fleet-install.sh [--dry-run] [--migrate-native] [--plugins none] [--ref <sha>|none]
-#   --ref <sha>       install the root package at this commit (default: this checkout's HEAD; none tracks main)
-#   --migrate-native  uninstall native copies of plugins that apm now installs (they would double the hooks)
+# Usage: scripts/fleet-install.sh [--dry-run] [--migrate-native] [--plugins none] [--ref <sha>]
+#   --ref <sha>       full 40-hex commit of this checkout to install (default: this checkout's HEAD). The manifests that
+#                     decide what apm installs and what stays native are read from that commit, not from the work tree.
+#   --migrate-native  uninstall user-scope native copies of plugins that apm now installs (they would double the hooks)
 #   --plugins none    skip step 2. Other --plugins values are deprecated and ignored (apm always installs its share).
+# One run at a time (flock on ~/.apm/.fleet-install.lock). If apm fails, or the run is interrupted, the previous
+# ~/.apm/apm.yml is restored and any native plugin this run removed is installed again.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY=0 MIGRATE=0 NATIVE=1 REF=
-pinned_src=
-trap 'rm -f "$pinned_src"' EXIT
+work="" txn=0 committed=0 swapped=0 had=0 bak="" dst="" removed=()
 die() { echo "fleet-install: $*" >&2; exit 1; }
+
+rollback() {
+  echo "fleet-install: rolling back" >&2
+  if [ -n "$bak" ]; then
+    local tmp; tmp="$(mktemp "$dst.rollback.XXXXXX")" && cp -p "$bak" "$tmp" && mv -f "$tmp" "$dst" \
+      && echo "fleet-install: restored $dst from $bak" >&2 || echo "fleet-install: could not restore $dst; the previous copy is $bak" >&2
+  elif [ "$had" = 0 ] && [ "$swapped" = 1 ]; then rm -f "$dst"; fi
+  if [ "${#removed[@]}" -gt 0 ]; then
+    local id
+    for id in "${removed[@]}"; do
+      claude plugin install "$id" --scope user >&2 || echo "fleet-install: could not reinstall $id; run: claude plugin install $id --scope user" >&2
+    done
+  fi
+}
+cleanup() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  if [ "$txn" = 1 ] && [ "$committed" = 0 ]; then rollback; fi
+  [ -z "$work" ] || rm -rf -- "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -22,69 +50,103 @@ while [ $# -gt 0 ]; do
       echo "fleet-install: --plugins is deprecated; apm installs its plugins and the rest are installed natively. Ignoring '$2'$([ "$2" = none ] && echo ' (none still skips native plugins)')." >&2
       [ "$2" = none ] && NATIVE=0
       shift ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
 done
-for c in apm yq jq; do command -v "$c" >/dev/null || die "$c is required"; done
+for c in apm yq jq git; do command -v "$c" >/dev/null || die "$c is required"; done
+[ "$DRY" = 1 ] || command -v flock >/dev/null || die "flock is required (util-linux; brew install flock on macOS)"
 HAVE_CLAUDE=0; command -v claude >/dev/null && HAVE_CLAUDE=1
 
-# Does the root apm.yml install this Claude plugin? name, marketplace repo (owner/repo).
-apm_covers() {
-  local name="$1" mkt="${2//./\\.}" m="$ROOT/apm.yml"
-  grep -Eq "^[[:space:]]*-[[:space:]]+${mkt}/plugins/${name}([#[:space:]]|$)" "$m" && return 0
-  grep -Eq "^[[:space:]]*-[[:space:]]+${mkt}([#[:space:]]|$)" "$m" && return 0
-  grep -E "^[[:space:]]*-[[:space:]]+${mkt}/" "$m" | grep -qv '/plugins/'
-}
-plugin_rows() { yq -o=json '."claude-plugins"' "$ROOT/external-dependencies.yaml" | jq -r '.[]|select(.marketplace_id!=null)|[.name,.marketplace,.marketplace_id]|@tsv'; }
+# --- the selected ref: validate it, then read every manifest from that commit ---------------------------------
+[ -n "$REF" ] || REF="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || die "not a git checkout: pass --ref <40-hex commit>"
+[[ "$REF" =~ ^[0-9a-f]{40}$ ]] || die "--ref must be a full 40-hex commit sha, got '$REF'"
+git -C "$ROOT" cat-file -e "$REF^{commit}" 2>/dev/null || die "commit $REF is not in $ROOT; fetch it first (git fetch origin $REF)"
+work="$(mktemp -d)" || die "cannot create a temp dir"
+for f in apm.yml external-dependencies.yaml apm/apm.yml; do
+  mkdir -p "$work/$(dirname "$f")" && git -C "$ROOT" show "$REF:$f" >"$work/$f" 2>/dev/null || die "$f does not exist at $REF"
+done
+# The wrapper's own dependency is the one entry committed unpinned: it is pinned here, to the ref being installed.
+sed "s|^\(    - stevengonsalvez/plugly-toolkit\)\$|\1#$REF|" "$work/apm/apm.yml" >"$work/wrapper.yml" || die "cannot pin the wrapper"
+grep -q "^    - stevengonsalvez/plugly-toolkit#$REF\$" "$work/wrapper.yml" || die "could not pin apm/apm.yml to $REF"
 
-# 1. Native copies of plugins apm now installs would run their hooks twice (godmode SessionStart x2).
-dups=()
+# What the root manifest installs through apm, lower-cased, refs stripped: owner/repo[/path] per line.
+yq -o=json '.dependencies.apm // []' "$work/apm.yml" >"$work/deps.json" && jq -e 'type=="array"' "$work/deps.json" >/dev/null \
+  || die "cannot read dependencies.apm from apm.yml at $REF"
+jq -r '.[]|strings|sub("#.*$";"")|ascii_downcase' "$work/deps.json" >"$work/covered.txt" || die "cannot parse dependencies.apm"
+# Claude plugins: name, marketplace repo, marketplace id, legacy marketplace id, apm dependency that installs the plugin
+# ("-" = none: the plugin is native). Only an explicit apm_dependency counts; a sibling skill dependency never does.
+yq -o=json '."claude-plugins"' "$work/external-dependencies.yaml" >"$work/plugins.json" && jq -e 'type=="array"' "$work/plugins.json" >/dev/null \
+  || die "cannot read claude-plugins from external-dependencies.yaml at $REF"
+jq -r '.[]|select(.marketplace_id!=null)|[.name,.marketplace,.marketplace_id,(.legacy_marketplace_id//"-"),((.apm_dependency//"-")|ascii_downcase)]|@tsv' "$work/plugins.json" >"$work/plugins.tsv" \
+  || die "cannot parse claude-plugins"
+apm_has() { [ "$1" != "-" ] && grep -qxF -- "$1" "$work/covered.txt"; }
+
+# --- 1. native copies of plugins apm now installs would run their hooks twice (godmode SessionStart x2) ----------
+user_dups=() other_dups=()
 if [ "$HAVE_CLAUDE" = 1 ]; then
-  while IFS=$'\t' read -r id path; do
-    name="${id%@*}"
-    while IFS=$'\t' read -r pname pmkt _; do
-      [ "$pname" = "$name" ] && apm_covers "$pname" "$pmkt" && [ -e "$path/hooks/hooks.json" ] && dups+=("$id")
-    done < <(plugin_rows)
-  done < <(claude plugin list --json 2>/dev/null | jq -r '.[]|select(.scope=="user")|[.id,.installPath]|@tsv' | sort -u)
+  listing="$(claude plugin list --json 2>/dev/null)" || die "claude plugin list --json failed: cannot tell whether native plugins would double the apm hooks"
+  jq -e 'type=="array" and all(.[]; type=="object" and (.id|type=="string") and (.scope|type=="string"))' <<<"$listing" >/dev/null \
+    || die "claude plugin list --json returned something unexpected: cannot check for duplicate hooks"
+  while IFS=$'\t' read -r pname _ pid plid pdep; do
+    apm_has "$pdep" || continue
+    ids="$pname@$pid"; [ "$plid" = "-" ] || ids="$ids $pname@$plid"
+    for id in $ids; do
+      while IFS=$'\t' read -r scope path proj; do
+        [ -e "$path/hooks/hooks.json" ] || continue
+        if [ "$scope" = user ]; then user_dups+=("$id"); else other_dups+=("$id"$'\t'"$scope"$'\t'"$proj"); fi
+      done < <(jq -r --arg id "$id" '.[]|select(.id==$id)|[.scope,(.installPath//"-"),(.projectPath//"-")]|@tsv' <<<"$listing")
+    done
+  done <"$work/plugins.tsv"
 fi
-if [ "${#dups[@]}" -gt 0 ]; then
-  if [ "$MIGRATE" = 1 ] && [ "$DRY" != 1 ]; then
-    for id in "${dups[@]}"; do claude plugin uninstall "$id" --scope user || die "could not uninstall $id"; done
+if [ "${#other_dups[@]}" -gt 0 ]; then
+  echo "fleet-install: these plugins are also installed outside user scope, and apm now installs them with the same hooks:" >&2
+  for d in "${other_dups[@]}"; do
+    IFS=$'\t' read -r id scope proj <<<"$d"
+    if [ "$proj" != "-" ]; then echo "  (cd $proj && claude plugin uninstall $id --scope $scope)" >&2
+    else echo "  claude plugin uninstall $id --scope $scope   # run it in the project that installed it" >&2; fi
+  done
+  if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) continuing" >&2; else die "uninstall them first: --migrate-native only removes user-scope copies"; fi
+fi
+if [ "${#user_dups[@]}" -gt 0 ]; then
+  if [ "$MIGRATE" = 1 ]; then
+    if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) would uninstall: ${user_dups[*]}" >&2; fi
   else
     echo "fleet-install: these native plugins also come from apm and would register their hooks twice:" >&2
-    printf '  claude plugin uninstall %s\n' "${dups[@]}" >&2
+    printf '  claude plugin uninstall %s --scope user\n' "${user_dups[@]}" >&2
     if [ "$DRY" = 1 ]; then echo "fleet-install: (dry run) continuing" >&2; else die "uninstall them, or re-run with --migrate-native"; fi
   fi
 fi
 
-# 2. apm reads one manifest, ~/.apm/apm.yml. Back it up (unique, verified), swap it in atomically, roll back on failure.
-[ -n "$REF" ] || REF="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo none)"
-case "$REF" in none) ;; *) [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || die "--ref must be a full 40-hex commit sha or none" ;; esac
-src="$ROOT/apm/apm.yml" dst="$HOME/.apm/apm.yml" bak="" had=0
-if [ "$REF" != none ]; then
-  pinned_src="$(mktemp)" && src="$pinned_src" && sed "s|^\(    - stevengonsalvez/plugly-toolkit\)\$|\1#$REF|" "$ROOT/apm/apm.yml" >"$src" || die "cannot pin the wrapper"
-  grep -q "plugly-toolkit#$REF" "$src" || die "could not pin apm/apm.yml to $REF"
-fi
+# --- 2. apm reads one manifest, ~/.apm/apm.yml: lock, back it up, remove doubled natives, swap it in, install ---------
+src="$work/wrapper.yml" dst="$HOME/.apm/apm.yml"
 if [ "$DRY" = 1 ]; then
-  echo "+ install $src as $dst, then apm install -g"
+  echo "+ install the wrapper pinned to $REF as $dst, then apm install -g"
 else
-  { [ ! -L "$dst" ] && [ ! -L "$HOME/.apm" ]; } || die "$dst (or its directory) is a symlink; refusing to replace it"
+  { [ ! -L "$HOME/.apm" ] && [ ! -L "$dst" ]; } || die "$dst (or its directory) is a symlink; refusing to replace it"
   mkdir -p "$HOME/.apm" || die "cannot create $HOME/.apm"
+  lock="$HOME/.apm/.fleet-install.lock"
+  [ ! -L "$lock" ] || die "$lock is a symlink; refusing to use it"
+  exec 9>"$lock" || die "cannot open $lock"
+  flock -n 9 || die "another fleet-install is running (lock: $lock)"
   [ -e "$dst" ] && had=1
   if [ "$had" = 1 ] && ! cmp -s "$src" "$dst"; then
     bak="$(mktemp "$dst.bak-$(date +%Y%m%d%H%M%S).XXXXXX")" || die "cannot create a backup file for $dst"
     { cp -p "$dst" "$bak" && cmp -s "$dst" "$bak"; } || die "backup of $dst failed; manifest left untouched"
   fi
   new="$(mktemp "$dst.new.XXXXXX")" || die "cannot stage the new manifest"
-  { cp "$src" "$new" && mv -f "$new" "$dst"; } || { rm -f "$new"; die "could not install $dst"; }
-  restore() {
-    if [ -n "$bak" ]; then
-      cp -p "$bak" "$dst.rollback.$$" && mv -f "$dst.rollback.$$" "$dst" && echo "fleet-install: restored $dst from $bak" >&2
-    elif [ "$had" = 0 ]; then rm -f "$dst"; fi
-  }
-  log="$(mktemp)"
+  cp "$src" "$new" || { rm -f "$new"; die "cannot stage the new manifest"; }
+  txn=1
+  if [ "$MIGRATE" = 1 ]; then
+    for id in ${user_dups[@]+"${user_dups[@]}"}; do
+      claude plugin uninstall "$id" --scope user || die "could not uninstall $id"
+      removed+=("$id")
+    done
+  fi
+  mv -f "$new" "$dst" || { rm -f "$new"; die "could not install $dst"; }
+  swapped=1
+  log="$work/apm.log"
   apm install -g 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
   if [ "$rc" != 0 ]; then
     # apm 0.29.0 re-fetches and fails its own integrity check on the root package (its plugin
@@ -95,18 +157,18 @@ else
       apm install -g --update; rc=$?
     fi
   fi
-  rm -f "$log"
-  [ "$rc" = 0 ] || { restore; die "apm install -g failed (exit $rc)"; }
+  [ "$rc" = 0 ] || die "apm install -g failed (exit $rc)"
+  committed=1
 fi
 
-# 3. Claude plugins apm does not install, natively (caveman, ponytail, egm, reflect, ...).
+# --- 3. Claude plugins apm does not install, natively (caveman, ponytail, egm, reflect, ...) --------------------------
 [ "$NATIVE" = 1 ] || exit 0
 if [ "$HAVE_CLAUDE" = 0 ]; then echo "fleet-install: claude not installed, skipping native plugins" >&2; exit 0; fi
 fail=0
-while IFS=$'\t' read -r name mkt id; do
-  apm_covers "$name" "$mkt" && continue
+while IFS=$'\t' read -r name mkt id _ dep; do
+  apm_has "$dep" && continue
   if [ "$DRY" = 1 ]; then echo "+ claude plugin marketplace add $mkt"; echo "+ claude plugin install $name@$id"; continue; fi
   claude plugin marketplace add "$mkt" >/dev/null 2>&1 || true   # already added is fine
   claude plugin install "$name@$id" || { echo "fleet-install: $name@$id failed" >&2; fail=$((fail+1)); }
-done < <(plugin_rows)
+done <"$work/plugins.tsv"
 [ "$fail" = 0 ] || die "$fail native plugin install(s) failed"
