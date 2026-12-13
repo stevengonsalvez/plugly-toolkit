@@ -104,20 +104,20 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   [ -z "$output" ]
 }
 
-@test "no plugin apm.yml installs from a plugins/<name> path is also in the native install loop" {
-  # every plugin dependency apm installs, any repo: owner/repo/plugins/<name>
-  yq -o=json '.dependencies.apm' "$ROOT/apm.yml" | jq -r '.[]|strings|sub("#.*$";"")|select(test("^[^/]+/[^/]+/plugins/[^/]+$"))|[.,sub("^.*/";"")]|@tsv' >"$BATS_TEST_TMPDIR/apm-plugins"
-  [ -s "$BATS_TEST_TMPDIR/apm-plugins" ]
+@test "no plugin apm.yml installs, as a whole-repo or plugins/<name> dependency, is also in the native install loop" {
+  # a native entry collides when apm installs its whole marketplace repo (owner/repo) or any owner/repo/plugins/<name> of that name
   yq -o=json '."claude-plugins"' "$ROOT/external-dependencies.yaml" >"$BATS_TEST_TMPDIR/native.json"
   yq -o=json '.dependencies.apm' "$ROOT/apm.yml" | jq -r '.[]|strings|sub("#.*$";"")|ascii_downcase' >"$BATS_TEST_TMPDIR/covered"
-  local dep name bad=""
-  while IFS=$'\t' read -r dep name; do
-    # the native loop installs an entry with a marketplace_id, no apm_skills_only and no apm_dependency apm.yml carries
-    jq -e --arg n "$name" --arg d "$(tr 'A-Z' 'a-z' <<<"$dep")" --rawfile c "$BATS_TEST_TMPDIR/covered" \
-      '.[]|select(.name==$n and .marketplace_id!=null and (.apm_skills_only|not) and (((.apm_dependency//"-")|ascii_downcase) as $a|($c|split("\n")|index($a))==null))' \
-      "$BATS_TEST_TMPDIR/native.json" >/dev/null && bad="$bad $name ($dep)"
-  done <"$BATS_TEST_TMPDIR/apm-plugins"
-  [ -z "$bad" ] || { echo "installed by apm.yml AND natively (add apm_dependency in external-dependencies.yaml):$bad" >&2; return 1; }
+  [ -s "$BATS_TEST_TMPDIR/covered" ]
+  # the native loop installs an entry with a marketplace_id, no apm_skills_only and no apm_dependency apm.yml carries
+  run jq -r --rawfile c "$BATS_TEST_TMPDIR/covered" '
+    ($c|split("\n")) as $cov
+    | .[]|select(.marketplace_id!=null and (.apm_skills_only|not))
+    | select(((.apm_dependency//"-")|ascii_downcase) as $a|($cov|index($a))==null)
+    | select((.marketplace|ascii_downcase) as $m|(.name|ascii_downcase) as $n|($cov|index($m))!=null or ($cov|map(select(test("^[^/]+/[^/]+/plugins/"+$n+"$")))|length)>0)
+    | "\(.name) (\(.marketplace))"' "$BATS_TEST_TMPDIR/native.json"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "installed by apm.yml AND natively (add apm_dependency in external-dependencies.yaml): $output" >&2; return 1; }
 }
 
 @test "--migrate-native dry run lists a native ralph-loop for removal as a hooks duplicate and never reinstalls it natively" {
@@ -127,6 +127,15 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   [[ "$output" == *"would run, in this order"*"claude plugin uninstall ralph-loop@claude-plugins-official --scope user   # hooks"* ]]
   [[ "$output" != *"+ claude plugin install ralph-loop"* ]]
   absent "claude plugin install ralph-loop"; absent "claude plugin uninstall"
+}
+
+@test "--migrate-native dry run lists a native open-prose for removal as a skills duplicate and never reinstalls it natively" {
+  add_native open-prose@openprose user 0   # ships only skills/open-prose, no hooks (whole-repo openprose/prose dependency)
+  run "$FI" --ref $SHA --dry-run --migrate-native
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"would run, in this order"*"claude plugin uninstall open-prose@openprose --scope user   # skills"* ]]
+  [[ "$output" != *"+ claude plugin install open-prose"* ]]
+  absent "claude plugin install open-prose"; absent "claude plugin uninstall"
 }
 
 @test "native godmode with hooks aborts before touching apm, naming the uninstall command" {
