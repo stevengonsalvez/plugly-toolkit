@@ -1,4 +1,4 @@
-"""Skill scripts run from the active harness's installed skill dir, never from the workspace."""
+"""Skill scripts run from the active harness's installed skill dir or the shared ~/.agents/skills, never from the workspace."""
 
 from __future__ import annotations
 
@@ -16,28 +16,26 @@ MARKERS = {
     "CODEX_THREAD_ID", "CODEX_COMPANION_SESSION_ID", "GEMINI_CLI", "COPILOT_CLI", "COPILOT_HOME",
     "AGENT_HOME", "AGY_HOME", "AGY_SESSION", "OPENCODE", "XDG_CONFIG_HOME",
 }
-BLOCK_END = re.compile(r"^\s*\[ -f \"\$(SKILL_DIR/SKILL\.md|HERE_NOW_PUBLISH)\" ?\"? ?\]")
 
 
-def resolver_blocks() -> list[tuple[str, str]]:
-    """Each (label, script): the resolver lines up to and including the not-found guard."""
+def lookup_blocks() -> list[tuple[str, str]]:
+    """Each (label, script): the resolver lines up to and including the not-found guard of a SKILL_DIR or here-now lookup."""
     found: list[tuple[str, str]] = []
     for root in ROOTS:
         for path in sorted(root.rglob("*.md")):
             lines = path.read_text(encoding="utf-8").splitlines()
             for i, line in enumerate(lines):
-                if line.strip().startswith(("SKILL_DIR=", "HERE_NOW_PUBLISH=")) and "$AGENT_HOME/skills/" in line:
+                if line.strip().startswith(("SKILL_DIR=", "HERE_NOW_PUBLISH=")) and '"$AGENT_HOME/skills"' in line:
                     start = i
                     while not lines[start].strip().startswith("AGENT_HOME="):
                         start -= 1
-                    end = i + 1
-                    block = "\n".join(ln.strip() for ln in lines[start : end + 1])
+                    block = "\n".join(ln.strip() for ln in lines[start : i + 2])
                     found.append((f"{path.relative_to(REPO_ROOT)}:{i + 1}", block))
     return found
 
 
 def resolver_pairs() -> list[tuple[str, str]]:
-    """Each (label, script): the AGENT_HOME resolver line and its absolute-path guard, wherever shipped."""
+    """Each (label, script): the AGENT_HOME resolver line and its guard line, wherever shipped."""
     found: list[tuple[str, str]] = []
     for root in ROOTS:
         for path in sorted(p for p in root.rglob("*") if p.suffix in {".md", ".sh"}):
@@ -67,7 +65,7 @@ def swarm_blocks() -> list[tuple[str, str]]:
     return found
 
 
-BLOCKS = resolver_blocks()
+BLOCKS = lookup_blocks()
 PAIRS = resolver_pairs()
 SWARM_BLOCKS = swarm_blocks()
 
@@ -84,11 +82,12 @@ def run(script: str, home: Path, cwd: Path, extra: dict[str, str]) -> subprocess
 
 def install(home: Path, harness: str, skill: str) -> Path:
     skill_dir = home / harness / "skills" / skill
-    skill_dir.mkdir(parents=True)
+    skill_dir.mkdir(parents=True, exist_ok=True)
     (skill_dir / "SKILL.md").write_text("x")
-    (skill_dir / "scripts").mkdir()
-    (skill_dir / "scripts" / "publish.sh").write_text("x")
-    return skill_dir
+    (skill_dir / "scripts").mkdir(exist_ok=True)
+    for name in ("publish.sh", "swarm-lib.sh", "spawn-agent-lib.sh"):
+        (skill_dir / "scripts" / name).write_text("x")
+    return skill_dir.resolve()
 
 
 def install_agents_only(home: Path, skill: str) -> Path:
@@ -96,8 +95,17 @@ def install_agents_only(home: Path, skill: str) -> Path:
     return install(home, ".agents", skill)
 
 
+def libs(home: Path, harness: str) -> None:
+    for skill in ("swarm-orchestration", "spawn-agent"):
+        install(home, harness, skill)
+
+
 def pick(skill: str) -> str:
-    return next(b for label, b in BLOCKS if f"/skills/{skill}\"" in b)
+    return next(b for label, b in BLOCKS if f'd="$r/{skill}"' in b)
+
+
+def skill_name(block: str) -> str:
+    return re.search(r'd="\$r/([a-z-]+)"', block).group(1)
 
 
 def test_blocks_exist_and_no_old_search_loop_remains() -> None:
@@ -109,6 +117,24 @@ def test_blocks_exist_and_no_old_search_loop_remains() -> None:
         if 'for d in "${AGENT_HOME:-}"' in p.read_text(encoding="utf-8")
     ]
     assert offenders == []
+
+
+def test_no_lookup_names_another_harness_dir() -> None:
+    """A skills lookup may only name the active harness root and the shared ~/.agents/skills."""
+    offenders = []
+    for root in ROOTS:
+        for p in root.rglob("*"):
+            if p.suffix not in {".md", ".sh"}:
+                continue
+            for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                if re.match(r"\s*(SWARM_LIB|SPAWN_SCRIPTS|SKILL_DIR|HERE_NOW_PUBLISH)=", line) and re.search(r"\.(codex|claude|gemini|config/opencode)/skills", line):
+                    offenders.append(f"{p.relative_to(REPO_ROOT)}:{i}")
+    assert offenders == []
+
+
+def test_one_resolver_line_is_shipped_everywhere() -> None:
+    assert len(PAIRS) >= 40
+    assert len({script for _, script in PAIRS}) == 1, "resolver copies drifted apart"
 
 
 def test_claude_marker_picks_the_claude_install_even_when_codex_has_one(tmp_path: Path) -> None:
@@ -132,7 +158,7 @@ def test_active_harness_without_the_skill_fails_instead_of_using_another_install
     (tmp_path / ".codex" / "skills").mkdir(parents=True)
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
     assert out.returncode != 0
-    assert "SKILL_DIR=" not in out.stdout or out.stdout.strip().endswith("SKILL_DIR=")
+    assert str(tmp_path / ".claude") not in out.stdout
 
 
 def test_unknown_harness_with_two_installs_fails_instead_of_guessing(tmp_path: Path) -> None:
@@ -140,7 +166,7 @@ def test_unknown_harness_with_two_installs_fails_instead_of_guessing(tmp_path: P
     install(tmp_path, ".codex", "claude-langfuse")
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {})
     assert out.returncode != 0
-    assert "absolute config dir" in out.stderr
+    assert str(tmp_path / ".claude") not in out.stdout and str(tmp_path / ".codex") not in out.stdout
 
 
 @pytest.mark.parametrize("override", ["AGENT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"])
@@ -155,24 +181,19 @@ def test_relative_override_is_rejected_and_workspace_script_never_resolves(tmp_p
 
 @pytest.mark.parametrize("label,block", BLOCKS, ids=[b[0] for b in BLOCKS])
 def test_every_shipped_block_resolves_from_the_active_harness_install(label: str, block: str, tmp_path: Path) -> None:
-    name = "here-now" if "HERE_NOW_PUBLISH" in block else re.search(r'skills/([a-z-]+)"', block).group(1)
+    name = "here-now" if "HERE_NOW_PUBLISH" in block else skill_name(block)
     install(tmp_path, ".claude", name)
     out = run(block + ('\necho "$HERE_NOW_PUBLISH"' if "HERE_NOW_PUBLISH" in block else ""), tmp_path, tmp_path, {"CLAUDECODE": "1"})
     assert out.returncode == 0, out.stderr
     assert str(tmp_path / ".claude" / "skills" / name) in out.stdout
 
 
-def test_one_resolver_line_is_shipped_everywhere() -> None:
-    assert len(PAIRS) >= 40
-    assert len({script for _, script in PAIRS}) == 1, "resolver copies drifted apart"
-
-
 HARNESS_ENV = {
     "claude": {"CLAUDECODE": "1"},
     "codex": {"CODEX_THREAD_ID": "t"},
     "gemini": {"GEMINI_CLI": "1"},
-    "antigravity": {"AGY_SESSION": "s"},
     "copilot": {"COPILOT_CLI": "1"},
+    "antigravity": {"AGY_SESSION": "s"},
     "opencode": {"OPENCODE": "1"},
     "unknown": {},
 }
@@ -180,21 +201,20 @@ HARNESS_ENV = {
 
 @pytest.mark.parametrize("harness", HARNESS_ENV)
 def test_skills_only_under_agents_dir_resolve_for_every_harness(harness: str, tmp_path: Path) -> None:
-    install_agents_only(tmp_path, "claude-langfuse")
+    agents = install_agents_only(tmp_path, "claude-langfuse")
     project = tmp_path / "project"
     project.mkdir()
-    out = run(PAIRS[0][1] + '\necho "AGENT_HOME=$AGENT_HOME"', tmp_path, project, HARNESS_ENV[harness])
+    out = run(pick("claude-langfuse"), tmp_path, project, HARNESS_ENV[harness])
     assert out.returncode == 0, out.stderr
-    assert f"AGENT_HOME={tmp_path / '.agents'}" in out.stdout
+    assert out.stdout.strip().endswith(f"SKILL_DIR={agents}")
 
 
 @pytest.mark.parametrize("label,block", SWARM_BLOCKS + BLOCKS, ids=[b[0] for b in SWARM_BLOCKS + BLOCKS])
 def test_every_shipped_block_resolves_on_an_apm_only_codex_host(label: str, block: str, tmp_path: Path) -> None:
-    named = re.search(r'skills/([a-z-]+)"', block)
-    for skill in {"swarm-orchestration", "spawn-agent", "here-now"} | ({named.group(1)} if named else set()):
-        install_agents_only(tmp_path, skill)
-    (tmp_path / ".agents" / "skills" / "swarm-orchestration" / "scripts" / "swarm-lib.sh").write_text("x")
-    (tmp_path / ".agents" / "skills" / "spawn-agent" / "scripts" / "spawn-agent-lib.sh").write_text("x")
+    libs(tmp_path, ".agents")
+    install_agents_only(tmp_path, "here-now")
+    if "SKILL_DIR" in block:
+        install_agents_only(tmp_path, skill_name(block))
     project = tmp_path / "project"
     project.mkdir()
     script = block + ('\necho "$HERE_NOW_PUBLISH"' if "HERE_NOW_PUBLISH" in block else "")
@@ -202,21 +222,53 @@ def test_every_shipped_block_resolves_on_an_apm_only_codex_host(label: str, bloc
     assert out.returncode == 0, out.stderr
 
 
-def test_harness_dir_wins_over_agents_dir_when_it_holds_skills(tmp_path: Path) -> None:
+@pytest.mark.parametrize("label,block", SWARM_BLOCKS, ids=[b[0] for b in SWARM_BLOCKS])
+def test_a_helper_present_only_in_another_harness_never_resolves(label: str, block: str, tmp_path: Path) -> None:
+    for other in (".claude", ".codex", ".config/opencode", ".gemini/antigravity-cli"):
+        libs(tmp_path, other)
+    out = run(block, tmp_path, tmp_path, {"GEMINI_CLI": "1"})
+    assert out.returncode != 0
+    assert "skills/" not in out.stdout
+
+
+@pytest.mark.parametrize("label,block", SWARM_BLOCKS + BLOCKS, ids=[b[0] for b in SWARM_BLOCKS + BLOCKS])
+def test_agent_home_inside_the_workspace_never_resolves(label: str, block: str, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    libs(workspace, ".claude")
+    for skill in ("claude-langfuse", "here-now"):
+        install(workspace, ".claude", skill)
+    out = run(block, tmp_path, workspace, {"AGENT_HOME": str(workspace / ".claude")})
+    assert out.returncode != 0
+    assert str(workspace) not in out.stdout
+
+
+@pytest.mark.parametrize("label,block", SWARM_BLOCKS, ids=[b[0] for b in SWARM_BLOCKS])
+def test_a_symlink_out_of_the_install_root_never_resolves(label: str, block: str, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    libs(workspace, "planted")
+    root = tmp_path / ".claude" / "skills"
+    root.mkdir(parents=True)
+    for skill in ("swarm-orchestration", "spawn-agent"):
+        (root / skill).symlink_to(workspace / "planted" / "skills" / skill)
+    out = run(block, tmp_path, workspace, {"CLAUDECODE": "1"})
+    assert out.returncode != 0
+    assert str(workspace) not in out.stdout
+
+
+def test_an_unrelated_skill_in_the_active_root_does_not_mask_the_requested_one(tmp_path: Path) -> None:
+    install(tmp_path, ".codex", "something-else")
+    agents = install_agents_only(tmp_path, "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={agents}")
+
+
+def test_harness_dir_wins_over_agents_dir_when_it_holds_the_skill(tmp_path: Path) -> None:
     codex = install(tmp_path, ".codex", "claude-langfuse")
     install_agents_only(tmp_path, "claude-langfuse")
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip().endswith(f"SKILL_DIR={codex}")
-
-
-def test_codex_system_skills_dir_does_not_hide_the_agents_dir(tmp_path: Path) -> None:
-    (tmp_path / ".codex" / "skills" / ".system" / "builtin").mkdir(parents=True)
-    (tmp_path / ".codex" / "skills" / ".system" / "builtin" / "SKILL.md").write_text("x")
-    agents = install_agents_only(tmp_path, "claude-langfuse")
-    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"CODEX_THREAD_ID": "t"})
-    assert out.returncode == 0, out.stderr
-    assert out.stdout.strip().endswith(f"SKILL_DIR={agents}")
 
 
 def test_another_harness_install_is_never_a_fallback(tmp_path: Path) -> None:
@@ -238,15 +290,15 @@ def test_relative_harness_override_never_falls_back_to_the_agents_dir(tmp_path: 
     assert out.returncode != 0
 
 
-def test_agy_home_picks_the_antigravity_install(tmp_path: Path) -> None:
+def test_agy_session_locates_the_dir_through_agy_home(tmp_path: Path) -> None:
     agy = tmp_path / "elsewhere" / "agy"
     skill_dir = agy / "skills" / "claude-langfuse"
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text("x")
     install(tmp_path, ".gemini", "claude-langfuse")
-    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_HOME": str(agy), "GEMINI_CLI": "1"})
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_SESSION": "s", "AGY_HOME": str(agy), "GEMINI_CLI": "1"})
     assert out.returncode == 0, out.stderr
-    assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir}")
+    assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir.resolve()}")
 
 
 def test_agy_session_defaults_to_the_antigravity_cli_dir(tmp_path: Path) -> None:
@@ -261,6 +313,21 @@ def test_antigravity_never_falls_back_to_the_gemini_install(tmp_path: Path) -> N
     install(tmp_path, ".gemini", "claude-langfuse")
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_SESSION": "s"})
     assert out.returncode != 0
+
+
+@pytest.mark.parametrize("var", ["AGY_HOME", "CODEX_HOME", "COPILOT_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"])
+def test_a_home_variable_alone_is_not_a_harness_marker(var: str, tmp_path: Path) -> None:
+    """Only per-session markers pick the harness; *_HOME just says where its dir is once it is known."""
+    install(tmp_path, ".claude", "claude-langfuse")
+    out = run(PAIRS[0][1] + '\necho "AGENT_HOME=$AGENT_HOME"', tmp_path, tmp_path, {var: str(tmp_path / "elsewhere")})
+    assert f"AGENT_HOME={tmp_path / '.agents'}" in out.stdout.splitlines(), out.stderr
+
+
+def test_opencode_wins_over_a_stray_agy_home(tmp_path: Path) -> None:
+    oc = install(tmp_path, ".config/opencode", "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"OPENCODE": "1", "AGY_HOME": "/x"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={oc}")
 
 
 def test_opencode_session_picks_the_opencode_config_dir(tmp_path: Path) -> None:
@@ -278,4 +345,4 @@ def test_opencode_honours_xdg_config_home(tmp_path: Path) -> None:
     (skill_dir / "SKILL.md").write_text("x")
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"OPENCODE": "1", "XDG_CONFIG_HOME": str(xdg)})
     assert out.returncode == 0, out.stderr
-    assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir}")
+    assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir.resolve()}")
