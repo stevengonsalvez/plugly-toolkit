@@ -123,6 +123,11 @@ screen_reason() {
   if printf '%s\n' "$win" | grep -qiE 'command not found|no such file or directory|not on PATH|permission denied'; then echo command-not-found; return; fi
   other="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
   if printf '%s\n' "$win" | grep -qiE 'Enter to (select|confirm)|Esc to (cancel|exit)'; then echo "claude-dialog: a menu is open, answer or cancel it first (Claude is live)"; return; fi
+  # the bottom-most model line is not one the parser reads (the model does not start it, or it is not a banner or status
+  # line): say that, whatever the line names
+  if [ -n "$other" ] && [ "$(screen_live "$1")" = no-model-line ]; then
+    echo "no-model-line: the model must start the line, as a banner or a status line: $(printf '%s' "$other" | tr -s ' ' | cut -c1-80)"; return
+  fi
   if printf '%s\n' "$other" | grep -qiE "$(model_re "$2" "$3")"; then
     echo "claude-not-running: the model line is on screen but the last line is not a Claude footer (exited, crashed or stale scrollback)"; return
   fi
@@ -139,7 +144,9 @@ screen_reason() {
 screen_live() {
   local win line last lc fam n m eff
   local re_banner='(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort'
-  local re_status='(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]{1,6}eff(ort)?[ ]+([a-z]+)'
+  # the status line's own separator (` · `, ` • ` or ` | `) before `eff`, and the effort ends as a word: an echoed
+  # `sonnet-5.5 --effort high` from a wrapped spawn command, `sonnet-5.5, effort high` or `eff high2` is not a status line
+  local re_status='(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[ ]+(·|•|\|)[ ]+eff(ort)?[ ]+([a-z]+)([^a-z0-9]|$)'
   win="$(screen_win "$1")"
   # The line is the SAME one `check` judges (the bottom-most model line). It must then START with the model, after only spaces
   # or box drawing (not a bullet, a quote marker or words): text that merely quotes a model and effort is not the status line
@@ -154,7 +161,7 @@ screen_live() {
   if [[ "$lc" =~ $re_banner ]]; then
     fam="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; m="${BASH_REMATCH[4]}"; eff="${BASH_REMATCH[5]}"
   elif [[ "$lc" =~ $re_status ]]; then
-    fam="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; m="${BASH_REMATCH[4]}"; eff="${BASH_REMATCH[6]}"
+    fam="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; m="${BASH_REMATCH[4]}"; eff="${BASH_REMATCH[7]}"
   else
     echo no-model-line; return 1
   fi
