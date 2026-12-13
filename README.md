@@ -4,14 +4,12 @@ Skills, agents, hooks and MCP servers for AI coding harnesses, kept in one repo 
 
 Status: active and experimental. The legacy installers are archived (see [Archive](#archive)).
 
-| Jump to | |
-|---|---|
-| [Install](#install) | apm one-liner, fleet script, `--migrate-native` |
-| [Harness support](#harness-support) | what each harness receives, and what is not verified |
-| [Home config](#home-config) | `baselines/` and `scripts/install-home-config` |
-| [Upgrading](#upgrading) | from the old installer or `<plugin>@ainb-toolkit` ids |
-| [Archive](#archive) | what moved to `archive/pre-apm-cleanup` |
-| [Contributing and testing](#contributing-and-testing) | the gate commands |
+- [Install](#install): apm one-liner, fleet script, `--migrate-native`
+- [Harness support](#harness-support): what each harness receives, and what is not verified
+- [Home config](#home-config): `baselines/` and `scripts/install-home-config`
+- [Upgrading](#upgrading): from the old installer or `<plugin>@ainb-toolkit` ids
+- [Archive](#archive): what moved to `archive/pre-apm-cleanup`
+- [Contributing and testing](#contributing-and-testing): the gate commands
 
 ---
 
