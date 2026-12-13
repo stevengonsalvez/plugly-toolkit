@@ -16,7 +16,7 @@ $AGENT_HOME/  <--sync-->  plugly-toolkit repo  --apm install deploys-->  $AGENT_
  (deployed copy)     (canonical: skills/ agents/ utilities/ + claude-code-4.5/)
 ```
 
-`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the old `bootstrap.js` and `bin/generate-catalog.sh` are archived at tag `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
+`apm install -g stevengonsalvez/plugly-toolkit` deploys repo → home (the legacy `bootstrap.js` flow is superseded; its pre-cleanup copy is kept at tag and branch `archive/pre-apm-cleanup`). Repo files carry no substitution placeholders: home paths are written as `$AGENT_HOME` and resolved at runtime. `claude-code-4.5/CLAUDE.md` is the canonical agent-instructions file; codex/copilot/gemini symlink their `AGENTS.md` / `GEMINI.md` to it.
 
 ## When NOT to use
 
@@ -59,7 +59,7 @@ For candidates it emits: edit in the marketplace clone (own code, own repo), the
 
 ## Runbook
 
-1. **List the internal set**: `skills/*/` dirs + `agents/**/*.md` straight from the checkout (no catalog step; `catalog.yaml` and its generator are archived at tag `archive/pre-apm-cleanup`).
+1. **List the internal set**: `skills/*/` dirs + `agents/**/*.md` straight from the checkout. There is no catalog or generator step.
 2. **Diff** each category (Step 5 commands). Decide direction by CONTENT ASYMMETRY, never mtime (Step 4).
 3. **Reverse scan** for orphans (Step 2).
 4. **Plugin audit** against `external-dependencies.yaml` (Step 3).
@@ -103,7 +103,7 @@ Notes:
 
 ### Files bootstrap will NOT redeploy over (`PRESERVE_IF_EXISTS`)
 
-Legacy behaviour of the archived `bootstrap.js` (tag `archive/pre-apm-cleanup`); kept as the reference list of machine-owned files that a deploy must not overwrite.
+Legacy behaviour of the superseded `bootstrap.js` (pre-cleanup copy at tag and branch `archive/pre-apm-cleanup`); kept as the reference list of machine-owned files that a deploy must not overwrite.
 
 Keyed **per tool**, not by bare filename:
 
@@ -337,15 +337,16 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 **Two files are EXEMPT and keep literal paths: `claude-code-4.5/statusline.sh` and `claude-code-4.5/settings.json`.** They are copied verbatim and read by one harness only.
 
 ```bash
-# .md docs and skill scripts (home forms only):
-perl -pe 's|\$HOME/\.(claude|codex|copilot|gemini)\b|\$AGENT_HOME|g; s|~/\.(claude|codex|copilot|gemini)\b|\$AGENT_HOME|g' \
-  "$HOME/.claude/skills/some-skill/SKILL.md" > skills/some-skill/SKILL.md
+# .md docs and skill scripts (home forms only). Run from this skill's directory, or give the script's full path.
+bash scripts/neutralize-home-paths.sh "$HOME/.claude/skills/some-skill/SKILL.md" > skills/some-skill/SKILL.md
 ```
+
+The script keeps fallback expressions such as `${AGENT_HOME:-$HOME/.claude}` and `${CODEX_HOME:-$HOME/.codex}` and the resolver lines intact (a line holding a `${AGENT_HOME:-` fallback is never rewritten): they are what make a block run when `AGENT_HOME` is unset.
 
 Verify (must return ZERO hits in the repo-side file):
 
 ```bash
-grep -nE '~/\.(claude|codex|copilot|gemini)\b|\$HOME/\.(claude|codex|copilot|gemini)\b' skills/some-skill/SKILL.md
+grep -nE '(~|\$HOME)/\.(claude|codex|copilot|gemini)\b' skills/some-skill/SKILL.md | grep -vE ':-\$HOME/\.|\$\{AGENT_HOME:-'
 ```
 
 Do NOT rewrite `.claude` used as a plain directory-name segment (e.g. `Check .claude/session/`), nor `.claude` inside an unrelated word/domain.
