@@ -28,6 +28,7 @@ When you receive this command:
 
 1. **Load Team Data**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    source $AGENT_HOME/utils/swarm-lib.sh
 
    if [ -n "$TEAM_ID" ]; then

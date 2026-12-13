@@ -62,6 +62,7 @@ hooks):
 Idempotent merge (backs up first, appends once, keeps every other hook):
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 S=$AGENT_HOME/settings.json
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
@@ -131,6 +132,7 @@ set): read it with `tail -1 ~/.concertmaster/outbox.jsonl`, and
 ## Rollback
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 S=$AGENT_HOME/settings.json
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '

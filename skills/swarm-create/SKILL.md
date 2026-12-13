@@ -90,6 +90,7 @@ When you receive this command:
 
 4. **Auto-detect verify command**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    if [[ -z "$VERIFY_CMD" ]]; then
      VERIFY_CMD=$(bash $AGENT_HOME/utils/swarm-lib.sh detect-verify-cmd "$PWD")
      echo "Auto-detected verify cmd: $VERIFY_CMD"
@@ -110,12 +111,14 @@ When you receive this command:
 
 7. **Initialize Team Directory** (v1 helper)
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    source $AGENT_HOME/utils/swarm-lib.sh
    TEAM_ID=$(swarm_create_team "$EPIC_ID" "$AGENT_COUNT" "$ISOLATION_MODE")
    ```
 
 8. **Initialize v2 team.json schema fields**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    bash $AGENT_HOME/utils/swarm-lib.sh init-v2-team-json \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN" "$AUTO_PR" "$USE_LOOP" "$PWD"
    ```
@@ -135,6 +138,7 @@ When you receive this command:
 
 11. **Spawn Watchdog Daemon** (unless `--no-watchdog`)
     ```bash
+    AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
     if [[ "$USE_WATCHDOG" == "true" ]]; then
       WATCHDOG_SESSION=$(bash $AGENT_HOME/utils/swarm-lib.sh spawn-watchdog "$TEAM_ID")
       echo "Watchdog spawned: $WATCHDOG_SESSION"
@@ -150,6 +154,8 @@ When you receive this command:
 13. **Verify & Report**
 
     ```bash
+    AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+    SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
     swarm_get_status "$TEAM_ID" | jq .
 
     echo ""
@@ -241,6 +247,8 @@ No changes made.
 When using worktree isolation, after the swarm completes (finalize runs):
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
 # 1. Watchdog writes finalize-report.md to shared/
 cat $SWARM_BASE_DIR/<team-id>/shared/finalize-report.md
 

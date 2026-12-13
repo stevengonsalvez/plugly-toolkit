@@ -35,6 +35,7 @@ When you receive this command:
 
 2. **Validate Team Exists**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    source $AGENT_HOME/utils/swarm-lib.sh
 
    if ! swarm_get_team "$TEAM_ID" > /dev/null 2>&1; then
@@ -99,6 +100,7 @@ When you receive this command:
 ## Example
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Join an existing team as agent-3
 /swarm-join swarm-1738585396 --as agent-3
 

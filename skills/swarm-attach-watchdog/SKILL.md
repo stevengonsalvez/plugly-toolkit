@@ -66,6 +66,7 @@ When the user runs this command:
 
 4. **Auto-detect verify command if not specified**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    if [[ -z "$VERIFY_CMD" ]]; then
      VERIFY_CMD=$(bash $AGENT_HOME/utils/swarm-lib.sh detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
@@ -82,6 +83,7 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    bash $AGENT_HOME/utils/swarm-lib.sh attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```

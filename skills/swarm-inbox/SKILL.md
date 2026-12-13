@@ -72,6 +72,7 @@ When you receive `/swarm-inbox` (no send args):
 
 2. **Read Messages**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    source $AGENT_HOME/utils/swarm-lib.sh
 
    MESSAGES=$(swarm_read_inbox "$TEAM_ID" "$AGENT_NAME" --last 20)

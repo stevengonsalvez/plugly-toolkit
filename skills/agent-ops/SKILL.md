@@ -29,6 +29,7 @@ description: |
 Set maximum spend per session or per agent:
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Check current session cost
 METRICS_FILE="$AGENT_HOME/metrics/costs.jsonl"
 if [[ -f "$METRICS_FILE" ]]; then
@@ -149,6 +150,7 @@ Quick command to check agent health:
 
 ```bash
 #!/usr/bin/env bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # agent-health.sh — Quick health check for running agents
 
 echo "=== Agent Health Dashboard ==="

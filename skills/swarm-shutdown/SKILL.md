@@ -31,6 +31,7 @@ When you receive this command:
 
 1. **Broadcast Shutdown Message**
    ```bash
+   AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
    source $AGENT_HOME/utils/swarm-lib.sh
 
    echo "Initiating graceful shutdown of $TEAM_ID..."

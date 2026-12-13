@@ -18,6 +18,7 @@
 
 set -u
 
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 TEAM_ID="${1:?Usage: finalize.sh <team-id>}"
 # Match swarm-lib.sh default: $PWD/.claude/swarm
 SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"

@@ -218,6 +218,7 @@ tmux ls
 
 **Kill all completed agents**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 for session in $(tmux ls | grep "^agent-" | cut -d: -f1); do
     STATUS=$(jq -r '.status' "$AGENT_HOME/agents/${session}.json" 2>/dev/null)
     if [ "$STATUS" = "completed" ]; then

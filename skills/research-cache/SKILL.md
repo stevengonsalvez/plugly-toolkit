@@ -47,6 +47,7 @@ When the `/research` command discovers external repositories:
 ### View Cache Statistics
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 ```
 
@@ -73,6 +74,7 @@ Configuration:
 ### List Cache Entries
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # List valid entries only
 bash $AGENT_HOME/utils/repo-analysis-cache.sh list
 
@@ -94,6 +96,7 @@ golang-go-i7j8k9l              EXPIRED         2025-12-20T09:15:00  3c1e5f2a
 ### Purge Expired Entries
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Purge only expired entries (older than max age)
 bash $AGENT_HOME/utils/repo-analysis-cache.sh purge
 
@@ -114,6 +117,7 @@ Purge Summary:
 ### Get Cached Analysis
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Get path to cached analysis
 CACHE_KEY="facebook-react-a1b2c3d"
 ANALYSIS_PATH=$(bash $AGENT_HOME/utils/repo-analysis-cache.sh get "$CACHE_KEY")
@@ -129,6 +133,7 @@ fi
 ### Check Cache Existence
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Check if cache entry exists
 CACHE_KEY="facebook-react-a1b2c3d"
 if bash $AGENT_HOME/utils/repo-analysis-cache.sh exists "$CACHE_KEY"; then
@@ -149,6 +154,7 @@ fi
 ### Generate Cache Key
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Generate cache key from repo URL and commit
 REPO_URL="https://github.com/facebook/react"
 COMMIT_HASH="a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0"
@@ -197,6 +203,7 @@ Cache entries are automatically invalidated when:
 ### Manual Cache Management
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # View what's cached
 bash $AGENT_HOME/utils/repo-analysis-cache.sh list
 
@@ -215,6 +222,7 @@ bash $AGENT_HOME/utils/repo-analysis-cache.sh purge --force
 ### Environment Variables
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Override cache directory
 export CLAUDE_RESEARCH_CACHE="/custom/cache/path"
 
@@ -241,6 +249,7 @@ MAX_CACHE_AGE=$((30 * 24 * 60 * 60))
 
 **Check**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Verify cache exists
 bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 
@@ -259,12 +268,14 @@ bash $AGENT_HOME/utils/repo-analysis-cache.sh exists <cache-key>
 
 **Check**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # View cache size
 bash $AGENT_HOME/utils/repo-analysis-cache.sh stats
 ```
 
 **Fix**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Purge expired entries
 bash $AGENT_HOME/utils/repo-analysis-cache.sh purge
 
@@ -278,6 +289,7 @@ bash $AGENT_HOME/utils/repo-analysis-cache.sh purge --force
 
 **Fix**:
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Manually remove corrupted entry
 rm -rf $AGENT_HOME/research-cache/<cache-key>
 
@@ -315,6 +327,7 @@ No manual intervention required for normal research workflows.
 ### Batch Cache Operations
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Get all valid cache keys
 for cache_dir in $AGENT_HOME/research-cache/*; do
     if [ -f "$cache_dir/metadata.json" ]; then
@@ -328,6 +341,7 @@ done
 ### Export Cache Statistics
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Export to JSON
 bash $AGENT_HOME/utils/repo-analysis-cache.sh stats > cache-stats.txt
 
@@ -338,6 +352,7 @@ grep "Total:" cache-stats.txt
 ### Custom Cache Queries
 
 ```bash
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
 # Find all React-related analyses
 grep -r "React" $AGENT_HOME/research-cache/*/analysis.md
 
