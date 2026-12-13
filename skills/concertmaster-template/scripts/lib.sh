@@ -385,9 +385,11 @@ cm_timeout() {
 
 cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
-# The first line of a review findings comment, `Review verdict @<7 to 40 hex>: <word>`: the shape scripts/review-verdict.sh
-# reads (it stays the grammar) and scripts/review-plan.sh counts with. A jq/ERE pattern, tested on the first line alone.
-CM_VERDICT_LINE_RE='^Review verdict @[0-9a-fA-F]{7,40}:'
+# The start of the first line of a review findings comment, `Review verdict @<7 to 40 hex>:`: ONE pattern, read by
+# scripts/review-verdict.sh (the gate) and scripts/review-plan.sh (the Opus count). A jq (Oniguruma) pattern with the named
+# group `s` (the hex); callers append their own word group. Not an ERE: bash `=~` does not take the named group.
+# shellcheck disable=SC2034  # read by the scripts that source this file
+CM_VERDICT_LINE_RE='^Review verdict @(?<s>[0-9a-fA-F]{7,40}):'
 # cm_with_dod_pointer <text>: hard rule 31 for a message that keeps a lane on its current task (a resume, boot, tick or
 # freeze nudge). It is not a new task, so it carries no new DONE/NOT DONE pair, only this one-line pointer back to the
 # brief's pair. Appended once: text that already ENDS with it (trailing whitespace aside), or that is a slash command,

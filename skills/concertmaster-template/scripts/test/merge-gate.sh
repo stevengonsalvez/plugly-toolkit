@@ -1357,5 +1357,78 @@ expect "138 event: an Actions job API error is NOT_READY" 1 "api-error=required-
 
 # ---- issue #138 end ----------------------------------------------------------------------------
 
+# ---- compare read (a tests-only or docs-only delta after a review: no new review, never a CLEAN with no read behind it) --------
+# the reviewed head BASE12 has a journal entry whose findings comment (id 8000) is a real review; the head under test H carries a
+# compare-read verdict (reviewer: compare-read, compared: <reviewed head>..<head>) and the machine line "compare-read APPROVED at <head>"
+BASE12=aaaaaaaaaaaa
+cu() { c "$2" "$3" "$4" | jq -c --arg u "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-$1" '. + {url: $u}'; }
+BASE_RV="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: MINOR
+reviewer: sonnet
+one minor")"
+CMP_OK="$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE12..$H12
+The delta since the reviewed head holds only tests and docs; read in full.")"
+CMP_LINE="$(c OWNER acme-fleet-bot "in-session review: compare-read APPROVED at $H")"
+cmpview() { view "$GUARD" "$LOCAL_GATES,$BASE_RV,$1,$2" ''; }
+cmpview "$CMP_OK" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: the verdict, the compare-read line and a journaled reviewed head pass (codex=DEGRADED)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+expect "compare read: pr-evidence reads it as MERGE_READY" 0 "MERGE_READY" "$EV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read: the reviewed head has no journal entry: COMPARE-INVALID, blocks" 1 "COMPARE-INVALID codex=NONE head=$H" "$RV" 1 "$H"
+expect "compare read: that refusal says why (one hint line)" 1 "hint: the compare-read verdict" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+The delta is docs only.")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: no compared line is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE12..$H12
+compared: $BASE12..$H12")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: two compared lines are COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $BASE12..cccccccccccc")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a range that does not end at this head is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: bbbbbbbbbbbb..$H12")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a reviewed head with no journal entry of its own is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: aaaaaaaaa..$H12")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a reviewed head of fewer than 12 hex is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: compare-read
+compared: $H12..$H12")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a range from the head to itself is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# a compare read of a compare read is not a read of the code: the reviewed head's findings comment must be a real review
+BASE_CMP="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: CLEAN
+reviewer: compare-read
+compared: dddddddddddd..$BASE12")"
+view "$GUARD" "$LOCAL_GATES,$BASE_CMP,$CMP_OK,$CMP_LINE" ''; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a reviewed head whose findings are themselves a compare read is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR
+reviewer: compare-read
+compared: $BASE12..$H12
+a test the delta added is wrong")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a MAJOR compare read still blocks" 1 "MAJOR codex=DEGRADED" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+reviewer: sonnet
+compared: $BASE12..$H12")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: the machine line beside a verdict with no compare-read marker counts for nothing" 1 "CLEAN codex=NONE" "$RV" 1 "$H"
+cmpview "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN
+\`\`\`
+reviewer: compare-read
+compared: $BASE12..$H12
+\`\`\`")" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: the marker inside a code fence makes no compare read" 1 "CLEAN codex=NONE" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$(c OWNER acme-fleet-bot "in-session review: compare-read CHANGES_REQUESTED at $H12")"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: a CHANGES_REQUESTED compare-read line blocks" 1 "codex=CHANGES_REQUESTED" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$(c OWNER acme-fleet-bot "in-session review: compare-read APPROVED at $H12")"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: APPROVED needs the full 40-hex head" 1 "codex=NONE" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"; jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001"
+expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
+
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
 echo "$FAILS FAILED"; exit 1
