@@ -419,6 +419,7 @@ claude-plugins:
     marketplace: steveyegge/beads
     marketplace_id: beads-marketplace
     apm_dependency: steveyegge/beads  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
+    apm_skills: [beads]  # skills apm installs from that whole-repo dependency; fleet-install removes a native copy only if every skill it ships is listed here or is a skill folder apm.yml names
     version: "1.2.2"
     install: |
       claude plugin marketplace add steveyegge/beads
@@ -435,6 +436,7 @@ claude-plugins:
     marketplace: stevengonsalvez/agent-bridge
     marketplace_id: agent-bridge-marketplace
     apm_dependency: stevengonsalvez/agent-bridge  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
+    apm_skills: [agentic-e2e-test, debug-bridge, test-design-mode]  # skills apm installs from that whole-repo dependency; fleet-install removes a native copy only if every skill it ships is listed here or is a skill folder apm.yml names
     version: "0.3.1"
     install: |
       claude plugin marketplace add stevengonsalvez/agent-bridge
@@ -579,6 +581,7 @@ claude-plugins:
     marketplace: keli-wen/agy-staff
     marketplace_id: agy-staff
     apm_dependency: keli-wen/agy-staff  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
+    apm_skills: [ask, brain, implementer, jobs, lead, researcher, reviewer, staffer]  # skills apm installs from that whole-repo dependency; fleet-install removes a native copy only if every skill it ships is listed here or is a skill folder apm.yml names
     version: "0.7.3"
     install: |
       claude plugin marketplace add keli-wen/agy-staff
@@ -596,6 +599,7 @@ claude-plugins:
     marketplace: sawyerhood/dev-browser
     marketplace_id: dev-browser-marketplace
     apm_dependency: sawyerhood/dev-browser  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
+    apm_skills: [dev-browser]  # skills apm installs from that whole-repo dependency; fleet-install removes a native copy only if every skill it ships is listed here or is a skill folder apm.yml names
     version: "66682fb0513a"
     install: |
       claude plugin marketplace add sawyerhood/dev-browser
