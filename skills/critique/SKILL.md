@@ -23,18 +23,15 @@ Brutally honest, constructive Distinguished-Engineer critique of an approach/imp
 
 ## Step 0: Prior-art check (MANDATORY, run first)
 
-Build `<QUERY>` = short summary of the approach + domain keywords (e.g. `event-sourced migration rollback strategy`). Run:
+Build `<QUERY>` = short summary of the approach + domain keywords (e.g. `event-sourced migration rollback strategy`).
 
-```bash
-# recall is a sibling skill: path is relative to this skill's directory
-uv run "../recall/scripts/recall.py" "<QUERY>" --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 | recall result | Do this |
 |--------|---------|
 | Names a constraint / anti-pattern / prior decision relevant to the task | Surface it to the user BEFORE the main critique |
 | Nothing relevant | Proceed silently, don't mention the check |
-| Empty output OR non-zero exit | Treat as "no prior art" — never block, never call it an error (KB may be absent) |
+| Skill unavailable, empty output, or error | Treat as "no prior art", never block, never call it an error (KB may be absent) |
 
 <!-- recall:end -->
 

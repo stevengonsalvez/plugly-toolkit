@@ -6,6 +6,8 @@ user-invocable: true
 
 Brainstorm idea: `$ARGUMENTS`. Deliverable = an approved spec doc, NOT code. **You orchestrate; `/interview` runs the Q&A.**
 
+> Script and asset paths below are relative to this skill's directory.
+
 <HARD-GATE>
 Do NOT write code, scaffold, run install/build, or invoke any implementation skill (`/plan`, `/implement`, `/plan-tdd`, framework codegen) until a written spec exists in `.agents/specs/` AND the user explicitly approved it (Step 10). Then Step 12 (`/plan` handoff) is the only terminal action. Applies to every project regardless of perceived simplicity.
 </HARD-GATE>
@@ -57,14 +59,7 @@ Recall+scan ─▶ detect type ─▶ scaffold stub ─▶ INVOKE /interview
 
 Recall prior learnings before brainstorming so you don't re-decide something already captured:
 
-```bash
-# recall is a sibling skill: path is relative to this skill's directory
-
-> Script and asset paths below are relative to this skill's directory.
-uv run "../recall/scripts/recall.py" \
-  "<QUERY>" \
-  --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 **Query** = topic + constraint hints (e.g. `"caching strategy mobile offline"`).
 
@@ -72,7 +67,7 @@ uv run "../recall/scripts/recall.py" \
 |--------|--------|
 | A learning names a relevant constraint/anti-pattern/prior decision | Surface it to the user BEFORE proceeding |
 | Nothing relevant | Proceed silently |
-| Empty output / non-zero exit | Treat as "no prior art" — NOT an error. Never block on recall failure |
+| Skill unavailable / empty output / error | Treat as "no prior art", NOT an error. Never block on recall failure |
 
 <!-- recall:end -->
 

@@ -21,12 +21,7 @@ TDD = write a failing test first (red), make it pass with minimal code (green), 
 
 Recall prior learnings first so you don't re-decide something already captured.
 
-```bash
-# recall is a sibling skill: path is relative to this skill's directory
-uv run "../recall/scripts/recall.py" \
-  "<QUERY>" \
-  --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 `<QUERY>` = task description + `"testing strategy"` + target module name. Example: `"payment webhook testing strategy"`.
 
@@ -34,7 +29,7 @@ uv run "../recall/scripts/recall.py" \
 |--------|--------|
 | Learning names a relevant constraint / anti-pattern / prior decision | Surface it to the user BEFORE Step 1 |
 | Nothing relevant | Proceed silently; don't mention the check |
-| Empty output or non-zero exit | Treat as "no prior art" — NOT an error. Never block on it |
+| Skill unavailable, empty output, or error | Treat as "no prior art", NOT an error. Never block on it |
 
 <!-- recall:end -->
 

@@ -19,16 +19,11 @@ Produce a phased, file-level implementation plan through interactive research an
 
 Recall prior learnings so you don't re-decide something already captured:
 
-```bash
-# recall is a sibling skill: path is relative to this skill's directory
-uv run "../recall/scripts/recall.py" \
-  "<QUERY>" \
-  --limit 5 --format markdown
-```
+Invoke the `plugly-memory:recall` skill (alias `reflect:recall`) with `<QUERY>` and a limit of 5. If neither skill is available (plugin not installed, or a harness without it such as Codex), skip this step silently.
 
 - `<QUERY>` = user task description + any file paths + domain keywords (e.g. `"user auth OAuth migration"`).
 - Result names a constraint / anti-pattern / prior decision relevant to the task → surface it to the user BEFORE the main flow.
-- Empty output or non-zero exit → treat as "no prior art", proceed silently. Never block on recall failure.
+- Skill unavailable, empty output, or error → treat as "no prior art", proceed silently. Never block on recall failure.
 
 <!-- recall:end -->
 
