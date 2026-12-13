@@ -14,7 +14,7 @@ ROOTS = [REPO_ROOT / "skills", REPO_ROOT / "packages"]
 MARKERS = {
     "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_SANDBOX",
     "CODEX_THREAD_ID", "CODEX_COMPANION_SESSION_ID", "GEMINI_CLI", "COPILOT_CLI", "COPILOT_HOME",
-    "AGENT_HOME", "AGY_HOME", "AGY_SESSION",
+    "AGENT_HOME", "AGY_HOME", "AGY_SESSION", "OPENCODE", "XDG_CONFIG_HOME",
 }
 BLOCK_END = re.compile(r"^\s*\[ -f \"\$(SKILL_DIR/SKILL\.md|HERE_NOW_PUBLISH)\" ?\"? ?\]")
 
@@ -173,6 +173,7 @@ HARNESS_ENV = {
     "gemini": {"GEMINI_CLI": "1"},
     "antigravity": {"AGY_SESSION": "s"},
     "copilot": {"COPILOT_CLI": "1"},
+    "opencode": {"OPENCODE": "1"},
     "unknown": {},
 }
 
@@ -260,3 +261,21 @@ def test_antigravity_never_falls_back_to_the_gemini_install(tmp_path: Path) -> N
     install(tmp_path, ".gemini", "claude-langfuse")
     out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"AGY_SESSION": "s"})
     assert out.returncode != 0
+
+
+def test_opencode_session_picks_the_opencode_config_dir(tmp_path: Path) -> None:
+    oc = install(tmp_path, ".config/opencode", "claude-langfuse")
+    install_agents_only(tmp_path, "claude-langfuse")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"OPENCODE": "1"})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={oc}")
+
+
+def test_opencode_honours_xdg_config_home(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
+    skill_dir = xdg / "opencode" / "skills" / "claude-langfuse"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("x")
+    out = run(pick("claude-langfuse"), tmp_path, tmp_path, {"OPENCODE": "1", "XDG_CONFIG_HOME": str(xdg)})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith(f"SKILL_DIR={skill_dir}")
