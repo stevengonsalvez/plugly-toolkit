@@ -147,6 +147,26 @@ check "Opus banner: not ok, reason wrong-model" test "$("$SV" check --file "$P/o
 check "sonnet-5.5 at medium effort: not ok" test "$(rc "$SV" check --file "$P/sonnet-medium.txt")" = 1
 check "Sonnet 4.6: not ok" test "$(rc "$SV" check --file "$P/sonnet-old.txt")" = 1
 check "Claude still loading, model not shown: not ok, reason no-banner" test "$("$SV" check --file "$P/loading.txt" 2>&1)" = "verify: FAIL no-banner"
+# check and read share one parser: a line naming two models is judged by its first, as read names it; no separator is read alike
+cat > "$P/two-models.txt" <<'E'
+│   Opus 4.8 with high effort; Sonnet 5.5 with high effort │
+ ? for shortcuts
+E
+check "two models on the live line: check --model sonnet-5.5 fails (read names opus)" test "$(rc "$SV" check --file "$P/two-models.txt" --model sonnet-5.5 --effort high)" = 1
+check "two models on the live line: check --model opus-4.8 passes, as read names it" test "$(rc "$SV" check --file "$P/two-models.txt" --model opus-4.8 --effort high)" = 0
+check "two models on the live line: read names opus-4.8 high" test "$("$SV" read --file "$P/two-models.txt" 2>/dev/null)" = "live: opus-4.8 high"
+cat > "$P/no-sep.txt" <<'E'
+│   Sonnet5.5 with high effort · Claude Max │
+ ? for shortcuts
+E
+check "no separator between family and version: check passes as read does" test "$(rc "$SV" check --file "$P/no-sep.txt" --model sonnet-5.5 --effort high)" = 0
+check "no separator: read names sonnet-5.5 high" test "$("$SV" read --file "$P/no-sep.txt" 2>/dev/null)" = "live: sonnet-5.5 high"
+# every documented model form, any case, and an effort with a trailing newline
+for m in sonnet-5.5 sonnet-5-5 claude-sonnet-5-5 claude-sonnet-5.5 SONNET-5.5 Claude-Sonnet-5-5; do
+  check "model form '$m' is accepted and matches the banner" test "$(rc "$SV" check --file "$P/banner.txt" --model "$m" --effort high)" = 0
+done
+check "an effort with a trailing newline is read as high" test "$(rc "$SV" check --file "$P/banner.txt" --model sonnet-5.5 --effort $'high\n')" = 0
+check "a dated model id is refused (exit 2)" test "$(rc "$SV" check --file "$P/banner.txt" --model claude-haiku-4-5-20251001 --effort high)" = 2
 check "empty pane: not ok" test "$(rc "$SV" check --file "$P/empty.txt")" = 1
 # The status line shortens medium to "med", and a config may name the model by its API id: both are the same pin.
 cat > "$P/status-med.txt" <<'E'

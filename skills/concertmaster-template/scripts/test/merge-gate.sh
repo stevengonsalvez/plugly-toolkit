@@ -260,6 +260,17 @@ view "$GUARD" "$OPUS_CLEAN,$CODEX_OK,$(c OWNER acme-fleet-bot "Review verdict @$
 expect "hint: the newest Opus line decides (CLEAN then APPROVE: hint)" 1 'non-canonical word (APPROVE)' rv_err 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: APPROVE"),$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: APPROVE then a newer CLEAN passes with no hint" 0 "hint:" "$RV" 1 "$H"
+# the verdict word ends at a space, "(", ":" or the line end: a word run on into other characters is MALFORMED, never a pass
+for w in CLEAN-ish MINOR-but-BLOCK CLEAN.; do
+  view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: $w"),$CODEX_OK" ''
+  expect "verdict word: '$w' is MALFORMED and fails" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+done
+view "$GUARD" "$OPUS_CLEAN,$CODEX_OK,$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR-ish")" ''
+expect "verdict word: a newer run-on word blocks an older CLEAN (never skipped back to it)" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+for w in "MINOR (nits only)" "CLEAN: no findings" "MINOR"; do
+  view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: $w"),$CODEX_OK" ''
+  expect "verdict word: '$w' still passes" 0 "${w%%[ :]*} codex=APPROVED head=$H" "$RV" 1 "$H"
+done
 view "$GUARD" "$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: no hint when the verdict is fine (CLEAN)" 0 "hint:" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MINOR"),$CODEX_OK" ''
@@ -913,6 +924,9 @@ expect_not "journal (j): exact rows only, nothing else about #1: no WARNING" 0 "
 JIDS="findings=9003 line=9004" view "$GUARD" "$LOCAL_GATES,$MAJ,$CR,$OPUS_CLEAN,$CODEX_OK" ''
 printf '2026-12-11T00:00:04Z review #12 %s findings=9001 line=9002\n' "$H12" >> "$JN/pr-sweeper/journal.md"
 expect_not "journal (j): a row for another PR (#12) at this head is no WARNING for #1" 0 "WARNING" "$RV" 1 "$H"
+# both are matched anywhere in the row: a #12 row that also mentions #1 at this head warns for #1 (and never decides)
+printf '2026-12-11T00:00:05Z review #12 %s stray #1\n' "$H12" >> "$JN/pr-sweeper/journal.md"
+expect "journal (j): a #12 row that also mentions #1 warns for #1, the verdict unchanged" 0 "WARNING: 1 journal row(s) mention #1 at ${H12:0:7}" rv_out 1 "$H"
 # the WARNING on stdout alone: exactly one line, printable, the newest row cut at 120 bytes, after the verdict on every path
 rvout() { # rvout <name> <rc> <stdout lines> <WARNING lines> <cmd...>: stderr dropped; the stdout is left in RVO
   local name="$1" rc="$2" nl="$3" nw="$4" got; shift 4
