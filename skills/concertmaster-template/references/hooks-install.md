@@ -42,9 +42,9 @@ exits 0.
 
 ## Settings snippet
 
-> `$AGENT_HOME` is this harness's user-level config directory (it holds `settings.json`). Commands below resolve it when unset, from the first harness config dir that holds `skills/` (Claude, Codex, Copilot, then Gemini or Antigravity). Set `AGENT_HOME` to override.
+> Claude's user-level `settings.json` lives in `$CLAUDE_CONFIG_DIR` (default `~/.claude`); the commands below resolve it from that, never from where the skills are installed.
 
-The entries `$AGENT_HOME/settings.json` needs (merged, never replacing existing
+The entries Claude's `settings.json` needs (merged, never replacing existing
 hooks):
 
 ```json
@@ -62,9 +62,8 @@ hooks):
 Idempotent merge (backs up first, appends once, keeps every other hook):
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
-case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
-S=$AGENT_HOME/settings.json
+S="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+case "$S" in /*) ;; *) echo "CLAUDE_CONFIG_DIR must be absolute (got '$S')" >&2; return 1 2>/dev/null || exit 1;; esac
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
   .hooks = (.hooks // {})
@@ -133,9 +132,8 @@ set): read it with `tail -1 ~/.concertmaster/outbox.jsonl`, and
 ## Rollback
 
 ```bash
-AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
-case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
-S=$AGENT_HOME/settings.json
+S="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+case "$S" in /*) ;; *) echo "CLAUDE_CONFIG_DIR must be absolute (got '$S')" >&2; return 1 2>/dev/null || exit 1;; esac
 cp "$S" "$S.bak.$(date +%Y%m%d%H%M%S)"
 jq --arg cmd '$HOME/.concertmaster/bin/mc-worker-hook.sh' '
   .hooks |= with_entries(.value |= map(select(([.hooks[]?.command] | index($cmd)) | not)))

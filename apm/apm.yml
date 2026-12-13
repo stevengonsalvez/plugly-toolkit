@@ -7,7 +7,7 @@
 # scripts/apm-pin.py --check --wrapper apm/apm.yml allows no other unpinned entry.
 name: ainb-fleet-user
 version: 0.2.0
-targets: [claude, codex, copilot, gemini, antigravity, agent-skills]
+targets: [claude, codex, copilot, gemini, antigravity, opencode, agent-skills]
 dependencies:
   apm:
     - stevengonsalvez/plugly-toolkit

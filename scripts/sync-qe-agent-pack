@@ -24,7 +24,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACK="$ROOT/packages/qe-agent-pack"
 
 SKILLS=(expect-test webapp-testing find-missing-tests test-driven-development)
-AGENT_SRC=".apm/agents/engineering/test-engineer.md"
+AGENT_SRC="packages/toolkit-agents/.apm/agents/engineering/test-engineer.md"
 AGENT_DST=".apm/agents/test-engineer.agent.md"
 
 CHECK=0

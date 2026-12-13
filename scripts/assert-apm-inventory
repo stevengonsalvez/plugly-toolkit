@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # assert-apm-inventory <home> <inventory>: every line of the inventory must hold under <home>.
-# Lines: file|dir <path>, grep <path> <fixed-string>, json <path> <jq-expr>, min-dirs|min-files <path> <n>.
+# Lines: file|dir <path>, grep <path> <fixed-string>, json <path> <jq-expr>, min-dirs|min-files|count-files <path> <n>,
+# and the negatives absent <path> and nogrep <path> <fixed-string> (the file must exist and must not contain it).
 set -uo pipefail
 home="${1:?usage: assert-apm-inventory <home> <inventory>}"
 inv="${2:?usage: assert-apm-inventory <home> <inventory>}"
@@ -18,6 +19,9 @@ while IFS= read -r line; do
     json) jq -e "$arg" "$home/$path" >/dev/null 2>&1 || miss "$path: jq '$arg' is not true" ;;
     min-dirs)  n="$(find "$home/$path" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"; [ "$n" -ge "$arg" ] || miss "$path has $n dirs, want >= $arg" ;;
     min-files) n="$(find "$home/$path" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l)"; [ "$n" -ge "$arg" ] || miss "$path has $n files, want >= $arg" ;;
+    count-files) n="$(find "$home/$path" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l)"; [ "$n" -eq "$arg" ] || miss "$path has $n files, want exactly $arg" ;;
+    absent) [ ! -e "$home/$path" ] || miss "$path exists" ;;
+    nogrep) { [ -f "$home/$path" ] && ! grep -qF -- "$arg" "$home/$path"; } || miss "$path is missing or contains '$arg'" ;;
     *) miss "unknown inventory kind '$kind'" ;;
   esac
 done <"$inv"

@@ -1,0 +1,10 @@
+# OpenCode-format agents, generated from packages/toolkit-agents by scripts/generate-opencode-agents (CI fails when this
+# tree drifts from its sources). The only declared target is opencode, so apm never deploys these to a harness that
+# would misread them, and never deploys the Claude-format agents to OpenCode.
+name: toolkit-agents-opencode
+version: 0.1.0
+description: Subagents for OpenCode.
+author: stevengonsalvez
+license: MIT
+repository: https://github.com/stevengonsalvez/plugly-toolkit
+targets: [opencode]
