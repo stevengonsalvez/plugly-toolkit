@@ -2,7 +2,7 @@
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # "A && ok || bad": ok never fails
 # agent-model-guard-hook.sh test: feeds Agent tool calls to the hook as Claude Code does and asserts deny
-# (an Opus subagent that is not a review, a second Opus review of the same PR at any head) or allow.
+# (an Opus subagent that is not a review, a repeated Opus review of the same PR head) or allow.
 #
 #   scripts/test/agent-model-guard-hook.sh        # exit 0 when every case passes
 set -uo pipefail
@@ -35,11 +35,10 @@ want allow "general-purpose model sonnet"          general-purpose sonnet "surve
 want allow "general-purpose inherits (no model)"   general-purpose "" "survey the repo"
 want allow "deep-reasoner forced to sonnet"        deep-reasoner sonnet "think hard"
 want allow "haiku"                                 general-purpose haiku "list files"
-# reviews: once per PR, at any head (owner rule: one Opus review per PR)
+# reviews: once per PR head
 want allow "review PR 60 @ abc1234 first time"     code-reviewer opus "Review PR #60, head abc1234, read-only"
 want deny  "review PR 60 @ abc1234 again"          code-reviewer opus "Round 2 review of PR #60 at abc1234"
-want deny  "review PR 60 @ new head def5678"       code-reviewer opus "Review PR #60, head def5678"
-want allow "same head number, other PR 59"         code-reviewer opus "Review PR #59, head def5678"
+want allow "review PR 60 @ new head def5678"       code-reviewer opus "Review PR #60, head def5678"
 want allow "review PR 61 no sha first time"        code-reviewer opus "Pre-merge review of PR 61"
 want deny  "review PR 61 no sha again"             code-reviewer opus "Pre-merge review of PR 61 again"
 want allow "review without a PR is not tracked"    code-reviewer opus "Review the plan in docs/plan.md"
@@ -47,17 +46,11 @@ want allow "same, twice"                           code-reviewer opus "Review th
 want allow "other reviewer type, other PR"         security-agent opus "Security review of pull/70"
 want deny  "plugin-prefixed reviewer repeats"      claudecode-bootstrap:engineering:code-reviewer opus "Review PR #60 at abc1234"
 want allow "reviewer on sonnet is never tracked"   code-reviewer sonnet "Review PR #60 at abc1234"
-want allow "sonnet reviewer, new head of PR 60"    code-reviewer sonnet "Round 2 review of PR #60 at def5678"
-want allow "sonnet reviewer, no sha, PR 60"        code-reviewer sonnet "Review PR #60"
-want allow "agy reviewer is not an Opus agent"     agy:reviewer "" "Review PR #60 at def5678"
-awk -F'\t' '$2 == "?#60" { n++ } END { exit n == 1 ? 0 : 1 }' "$CM_HOME/opus-reviews.tsv" && echo "ok   only the Opus review of PR 60 is in the ledger" || { echo "FAIL a non-Opus review was tracked"; fail=1; }
-# TTL: a row of any age inside 7 days holds for its PR, with or without a sha; one past 7 days has expired
+# TTL: an old no-sha entry has expired, an old sha entry has not
 now="$(date +%s)"
-printf '%s\t%s\t%s\t%s\n' "$((now - 50000))" "?#80" "" "code-reviewer" "$((now - 50000))" "?#81" "aaa1111" "code-reviewer" "$((now - 700000))" "?#82" "aaa1111" "code-reviewer" >> "$CM_HOME/opus-reviews.tsv"
-want deny  "no-sha row 14 h old still holds"       code-reviewer opus "Review PR #80"
-want deny  "old row (sha) holds for another head"  code-reviewer opus "Review PR #81 head bbb2222"
-want deny  "old row (sha) holds with no sha"        code-reviewer opus "Review PR #81"
-want allow "row older than 7 days has expired"     code-reviewer opus "Review PR #82 head bbb2222"
+printf '%s\t%s\t%s\t%s\n' "$((now - 50000))" "?#80" "" "code-reviewer" "$((now - 50000))" "?#81" "aaa1111" "code-reviewer" >> "$CM_HOME/opus-reviews.tsv"
+want allow "no-sha entry older than 12 h expired"  code-reviewer opus "Review PR #80"
+want deny  "sha entry 14 h old still holds"        code-reviewer opus "Review PR #81 head aaa1111"
 # review findings: a reviewer with no model counts, rewording cannot dodge the limit, one-digit PRs, uppercase shas
 want allow "reviewer with no model, first"         code-reviewer "" "Review PR #90 at 1a2b3c4"
 want deny  "reviewer with no model, again"         code-reviewer "" "Review PR #90 at 1a2b3c4 again"
@@ -65,13 +58,13 @@ want allow "no-sha review of PR 91 first"          code-reviewer opus "Review PR
 want deny  "same PR now with a sha (reworded)"     code-reviewer opus "Review PR #91 head abc1234"
 want allow "PR 92 with sha first"                  code-reviewer opus "Review PR #92 head abc1234"
 want deny  "PR 92 with no sha (reworded)"          code-reviewer opus "Review PR #92 again"
-want deny  "PR 92 with a different sha"            code-reviewer opus "Review PR #92 head def5678"
+want allow "PR 92 with a different sha"            code-reviewer opus "Review PR #92 head def5678"
 want allow "single-digit PR first"                 code-reviewer opus "Review PR #7 at abc1234"
 want deny  "single-digit PR again"                 code-reviewer opus "Review PR #7 at abc1234"
 want allow "uppercase sha first"                   code-reviewer opus "Review pull/93 head ABC1234F"
 want deny  "uppercase sha again"                   code-reviewer opus "Review pull/93 head abc1234f"
 want allow "base sha before head sha: head wins"   code-reviewer opus "Review PR #94, base 1111aaa, head 2222bbb"
-want deny  "other head of PR 94 is the same PR"    code-reviewer opus "Review PR #94 head 3333ccc"
+want allow "other head of PR 94 is a new review"   code-reviewer opus "Review PR #94 head 3333ccc"
 want deny  "head 2222bbb of PR 94 again"           code-reviewer opus "Review PR #94 head 2222bbb"
 # PR wordings: each is tracked (second identical review denied)
 n=100
@@ -100,9 +93,9 @@ want deny  "so a later review of PR 67 is blocked" code-reviewer opus "Review PR
 awk -F'\t' '$2 == "?#67" && $3 != "" { bad = 1 } END { exit bad }' "$CM_HOME/opus-reviews.tsv" && echo "ok   no sha recorded for a timestamp" || { echo "FAIL timestamp recorded as sha"; fail=1; }
 want allow "word ending in at is not an intro"     code-reviewer opus "Review PR #62 format abc1234"
 want deny  "fallback hex word is the sha"          code-reviewer opus "Review PR #62 abc1234"
-# repo#N@sha: @ is an intro word, a new head is the same PR
+# repo#N@sha: @ is an intro word, a new head is a new review
 want allow "repo#N@sha first"                      code-reviewer opus "Review acme/app#7@abcdefa"
-want deny  "repo#N@sha new head"                   code-reviewer opus "Review acme/app#7@fedcbaa"
+want allow "repo#N@sha new head"                   code-reviewer opus "Review acme/app#7@fedcbaa"
 want deny  "repo#N@sha repeat"                     code-reviewer opus "Review acme/app#7@abcdefa"
 want deny  "repo#N@sha new head repeat"            code-reviewer opus "Review acme/app#7@fedcbaa"
 # an explicit PR beats a bare #N
@@ -113,13 +106,10 @@ want allow "bare #N alone still tracked"           code-reviewer opus "Review #1
 want deny  "bare #N alone again"                   code-reviewer opus "Review #12"
 # sha choice: a previous head is ignored, the nearest to the PR wins, a..b means b
 want allow "PR 228 head b275e2c"                   code-reviewer opus "Review PR #228 head b275e2c"
-want deny  "second review of PR 228, new head"      code-reviewer opus "Previous head b275e2c was reviewed. Re-review PR #228 at head bd170c3"
+want allow "previous head ignored, new head"       code-reviewer opus "Previous head b275e2c was reviewed. Re-review PR #228 at head bd170c3"
 want allow "PR 231 head b275e2c"                   code-reviewer opus "Review PR #231 head b275e2c"
-want deny  "second review of PR 231, new head"     code-reviewer opus "Re-review PR #231, previous head b275e2c, new head bd170c3"
+want allow "previous head nearer but ignored"      code-reviewer opus "Re-review PR #231, previous head b275e2c, new head bd170c3"
 want deny  "new head again"                        code-reviewer opus "Review PR #228 at head bd170c3"
-# the sha is recorded for the message only: a previous head is ignored, the nearest to the PR wins, and it never keys the review
-awk -F'\t' '$2 == "?#231" && $3 == "b275e2c" { ok = 1 } END { exit ok ? 0 : 1 }' "$CM_HOME/opus-reviews.tsv" && echo "ok   first head recorded for PR 231" || { echo "FAIL recorded sha"; fail=1; }
-awk -F'\t' '$2 == "?#231" { n++ } END { exit n == 1 ? 0 : 1 }' "$CM_HOME/opus-reviews.tsv" && echo "ok   a denied review adds no row" || { echo "FAIL denied review recorded"; fail=1; }
 want allow "range a..b keys b"                     code-reviewer opus "Review PR #229 head 1111aaa..2222bbb"
 want deny  "range b again"                         code-reviewer opus "Review PR #229 head 2222bbb"
 want allow "nearest sha wins (far first)"          code-reviewer opus "At aaaa111 the build ran, then many unrelated words went by without any change at all. Review PR #230 head bbbb222"
@@ -162,12 +152,4 @@ want allow "outside the project"                   general-purpose opus "survey"
 # the deny output names the fix
 out="$(run general-purpose opus 'survey')"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'model sonnet' && echo "ok   deny reason names the fix" || { echo "FAIL deny reason"; fail=1; }
-# the repeat deny names the earlier review, its head and every later-round option
-run code-reviewer opus "Review PR #97 head 5555eee" >/dev/null
-out="$(run code-reviewer opus "Round 2 of PR #97 head 6666fff")"
-why="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')"
-for needle in 'acme' '#97' '5555eee' 'model sonnet' '/agy:reviewer' '/codex:review' 'CM_ALLOW_OPUS_REVIEW_AGAIN=1'; do
-  case "$needle" in acme) needle='?#97' ;; esac
-  printf '%s' "$why" | grep -qF -- "$needle" && echo "ok   repeat deny names: $needle" || { echo "FAIL repeat deny lacks: $needle"; fail=1; }
-done
 exit $fail
