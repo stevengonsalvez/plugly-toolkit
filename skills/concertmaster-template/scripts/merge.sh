@@ -21,7 +21,7 @@
 #                 on (a 0 exit can mean gh skipped a PR merged by someone else at another head, or, on a base with a
 #                 merge queue, enqueued the PR or armed auto-merge, so an open PR is read again, 3 times a few seconds
 #                 apart; a failed command can have merged on the server); another state or head, or a read that fails,
-#                 is exit 3 and nothing is journaled, after the disarm below for an OPEN or unread PR. Then
+#                 is exit 3 and nothing is journaled, after a disarm attempt for an OPEN or unread PR (below). Then
 #                 cfg.merge.gates.verify_merged, filled (default: scripts/verify-merged.sh {pr}): exit 0.
 #   5. journal    one line `merged #<pr> at <sha> as <merge commit>` in the pr-sweeper lane journal (scripts/lane-journal.sh
 #                 append pr-sweeper ...), the head the read proved. It is the pr-sweeper's own record; no script reads it.
@@ -38,8 +38,8 @@
 # Exit (this script's own codes, 0 to 4, or 130 and 143 when interrupted by INT or TERM; a step's 124, 137 or 142 is that
 # child's status, shown in its FAIL line): 0 merged (or --dry-run passed evidence, review and the ci gate); 1 refused (input,
 # config, lock, evidence, review or ci gate; nothing merged); 3 the PR is not merged at this head after the merge command (or
-# the outcome is unknown: look now; first an OPEN or unread PR is disarmed: auto-merge turned off and the PR taken out of a
-# merge queue, one `disarm:` line each, or the PR's new state named); 4 merged but not verified on the default branch: look
+# the outcome is unknown: look now; first a disarm is attempted for an OPEN or unread PR: auto-merge turned off and the PR
+# taken out of a merge queue, one `disarm:` line each, or the PR's new state named, or the failed attempt said); 4 merged but not verified on the default branch: look
 # now; 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -60,7 +60,7 @@ fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\
 # shortcut: on a host with neither timeout nor gtimeout, cm_timeout's perl fallback signals only the direct child, so a
 # grandchild that keeps the pipe open can outlive the bound; coreutils timeout is on every supported host.
 STEP_T="${CM_MERGE_STEP_TIMEOUT:-600}"; [[ "$STEP_T" =~ ^[1-9][0-9]{0,4}$ ]] || STEP_T=600
-CM_TIMEOUT_KILL_S=10   # read by cm_timeout in this shell only (not exported): SIGKILL this long after TERM
+CM_TIMEOUT_KILL_S=10; export -n CM_TIMEOUT_KILL_S   # read by cm_timeout in this shell only, never in a step's environment, even when the caller exported it: SIGKILL this long after TERM
 timed_out() { case "$1" in 124|137|142) return 0 ;; esac; return 1; }
 run() { # run <command>: runs it by bash -c, returns its exit code; stdout and stderr together are kept in $OUT, never printed raw
   OUT="$(cm_timeout "$STEP_T" bash -c "$1" 2>&1)"; local rc=$?
@@ -167,13 +167,16 @@ else echo "merge: FAIL $(show "$OUT")"; MERGE_FAILED=1; fi
 # that fails, is exit 3 with no journal line.
 # disarm: an OPEN PR after the merge command, or one the read could not see, may be armed for auto-merge or sit in a merge
 # queue, which would land it later with no verify and no journal line. One query reads the state, the head, the auto-merge
-# and the queue entry; a PR no longer OPEN is only reported (look now), else each is undone, one `disarm:` line per step
-# naming the PR's head (a person may have armed it at another head). The exit stays 3.
+# and the queue entry (one JSON document, as read_pr requires); a PR whose state is not OPEN, or not readable, is only
+# reported (look now), else each is undone, one `disarm:` line per step naming the PR's head as GitHub has it (an arm, even
+# one our own merge command made, can outlive a push, so it may be for another head than ours). The exit stays 3. The
+# state, head and id checks run in the C locale, so [A-Z] never matches an accented letter.
 disarm() {
+  local LC_ALL=C
   local q='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){id state headRefOid autoMergeRequest{enabledAt} mergeQueueEntry{id}}}}'
   local d='mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}' pr id auto queued state ph
   if ! run_out "${PREFIX:+$PREFIX }gh api graphql -f query='$q' -f o=$CM_ORG -f r=$CM_REPO -F n=$PR" \
-     || ! pr="$(jq -ce '.data.repository.pullRequest | objects' <<<"$OUT" 2>/dev/null)"; then
+     || ! pr="$(jq -ces 'select(length == 1) | .[0].data.repository.pullRequest | objects' <<<"$OUT" 2>/dev/null)"; then
     echo "disarm: FAIL auto-merge and the merge queue could not be read: $(show "$OUT${ERR:+ stderr: $ERR}"): look now"; return 0
   fi
   id="$(jq -r '.id // ""' <<<"$pr")"; auto="$(jq -r '.autoMergeRequest != null' <<<"$pr")"; queued="$(jq -r '.mergeQueueEntry != null' <<<"$pr")"
