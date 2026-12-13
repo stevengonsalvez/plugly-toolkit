@@ -62,7 +62,7 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
       skills/     skills/     skills/     ◄── ALL tools get ALL skills
           │          │          │
           ▼          ▼          ▼
-    setup-external.sh          ◄── git clone for agent-skills (external repos)
+    apm.yml pins               ◄── agent-skills (external repos) install as pinned apm deps
 
 
                      SKILL TYPES
@@ -76,8 +76,8 @@ a closed-loop system: skills enter from any tool, get canonicalized, and deploy 
     │ skills/ │ skills/   │ only (not in repo)   │
     │                  │ + external-source  │                      │
     │ Deployed by      │ Deployed by        │ Installed by         │
-    │ apm install      │ setup-external.sh  │ tool-native command  │
-    │                  │ (git clone)        │                      │
+    │ apm install      │ apm install (pinned│ tool-native command  │
+    │                  │ git dependency)    │                      │
     └─────────────────┴────────────────────┴──────────────────────┘
 
 
@@ -221,14 +221,14 @@ SKILL_FILE="<source>/SKILL.md"
 1. Create stub `skills/<name>/SKILL.md` with `external-source:` frontmatter
 2. Add entry to `external-dependencies.yaml` under `agent-skills` with repo URL
 3. Install from the edited checkout so verification sees the local edits: `apm install -g "$PWD/skills/<name>"` (adds a local-path entry to `~/.apm/apm.yml`; remove it afterwards). The published `stevengonsalvez/plugly-toolkit` install only carries the change after the PR merges, so re-run `apm install -g stevengonsalvez/plugly-toolkit` then
-4. Run `setup-external.sh` for each tool (or just git clone directly)
-5. Verify skill cloned into `~/.{tool}/skills/<name>/`
+4. Add the pinned git dependency to `apm.yml` (`scripts/apm-pin.py` refreshes pins) and install with `scripts/fleet-install.sh`
+5. Verify skill installed into `~/.{tool}/skills/<name>/`
 
 **External plugin/tool-native** (already installed via tool command):
 
 1. Add entry to appropriate manifest section (`claude-plugins`, `codex-skills`, `copilot-skills`)
 2. Record version and install command
-3. No bootstrap needed — already installed by tool
+3. Nothing to deploy: the tool-native command already installed it
 
 #### Step 4: Report
 

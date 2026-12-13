@@ -2,7 +2,7 @@
 
 The autonomous product factory, packaged as the first plugin of the
 plugly-toolkit in-repo marketplace. Three things the plugin adds over the old
-bootstrap-synced skill: hooks OWN the status surface (unskippable), run state
+skill that was copied into `~/.claude/skills`: hooks OWN the status surface (unskippable), run state
 syncs across machines on a dedicated git ref, and a single-driver lease stops
 two sessions driving one programme.
 
