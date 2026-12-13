@@ -237,3 +237,92 @@ git clone --branch archive/pre-apm-cleanup https://github.com/stevengonsalvez/pl
 # or, inside an existing clone:
 git fetch origin tag archive/pre-apm-cleanup && git checkout archive/pre-apm-cleanup
 ```
+
+---
+
+## Plugins (in-repo marketplace)
+
+This repo is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). Plugins live under `plugins/<name>/`; apm installs the ones listed in `apm.yml`, and the plugin CLI installs any of them natively:
+
+```bash
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install godmode@plugly-toolkit
+```
+
+Details: [`docs/godmode-plugin.md`](docs/godmode-plugin.md), [`docs/orchestrate-plugin.md`](docs/orchestrate-plugin.md). To ship a plugin change, edit it here, bump the version in all three provider manifests together (`claude plugin update` delivers only on a version change), push, then `claude plugin marketplace update <id>` and `claude plugin update <name>@<id>` on each machine. `scripts/apm-pin.py` refreshes the apm pins of own plugins and packages.
+
+---
+
+## Repository layout
+
+```
+apm.yml                  root package: the one install manifest
+apm/apm.yml              wrapper used by fleet-install: root package + context7 MCP
+plugin.json              names the package for apm (must not name agents)
+skills/                  SKILL.md bundles, installed for every harness
+packages/toolkit-agents/             Claude-format agents (claude, codex, copilot)
+packages/toolkit-agents-opencode/    generated OpenCode-format agents (opencode only)
+packages/qe-agent-pack, test-writer-pack   separately installable packs
+plugins/                 godmode, orchestrate, illustration, demo, agytoggle, caveman-stats
+baselines/               reference home config, not installed by apm
+utilities/               hooks, utils and reflections copied by install-home-config
+scripts/                 fleet-install.sh, install-home-config, apm-pin.py, asserts, generators
+tests/                   bats (plugin), pytest (e2e), apm inventory
+external-dependencies.yaml   third-party plugins and skills; fleet-install reads claude-plugins from it
+catalog.yaml             frozen snapshot of what this repo owned
+```
+
+---
+
+## Contributing and testing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. To add a skill: create `skills/<name>/SKILL.md` (frontmatter `name` and `description`), run the conformance check below, and commit it; apm picks up everything under `skills/`.
+
+One-time setup, from the repo root:
+
+```bash
+pip install -r tests/requirements-test.txt
+npm ci
+npm install -g bats@1.13.0      # CI uses this version; add sudo if your npm prefix needs it
+```
+
+The gates CI runs (`.github/workflows/ci.yml`):
+
+```bash
+bats tests/plugin
+python -m pytest -c tests/pytest.ini tests/e2e -m "not heavy"
+scripts/check-agentskills-conformance skills packages/qe-agent-pack/.apm/skills packages/test-writer-pack/.apm/skills
+scripts/generate-backstage-catalog --check
+scripts/validate-backstage-catalog packages/qe-agent-pack/catalog-info.yaml
+scripts/generate-opencode-agents --check
+scripts/sync-qe-agent-pack --check
+python3 scripts/apm-pin.py --check apm.yml
+python3 scripts/apm-pin.py --check --wrapper apm/apm.yml
+```
+
+CI also proves that the conformance check rejects `tests/fixtures/agentskills/broken` and the catalogue validator rejects `tests/fixtures/backstage/invalid-catalog-info.yaml`.
+
+**apm install asserts.** These install a pushed commit into a throwaway HOME, so push first:
+
+```bash
+SHA="$(git rev-parse HEAD)"; H="$(mktemp -d)"
+HOME="$H" apm install -g "stevengonsalvez/plugly-toolkit#$SHA" --target claude 2>&1 | tee "$H/apm.log"
+scripts/assert-apm-install claude "$H" "$H/apm.log"     # targets: claude codex copilot gemini antigravity opencode agent-skills
+```
+
+```bash
+# the wrapper path, twice, then the fixed inventory (what apm-wrapper-install runs)
+H="$(mktemp -d)"; mkdir -p "$H"/.claude "$H"/.codex "$H"/.copilot "$H"/.gemini/antigravity-cli "$H"/.config/opencode "$H"/.agents
+HOME="$H" scripts/fleet-install.sh --ref "$SHA" --plugins none
+HOME="$H" scripts/fleet-install.sh --ref "$SHA" --plugins none
+scripts/assert-apm-inventory "$H" tests/apm/inventory.txt
+```
+
+```bash
+# opencode only: load every installed agent in the real CLI, then the policy mutations
+npm install --prefix "$H/oc" opencode-ai@1.19.6 --no-audit --no-fund
+scripts/assert-opencode-agents "$H" "$H/oc/node_modules/.bin/opencode"
+scripts/check-opencode-policy-mutations "$H/oc/node_modules/.bin/opencode"
+```
+
+`npm test` (jest, `godmode-apm-hooks.test.js`) is listed in CONTRIBUTING.md but is not run by CI. Before handoff, `scripts/fleet-install.sh --dry-run` shows what apm would deploy. Update generated files (`catalog.yaml` is frozen) only through their generator.
