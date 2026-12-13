@@ -865,7 +865,9 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    a compare read by the concertmaster and no review.
 3. Post ONE findings comment per head, after the round's reviewers returned (round 1: both families, or Codex is noted unavailable, step 4; round 2: the one reviewer): first line
    `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass), then
-   every finding of both families, each tagged with its family and severity. When the two families disagree on a
+   every finding of the round's reviewers, each tagged with its family and severity, and a line `reviewer: opus` when an Opus review
+   is in it (round 1) or `reviewer: sonnet|agy|codex` (round 2): `scripts/review-plan.sh` counts Opus reviews from that line, and
+   runs before every review (`review-plan.sh plan <repo> <pr>`). When the two families disagree on a
    finding, the comment carries the ruling on its own line, `ruling: <finding>: stands|dropped, <the evidence read in
    the code>`, so the author gets one list and never two that contradict.
 4. Then the machine line, a comment of its own, exactly:

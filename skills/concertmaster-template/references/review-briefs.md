@@ -19,7 +19,7 @@ below stop that.
 The template runs TWO rounds (owner rule, 2026-12-13). Round 1 is one Opus review and one Codex review of the full diff. The author fixes
 every Critical and Major finding (and the cheap Minors) in ONE push. Round 2 is ONE review of the fix delta by the concertmaster's pick of
 a Sonnet `code-reviewer` (`model sonnet`), `/agy:reviewer` or `/codex:review`, and the last. **Only one Opus review per PR, ever** (the owner may
-ask for another). A tests-only or docs-only delta after a review gets a compare read by the concertmaster and no review.
+ask for another; `scripts/review-plan.sh plan <repo> <pr>` counts them and says who reviews next). A tests-only or docs-only delta after a review gets a compare read by the concertmaster and no review.
 
 `review.max_rounds` (default 3) in the config is the ceiling of the round counter, and the two-round rule never reaches it. Before a review starts, the merging lane (pr-sweeper) records it:
 
@@ -42,7 +42,8 @@ concertmaster does one of two things and says which on the PR:
   delta, not the history.
 - ALL findings in ONE comment per head. Never post a finding at a time. A second comment on the same head is a
   defect in the review. The merging lane merges both model families' findings into that one comment; where the two
-  disagree on a finding it adds one line `ruling: <finding>: stands|dropped, <the evidence read in the code>`.
+  disagree on a finding it adds one line `ruling: <finding>: stands|dropped, <the evidence read in the code>`. The merged comment carries the line `reviewer: opus`
+  when an Opus review is in it, else `reviewer: sonnet`, `reviewer: agy` or `reviewer: codex` (the count `scripts/review-plan.sh` reads).
 - Round 1: start from the threat model (who can do what to what, and what must never happen) and the full acceptance
   list (every item the ticket and the PR description promise). Check every item. Report each as pass, fail or not
   checked, with the evidence you read.
