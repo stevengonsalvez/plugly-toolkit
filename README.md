@@ -111,16 +111,19 @@ ainb-fleet, codex, caveman-stats):
 
 ```bash
 scripts/fleet-install.sh                    # apm install -g at this checkout's commit, then native plugins
-scripts/fleet-install.sh --ref <sha>        # a specific tested commit (`--ref none` tracks main)
+scripts/fleet-install.sh --ref <sha>        # a specific full 40-hex commit of this checkout; its manifests decide what is installed
 scripts/fleet-install.sh --migrate-native   # first uninstall native copies of plugins apm now installs
 scripts/fleet-install.sh --dry-run          # print what would run
 ```
 
-It refuses to run while a native godmode (or any other apm-installed plugin with hooks) is still installed, because
-both copies would register the hooks; `--migrate-native` removes them. `--plugins native|apm` is deprecated and
+It refuses to run while a native copy of a plugin apm installs (godmode, beads, ...) still ships hooks, in any scope,
+because both copies would register them; `--migrate-native` removes user-scope copies (project and local scope copies
+are listed with the command to remove them) and puts them back if apm fails. Only plugins named by an `apm_dependency`
+in `external-dependencies.yaml` count as installed by apm; a skill-only dependency never hides a plugin. One run at a
+time (`flock`); a failed or interrupted run restores the previous `~/.apm/apm.yml`. `--plugins native|apm` is deprecated and
 ignored; `--plugins none` still skips the native plugins. Every entry in `apm.yml` is pinned to a commit
 (`scripts/apm-pin.py` refreshes the pins from `~/.apm/apm.lock.yaml` after an `apm install -g`, and CI runs
-`scripts/apm-pin.py --check apm.yml`); pinned is not reviewed, so read a skill before trusting it with credentials
+`scripts/apm-pin.py --check apm.yml`, which also rejects branch, tag and short-sha refs); pinned is not reviewed, so read a skill before trusting it with credentials
 (the Google Workspace, gogcli and cookie skills do touch them).
 
 OpenCode is not a default target: apm would copy the Claude-format agents into `~/.config/opencode/agents`, and
@@ -389,7 +392,7 @@ Continue only after `backup OK` or the skip message. `diff -r` proves file conte
 npx skills add 'https://github.com/cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8' --skill security-audit -g -y -a claude-code codex github-copilot antigravity gemini-cli
 ```
 
-**apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq` and `jq`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. The script exits non-zero when `apm install -g` fails (and restores your previous `~/.apm/apm.yml`); the next check is still required.
+**apm instead of npx:** plain `apm install` is project scope and does not restore a global skill. After step 1, move the old directory aside with `mv "$SK" ~/security-audit.moved-$(date +%Y%m%d-%H%M%S)`, then run `scripts/fleet-install.sh --plugins none` from the root of this checkout (it needs `apm`, `yq`, `jq`, `git` and `flock`, copies `apm/apm.yml` to `~/.apm/apm.yml` and runs `apm install -g`). If it fails, fix the cause and rerun only `scripts/fleet-install.sh --plugins none`, never the step 1 block. The script exits non-zero when `apm install -g` fails (and restores your previous `~/.apm/apm.yml`); the next check is still required.
 
 **3. Check the new skill before calling the migration done.** It needs `SKILL.md` and the shipped `validate-findings.cjs` to be regular files (symlinks to regular files pass; a FIFO or other special file fails before `grep` can block on it), then looks for two markers from the pinned upstream `SKILL.md` that the old bundled skill lacks. A missing file or any `grep` error counts as failure:
 
