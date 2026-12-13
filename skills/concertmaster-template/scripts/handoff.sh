@@ -215,7 +215,7 @@ _dod_awk() {
     function LBL(w) { return "([*_]*" w ":|\\*\\*" w "\\*\\*:|\\*" w "\\*:|__" w "__:|_" w "_:)" }   # colon inside, or paired emphasis around the label
     function bare(x) { x = trim(x); sub(/^[*_]+[ \t]*/, "", x); return x }   # the value may follow a closing bold: **DONE:** merged
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
-    function judge(v,    lv, lc, uq, nb) {
+    function judge(v,    lv, lc, uq, nb, na, lead) {
       lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
       lc = lv; sub(/[[:space:][:punct:]]+$/, "", lc)
       if (lc == "") return "line has no text"
@@ -224,10 +224,16 @@ _dod_awk() {
       if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
       # a placeholder: braces, a value that is one bracket pair, or an unspaced <word words> not glued to an identifier.
       # A marker template the lane fills in when it reports (`cm:review-ready <PR url> <full head sha>`) is instruction, not
-      # missing content: a cm:<word> marker and the tokens after it on the line are left out of the angle check (#302)
+      # missing content (#302): only for the angle check, a lower-case cm:<word> marker, not glued to a word, is taken out
+      # with the <one to three word> tokens right after it. Braces are read on the text before that, so {{x}} after a
+      # marker is still refused, and so is longer angle prose, a CM: marker, or angle prose anywhere else on the line.
       nb = lv; gsub(/`[^`]*`/, "", nb)
-      while (match(nb, /cm:[a-z][a-z-]*([ \t]+(<[^<>]*>|[^ \t<>]+))*/)) nb = substr(nb, 1, RSTART - 1) substr(nb, RSTART + RLENGTH)
-      if (nb ~ /\{\{/ || nb ~ /\}\}/ || lv ~ /^<[^<>]*>$/ || nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) return "is not filled in: " substr(v, 1, 80)
+      na = v; gsub(/`[^`]*`/, "", na)
+      while (match(na, /(^|[^A-Za-z0-9_])cm:[a-z][a-z-]*([ \t]+<[A-Za-z0-9_][A-Za-z0-9_.-]*([ ][A-Za-z0-9_.-]+)?([ ][A-Za-z0-9_.-]+)?>)+/)) {
+        lead = (substr(na, RSTART, 3) == "cm:") ? "" : substr(na, RSTART, 1)
+        na = substr(na, 1, RSTART - 1) lead substr(na, RSTART + RLENGTH)
+      }
+      if (nb ~ /\{\{/ || nb ~ /\}\}/ || lv ~ /^<[^<>]*>$/ || na ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
     }
