@@ -18,7 +18,6 @@ import fnmatch
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,7 +32,7 @@ PROBE_PERMISSIONS = PERMISSIONS + ["mcp__tracker__create_issue", "external_direc
 PROBE_TARGETS = ["src/a.py", "foo.env", "foo.env.local", "foo.env.example", "rm -rf /", "git push --force origin main"]
 USER_POLICY = json.dumps({p: "ask" for p in PERMISSIONS})
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-PROBE_AGENT = "---\ndescription: probe\nmode: subagent\n---\nprobe\n"
+PROBE_CONFIG = json.dumps({"agent": {"zz-probe": {"description": "probe", "mode": "subagent"}}})
 
 
 def unhome(rules, home):
@@ -105,12 +104,12 @@ def main():
             "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_PERMISSION": USER_POLICY,
         }
 
-    def opencode(h, *args):
+    def opencode(h, *args, extra_env=None):
         cwd = h / "project"
         cwd.mkdir(exist_ok=True)
         # Files, not pipes: the CLI calls process.exit() right after printing, which cuts a large output short on a pipe.
         with tempfile.TemporaryFile("w+") as so, tempfile.TemporaryFile("w+") as se:
-            done = subprocess.run([cmd, *args], env=env_for(h), cwd=cwd, stdout=so, stderr=se, text=True, timeout=180)
+            done = subprocess.run([cmd, *args], env={**env_for(h), **(extra_env or {})}, cwd=cwd, stdout=so, stderr=se, text=True, timeout=180)
             so.seek(0)
             se.seek(0)
             return subprocess.CompletedProcess(done.args, done.returncode, so.read(), se.read())
@@ -141,20 +140,14 @@ def main():
     for name in sorted(set(seen) - builtins - set(want)):
         fail.append(f"{name}: listed by OpenCode but not a generated agent")
 
-    # A bare subagent in the same config shows what any subagent gets under this user's policy.
-    with tempfile.TemporaryDirectory() as probe_dir:
-        probe = Path(probe_dir)
-        config = home / ".config" / "opencode"
-        if config.is_dir():
-            shutil.copytree(config, probe / ".config" / "opencode", ignore=shutil.ignore_patterns("agents", "skills", "commands"))
-        (probe / ".config" / "opencode" / "agents").mkdir(parents=True, exist_ok=True)
-        (probe / ".config" / "opencode" / "agents" / "zz-probe.md").write_text(PROBE_AGENT, encoding="utf-8")
-        res = opencode(probe, "debug", "agent", "zz-probe")
-        try:
-            baseline = unhome(json.loads(res.stdout)["permission"], probe)
-        except (ValueError, KeyError):
-            baseline = None
-            fail.append(f"the probe agent printed no permission ruleset: {(res.stdout + res.stderr).strip()[:200]}")
+    # A bare subagent defined inline in the same HOME shows what any subagent gets under this user's policy, skills and
+    # their per-directory grants included.
+    res = opencode(home, "debug", "agent", "zz-probe", extra_env={"OPENCODE_CONFIG_CONTENT": PROBE_CONFIG})
+    try:
+        baseline = unhome(json.loads(res.stdout)["permission"], home)
+    except (ValueError, KeyError):
+        baseline = None
+        fail.append(f"the probe agent printed no permission ruleset: {(res.stdout + res.stderr).strip()[:200]}")
 
     for name in want:
         if seen.get(name) != "subagent":
