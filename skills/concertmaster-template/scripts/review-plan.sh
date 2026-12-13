@@ -16,7 +16,7 @@
 #     before the marker existed, the word Opus on the verdict line (\bOpus\b) or a line outside a fence that starts "Opus" and a
 #     space, comma, colon or "(". A line `reviewer: sonnet|agy|codex|compare-read` (the round's real reviewer) overrides the
 #     legacy forms.
-# A verdict reposted for the same head (the first 7 hex, any case, in a comment or a review) counts once. A verdict that POINTS at
+# A verdict reposted for the same head (the sha as written, any case, one a prefix of the other, in a comment or a review) counts once. A verdict that POINTS at
 # another PR's combined list (one list for a pair of PRs) carries the same `reviewer:` line on each covered PR, or it counts
 # there for nothing: the count of a PR is what its own record says.
 #
@@ -27,8 +27,8 @@
 #   opus         --opus: the owner asked for another Opus review. A plain flag, no grant: it says how many ran so far
 # audit prints `OPUS x<N> <org>/<repo>#<pr>` for each open PR with N of 2 or more (no argument: every repo of github.only_repos).
 # It lists ALL open PRs (paginated; a list or a PR it could not finish is exit 1 and a warning "incomplete"). Rate: a PR whose
-# updated_at is the one the last audit saw is not read again (its count comes from $CM_HOME/review-plan-audit.tsv); CM_AUDIT_FULL=1
-# reads every PR. Nothing here blocks anything.
+# updated_at is the one the last audit saw is not read again (its count comes from $CM_HOME/review-plan-audit.tsv), but every PR is
+# read again once a day (an edit or a deleted comment moves nothing); CM_AUDIT_FULL=1 reads every PR now. Nothing here blocks anything.
 #
 # Exit: 0 printed; 1 the record could not be read (gh failed, jq or gh missing, no in_session_review_authors; audit: a list or a PR
 # it could not finish); 2 usage, a PR that is not a number, a repo out of scope. Read only: it never posts (the audit cache file is
@@ -54,8 +54,8 @@ opus_count() {
   local c r
   c="$(cm_timeout "$TMO" gh api "repos/$CM_ORG/$1/issues/$2/comments" --paginate --jq '.[] | {user: (.user.login // ""), body: (.body // "")}' 2>/dev/null)" || return 1
   r="$(cm_timeout "$TMO" gh api "repos/$CM_ORG/$1/pulls/$2/reviews" --paginate --jq '.[] | {user: (.user.login // ""), body: (.body // "")}' 2>/dev/null)" || return 1
-  printf '%s\n%s\n' "$c" "$r" | jq -s --argjson authors "$AUTHORS" --arg re "$CM_VERDICT_LINE_RE" '
-    def unfenced: reduce .[] as $l ({f: false, o: []}; if ($l | test("^ {0,3}(```|~~~)")) then .f |= not elif .f then . else .o += [$l] end) | .o;
+  printf '%s\n%s\n' "$c" "$r" | jq -L "$HERE" -s --argjson authors "$AUTHORS" --arg re "$CM_VERDICT_LINE_RE" '
+    include "fence-lines";
     ($authors | map(ascii_downcase)) as $who
     | [ .[] | select(type == "object")
         | select((.user | ascii_downcase) as $u | $who | index($u))
@@ -68,8 +68,8 @@ opus_count() {
             ($ul | any(test("^reviewer: opus[ \t]*$"; "i")))
             or (($ul | any(test("^reviewer: (sonnet|agy|codex|compare-read)[ \t]*$"; "i")) | not)
                 and (($first | test("\\bOpus\\b")) or ($ul | any(test("^Opus[ ,:(]"))))))
-        | ($m.s | ascii_downcase | .[0:7])
-      ] | unique | length' 2>/dev/null
+        | ($m.s | ascii_downcase)
+      ] | unique as $u | [$u[] | select(. as $s | any($u[]; . != $s and startswith($s)) | not)] | length' 2>/dev/null
 }
 repo_ok() {
   [[ $1 =~ ^[A-Za-z0-9._-]+$ ]] || { cm_warn "review-plan.sh: bad repo name '$1'"; return 2; }
@@ -97,7 +97,13 @@ case "${1:-}" in
     if [ $# -gt 0 ]; then repos=("$@"); else read -r -a repos <<<"$CM_ONLY_REPOS"; fi
     [ "${#repos[@]}" -gt 0 ] || { cm_warn "review-plan.sh: no repo given and github.only_repos is empty"; exit 2; }
     for repo in "${repos[@]}"; do repo_ok "$repo" || exit 2; done
-    rc=0; NEWCACHE=""
+    rc=0; NEWCACHE=""; now="$(date +%s)"; usecache=0; fullts=""
+    # the cache answers for a PR only within a day of the last FULL read (an edited or deleted comment does not move updated_at)
+    if [ "${CM_AUDIT_FULL:-0}" != 1 ] && [ -r "$CACHE" ]; then
+      fullts="$(awk -F'\t' '$1 == "#full" && $2 ~ /^[0-9]+$/ { print $2; exit }' "$CACHE")"
+      if [ -n "$fullts" ] && [ "$fullts" -le "$now" ] && [ $((now - fullts)) -lt 86400 ]; then usecache=1; fi
+    fi
+    [ "$usecache" = 1 ] || fullts="$now"
     for repo in "${repos[@]}"; do
       # every open PR, paginated: "<number><TAB><updated_at>"
       if ! prs="$(cm_timeout "$TMO" gh api "repos/$CM_ORG/$repo/pulls?state=open&per_page=100" --paginate --jq '.[] | "\(.number)\t\(.updated_at)"' 2>/dev/null)"; then
@@ -107,7 +113,7 @@ case "${1:-}" in
         [[ $pr =~ ^[1-9][0-9]*$ ]] || continue
         key="$CM_ORG/$repo#$pr"; n=""
         # unchanged since the last audit: reuse its count (a comment or a review moves updated_at)
-        if [ "${CM_AUDIT_FULL:-0}" != 1 ] && [ -n "$upd" ] && [ -r "$CACHE" ]; then
+        if [ "$usecache" = 1 ] && [ -n "$upd" ]; then
           n="$(awk -F'\t' -v k="$key" -v u="$upd" '$1 == k && $2 == u && $3 ~ /^[0-9]+$/ { print $3; exit }' "$CACHE")"
         fi
         if [ -z "$n" ]; then
@@ -120,9 +126,9 @@ case "${1:-}" in
         [ "$n" -lt 2 ] || echo "OPUS x$n $key"
       done <<<"$prs"
     done
-    # the cache keeps only the PRs read or reused this run, written whole through a temp file and mv (a failed run keeps the old one)
-    if [ "$rc" = 0 ] && [ -n "${CM_HOME:-}" ] && [ -d "$CM_HOME" ]; then
-      printf '%s' "$NEWCACHE" > "$CACHE.new.$$" 2>/dev/null && mv -f "$CACHE.new.$$" "$CACHE" 2>/dev/null
+    # the cache keeps only the PRs read or reused this run, written whole through a mktemp file and mv (a failed run keeps the old one)
+    if [ "$rc" = 0 ] && [ -n "${CM_HOME:-}" ] && [ -d "$CM_HOME" ] && tmpc="$(mktemp "$CM_HOME/review-plan-audit.XXXXXX" 2>/dev/null)"; then
+      { printf '#full\t%s\n' "$fullts"; printf '%s' "$NEWCACHE"; } > "$tmpc" 2>/dev/null && mv -f "$tmpc" "$CACHE" 2>/dev/null
     fi
     exit "$rc" ;;
   *) usage ;;

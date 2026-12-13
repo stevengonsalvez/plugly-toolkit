@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
+# shellcheck disable=SC2015,SC2016  # pass() always succeeds, so A && pass || fail is if-then-else here; SC2016: backticks are fence text in the fixtures
 # review-plan.sh (test): the Opus count comes from the PR's own record (issue comments AND reviews), read through a stub gh that
 # serves pages. The stub is as strict as the real gh: without --paginate it serves page 1 only, without --jq it prints unshaped
 # JSON, so a script that drops either fails here. Covered: no Opus review (round 1), one (a later reviewer), --opus (a plain flag,
@@ -148,6 +148,16 @@ plan app 26; iszero && pass "legacy: Opus in the middle of a body line does not 
 put app 27 "$(cmt $BOT "$(printf 'Review verdict @0123456789ab: MINOR\n```\nOpus: quoted\n```')")"
 plan app 27; iszero && pass "legacy: an Opus line inside a code fence does not count" || fail "legacy fence" "$RC/$OUT"
 
+# the fence scanner (shared with the gate): the closing run must be the same character and as long as the opening one
+put app 19 "$(cmt $BOT "$(printf '%s\n````\n```\nreviewer: opus\n````' "$V")")"
+plan app 19; iszero && pass "a 4-backtick fence is not closed by a 3-backtick line" || fail "fence len" "$RC/$OUT"
+put app 28 "$(cmt $BOT "$(printf '%s\n~~~\n```\nreviewer: opus\n~~~' "$V")")"
+plan app 28; iszero && pass "a tilde fence is not closed by backticks" || fail "fence char" "$RC/$OUT"
+put app 29 "$(cmt $BOT "$(printf '%s\n```\n``` not a close\nreviewer: opus\n```' "$V")")"
+plan app 29; iszero && pass "a closing fence with text after it does not close" || fail "fence text" "$RC/$OUT"
+put app 35 "$(cmt $BOT "$(printf '%s\n````\nquoted\n````\nreviewer: opus' "$V")")"
+plan app 35; isone && pass "the marker after a properly closed long fence counts" || fail "fence closed" "$RC/$OUT"
+
 # reviews are read too; a reposted verdict counts once
 putr app 30 "$(cmt $BOT "$OPUS")"; put app 30
 plan app 30; isone && pass "an Opus verdict posted as a PR review counts" || fail "review" "$RC/$OUT"
@@ -159,6 +169,12 @@ put app 33 "$(cmt $BOT "$(printf 'Review verdict @0123456789AB: MINOR\nreviewer:
 plan app 33; isone && pass "a repost with the sha in another case counts once" || fail "repost case" "$RC/$OUT"
 : > "$ROOT/r-app-34.fail"; put app 34 "$(cmt $BOT "$OPUS")"
 plan app 34; [ "$RC" = 1 ] && [ -z "$OUT" ] && pass "a failed reviews read is exit 1 (never a count from half the record)" || fail "reviews fail" "$RC/$OUT"
+
+# the same head, as written with a different number of hex digits, is one verdict; two heads that share a prefix are two
+put app 36 "$(cmt $BOT "$OPUS")" "$(cmt $BOT "$(printf 'Review verdict @0123456789abcdef0123456789abcdef01234567: MINOR\nreviewer: opus')")"
+plan app 36; isone && pass "a 12-hex and a 40-hex verdict of the same head count once" || fail "dedupe len" "$RC/$OUT"
+put app 37 "$(cmt $BOT "$(printf 'Review verdict @0123456aaaaaaa: MINOR\nreviewer: opus')")" "$(cmt $BOT "$(printf 'Review verdict @0123456bbbbbbb: MINOR\nreviewer: opus')")"
+plan app 37; grep -q '2 time' <<<"$OUT" && pass "two heads that share their first 7 hex count twice" || fail "dedupe prefix" "$RC/$OUT"
 
 # pages: the Opus receipt on page two (the stub serves page 2 only with --paginate)
 put app 40 "$(cmt $BOT 'chatter')"; putp2 app 40 "$(cmt $BOT "$OPUS")"
@@ -220,6 +236,13 @@ openl app "22$(printf '\t')t2" "23$(printf '\t')t1"
 audit app; [ "$RC" = 0 ] && [ "$(calls_of 'issues/22/comments')" = "$((b + 1))" ] && [ "$OUT" = "$first_out" ] && pass "audit: a PR with a newer updated_at is read again" || fail "cache miss" "$RC/$OUT"
 b="$(calls_of 'issues/23/comments')"; CM_AUDIT_FULL=1 audit app
 [ "$RC" = 0 ] && [ "$(calls_of 'issues/23/comments')" = "$((b + 1))" ] && pass "audit: CM_AUDIT_FULL=1 reads every PR" || fail "full" "$RC"
+# the cache answers only within a day of the last full read; the file is written through mktemp and mv (no temp file left)
+head -1 "$ROOT/home/review-plan-audit.tsv" | grep -q '^#full	[0-9]' && [ "$(ls "$ROOT/home" | grep -c 'review-plan-audit')" = 1 ] && pass "audit: the cache file carries the full-read time and leaves no temp file" || fail "cache header" "$(ls "$ROOT/home")"
+{ printf '#full\t1000\n'; tail -n +2 "$ROOT/home/review-plan-audit.tsv"; } > "$ROOT/cache.old" && mv "$ROOT/cache.old" "$ROOT/home/review-plan-audit.tsv"
+b="$(calls_of 'issues/22/comments')"; audit app
+[ "$RC" = 0 ] && [ "$(calls_of 'issues/22/comments')" = "$((b + 1))" ] && [ "$(head -1 "$ROOT/home/review-plan-audit.tsv" | cut -f2)" -gt 1000 ] && pass "audit: a cache older than a day is not used, and the full-read time moves" || fail "cache day" "$RC"
+b="$(calls_of 'issues/22/comments')"; audit app
+[ "$RC" = 0 ] && [ "$(calls_of 'issues/22/comments')" = "$b" ] && pass "audit: a fresh cache is used again" || fail "cache fresh" "$RC"
 # a failed run keeps the old cache: PR 99 is listed with no record, so the run is exit 1; PR 22 moved to t3 and is read, but the cache keeps t2
 openl app "22$(printf '\t')t3" "23$(printf '\t')t1" "99$(printf '\t')t1"; cp "$ROOT/home/review-plan-audit.tsv" "$ROOT/cache.before"
 audit app; [ "$RC" = 1 ] && cmp -s "$ROOT/home/review-plan-audit.tsv" "$ROOT/cache.before" && pass "audit: a failed run leaves the cache as it was" || fail "cache kept" "$RC"
