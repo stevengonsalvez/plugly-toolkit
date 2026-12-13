@@ -372,7 +372,7 @@ $AGENT_HOME/skills/swarm-create/
 $AGENT_HOME/skills/swarm-attach-watchdog/
 └── SKILL.md                  (NEW — retrofit command)
 
-$AGENT_HOME/utils/swarm-lib.sh  (extended with new functions)
+../swarm-orchestration/scripts/swarm-lib.sh  (extended with new functions)
 
 $SWARM_BASE_DIR/<team-id>/
 ├── team.json                 (v2 schema)

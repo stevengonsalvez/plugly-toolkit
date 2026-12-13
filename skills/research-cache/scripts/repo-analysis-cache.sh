@@ -3,7 +3,7 @@
 # repo-analysis-cache.sh - Manage global repository analysis cache
 #
 # Cache Structure:
-#   ~/.claude/research-cache/
+#   ${AGENT_HOME:-~/.claude}/research-cache/
 #     <owner>-<repo>-<commit-short>/
 #       analysis.md          - Main analysis document
 #       metadata.json        - Cache metadata (timestamp, query hash, etc.)
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 # Global cache directory
-CACHE_DIR="${CLAUDE_RESEARCH_CACHE:-$HOME/.claude/research-cache}"
+CACHE_DIR="${CLAUDE_RESEARCH_CACHE:-${AGENT_HOME:-$HOME/.claude}/research-cache}"
 
 # Cache TTL in seconds (7 days)
 CACHE_TTL=$((7 * 24 * 60 * 60))

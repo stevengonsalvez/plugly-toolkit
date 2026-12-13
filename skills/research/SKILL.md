@@ -159,7 +159,7 @@ AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT
 case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
 REPO_URLS=""
 while IFS= read -r file; do
-  URLS=$(bash "$AGENT_HOME/utils/detect-repo-urls.sh" "$file")
+  URLS=$(bash "$AGENT_HOME/skills/research/scripts/detect-repo-urls.sh" "$file")
   [ -n "$URLS" ] && REPO_URLS+="${URLS}"$'\n'
 done < <(find /tmp -name "web-research-results-*.txt" -mmin -60 2>/dev/null)
 

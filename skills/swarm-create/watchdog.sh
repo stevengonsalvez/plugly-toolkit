@@ -18,9 +18,13 @@ set -u
 
 # ---------- args + paths ----------
 TEAM_ID="${1:?Usage: watchdog.sh <team-id>}"
-# Match swarm-lib.sh default: $PWD/.claude/swarm (so it resolves to the worktree's
+# Match swarm-lib.sh default: $PWD/.agents/swarm (so it resolves to the worktree's
 # swarm dir, not a global swarm dir). Override via env var SWARM_BASE_DIR.
-SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
+if [[ -z "${SWARM_BASE_DIR:-}" ]]; then
+    SWARM_BASE_DIR="${PWD}/.agents/swarm"
+    # keep existing teams under the old location reachable
+    [[ -d "$SWARM_BASE_DIR" || ! -d "${PWD}/.claude/swarm" ]] || SWARM_BASE_DIR="${PWD}/.claude/swarm"
+fi
 TEAM_DIR="${SWARM_BASE_DIR}/${TEAM_ID}"
 TEAM_JSON="${TEAM_DIR}/team.json"
 LOG_FILE="${TEAM_DIR}/watchdog.log"

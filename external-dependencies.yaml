@@ -406,6 +406,7 @@ claude-plugins:
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
+    apm_dependency: stevengonsalvez/plugly-toolkit/plugins/godmode  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/godmode/.claude-plugin/plugin.json"
@@ -418,6 +419,7 @@ claude-plugins:
   - name: beads
     marketplace: steveyegge/beads
     marketplace_id: beads-marketplace
+    apm_dependency: steveyegge/beads  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "1.2.2"
     install: |
       claude plugin marketplace add steveyegge/beads
@@ -433,6 +435,7 @@ claude-plugins:
   - name: debug-bridge
     marketplace: stevengonsalvez/agent-bridge
     marketplace_id: agent-bridge-marketplace
+    apm_dependency: stevengonsalvez/agent-bridge  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "0.3.1"
     install: |
       claude plugin marketplace add stevengonsalvez/agent-bridge
@@ -560,6 +563,7 @@ claude-plugins:
     own-plugin: true  # source of truth is THIS repo; setup-external.sh must NOT copy its skills flat
     marketplace: stevengonsalvez/plugly-toolkit
     marketplace_id: plugly-toolkit
+    apm_dependency: stevengonsalvez/plugly-toolkit/plugins/illustration  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     legacy_marketplace_id: ainb-toolkit  # pre-rename id; the installer keeps updating machines still registered under it
     in-repo-marketplace: ".claude-plugin/marketplace.json at repo root"
     plugin-source: "plugins/illustration/.claude-plugin/plugin.json"
@@ -574,6 +578,7 @@ claude-plugins:
   - name: agy
     marketplace: keli-wen/agy-staff
     marketplace_id: agy-staff
+    apm_dependency: keli-wen/agy-staff  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "0.7.3"
     install: |
       claude plugin marketplace add keli-wen/agy-staff
@@ -590,6 +595,7 @@ claude-plugins:
   - name: dev-browser
     marketplace: sawyerhood/dev-browser
     marketplace_id: dev-browser-marketplace
+    apm_dependency: sawyerhood/dev-browser  # the apm.yml entry that installs this plugin; scripts/fleet-install.sh skips the native install when apm.yml has it
     version: "66682fb0513a"
     install: |
       claude plugin marketplace add sawyerhood/dev-browser
@@ -710,6 +716,7 @@ claude-plugins:
   - name: higgsfield
     marketplace: higgsfield-ai/skills
     marketplace_id: higgsfield
+    apm_skills_only: true  # apm installs its skill folders (apm.yml); the plugin is not installed natively, it brings no hooks or MCP we need
     version: "0.13.0"
     repo: "https://github.com/higgsfield-ai/skills"
     applies-to: [claude, codex]
@@ -721,6 +728,7 @@ claude-plugins:
   - name: cloudflare
     marketplace: cloudflare/skills
     marketplace_id: cloudflare
+    apm_skills_only: true  # apm installs its skill folders (apm.yml); the plugin is not installed natively, it brings no hooks or MCP we need
     version: "1.0.2"
     repo: "https://github.com/cloudflare/skills"
     applies-to: [claude, codex]
@@ -732,6 +740,7 @@ claude-plugins:
   - name: browser-harness
     marketplace: browser-use/browser-harness
     marketplace_id: browser-harness
+    apm_skills_only: true  # apm installs its skill folders (apm.yml); the plugin is not installed natively, it brings no hooks or MCP we need
     version: "0.1.0"
     repo: "https://github.com/browser-use/browser-harness"
     install: |

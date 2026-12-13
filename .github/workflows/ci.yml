@@ -85,6 +85,104 @@ jobs:
       - name: Run plugin suites
         run: bats tests/plugin
 
+  apm-root-install:
+    name: APM root install (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Fork PRs: the head SHA does not exist in this repository, so there is nothing to resolve.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [claude, codex, copilot, gemini, antigravity, agent-skills]
+    env:
+      APM_VERSION: 0.29.0
+      GITHUB_TOKEN: ${{ github.token }}
+      ROOT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Install APM
+        run: pip install "apm-cli==${APM_VERSION}"
+
+      # A fresh HOME per target, so nothing but this install can satisfy the assertions.
+      - name: apm install -g the root package at this commit
+        run: |
+          export HOME="$RUNNER_TEMP/home-${{ matrix.target }}"
+          mkdir -p "$HOME"
+          set -o pipefail
+          apm install -g "${GITHUB_REPOSITORY}#${ROOT_SHA}" --target "${{ matrix.target }}" 2>&1 | tee "$RUNNER_TEMP/apm-${{ matrix.target }}.log"
+
+      - name: Assert skills, agents and hooks landed where the harness reads them
+        run: scripts/assert-apm-install "${{ matrix.target }}" "$RUNNER_TEMP/home-${{ matrix.target }}" "$RUNNER_TEMP/apm-${{ matrix.target }}.log"
+
+      - name: Prove the assertion fails on an empty HOME
+        run: |
+          empty="$(mktemp -d)"
+          if scripts/assert-apm-install "${{ matrix.target }}" "$empty" 2>/dev/null; then
+            echo "assert-apm-install passed an empty HOME" >&2
+            exit 1
+          fi
+          echo "assert-apm-install correctly rejected an empty HOME"
+
+  apm-pins:
+    name: APM manifest pins
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      # Own plugins are pinned to the last commit that touched them, so the pinned content is the content under test.
+      - name: Every apm.yml entry is pinned and own plugin pins are current
+        run: |
+          python3 scripts/apm-pin.py --check apm.yml
+          python3 scripts/apm-pin.py --check --wrapper apm/apm.yml
+
+  apm-wrapper-install:
+    name: APM wrapper install (twice, MCP, inventory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      APM_VERSION: 0.29.0
+      GITHUB_TOKEN: ${{ github.token }}
+      ROOT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      # Full history: a pull request checks out the merge commit, and fleet-install reads its manifests from ROOT_SHA.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Install APM
+        run: pip install "apm-cli==${APM_VERSION}"
+
+      # The wrapper (apm/apm.yml) pinned to this commit, the way a fleet host installs it. Harness dirs are created
+      # first because apm only deploys to the harnesses it detects. The second run must also exit 0: apm 0.29.0 can
+      # fail a re-run on the root package, and fleet-install recovers from exactly that.
+      - name: fleet-install, twice, on a fresh HOME
+        run: |
+          export HOME="$RUNNER_TEMP/home-wrapper"
+          mkdir -p "$HOME"/.claude "$HOME"/.codex "$HOME"/.copilot "$HOME"/.gemini/antigravity-cli "$HOME"/.agents
+          scripts/fleet-install.sh --ref "$ROOT_SHA" --plugins none
+          scripts/fleet-install.sh --ref "$ROOT_SHA" --plugins none
+
+      - name: Context7 registered and the fixed artifact inventory present
+        run: scripts/assert-apm-inventory "$RUNNER_TEMP/home-wrapper" tests/apm/inventory.txt
+
   apm-audit:
     name: APM install and audit
     runs-on: ubuntu-latest

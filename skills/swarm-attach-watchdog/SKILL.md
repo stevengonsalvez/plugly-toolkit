@@ -39,7 +39,7 @@ When the user runs this command:
 
 2. **Validate team exists**
    ```bash
-   TEAM_DIR="${HOME}/.claude/swarm/${TEAM_ID}"
+   TEAM_DIR="${SWARM_BASE_DIR:-$PWD/.agents/swarm}/${TEAM_ID}"
    if [[ ! -d "$TEAM_DIR" || ! -f "${TEAM_DIR}/team.json" ]]; then
      echo "Error: team not found at $TEAM_DIR"
      exit 1
@@ -69,7 +69,10 @@ When the user runs this command:
    AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
    case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash "$AGENT_HOME/utils/swarm-lib.sh" detect-verify-cmd "$PWD")
+     # Resolve the installed swarm lib by absolute path; cwd stays the project directory
+     SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+     [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+     VERIFY_CMD=$(bash "$SWARM_LIB" detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
    fi
    ```
@@ -84,9 +87,12 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
+   # Resolve the installed swarm lib by absolute path; cwd stays the project directory
    AGENT_HOME="${AGENT_HOME:-$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_HOME:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="$HOME/.gemini"; elif [ -n "${COPILOT_CLI:-}${COPILOT_HOME:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; fi; case "$h" in /*) [ -d "$h/skills" ] && echo "$h";; esac)}"
    case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac
-   bash "$AGENT_HOME/utils/swarm-lib.sh" attach-watchdog \
+   SWARM_LIB=$(for r in "${AGENT_HOME:-$HOME/.claude}/skills" "$HOME/.agents/skills" "$HOME/.codex/skills" "$HOME/.config/opencode/skills" "$HOME/.gemini/antigravity-cli/skills"; do [ -f "$r/swarm-orchestration/scripts/swarm-lib.sh" ] && { echo "$(cd "$r" && pwd)/swarm-orchestration/scripts/swarm-lib.sh"; break; }; done)
+   [ -f "$SWARM_LIB" ] || { echo "swarm-orchestration skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+   bash "$SWARM_LIB" attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```
 
@@ -106,7 +112,7 @@ When the user runs this command:
    Commands:
      Attach to watchdog:  tmux attach -t swarm-XXXXXXXXXX-watchdog
      Watchdog log:        tail -f $SWARM_BASE_DIR/swarm-XXXXXXXXXX/watchdog.log
-     Kill watchdog only:  bash "$AGENT_HOME/utils/swarm-lib.sh" kill-watchdog swarm-XXXXXXXXXX
+     Kill watchdog only:  bash "$SWARM_LIB" kill-watchdog swarm-XXXXXXXXXX
      Status:              /swarm-status swarm-XXXXXXXXXX
 
    The watchdog will:
@@ -145,5 +151,5 @@ When the user runs this command:
 - Set `--provider generic` to fall back to pure pane-hash heuristic
 
 **Two watchdog sessions accidentally spawned**
-- Run `bash "$AGENT_HOME/utils/swarm-lib.sh" kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
+- Run `bash "$SWARM_LIB" kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
 - The kill-watchdog command only targets `<team-id>-watchdog` — never touches workers

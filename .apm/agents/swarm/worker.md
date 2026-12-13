@@ -30,7 +30,7 @@ You are a **Worker Agent** in a multi-agent swarm. Your role is to execute assig
 Poll your inbox for task assignments:
 
 ```bash
-source .claude/utils/swarm-lib.sh
+source <swarm-orchestration skill>/scripts/swarm-lib.sh
 
 # Check for new messages
 swarm_read_inbox "$TEAM_ID" "$AGENT_NAME" --last 5

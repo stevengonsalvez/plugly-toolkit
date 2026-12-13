@@ -1,0 +1,39 @@
+# Fixed artifact inventory for the wrapper install (scripts/fleet-install.sh, all default targets) on a fresh HOME.
+# kind  path-under-HOME  [argument]
+# file / dir          path exists
+# grep                file contains the fixed string
+# json                jq -e expression is true for the file
+# min-dirs/min-files  at least N entries directly under the path
+file  .claude/skills/swarm-orchestration/scripts/swarm-lib.sh
+file  .claude/skills/spawn-agent/scripts/spawn-agent-lib.sh
+file  .claude/skills/spawn-agent/scripts/session-registry.sh
+file  .claude/skills/spawn-agent/scripts/git-worktree-utils.sh
+file  .claude/skills/research-cache/scripts/repo-analysis-cache.sh
+file  .claude/skills/research/scripts/detect-repo-urls.sh
+file  .claude/skills/swarm-create/SKILL.md
+file  .claude/skills/spawn-agent/SKILL.md
+file  .claude/skills/research/SKILL.md
+file  .claude/skills/commit/SKILL.md
+file  .claude/skills/agytoggle/SKILL.md
+file  .claude/skills/godmode/SKILL.md
+file  .agents/skills/swarm-create/SKILL.md
+file  .agents/skills/swarm-orchestration/scripts/swarm-lib.sh
+file  .gemini/antigravity-cli/skills/swarm-create/SKILL.md
+file  .claude/agents/code-reviewer.md
+file  .claude/agents/leader.md
+file  .claude/agents/worker.md
+file  .codex/agents/code-reviewer.toml
+file  .copilot/agents/code-reviewer.agent.md
+grep  .claude/settings.json  sync.sh
+grep  .codex/hooks.json  sync.sh
+grep  .gemini/settings.json  sync.sh
+file  .copilot/hooks/godmode-copilot-hooks.json
+json  .claude.json  .mcpServers.context7.command == "npx"
+json  .copilot/mcp-config.json  .mcpServers.context7.command == "npx"
+json  .gemini/settings.json  .mcpServers.context7.command == "npx"
+grep  .codex/config.toml  [mcp_servers.context7]
+min-dirs   .claude/skills  300
+min-dirs   .agents/skills  300
+min-dirs   .gemini/antigravity-cli/skills  300
+min-files  .claude/agents  16
+min-files  .codex/agents  16

@@ -11,7 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/spawn-agent-lib.sh"
 
 # Constants (re-exported for standalone use)
-AGENTS_DIR="${HOME}/.claude/agents"
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+AGENTS_DIR="${AGENT_HOME}/agents"
 REGISTRY_FILE="${AGENTS_DIR}/registry.jsonl"
 ARCHIVED_DIR="${AGENTS_DIR}/archived"
 
