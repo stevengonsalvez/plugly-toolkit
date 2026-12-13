@@ -137,8 +137,8 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     file `cm_lane_handle` (`scripts/lib.sh`) returns, written by
     `scripts/lane-handles.sh` from the live agent process, and trusted only while
     at most `handles.max_age_s` old (default 900 s) and no more than 60 s in the
-    future, with no failed write on record, and, for a local agent, while its pid
-    still carries that terminal. Any other file (older, unparsable, empty, dated
+    future, with no failed write on record, and, for a local agent whose row records
+    a pid, while that pid still carries that terminal. Any other file (older, unparsable, empty, dated
     further ahead, a `.failed` marker, a pid gone or holding another terminal) is
     re-checked live first; if it is still not fresh, nothing is sent (exit 3).
     Never a handle held in memory or from any other source. Why:
