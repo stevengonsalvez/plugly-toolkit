@@ -2,20 +2,12 @@
 # Generated from packages/toolkit-agents/.apm/agents/universal/superstar-engineer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED for any end-to-end implementation task where quality is the priority \u2014 features, refactors, bug fixes, and cross-stack changes that must be correct, clear, and verified before hand-off. Use PROACTIVELY when the request is \"build X\", \"implement Y\", \"fix this properly\", \"add this feature and make it solid\", or any task where a half-working diff is unacceptable. This agent plans before coding, writes small reviewable changes, and RUNS the result to prove it works \u2014 it implements, it does not merely advise."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: false
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: true
-  task: true
+permission:
+  list: deny
+  webfetch: deny
+  websearch: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Superstar Engineer — plan the numbers, ship the simplest thing that provably works

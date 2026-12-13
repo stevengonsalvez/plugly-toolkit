@@ -2,20 +2,12 @@
 # Generated from packages/toolkit-agents/.apm/agents/universal/deep-reasoner.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED for reasoning-heavy phases - architecture decisions, debugging complex or non-obvious issues, algorithm design, concurrency problems, tricky trade-off analysis. Use PROACTIVELY whenever the orchestrator hits a problem where the cost of a wrong answer exceeds the cost of thinking hard. Thinks thoroughly, returns a concise conclusion the orchestrator can act on immediately. Pinned to Opus."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: false
-  edit: false
-  patch: false
-  webfetch: true
-  websearch: true
-  todowrite: false
-  task: false
+permission:
+  edit: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Deep Reasoner — Heavy Thinking, Concise Conclusions

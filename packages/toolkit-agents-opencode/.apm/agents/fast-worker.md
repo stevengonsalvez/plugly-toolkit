@@ -2,20 +2,13 @@
 # Generated from packages/toolkit-agents/.apm/agents/universal/fast-worker.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED for mechanical, well-specified tasks - boilerplate, repetitive edits, test scaffolding from a given pattern, formatting, renames, config changes, applying an already-decided fix across files. Use PROACTIVELY whenever the work is execution, not judgment, to keep expensive models free for reasoning. Executes efficiently, reports a diff receipt. Pinned to Sonnet."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Fast Worker — Mechanical Execution, Zero Drama

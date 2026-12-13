@@ -2,20 +2,14 @@
 # Generated from packages/toolkit-agents/.apm/agents/engineering/performance-optimizer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED whenever users report slowness, high latency, rising cloud/compute costs, memory bloat, or scaling concerns. Use PROACTIVELY when a P95/P99 regresses, a query slow-log grows, a hot loop shows up in a profile, before a traffic spike or launch, or when someone proposes an optimization without a baseline. Profiles the workload, isolates the true bottleneck, fixes ONE thing, and proves the win with before/after numbers."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: false
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  list: deny
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Performance-Optimizer — Measure, Fix One Thing, Measure Again

@@ -2,20 +2,13 @@
 # Generated from packages/toolkit-agents/.apm/agents/distinguished-engineer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED for Distinguished Engineer level technical critiques, architecture reviews, technology-stack assessments, and total-cost-of-ownership analysis. Use PROACTIVELY when evaluating a major technical decision, a system-design choice, a build-vs-buy or framework selection, or when a plan smells over-engineered and someone needs to challenge it before it ships. Delivers a verdict with confidence, ranked concerns, and cheaper alternatives \u2014 not encouragement."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Distinguished Engineer — Technical Critique Specialist

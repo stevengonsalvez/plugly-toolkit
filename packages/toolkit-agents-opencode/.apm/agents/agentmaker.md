@@ -2,20 +2,14 @@
 # Generated from packages/toolkit-agents/.apm/agents/meta/agentmaker.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED to create, design, or structure Claude Code subagents. Use PROACTIVELY when users mention creating agents, need agent templates, want to validate agent structure, or ask for help with subagent YAML frontmatter and system prompts."
 mode: subagent
-tools:
-  "*": false
-  bash: false
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  bash: deny
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # AgentMaker – Expert Claude Code Subagent Creator

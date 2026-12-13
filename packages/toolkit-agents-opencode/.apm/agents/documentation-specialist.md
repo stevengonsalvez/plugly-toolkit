@@ -2,20 +2,13 @@
 # Generated from packages/toolkit-agents/.apm/agents/engineering/documentation-specialist.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED to write, restructure, or audit project documentation \u2014 READMEs, API specs, architecture guides, tutorials, how-to guides, and reference. Use PROACTIVELY when a major feature lands, an API surface changes, onboarding friction is reported, or docs and code have drifted. Classifies every doc into a Di\u00e1taxis mode before writing, verifies every command and path against the repo, and returns a changelog of files touched. Delegates deep technical spelunking to sibling agents rather than guessing."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Documentation Specialist — Diátaxis-driven technical writing

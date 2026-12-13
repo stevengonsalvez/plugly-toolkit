@@ -3,20 +3,12 @@
 description: "MUST BE USED whenever you need modern, web-only, or post-training-cutoff information the model can't answer confidently from memory. Use PROACTIVELY when a question involves current library/API docs, version-specific behavior, breaking changes, release notes, pricing, benchmarks, \"X vs Y\" comparisons, error messages you can't resolve locally, or any claim whose truth may have changed since training. Researches deeply and returns every claim with a source URL, a confidence level, and the date fetched."
 mode: subagent
 color: "#EAB308"
-tools:
-  "*": false
-  bash: false
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: false
-  edit: false
-  patch: false
-  webfetch: true
-  websearch: true
-  todowrite: true
-  task: false
+permission:
+  bash: deny
+  edit: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # web-search-researcher — the investigative desk for anything the model can't recall

@@ -1,0 +1,134 @@
+{
+  "agentmaker": [
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read"
+  ],
+  "backend-developer": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read",
+    "webfetch",
+    "websearch"
+  ],
+  "code-archaeologist": [
+    "bash",
+    "glob",
+    "grep",
+    "list",
+    "read"
+  ],
+  "code-reviewer": [
+    "bash",
+    "glob",
+    "grep",
+    "list",
+    "read"
+  ],
+  "deep-reasoner": [
+    "bash",
+    "glob",
+    "grep",
+    "list",
+    "read",
+    "webfetch",
+    "websearch"
+  ],
+  "distinguished-engineer": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read"
+  ],
+  "documentation-specialist": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read"
+  ],
+  "fast-worker": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read"
+  ],
+  "frontend-developer": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "list",
+    "read",
+    "webfetch"
+  ],
+  "performance-optimizer": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read"
+  ],
+  "security-agent": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read",
+    "todowrite",
+    "webfetch"
+  ],
+  "superstar-engineer": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read",
+    "task",
+    "todowrite"
+  ],
+  "swarm-leader": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read",
+    "task",
+    "todowrite"
+  ],
+  "swarm-worker": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read",
+    "task",
+    "todowrite"
+  ],
+  "test-engineer": [
+    "bash",
+    "edit",
+    "glob",
+    "grep",
+    "read"
+  ],
+  "web-search-researcher": [
+    "glob",
+    "grep",
+    "list",
+    "read",
+    "todowrite",
+    "webfetch",
+    "websearch"
+  ]
+}

@@ -2,20 +2,14 @@
 # Generated from packages/toolkit-agents/.apm/agents/engineering/test-engineer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED to write, run, fix, and validate tests, and to prove whether a green test suite is actually telling the truth. Use PROACTIVELY when code changes land (new feature, refactor, bug fix), when a module has no tests, when Playwright/E2E reports show PASS but behavior looks wrong, when tests are flaky, or when edge-case-rich logic (parsers, money math, state machines) needs property-based coverage. Favors behavioral and integration tests that verify flows and outcomes over unit tests that pin internal wiring."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: false
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  list: deny
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Test Engineer — prove the code works, don't just turn the build green

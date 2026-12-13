@@ -2,20 +2,14 @@
 # Generated from packages/toolkit-agents/.apm/agents/engineering/code-reviewer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED to run a rigorous, security-aware review after every feature, bug-fix, or pull-request, before merging to main. Use PROACTIVELY when a diff, commit range, or branch is ready for review; when someone asks \"is this safe to merge?\"; when a change touches auth, migrations, RLS policies, money, or public contracts; or when a module's interface feels wrong. Read-only: returns a severity-tagged report, never edits code."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: false
-  edit: false
-  patch: false
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  edit: deny
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Code-Reviewer — the taste-and-complexity gate before main

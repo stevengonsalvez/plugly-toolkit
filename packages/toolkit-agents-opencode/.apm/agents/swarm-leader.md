@@ -2,20 +2,12 @@
 # Generated from packages/toolkit-agents/.apm/agents/swarm/leader.md by scripts/generate-opencode-agents. Do not edit.
 description: "Team leader for swarm orchestration - coordinates worker agents, assigns tasks, monitors progress"
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: false
-  write: true
-  edit: true
-  patch: true
-  webfetch: false
-  websearch: false
-  todowrite: true
-  task: true
+permission:
+  list: deny
+  webfetch: deny
+  websearch: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Swarm Team Leader

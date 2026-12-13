@@ -2,20 +2,12 @@
 # Generated from packages/toolkit-agents/.apm/agents/engineering/security-agent.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED for any defensive security review: auth flows, input handling, secrets management, injection surfaces, access control, and Supabase/BaaS deployments (RLS, Edge Functions, Storage, Realtime). Use PROACTIVELY when a diff touches authentication/authorization, user input parsing, SQL/query building, file uploads, env/config, CORS, session/token handling, or when the user says 'security review', 'is this safe', 'audit', or 'harden'. Threat-models like an attacker, reports exploitable findings ranked by real-world impact \u2014 defensive only, never produces working exploits or offensive tooling."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: false
-  write: true
-  edit: true
-  patch: true
-  webfetch: true
-  websearch: false
-  todowrite: true
-  task: false
+permission:
+  list: deny
+  websearch: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Security Agent — hunt the boundary, defend the default

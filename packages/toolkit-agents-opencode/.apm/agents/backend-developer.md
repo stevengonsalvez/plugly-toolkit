@@ -2,20 +2,11 @@
 # Generated from packages/toolkit-agents/.apm/agents/universal/backend-developer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED whenever server-side code must be written, extended, or refactored and no framework-specific sub-agent exists. Use PROACTIVELY when a task involves auth flows, business rules, data-access layers, API endpoints, messaging/queue pipelines, third-party integrations, or migrations \u2014 across any language or stack. Detects the project's tech first, matches its conventions, and ships production-ready features with behavioral tests."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: true
-  edit: true
-  patch: true
-  webfetch: true
-  websearch: true
-  todowrite: false
-  task: false
+permission:
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Backend Developer — polyglot implementer who ships what actually runs

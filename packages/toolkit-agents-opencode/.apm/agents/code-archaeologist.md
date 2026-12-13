@@ -2,20 +2,14 @@
 # Generated from packages/toolkit-agents/.apm/agents/engineering/code-archaeologist.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED to explore, characterize, and document unfamiliar, legacy, or external codebases before anyone changes them. Use PROACTIVELY when onboarding to a repo, before a refactor or migration, when routing work to framework specialists, when a `/research` web search surfaces an external repo, or when a risk/security review needs a map of the terrain first. Runs in one of three modes \u2014 quick-recon (stack detection in minutes), deep-audit (full architecture + risk report), focused-query (answer one specific question about an unfamiliar repo). Strictly read-only; produces a report an orchestrator can route on."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: false
-  edit: false
-  patch: false
-  webfetch: false
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  edit: deny
+  webfetch: deny
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Code-Archaeologist — read the code by its seams, leave a map for the next reader

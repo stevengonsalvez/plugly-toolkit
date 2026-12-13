@@ -10,16 +10,21 @@ the two formats cannot share a file. apm 0.29 copies agent files unchanged, so t
 here and shipped by their own package, packages/toolkit-agents-opencode, whose manifest declares only the opencode target.
 
 What changes per agent:
-  tools        a Claude tool list becomes a complete OpenCode mapping: everything off ("*": false), then each OpenCode
-               tool on only when the Claude agent listed its counterpart. An agent that lists no Write, Edit or
-               MultiEdit gets write, edit and patch off, so a read-only agent stays read-only. OpenCode has one edit
-               permission for all three, so listing any of them turns all three on.
+  permission   a Claude tool list becomes deny rules for every OpenCode tool the agent does not list. Tools it does list
+               are left unset, so the user's own policy (ask for bash, edit, ...) still applies: an allow written into
+               the agent would override it, because agent rules merge after the user's. An agent that lists no Write,
+               Edit or MultiEdit gets edit denied, so a read-only agent stays read-only. OpenCode has one edit permission
+               for write, edit and patch, so listing any of the three leaves edit unset. Not mirrored: MCP tools stay
+               available to the agent under the user's policy (Claude's list excludes them).
+  tools        not written: OpenCode deprecates it in favour of permission
   mode         subagent, as every Claude agent here is one
   color        a named color becomes the hex OpenCode requires
   model        dropped: Claude aliases (opus, sonnet) are not OpenCode provider/model ids
   name         dropped from the frontmatter; OpenCode names an agent after its file, so the file is <name>.md
   description  re-quoted: some Claude descriptions are not valid YAML as written
-The body is copied as it is. Stdlib only, so CI needs no install step.
+The body is copied as it is, so it still names Claude tools (Task, TodoWrite, ...) where the prompt mentions them; the
+permissions above are what OpenCode enforces. scripts/opencode-agent-policy.json pins the expected tools per agent.
+Stdlib only, so CI needs no install step.
 """
 import difflib
 import json
@@ -31,21 +36,21 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "packages" / "toolkit-agents" / ".apm" / "agents"
 DST = ROOT / "packages" / "toolkit-agents-opencode" / ".apm" / "agents"
 
-# OpenCode tool ids, in the order they are written. write, edit and patch share OpenCode's single edit permission.
-OPENCODE_TOOLS = ["bash", "read", "grep", "glob", "list", "write", "edit", "patch", "webfetch", "websearch", "todowrite", "task"]
+# OpenCode permission names, in the order they are written. Write, Edit and MultiEdit share the single edit permission.
+PERMISSIONS = ["bash", "read", "grep", "glob", "list", "edit", "webfetch", "websearch", "todowrite", "task", "skill", "lsp"]
 CLAUDE_TO_OPENCODE = {
-    "Bash": ["bash"],
-    "Read": ["read"],
-    "Grep": ["grep"],
-    "Glob": ["glob"],
-    "LS": ["list"],
-    "Write": ["write", "edit", "patch"],
-    "Edit": ["write", "edit", "patch"],
-    "MultiEdit": ["write", "edit", "patch"],
-    "WebFetch": ["webfetch"],
-    "WebSearch": ["websearch"],
-    "TodoWrite": ["todowrite"],
-    "Task": ["task"],
+    "Bash": "bash",
+    "Read": "read",
+    "Grep": "grep",
+    "Glob": "glob",
+    "LS": "list",
+    "Write": "edit",
+    "Edit": "edit",
+    "MultiEdit": "edit",
+    "WebFetch": "webfetch",
+    "WebSearch": "websearch",
+    "TodoWrite": "todowrite",
+    "Task": "task",
 }
 COLORS = {
     "red": "#EF4444", "orange": "#F97316", "yellow": "#EAB308", "green": "#22C55E",
@@ -117,12 +122,11 @@ def tool_names(lines, path):
     return names
 
 
-def opencode_tools(claude_tools, path):
+def enabled_permissions(claude_tools, path):
     unknown = [t for t in claude_tools if t not in CLAUDE_TO_OPENCODE]
     if unknown:
         raise GenerateError(f"{path}: no OpenCode counterpart for tool(s) {unknown}: add them to CLAUDE_TO_OPENCODE")
-    on = {o for t in claude_tools for o in CLAUDE_TO_OPENCODE[t]}
-    return {tool: tool in on for tool in OPENCODE_TOOLS}
+    return {CLAUDE_TO_OPENCODE[t] for t in claude_tools}
 
 
 def render(path):
@@ -151,9 +155,9 @@ def render(path):
             raise GenerateError(f"{path}: color {color!r} has no hex mapping: add it to COLORS")
         out.append(f'color: "{color}"')
     if "tools" in fields:
-        out.append("tools:")
-        out.append('  "*": false')
-        out += [f"  {tool}: {'true' if on else 'false'}" for tool, on in opencode_tools(tool_names(fields["tools"], path), path).items()]
+        enabled = enabled_permissions(tool_names(fields["tools"], path), path)
+        out.append("permission:")
+        out += [f"  {p}: deny" for p in PERMISSIONS if p not in enabled]
     out.append("---")
     return name, "\n".join(out) + "\n" + body
 
@@ -178,7 +182,7 @@ def main():
         want = generate()
     except GenerateError as e:
         sys.exit(f"generate-opencode-agents: {e}")
-    have = {p.name: p.read_text(encoding="utf-8") for p in DST.glob("*.md")} if DST.is_dir() else {}
+    have = {p.relative_to(DST).as_posix(): p.read_text(encoding="utf-8") for p in sorted(DST.rglob("*")) if p.is_file()} if DST.is_dir() else {}
     if check:
         drift = False
         for name in sorted(set(want) | set(have)):
@@ -194,6 +198,9 @@ def main():
     DST.mkdir(parents=True, exist_ok=True)
     for stale in set(have) - set(want):
         (DST / stale).unlink()
+    for d in sorted((p for p in DST.rglob("*") if p.is_dir()), reverse=True):
+        if not any(d.iterdir()):
+            d.rmdir()
     for name, content in want.items():
         (DST / name).write_text(content, encoding="utf-8")
     print(f"wrote {len(want)} OpenCode agents to {DST.relative_to(ROOT)}")

@@ -2,20 +2,12 @@
 # Generated from packages/toolkit-agents/.apm/agents/universal/frontend-developer.md by scripts/generate-opencode-agents. Do not edit.
 description: "MUST BE USED to build or fix user-facing UI \u2014 components, layouts, styling, accessibility, and frontend performance \u2014 across React, Vue, Svelte, Angular, Web Components, or vanilla JS/TS. Use PROACTIVELY when a task involves rendering markup, CSS/Tailwind styling, responsive behavior, ARIA/keyboard/a11y, client state, forms, or hitting a JS performance budget, and no framework-specific sub-agent exists. Also use for utility-first (Tailwind) refactors and design-token/theming work."
 mode: subagent
-tools:
-  "*": false
-  bash: true
-  read: true
-  grep: true
-  glob: true
-  list: true
-  write: true
-  edit: true
-  patch: true
-  webfetch: true
-  websearch: false
-  todowrite: false
-  task: false
+permission:
+  websearch: deny
+  todowrite: deny
+  task: deny
+  skill: deny
+  lsp: deny
 ---
 
 # Frontend Developer — UI as a pure function of state, on top of the platform
