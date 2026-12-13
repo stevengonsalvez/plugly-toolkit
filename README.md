@@ -148,7 +148,7 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 
 ## Home config (not installed by apm)
 
-apm installs skills, agents, plugin hooks and MCP servers. It does not install the tool home config: `claude-code-4.5/{CLAUDE.md,settings.json,statusline.sh}`, `utilities/hooks` (the `pre_tool_use.py` family that `langfuse-setup` relies on), `utilities/output-styles`, `utilities/utils`, `utilities/reflections`, and the Codex `config.toml` and `AGENTS.md` symlink. `scripts/install-home-config` copies them and never overwrites an existing file, so a machine's own `settings.json`, statusline and `CLAUDE.md` survive. It requires absolute `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, refuses to write through a symlinked directory below the config root, checks every source before the first write and renames each file into place, so an interrupted run leaves no truncated file. An `AGENTS.md` that already exists (including a symlink) is kept; a new one links to the Claude `CLAUDE.md`, which must be a regular file:
+apm installs skills, agents, plugin hooks and MCP servers. It does not install the tool home config: `baselines/claude-code-4.5/{CLAUDE.md,settings.json,statusline.sh,output-styles}`, `utilities/hooks` (the `pre_tool_use.py` family that `langfuse-setup` relies on), `utilities/utils`, `utilities/reflections`, and the Codex `baselines/codex/config.toml` and `AGENTS.md` symlink. `scripts/install-home-config` copies them and never overwrites an existing file, so a machine's own `settings.json`, statusline and `CLAUDE.md` survive. It requires absolute `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, refuses to write through a symlinked directory below the config root, checks every source before the first write and renames each file into place, so an interrupted run leaves no truncated file. An `AGENTS.md` that already exists (including a symlink) is kept; a new one links to the Claude `CLAUDE.md`, which must be a regular file:
 
 ```bash
 scripts/install-home-config --dry-run   # list what would be copied or kept
@@ -210,12 +210,11 @@ skills/                 91 skills: agent-invokable SKILL.md bundles
 utilities/
 ├── config/             Shared tool config templates
 ├── hooks/              Event hooks (session-start, pre-commit, etc.)
-├── output-styles/      Custom output formatters
 ├── reflections/        Session reflection templates
 └── utils/              Shell utility libraries
 ```
 
-Per-tool config trees (`claude-code-4.5/`, `codex/`, `copilot/`, `gemini/`) also live at the repo root.
+Home config baselines for Claude Code, Codex, Copilot and Gemini live in `baselines/` (reference copies, not installed by apm; see `baselines/README.md`).
 
 > The **plugly-memory** Claude Code plugin and its retrieval CLI are NOT in
 > this repo: they live in
