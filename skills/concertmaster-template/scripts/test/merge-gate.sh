@@ -1176,9 +1176,14 @@ expect_not "config-check merge line: ... and the long flag-shaped word is never 
 mlc "a flag of 24 characters is still shown" "gh pr merge {pr} -R {org}/{repo} --abcdefghijklmnopqrstuv" "" "outside its allowlist: --abcdefghijklmnopqrstuv"
 # under en_US.UTF-8 bash's [a-z] matches an accented letter: the word check runs in the C locale, so it is never shown
 MLC_C="gh pr merge {pr} -R {org}/{repo} --s"$'\303\251'"cret" MLC_E="" yq '.github.only_repos = ["acme-app"] | .merge.command = strenv(MLC_C) | .merge.env_prefix = strenv(MLC_E)' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"
-if locale -a 2>/dev/null | grep -qix 'en_US.utf8'; then
-  expect "config-check merge line: a flag with a non-ASCII letter is not shown under en_US.UTF-8" 1 "outside its allowlist: (a word not shown)" env LC_ALL=en_US.UTF-8 "$CC" --config "$ROOT/ml.yaml"
-else printf 'SKIP the non-ASCII flag case (no en_US.UTF-8 locale on this host)\n'; fi
+# the locale is the first one on this host in which [a-z] matches the accented letter; with none, the word check cannot show
+# it under any locale here, which the case says instead of skipping
+BITE=""; for l in $(locale -a 2>/dev/null); do LC_ALL="$l" bash -c '[[ "$1" =~ ^[a-z]$ ]]' _ $'\303\251' 2>/dev/null && { BITE="$l"; break; }; done
+if [ -n "$BITE" ]; then
+  expect "config-check merge line: a flag with a non-ASCII letter is not shown under $BITE" 1 "outside its allowlist: (a word not shown)" env LC_ALL="$BITE" "$CC" --config "$ROOT/ml.yaml"
+else
+  expect_not "config-check merge line: no locale here lets [a-z] match a non-ASCII letter, and the word is not shown" 1 $'--s\303\251cret' "$CC" --config "$ROOT/ml.yaml"
+fi
 yq '.github.only_repos = ["acme-app"] | .merge.command = ["gh", "pr", "merge", "{pr}", "-R", "{org}/{repo}"]' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"
 expect "config-check merge line: a merge.command list is not a string" 1 "FAIL merge line: merge.command is not a string" "$CC" --config "$ROOT/ml.yaml"
 yq '.github.only_repos = ["acme-app"] | .merge.command = "gh pr merge {pr} -R {org}/{repo}" | .merge.env_prefix = ["GH_TOKEN=x1"]' "$ROOT/noallow.yaml" > "$ROOT/ml.yaml"
