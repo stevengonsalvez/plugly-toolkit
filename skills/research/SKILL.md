@@ -153,7 +153,7 @@ Scan web results from the last hour for repo URLs and surface them:
 ```bash
 REPO_URLS=""
 while IFS= read -r file; do
-  URLS=$(bash "$HOME/{{TOOL_DIR}}/utils/detect-repo-urls.sh" "$file")
+  URLS=$(bash "scripts/detect-repo-urls.sh" "$file")
   [ -n "$URLS" ] && REPO_URLS+="${URLS}"$'\n'
 done < <(find /tmp -name "web-research-results-*.txt" -mmin -60 2>/dev/null)
 

@@ -28,8 +28,7 @@ if [ -z "$AGENT_ID" ]; then
 fi
 
 # Source utilities
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/../utils/git-worktree-utils.sh"
+source "../spawn-agent/scripts/git-worktree-utils.sh"
 
 # Merge agent work
 merge_agent_work "$AGENT_ID"

@@ -65,7 +65,7 @@ When the user runs this command:
 4. **Auto-detect verify command if not specified**
    ```bash
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh detect-verify-cmd "$PWD")
+     VERIFY_CMD=$(bash ../swarm-orchestration/scripts/swarm-lib.sh detect-verify-cmd "$PWD")
      echo "Auto-detected verify: $VERIFY_CMD"
    fi
    ```
@@ -80,7 +80,7 @@ When the user runs this command:
 
 6. **Attach watchdog**
    ```bash
-   bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh attach-watchdog \
+   bash ../swarm-orchestration/scripts/swarm-lib.sh attach-watchdog \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN"
    ```
 
@@ -100,7 +100,7 @@ When the user runs this command:
    Commands:
      Attach to watchdog:  tmux attach -t swarm-XXXXXXXXXX-watchdog
      Watchdog log:        tail -f {{HOME_TOOL_DIR}}/swarm/swarm-XXXXXXXXXX/watchdog.log
-     Kill watchdog only:  bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh kill-watchdog swarm-XXXXXXXXXX
+     Kill watchdog only:  bash ../swarm-orchestration/scripts/swarm-lib.sh kill-watchdog swarm-XXXXXXXXXX
      Status:              /swarm-status swarm-XXXXXXXXXX
 
    The watchdog will:
@@ -139,5 +139,5 @@ When the user runs this command:
 - Set `--provider generic` to fall back to pure pane-hash heuristic
 
 **Two watchdog sessions accidentally spawned**
-- Run `bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
+- Run `bash ../swarm-orchestration/scripts/swarm-lib.sh kill-watchdog <team-id>` once, then `/swarm-attach-watchdog <team-id>` again
 - The kill-watchdog command only targets `<team-id>-watchdog` — never touches workers

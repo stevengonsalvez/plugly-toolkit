@@ -10,8 +10,10 @@ set -euo pipefail
 # Configuration & Paths
 # ============================================================================
 
-SWARM_BASE_DIR="${PWD}/.claude/swarm"
-SPAWN_AGENT_LIB="${HOME}/.claude/utils/spawn-agent-lib.sh"
+SWARM_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AGENT_HOME="${AGENT_HOME:-$HOME/.claude}"
+SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.agents/swarm}"
+SPAWN_AGENT_LIB="${SPAWN_AGENT_LIB:-$SWARM_LIB_DIR/../../spawn-agent/scripts/spawn-agent-lib.sh}"
 
 # Source spawn-agent-lib if available
 if [[ -f "$SPAWN_AGENT_LIB" ]]; then
@@ -1041,7 +1043,7 @@ swarm_spawn_watchdog() {
     local team_id="$1"
     local team_dir="${SWARM_BASE_DIR}/${team_id}"
     local session_name="${team_id}-watchdog"
-    local watchdog_sh="${HOME}/.claude/skills/swarm-create/watchdog.sh"
+    local watchdog_sh="$SWARM_LIB_DIR/../../swarm-create/watchdog.sh"
 
     if [[ ! -f "$watchdog_sh" ]]; then
         echo "Error: watchdog.sh not found at $watchdog_sh" >&2

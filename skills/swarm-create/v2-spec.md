@@ -372,7 +372,7 @@ Commands:
 {{HOME_TOOL_DIR}}/skills/swarm-attach-watchdog/
 └── SKILL.md                  (NEW — retrofit command)
 
-{{HOME_TOOL_DIR}}/utils/swarm-lib.sh  (extended with new functions)
+../swarm-orchestration/scripts/swarm-lib.sh  (extended with new functions)
 
 {{HOME_TOOL_DIR}}/swarm/<team-id>/
 ├── team.json                 (v2 schema)

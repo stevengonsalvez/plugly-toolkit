@@ -89,7 +89,7 @@ When you receive this command:
 4. **Auto-detect verify command**
    ```bash
    if [[ -z "$VERIFY_CMD" ]]; then
-     VERIFY_CMD=$(bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh detect-verify-cmd "$PWD")
+     VERIFY_CMD=$(bash ../swarm-orchestration/scripts/swarm-lib.sh detect-verify-cmd "$PWD")
      echo "Auto-detected verify cmd: $VERIFY_CMD"
    fi
    ```
@@ -108,13 +108,13 @@ When you receive this command:
 
 7. **Initialize Team Directory** (v1 helper)
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source ../swarm-orchestration/scripts/swarm-lib.sh
    TEAM_ID=$(swarm_create_team "$EPIC_ID" "$AGENT_COUNT" "$ISOLATION_MODE")
    ```
 
 8. **Initialize v2 team.json schema fields**
    ```bash
-   bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh init-v2-team-json \
+   bash ../swarm-orchestration/scripts/swarm-lib.sh init-v2-team-json \
      "$TEAM_ID" "$PROVIDER" "$VERIFY_CMD" "$TICK_MIN" "$AUTO_PR" "$USE_LOOP" "$PWD"
    ```
 
@@ -134,7 +134,7 @@ When you receive this command:
 11. **Spawn Watchdog Daemon** (unless `--no-watchdog`)
     ```bash
     if [[ "$USE_WATCHDOG" == "true" ]]; then
-      WATCHDOG_SESSION=$(bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh spawn-watchdog "$TEAM_ID")
+      WATCHDOG_SESSION=$(bash ../swarm-orchestration/scripts/swarm-lib.sh spawn-watchdog "$TEAM_ID")
       echo "Watchdog spawned: $WATCHDOG_SESSION"
     fi
     ```
@@ -172,7 +172,7 @@ When you receive this command:
     if [[ "$USE_WATCHDOG" == "true" ]]; then
       echo "  Attach to watchdog:  tmux attach -t ${TEAM_ID}-watchdog"
       echo "  Watchdog log:        tail -f {{HOME_TOOL_DIR}}/swarm/${TEAM_ID}/watchdog.log"
-      echo "  Kill watchdog only:  bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh kill-watchdog ${TEAM_ID}"
+      echo "  Kill watchdog only:  bash ../swarm-orchestration/scripts/swarm-lib.sh kill-watchdog ${TEAM_ID}"
     fi
     echo "  Status:              /swarm-status ${TEAM_ID}"
     echo "  Shutdown:            /swarm-shutdown ${TEAM_ID}"
@@ -243,7 +243,7 @@ When using worktree isolation, after the swarm completes (finalize runs):
 cat {{HOME_TOOL_DIR}}/swarm/<team-id>/shared/finalize-report.md
 
 # 2. Inspect conflict report. If clean, do the actual merge:
-bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh merge-worktrees <team-id>
+bash ../swarm-orchestration/scripts/swarm-lib.sh merge-worktrees <team-id>
 
 # 3. Review the merged changes
 git log --oneline -10

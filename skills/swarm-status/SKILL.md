@@ -26,7 +26,7 @@ When you receive this command:
 
 1. **Load Team Data**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source ../swarm-orchestration/scripts/swarm-lib.sh
 
    if [ -n "$TEAM_ID" ]; then
      STATUS=$(swarm_get_status "$TEAM_ID")

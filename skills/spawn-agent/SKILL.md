@@ -113,8 +113,7 @@ if [ "$WITH_WORKTREE" = true ]; then
     TASK_SLUG=$(echo "$TASK" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 -]//g' | tr -s ' ' '-' | cut -c1-40 | sed 's/-$//')
 
     # Source worktree utilities
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    source "$SCRIPT_DIR/../utils/git-worktree-utils.sh"
+    source "scripts/git-worktree-utils.sh"
 
     # Create worktree with task slug
     echo "Creating isolated git worktree..."
@@ -254,9 +253,8 @@ echo "  tmux kill-session -t $SESSION"
 echo ""
 
 # Source spawn-agent-lib for enhanced metadata functions
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/../utils/spawn-agent-lib.sh" ]; then
-    source "$SCRIPT_DIR/../utils/spawn-agent-lib.sh"
+if [ -f "scripts/spawn-agent-lib.sh" ]; then
+    source "scripts/spawn-agent-lib.sh"
 
     # Save enhanced metadata with transcript path support
     save_agent_metadata "$SESSION" "$TASK" "$WORK_DIR" "$WITH_HANDOVER" "$WITH_WORKTREE" "$AGENT_BRANCH"

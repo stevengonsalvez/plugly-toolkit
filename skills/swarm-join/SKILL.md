@@ -33,7 +33,7 @@ When you receive this command:
 
 2. **Validate Team Exists**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source ../swarm-orchestration/scripts/swarm-lib.sh
 
    if ! swarm_get_team "$TEAM_ID" > /dev/null 2>&1; then
      echo "Error: Team $TEAM_ID not found"
@@ -101,7 +101,7 @@ When you receive this command:
 /swarm-join swarm-1738585396 --as agent-3
 
 # List available teams first
-{{HOME_TOOL_DIR}}/utils/swarm-lib.sh list-teams
+../swarm-orchestration/scripts/swarm-lib.sh list-teams
 ```
 
 ## Post-Join Behavior

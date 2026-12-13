@@ -27,8 +27,7 @@ Recover agent sessions after tmux crash, system shutdown, or disconnect. Lists o
 set -euo pipefail
 
 # Source the spawn-agent library
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/../utils/spawn-agent-lib.sh"
+source "../spawn-agent/scripts/spawn-agent-lib.sh"
 
 AGENTS_DIR="${HOME}/.claude/agents"
 ARCHIVED_DIR="${AGENTS_DIR}/archived"

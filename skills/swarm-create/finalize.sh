@@ -19,8 +19,8 @@
 set -u
 
 TEAM_ID="${1:?Usage: finalize.sh <team-id>}"
-# Match swarm-lib.sh default: $PWD/.claude/swarm
-SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.claude/swarm}"
+# Match swarm-lib.sh default: $PWD/.agents/swarm
+SWARM_BASE_DIR="${SWARM_BASE_DIR:-${PWD}/.agents/swarm}"
 TEAM_DIR="${SWARM_BASE_DIR}/${TEAM_ID}"
 TEAM_JSON="${TEAM_DIR}/team.json"
 SHARED_DIR="${TEAM_DIR}/shared"
@@ -195,7 +195,7 @@ $(BEADS_DIR="$(jq -r '.beads_dir // ""' "$TEAM_JSON")" bd list --json 2>/dev/nul
 git log --oneline ${BASE_COMMIT}..HEAD
 
 # If worktree isolation, run actual merge when ready:
-bash {{HOME_TOOL_DIR}}/utils/swarm-lib.sh merge-worktrees ${TEAM_ID}
+bash "$(dirname "$0")/../swarm-orchestration/scripts/swarm-lib.sh" merge-worktrees ${TEAM_ID}
 
 # Push branch + open PR
 git push origin HEAD

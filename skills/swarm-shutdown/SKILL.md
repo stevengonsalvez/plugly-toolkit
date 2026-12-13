@@ -29,7 +29,7 @@ When you receive this command:
 
 1. **Broadcast Shutdown Message**
    ```bash
-   source {{HOME_TOOL_DIR}}/utils/swarm-lib.sh
+   source ../swarm-orchestration/scripts/swarm-lib.sh
 
    echo "Initiating graceful shutdown of $TEAM_ID..."
 
