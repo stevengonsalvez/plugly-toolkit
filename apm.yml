@@ -5,8 +5,9 @@
 #   MCP     : context7 lives in apm/apm.yml, not here: a package that declares MCP makes apm exit 1 for
 #             targets with no MCP client (opencode, agent-skills) when they are the only target
 #   scripts : shared bash libs live inside the skills that source them (see skills/*/scripts/)
-# Third-party entries are pinned to a commit; scripts/apm-pin.py refreshes the pins.
-# Not resolvable by apm, installed natively: reflect (agents-in-a-box), mcporter, graphify, claude-peers; caveman-stats (hook-only) and agytoggle also stay native.
+# Every entry is pinned to a commit. Own plugins (plugins/*) are pinned to the last commit that touched them, so the
+# pinned content equals the content CI tests; CI runs scripts/apm-pin.py --check. scripts/apm-pin.py refreshes the pins.
+# Not resolvable by apm, installed natively: reflect (agents-in-a-box), mcporter, graphify, claude-peers; caveman-stats (hook-only) also stays native. scripts/fleet-install.sh installs the Claude plugins apm does not cover (caveman, ponytail, egm, reflect, ainb-fleet, codex, caveman-stats) through `claude plugin install`.
 # Left out on purpose: egm (apm leaves its resources/ behind, which its skills read at run time), and ponytail and caveman (their hooks use ${CLAUDE_PLUGIN_ROOT}, which Claude Code rejects once apm merges them into settings.json).
 # `apm/apm.yml` is a thin wrapper around this package for `apm install -g` from ~/.apm/apm.yml.
 name: plugly-toolkit
@@ -176,13 +177,14 @@ dependencies:
     - vercel-labs/skills/skills/find-skills#a80e4c9d12d607631249d4d7d059f835d4b2f13a
     # skills from their own repos
     - morluto/rea/.agents/skills/reverse-engineer-anything#77c72b96aa01b74f5f1e6dc2e1b737bd0fd1ee0e
-    - stevengonsalvez/agent-bridge/skills/test-design-mode
+    - stevengonsalvez/agent-bridge/skills/test-design-mode#d7ac55e0d5de9b9e0a75b2af99e5d3e8b69aee66
     # fpl skills: add stevengonsalvez/fpl/skills/{fpl-manager,fpl-scout,fpl-twitter} once stevengonsalvez/fpl#8 is merged
     # toolkit plugins (hooks, commands, skills); hooks come only from here
-    - stevengonsalvez/plugly-toolkit/plugins/godmode
-    - stevengonsalvez/plugly-toolkit/plugins/orchestrate
-    - stevengonsalvez/plugly-toolkit/plugins/illustration
-    - stevengonsalvez/plugly-toolkit/plugins/demo
+    - stevengonsalvez/plugly-toolkit/plugins/godmode#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    - stevengonsalvez/plugly-toolkit/plugins/orchestrate#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    - stevengonsalvez/plugly-toolkit/plugins/illustration#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    - stevengonsalvez/plugly-toolkit/plugins/demo#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    - stevengonsalvez/plugly-toolkit/plugins/agytoggle#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     # third-party plugins, flat (skills, commands and hooks)
     - anthropics/claude-plugins-official/plugins/ralph-loop#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
     - anthropics/claude-plugins-official/plugins/code-review#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
@@ -192,7 +194,7 @@ dependencies:
     - openprose/prose#0ab7237ced4ac29ca002c94878e69c5cbf6b1ea6
     - sawyerhood/dev-browser#e5d746f1fc17a3301d6e7f865f89c034f15f69fb
     - keli-wen/agy-staff#79254522dbf622d197e30ae352785861b632e71c
-    - stevengonsalvez/agent-bridge
+    - stevengonsalvez/agent-bridge#d7ac55e0d5de9b9e0a75b2af99e5d3e8b69aee66
     # higgsfield, cloudflare and browser-harness are Claude plugins; apm takes their skill folders one by one
     - higgsfield-ai/skills/higgsfield-brandkit#f83af0bc1d937c8119099a11f8ebbf5e6fb99819
     - higgsfield-ai/skills/higgsfield-generate#f83af0bc1d937c8119099a11f8ebbf5e6fb99819
