@@ -331,3 +331,25 @@ SHIM
   [ "$status" -eq 1 ]
   [ -z "$output" ]
 }
+
+@test "the removed rule trees and old baseline locations stay gone" {
+  # Archived at tag archive/pre-apm-cleanup; baselines now live only under baselines/.
+  for p in cursor cline roo amazonq claude-desktop general-rules clawdhub ccstatusline otel knowledge workflows \
+           claude-code-4.5 codex gemini gemini/agents copilot/AGENTS.md utilities/output-styles; do
+    if [ -e "$REPO_ROOT/$p" ]; then echo "$p is back on main" >&2; return 1; fi
+  done
+}
+
+@test "baselines hold the reference home files and no apm manifest lists them" {
+  for f in claude-code-4.5/CLAUDE.md claude-code-4.5/settings.json claude-code-4.5/statusline.sh \
+           claude-code-4.5/output-styles/direct-objective.md codex/AGENTS.md codex/config.toml \
+           copilot/AGENTS.md gemini/GEMINI.md gemini/settings.json README.md; do
+    [ -f "$REPO_ROOT/baselines/$f" ] || { echo "baselines/$f missing" >&2; return 1; }
+  done
+  mapfile -t FILES < <(find "$REPO_ROOT" -path "$REPO_ROOT/.git" -prune -o -path "$REPO_ROOT/node_modules" -prune -o \
+    \( -name apm.yml -o -name apm.yaml -o -name plugin.json -o -name marketplace.json \) -print)
+  [ "${#FILES[@]}" -ge 2 ]
+  run grep -nE 'baselines' "${FILES[@]}"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
