@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# assert-apm-inventory <home> <inventory>: every line of the inventory must hold under <home>.
+# Lines: file|dir <path>, grep <path> <fixed-string>, json <path> <jq-expr>, min-dirs|min-files <path> <n>.
+set -uo pipefail
+home="${1:?usage: assert-apm-inventory <home> <inventory>}"
+inv="${2:?usage: assert-apm-inventory <home> <inventory>}"
+[ -d "$home" ] && [ -f "$inv" ] || { echo "assert-apm-inventory: missing home or inventory" >&2; exit 2; }
+fail=0 checked=0
+miss() { echo "MISSING: $*" >&2; fail=1; }
+while IFS= read -r line; do
+  case "$line" in ''|'#'*) continue ;; esac
+  read -r kind path arg <<<"$line"
+  checked=$((checked + 1))
+  case "$kind" in
+    file) [ -f "$home/$path" ] || miss "file $path" ;;
+    dir)  [ -d "$home/$path" ] || miss "dir $path" ;;
+    grep) grep -qF -- "$arg" "$home/$path" 2>/dev/null || miss "$path does not contain '$arg'" ;;
+    json) jq -e "$arg" "$home/$path" >/dev/null 2>&1 || miss "$path: jq '$arg' is not true" ;;
+    min-dirs)  n="$(find "$home/$path" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"; [ "$n" -ge "$arg" ] || miss "$path has $n dirs, want >= $arg" ;;
+    min-files) n="$(find "$home/$path" -mindepth 1 -maxdepth 1 -type f 2>/dev/null | wc -l)"; [ "$n" -ge "$arg" ] || miss "$path has $n files, want >= $arg" ;;
+    *) miss "unknown inventory kind '$kind'" ;;
+  esac
+done <"$inv"
+[ "$checked" -gt 0 ] || { echo "assert-apm-inventory: empty inventory" >&2; exit 1; }
+[ "$fail" = 0 ] || exit 1
+echo "OK: $checked inventory checks under $home"

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# assert-apm-install <target> <home>: check that an `apm install -g` of the root package into <home>
+# assert-apm-install <target> <home> [apm-install.log]: check that an `apm install -g` of the root package into <home>
 # put the toolkit skills, agents and hooks where that harness reads them.
 # Skills: every dir under skills/ with a SKILL.md. Agents: every file under .apm/agents/. Hooks: the
-# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none.
+# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. The resolver snippet in
+# each SKILL.md must find the shipped libs from a project directory. With an apm log, an OpenCode agent warning fails the check.
 set -euo pipefail
 
-target="${1:?usage: assert-apm-install <target> <home>}"
-home="${2:?usage: assert-apm-install <target> <home>}"
+target="${1:?usage: assert-apm-install <target> <home> [apm-install.log]}"
+home="${2:?usage: assert-apm-install <target> <home> [apm-install.log]}"
+log="${3:-}"
+tmpdirs=()
+trap '[ "${#tmpdirs[@]}" -eq 0 ] || rm -rf "${tmpdirs[@]}"' EXIT
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 agents_dir="" agents_ext="" hooks_file=""
@@ -50,10 +54,36 @@ if [ -n "$hooks_file" ]; then
 fi
 
 # The shipped swarm lib must find its sibling spawn-agent-lib.sh from the installed location.
-work="$(mktemp -d)"
+work="$(mktemp -d)"; tmpdirs+=("$work")
 trace="$(cd "$work" && HOME="$home" bash -x "$home/$skills_dir/swarm-orchestration/scripts/swarm-lib.sh" list-teams 2>&1)" \
   || miss "swarm-lib.sh list-teams exited non-zero"
 grep -q 'source .*spawn-agent/scripts/spawn-agent-lib.sh' <<<"$trace" || miss "swarm-lib.sh did not source spawn-agent-lib.sh"
 
+# Run each SKILL.md resolver snippet the way a harness does: cwd is the user's project, not the skill dir.
+proj="$(mktemp -d)"; tmpdirs+=("$proj"); snippets=0
+for skill_md in "$root"/skills/*/SKILL.md; do
+  snip="$(grep -E '^[[:space:]]*(SWARM_LIB|SPAWN_SCRIPTS)=\$\(for r in ' "$skill_md" | sort -u)" || true
+  [ -n "$snip" ] || continue
+  name="$(basename "$(dirname "$skill_md")")"
+  res="$(cd "$proj" && env -u AGENT_HOME HOME="$home" bash -c "$snip"$'\n''printf "%s\n%s\n" "${SWARM_LIB:-}" "${SPAWN_SCRIPTS:-}"' 2>&1)" || { miss "$name resolver snippet failed: $res"; continue; }
+  snippets=$((snippets + 1))
+  swarm_lib="$(sed -n 1p <<<"$res")" spawn_dir="$(sed -n 2p <<<"$res")"
+  if grep -q 'SWARM_LIB=' <<<"$snip"; then
+    case "$swarm_lib" in "$home"/*) ;; *) miss "$name: SWARM_LIB resolved to '$swarm_lib', not under the install" ;; esac
+    (cd "$proj" && env -u AGENT_HOME HOME="$home" bash "$swarm_lib" list-teams >/dev/null 2>&1) || miss "$name: swarm-lib.sh list-teams failed from a project dir"
+  fi
+  if grep -q 'SPAWN_SCRIPTS=' <<<"$snip"; then
+    case "$spawn_dir" in "$home"/*) ;; *) miss "$name: SPAWN_SCRIPTS resolved to '$spawn_dir', not under the install" ;; esac
+    (cd "$proj" && env -u AGENT_HOME HOME="$home" bash -c 'source "$1/spawn-agent-lib.sh" && source "$1/git-worktree-utils.sh" && type save_agent_metadata >/dev/null' _ "$spawn_dir" >/dev/null 2>&1) || miss "$name: spawn-agent libs did not source from a project dir"
+  fi
+done
+[ "$snippets" -gt 0 ] || miss "no resolver snippet found in any SKILL.md"
+
+if [ -n "$log" ]; then
+  [ -f "$log" ] || miss "apm log $log not found"
+  warn="$(grep -E 'OpenCode agent' "$log" || true)"
+  [ -z "$warn" ] || miss "apm says OpenCode will reject $(wc -l <<<"$warn" | tr -d ' ') agent(s): $(head -1 <<<"$warn" | cut -c1-120)"
+fi
+
 [ "$fail" = 0 ] || exit 1
-echo "OK $target: $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}, hooks: ${hooks_file:-(none at user scope)}"
+echo "OK $target: $snippets resolver snippets, $want_skills skills in ~/$skills_dir, ${want_agents} agents in ~/${agents_dir:-(none at user scope)}, hooks: ${hooks_file:-(none at user scope)}"
