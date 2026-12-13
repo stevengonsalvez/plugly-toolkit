@@ -1,8 +1,11 @@
 # plugly-toolkit: Portable AI-Agent Skills & Configs
 
 One canonical source. Many AI tools. Write a skill once, install it into
-Claude Code, Codex, Copilot, Gemini, Hermes, nanoclaw, Amazon Q, Cursor,
-Cline, Roo, or Clawdhub.
+Claude Code, Codex, Copilot, Gemini and Antigravity through `apm`, plus any
+harness that reads `~/.agents/skills` (OpenCode, Kimi Code). Hermes reads
+`~/.claude/skills`, so a Claude install covers it. Amazon Q, Cursor, Cline, Roo and
+Clawdhub were only served by the removed installer: they are archived at tag
+`archive/pre-apm-cleanup` and their rule directories stay here for reference.
 
 This repository is the **sole canonical home** for the skills, agents and
 plugins, installed through `apm` (see below). The legacy `bootstrap.js` installer
@@ -18,14 +21,16 @@ URL, and the old names keep working:
 
 | Old | New | What keeps working |
 |---|---|---|
-| `stevengonsalvez/ainb-toolkit` | `stevengonsalvez/plugly-toolkit` | old clone, apm and raw URLs redirect |
-| marketplace id `ainb-toolkit` | `plugly-toolkit` | plugins already registered as `<plugin>@ainb-toolkit` keep updating in place; fresh machines install `<plugin>@plugly-toolkit` |
+| `stevengonsalvez/ainb-toolkit` | `stevengonsalvez/plugly-toolkit` | old clone, apm and web URLs redirect. A raw URL to a file that no longer exists on `main` (for example `bootstrap.js`) returns 404: use the [archived installer](https://github.com/stevengonsalvez/plugly-toolkit/blob/archive/pre-apm-cleanup/bootstrap.js) |
+| marketplace id `ainb-toolkit` | `plugly-toolkit` | plugins already registered as `<plugin>@ainb-toolkit` keep updating in place with `claude plugin marketplace update ainb-toolkit && claude plugin update <plugin>@ainb-toolkit`; fresh machines install `<plugin>@plugly-toolkit` |
 | `AINB_TOOLKIT_DIR` | `PLUGLY_TOOLKIT_DIR` | the old variable is still read; the checkout probe also tries `~/d/git/ainb-toolkit` |
 
 A plugin registered as `<plugin>@ainb-toolkit` needs no action: refresh it with
-`claude plugin marketplace update ainb-toolkit` and update it in place. To move a
-machine to the new marketplace id yourself, keep the working copy until the new one
-is confirmed:
+`claude plugin marketplace update ainb-toolkit`, then update each plugin in place with
+`claude plugin update <plugin>@ainb-toolkit`. `tests/plugin/e2e-legacy-upgrade.sh`
+(`npm run test:plugin:e2e:legacy`) proves this path, and the move below, against the
+real Claude CLI in a sandbox HOME. To move a machine to the new marketplace id
+yourself, keep the working copy until the new one is confirmed:
 
 Run it as one chain, so a failure stops before anything is removed:
 
@@ -138,11 +143,29 @@ the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (
 
 ---
 
+## Home config (not installed by apm)
+
+apm installs skills, agents, plugin hooks and MCP servers. It does not install the tool home config: `claude-code-4.5/{CLAUDE.md,settings.json,statusline.sh}`, `utilities/hooks` (the `pre_tool_use.py` family that `langfuse-setup` relies on), `utilities/output-styles`, `utilities/utils`, `utilities/reflections`, and the Codex `config.toml` and `AGENTS.md` symlink. `scripts/install-home-config` copies them and never overwrites an existing file, so a machine's own `settings.json`, statusline and `CLAUDE.md` survive:
+
+```bash
+scripts/install-home-config --dry-run   # list what would be copied or kept
+scripts/install-home-config             # copy only what is missing
+```
+
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` override `~/.claude` and `~/.codex`. Repo-side changes to a file that already exists on a machine do not propagate; adopting one is a hand-merge (see `skills/sync-learnings/SKILL.md`, "Files the archived installer did NOT redeploy over").
+
+---
+
 ## Legacy installer (archived)
 
 The `bootstrap.js` node installer, the Nix flake, the catalog generator and the manifest
 scripts are no longer on `main`. They are kept at tag and branch `archive/pre-apm-cleanup`; check
-that ref out if you need one. Install through `apm` or `ainb` (above).
+that ref out if you need one. Install through `apm` or `ainb` (above). To use the flake,
+pin the archive ref, since `main` no longer has a `flake.nix`:
+
+```bash
+nix build "github:stevengonsalvez/plugly-toolkit?ref=archive/pre-apm-cleanup#skills"
+```
 
 ---
 
@@ -169,7 +192,7 @@ on a version change, observed 2026-07-16), push, then
 
 This repo is **flattened**: the canonical source trees live directly at
 the repo root (there is no `packages/` wrapper). Everything here gets
-distributed to tool home dirs on `bootstrap` (or installed individually
+installed by `apm` and `scripts/fleet-install.sh` (or individually
 by `ainb`).
 
 ```
@@ -282,12 +305,12 @@ the shared `general-rules/` also live at the repo root.
 
 ## External dependencies (`external-dependencies.yaml`)
 
-Skills and plugins authored elsewhere, installed by bootstrap into each
-tool's home dir. Sections in the manifest:
+Skills and plugins authored elsewhere, installed by `apm` and
+`scripts/fleet-install.sh` into each tool's home dir. Sections in the manifest:
 
 | Section | Install mechanism | Target |
 |---|---|---|
-| `bundled-skills` | (included in `skills/`) | copied by bootstrap |
+| `bundled-skills` | (included in `skills/`) | deployed by apm |
 | `agent-skills` | `git clone <repo>` | `~/.TOOL/skills/<name>/` |
 | `claude-plugins` | `claude plugin marketplace install` | Claude plugin cache |
 | `npx-skills` | `npx skills add <pkg> --yes` | `~/.agents/skills/` (then symlinked into tool dirs) |
@@ -375,18 +398,18 @@ fi
 
 ## Supported tools
 
-Tool keys of the archived installer (tag `archive/pre-apm-cleanup`). Current installs go through `apm` targets `claude`, `codex`, `copilot`, `gemini`, `antigravity` and `agent-skills`:
+`apm` targets: `claude`, `codex`, `copilot`, `gemini`, `antigravity` and `agent-skills` (any harness that reads `~/.agents/skills`, such as OpenCode and Kimi Code). OpenCode is not an apm target yet; it gets the skills only (see above).
 
-| Tool key | Home dir | Notes |
+| apm target | Home dir | Notes |
 |---|---|---|
-| `claude-code-4.5` | `~/.claude/` | Primary. Plugins + npx-skills + agent-skills |
-| `codex` | `~/.codex/` | AGENTS.md symlinked to claude-code-4.5/CLAUDE.md |
+| `claude` | `~/.claude/` | Skills, agents, plugin hooks. Hermes and nanoclaw read this dir |
+| `codex` | `~/.codex/` | Skills, agents, hooks |
 | `copilot` | `~/.copilot/` | GitHub Copilot CLI |
-| `gemini` | `~/.gemini/` | Gemini CLI, project-scoped |
-| `nanoclaw` | `~/.claude/` (shared) | Successor to OpenClaw, uses same Claude dir |
-| `amazonq` | `PROJECT/.amazonq/rules/` | Project-scoped |
-| `cursor` `cline` `roo` | `PROJECT/.<tool>/rules/` | Project-scoped rule files |
-| `clawdhub` | workspace/skills/ | Clawdhub skill format |
+| `gemini` | `~/.gemini/` | Gemini CLI |
+| `antigravity` | `~/.gemini/antigravity-cli/` | Antigravity CLI |
+| `agent-skills` | `~/.agents/skills/` | Skills only |
+
+Not served by the current installer, archived at tag `archive/pre-apm-cleanup` (the rule directories `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/` and `general-rules/` stay in the tree for reference): Amazon Q, Cursor, Cline, Roo and Clawdhub. Copy their rule files by hand, or check out the tag and run its `bootstrap.js`.
 
 ---
 
@@ -395,7 +418,7 @@ Tool keys of the archived installer (tag `archive/pre-apm-cleanup`). Current ins
 1. **Author**: create `skills/<name>/SKILL.md` with frontmatter `name`, `description`, and a matching body.
 2. **Test locally**: copy to `~/.claude/skills/<name>/` and invoke via the skill harness. (Or run `scripts/fleet-install.sh --dry-run` to see what apm would deploy.)
 3. **Propagate**: `scripts/fleet-install.sh` for apm targets, or `ainb skill install` per tool.
-4. **Verify**: `scripts/check-agentskills-conformance skills` and `python -m pytest tests/e2e -m "not heavy"` from `tests/`.
+4. **Verify**, from the repo root: `scripts/check-agentskills-conformance skills` and `python -m pytest -c tests/pytest.ini tests/e2e -m "not heavy"`.
 5. **Commit**: canonical changes go in `skills/<name>/`.
 
 For **externally-authored** skills (git clones), add an entry to
