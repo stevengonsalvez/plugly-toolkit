@@ -17,9 +17,13 @@
 # not detect another claude process installing or removing plugins, and ~/.claude/plugins/installed_plugins.json is not locked. If apm fails, or the run is interrupted, the previous
 # ~/.apm/apm.yml is restored, any native plugin this run removed is installed again, and ~/.claude/plugins/installed_plugins.json
 # is put back from the copy taken before the first uninstall. Before anything changes, the deployed skill and agent dirs of every
-# target in the manifest, ~/.apm/apm.lock.yaml and the manifest are copied (cp -a) into a backup dir under ~/.apm; its path is journaled
-# first. If apm fails, a skill or agent is lost, or the run is interrupted, all of it is restored from that backup; a run killed outright is
-# undone from the journal at the next start. A hash mismatch that names only our own packages moves the lock aside and runs a plain
+# target in the manifest, ~/.apm/apm.lock.yaml and the manifest are copied (cp -a) into a backup dir under
+# ${XDG_STATE_HOME:-~/.local/state}/plugly-toolkit (mode 0700, never under ~/.apm or a harness config dir, where apm or an agent could
+# read the backup as primitives); its path is journaled (~/.apm/.fleet-install.journal) first, and only a path under that state dir is
+# trusted. If apm fails, a skill or agent is lost, or the run is interrupted, all of it is restored from that backup; a run killed outright is
+# undone from the journal at the next start. After a good run the backup stays, with its "complete" marker, for audit (the last one only):
+# the next good run moves the previous one into <state dir>/trash.<date>/ (identified by the last-backup pointer and a "kept" marker this
+# script wrote; nothing is deleted). A hash mismatch that names only our own packages moves the lock aside and runs a plain
 # apm install -g once more (never --update: apm 0.29.0 then deleted the deployed skills of our own plugins); any third-party package
 # whose commit or hash changed, unless the ref pins exactly the new commit, refuses the run. After apm succeeds, every skill (folder with a SKILL.md) and agent
 # file that was healthy before and is gone or broken now is a loss, unless one of our own packages dropped it at the selected ref
@@ -30,6 +34,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY=0 MIGRATE=0 NATIVE=1 REF=
 work="" txn=0 committed=0 swapped=0 had=0 bak="" dst="" removed=() pbak="" pdst="$HOME/.claude/plugins/installed_plugins.json"
 alock="$HOME/.apm/apm.lock.yaml" bkdir="" hadlock=0 lockmoved=0 accept=()
+sbase="${XDG_STATE_HOME:-}"; case "$sbase" in /*) sbase="${sbase%/}" ;; *) sbase="$HOME/.local/state" ;; esac   # XDG: relative means unset
+sdir="$sbase/plugly-toolkit"
 jrn="$HOME/.apm/.fleet-install.journal"
 die() { echo "fleet-install: $*" >&2; exit 1; }
 q() { printf '%q' "$1"; }   # shell-escape anything printed as a command to copy
@@ -348,8 +354,47 @@ tp_changes() {
 }
 
 # The content backup: the deployed skill and agent dirs of every target, the apm lock and the manifest, copied (cp -a) into one
-# dir under ~/.apm before anything changes. Its path is journaled first; "complete" is written last, so a half-made one is never used.
-drop_backup() { case "$bkdir" in "$HOME/.apm/.fleet-install-backup."?*) [ -L "$bkdir" ] || rm -rf -- "$bkdir" ;; esac; bkdir=""; }
+# dir under the state dir ($sdir, never ~/.apm: apm scans it) before anything changes. Its path is journaled first; "complete" is
+# written last, so a half-made one is never used.
+# own_bk <path>: a single-component backup dir name directly under the state dir
+own_bk() { local n="${1#"$sdir/fleet-install-backup."}"; [ "$n" != "$1" ] && [ -n "$n" ] && [[ "$n" != */* ]]; }
+# state_ok [1: create]: the state dir is not under ~/.apm or a harness config dir, and no component from $HOME (or from the XDG base
+# outside $HOME) down to it is a symlink or owned by someone else; with 1 the missing ones are made, mode 0700.
+state_ok() {
+  local make="${1:-0}" p rel c parts=()
+  case "$sdir/" in
+    "$HOME/.apm/"*|"$HOME/.claude/"*|"$HOME/.codex/"*|"$HOME/.copilot/"*|"$HOME/.gemini/"*|"$HOME/.config/opencode/"*|"$HOME/.agents/"*)
+      echo "fleet-install: the state dir $sdir is inside ~/.apm or a harness config dir; set XDG_STATE_HOME elsewhere" >&2; return 1 ;;
+  esac
+  case "$sdir" in "$HOME"/*) p="$HOME"; rel="${sdir#"$HOME"/}" ;; *) p="${sbase%/*}"; rel="${sbase##*/}/plugly-toolkit" ;; esac
+  IFS=/ read -ra parts <<<"$rel"
+  for c in "${parts[@]}"; do
+    p="$p/$c"
+    [ ! -L "$p" ] || { echo "fleet-install: $p is a symlink; refusing to keep backups there" >&2; return 1; }
+    if [ ! -e "$p" ]; then [ "$make" = 1 ] && mkdir -m 700 "$p" 2>/dev/null || return 1; fi
+    { [ -d "$p" ] && [ -O "$p" ]; } || { echo "fleet-install: $p is not a directory owned by you" >&2; return 1; }
+  done
+  [ "$make" = 0 ] || chmod 700 "$sdir"
+}
+drop_backup() { if own_bk "$bkdir" && [ -d "$bkdir" ] && [ ! -L "$bkdir" ]; then rm -rf -- "$bkdir"; fi; bkdir=""; }
+# keep_backup: after a good run the backup is the one kept for audit; the previous kept one (named by the last-backup pointer this
+# script wrote, and carrying our "kept" and "complete" markers) is moved into trash.<date>/ under the state dir, never deleted.
+keep_backup() {
+  local prev="" t trash ptr="$sdir/last-backup"
+  [ -n "$bkdir" ] || return 0
+  [ ! -L "$ptr" ] && [ -f "$ptr" ] && prev="$(head -1 "$ptr")"
+  if ! { : >"$bkdir/kept" && t="$(mktemp "$sdir/.last-backup.XXXXXX")" && printf '%s\n' "$bkdir" >"$t" && mv -f "$t" "$ptr"; }; then
+    echo "fleet-install: warning: could not record $bkdir as the kept backup; it stays there" >&2; bkdir=""; return 1
+  fi
+  echo "fleet-install: the backup is kept at $bkdir" >&2
+  if [ -n "$prev" ] && [ "$prev" != "$bkdir" ] && own_bk "$prev" && [ -d "$prev" ] && [ ! -L "$prev" ] && [ -f "$prev/kept" ] && [ -f "$prev/complete" ]; then
+    trash="$sdir/trash.$(date +%Y%m%d)"
+    { { [ -d "$trash" ] || mkdir -m 700 "$trash"; } && [ ! -L "$trash" ] && [ ! -e "$trash/${prev##*/}" ] && mv -- "$prev" "$trash/"; } 2>/dev/null \
+      && echo "fleet-install: the previous backup is moved to $trash/" >&2 \
+      || echo "fleet-install: warning: could not move the previous backup $prev aside; it stays there" >&2
+  fi
+  bkdir=""
+}
 unjournal_backup() { # remove the backup record(s); the plugin ids of a migrate run stay
   local t; [ -f "$jrn" ] || return 0
   t="$(mktemp "$jrn.XXXXXX")" || return 1
@@ -358,7 +403,8 @@ unjournal_backup() { # remove the backup record(s); the plugin ids of a migrate 
 }
 make_backup() {
   local kind dir t
-  bkdir="$(mktemp -d "$HOME/.apm/.fleet-install-backup.XXXXXX")" || { bkdir=""; return 1; }
+  state_ok 1 || return 1
+  bkdir="$(mktemp -d "$sdir/fleet-install-backup.XXXXXX")" || { bkdir=""; return 1; }
   printf 'backup lock=%s manifest=%s path=%s\n' "$hadlock" "$had" "$bkdir" >>"$jrn" || return 1
   printf 'lock=%s\nmanifest=%s\n' "$hadlock" "$had" >"$bkdir/meta" && cp "$slots" "$bkdir/slots" && mkdir "$bkdir/tree" || return 1
   while read -r kind dir t; do
@@ -399,7 +445,8 @@ recover_journal() {
   local line rb
   { [ -f "$jrn" ] && grep -q '^backup ' "$jrn"; } || return 0
   line="$(grep '^backup ' "$jrn" | tail -1)"; rb="${line#*path=}"
-  case "$rb" in "$HOME/.apm/.fleet-install-backup."?*) ;; *) die "the journal $jrn names a backup outside $HOME/.apm ($rb); remove that line by hand" ;; esac
+  own_bk "$rb" || die "the journal $jrn names a backup outside $sdir ($rb); remove that line by hand"
+  if [ -d "$rb" ] || [ -L "$rb" ]; then state_ok 0 || die "cannot trust $sdir; the journal and the backup are kept"; fi
   if [ -d "$rb" ] && [ ! -L "$rb" ]; then
     if [ -f "$rb/complete" ]; then
       echo "fleet-install: a previous run was killed after its backup; restoring from $rb" >&2
@@ -417,7 +464,7 @@ run_apm() { # <log>: no wrapping, rich wraps to $COLUMNS when output is piped an
 # --- 2. apm reads one manifest, ~/.apm/apm.yml: back everything up, remove doubled natives, swap it in, install, check ----
 src="$work/wrapper.yml" dst="$HOME/.apm/apm.yml"
 if [ "$DRY" = 1 ]; then
-  echo "+ back up the deployed skill and agent dirs, the apm lock and the manifest, install the wrapper pinned to $REF as $dst, then apm install -g,"
+  echo "+ back up the deployed skill and agent dirs, the apm lock and the manifest (into $sdir), install the wrapper pinned to $REF as $dst, then apm install -g,"
   echo "+ then check that no deployed skill or agent was lost (restoring the backup if one was)"
 else
   paths_ok || die "$dst, $alock, $jrn or $HOME/.apm is a symlink or a directory; refusing to replace it"
@@ -537,7 +584,7 @@ else
     keep="$(mktemp "$alock.bak-$(date +%Y%m%d%H%M%S).XXXXXX")" && cp -p "$bkdir/apm.lock.yaml" "$keep" && echo "fleet-install: the previous $alock is kept at $keep" >&2 \
       || echo "fleet-install: warning: could not keep the previous $alock; it is in $bkdir" >&2
   fi
-  drop_backup
+  keep_backup
 fi
 
 # --- 2b. Codex gets skills only (issue #330): move aside the toolkit agents an earlier run left in ~/.codex/agents ------------

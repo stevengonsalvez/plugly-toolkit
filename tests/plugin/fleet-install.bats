@@ -9,6 +9,8 @@ commit_fix() { git -C "$FIX" -c user.name=t -c user.email=t@t -c commit.gpgsign=
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"; mkdir -p "$HOME"
+  unset XDG_STATE_HOME
+  SD="$HOME/.local/state/plugly-toolkit"   # where the content backup lives
   STUBS="$BATS_TEST_TMPDIR/stubs"; mkdir -p "$STUBS"
   export CALLS="$BATS_TEST_TMPDIR/calls"; : >"$CALLS"
   export APM_PID="$BATS_TEST_TMPDIR/apm.pid"
@@ -294,7 +296,7 @@ one_apm_call() { [ "$(grep -c '^apm install' "$CALLS")" -eq 1 ]; }
   [ "$status" -eq 0 ]
   lock_new
   ! ls "$HOME"/.apm/apm.lock.yaml.bak-* 2>/dev/null
-  # the run leaves nothing behind: no backup dir, no journal
+  # the run leaves no journal and no backup under ~/.apm (the one kept for audit is in the state dir)
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
   [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
 }
@@ -758,6 +760,7 @@ deployed() { local p; for p in "$@"; do mkdir -p "$HOME/$(dirname "$p")"; echo "
   [ "$(tail -1 "$CALLS")" = "claude plugin install godmode@plugly-toolkit --scope user" ]
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
   [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
+  [ -z "$(ls -A "$SD" 2>/dev/null | grep fleet-install-backup)" ]   # a rolled-back run keeps no backup
 }
 
 @test "loss: a skill whose SKILL.md vanished counts as lost and is restored" {
@@ -920,7 +923,8 @@ deployed() { local p; for p in "$@"; do mkdir -p "$HOME/$(dirname "$p")"; echo "
 
 # killed_run <complete 1|0>: the state a SIGKILLed run leaves: a journaled backup, skills apm then deleted, a lock apm rewrote
 killed_run() {
-  local b="$HOME/.apm/.fleet-install-backup.abc123"
+  local b="$SD/fleet-install-backup.abc123"
+  mkdir -p -m 700 "$SD"
   mkdir -p "$b/tree/.claude/skills/spawn" "$HOME/.claude/skills"
   echo "orig skill" >"$b/tree/.claude/skills/spawn/SKILL.md"
   echo "skills .claude/skills claude" >"$b/slots"
@@ -938,7 +942,7 @@ killed_run() {
   [[ "$output" == *"killed"* ]]
   [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig skill" ]
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
-  [ ! -d "$HOME/.apm/.fleet-install-backup.abc123" ]
+  [ ! -d "$SD/fleet-install-backup.abc123" ]
 }
 
 @test "journal: the backup of a run killed while still copying is discarded, nothing is restored from it" {
@@ -947,16 +951,45 @@ killed_run() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"incomplete"* ]]
   [ ! -e "$HOME/.claude/skills/spawn" ]
-  [ ! -d "$HOME/.apm/.fleet-install-backup.abc123" ]
+  [ ! -d "$SD/fleet-install-backup.abc123" ]
 }
 
-@test "journal: a backup path outside ~/.apm is refused, nothing is deleted or restored" {
+@test "journal: a backup path outside the state dir is refused, nothing is deleted or restored" {
   mkdir -p "$HOME/.apm" "$BATS_TEST_TMPDIR/precious"; echo keep >"$BATS_TEST_TMPDIR/precious/f"
   printf 'backup lock=0 manifest=0 path=%s\n' "$BATS_TEST_TMPDIR/precious" >"$HOME/.apm/.fleet-install.journal"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   absent "^apm"
   [ "$(cat "$BATS_TEST_TMPDIR/precious/f")" = keep ]
+}
+
+@test "journal: a backup path under ~/.apm (the old location) is refused, nothing is restored or deleted" {
+  mkdir -p "$HOME/.apm/.fleet-install-backup.old/tree"; : >"$HOME/.apm/.fleet-install-backup.old/complete"
+  printf 'backup lock=0 manifest=0 path=%s\n' "$HOME/.apm/.fleet-install-backup.old" >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  [ -f "$HOME/.apm/.fleet-install-backup.old/complete" ]
+}
+
+@test "journal: a backup path with a subpath or a .. under the state dir is refused" {
+  mkdir -p -m 700 "$SD/fleet-install-backup.x/sub" "$HOME/.apm"
+  for bad in "$SD/fleet-install-backup.x/sub" "$SD/fleet-install-backup.x/../../elsewhere"; do
+    printf 'backup lock=0 manifest=0 path=%s\n' "$bad" >"$HOME/.apm/.fleet-install.journal"
+    run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    absent "^apm"
+  done
+  [ -d "$SD/fleet-install-backup.x/sub" ]
+}
+
+@test "journal: a symlinked state dir is refused when a killed run's backup is to be restored" {
+  mkdir -p "$HOME/.apm" "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.local/state"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$SD"
+  printf 'backup lock=0 manifest=0 path=%s\n' "$SD/fleet-install-backup.abc123" >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
 }
 
 @test "journal: the backup path is journaled before the dirs are copied" {
@@ -1039,4 +1072,136 @@ EOF
   [ -f "$d/code-reviewer.toml" ]
   bk=("$HOME"/.codex/agents.toolkit-removed-*)
   [ ! -e "${bk[0]}" ]
+}
+
+# --- where the backup lives, and the one kept for audit ------------------------------------------------------------------
+
+# the dir of every run's content backup, and the paths a harness or apm may scan
+bk_dirs() { ls -d "$SD"/fleet-install-backup.* 2>/dev/null; }
+scanned_dirs() { printf '%s\n' "$HOME/.apm" "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.gemini" "$HOME/.config/opencode" "$HOME/.agents"; }
+
+@test "backup: lives in the state dir, mode 0700, never under ~/.apm or a harness config dir" {
+  seed_lock; mkdir -p "$HOME/.claude/skills/spawn"; echo orig >"$HOME/.claude/skills/spawn/SKILL.md"
+  cat >"$STUBS/apm" <<'STUB'
+#!/usr/bin/env bash
+echo "apm $*" >>"$CALLS"
+line="$(grep '^backup ' "$HOME/.apm/.fleet-install.journal")" && b="${line#*path=}"
+echo "journaled-path $b" >>"$CALLS"
+echo "mode $(stat -c %a "$b" 2>/dev/null || stat -f %Lp "$b") $(stat -c %a "$(dirname "$b")" 2>/dev/null || stat -f %Lp "$(dirname "$b")")" >>"$CALLS"
+echo lock-v2 >"$HOME/.apm/apm.lock.yaml"
+exit 0
+STUB
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  b="$(sed -n 's/^journaled-path //p' "$CALLS")"
+  [[ "$b" == "$SD/fleet-install-backup."* ]]
+  grep -q '^mode 700 700$' "$CALLS"
+  # the path is under no dir apm or a harness reads
+  while IFS= read -r d; do [[ "$b/" != "$d/"* ]]; done < <(scanned_dirs)
+  # nothing named like a backup sits under any of them, before or after the run
+  while IFS= read -r d; do [ -z "$(find "$d" -name '*fleet-install-backup*' 2>/dev/null)" ]; done < <(scanned_dirs)
+}
+
+@test "backup: XDG_STATE_HOME moves it; a relative one is ignored" {
+  export XDG_STATE_HOME="$BATS_TEST_TMPDIR/xdg"; mkdir -p "$XDG_STATE_HOME"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(ls -d "$XDG_STATE_HOME"/plugly-toolkit/fleet-install-backup.* | wc -l)" -eq 1 ]
+  [ -z "$(bk_dirs)" ]
+  export XDG_STATE_HOME="relative/state"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(bk_dirs | wc -l)" -eq 1 ]
+}
+
+@test "backup: a state dir inside ~/.apm or a harness config dir is refused before anything changes" {
+  for d in "$HOME/.apm/state" "$HOME/.claude" "$HOME/.config/opencode/x" "$HOME/.agents"; do
+    : >"$CALLS"
+    XDG_STATE_HOME="$d" run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    absent "^apm"
+  done
+}
+
+@test "backup: a symlinked parent of the state dir is refused before anything changes" {
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere"; ln -s "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.local"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/elsewhere")" ]
+}
+
+@test "backup: a symlinked state dir itself is refused before anything changes" {
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.local/state"; ln -s "$BATS_TEST_TMPDIR/elsewhere" "$SD"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "^apm"
+  [ -z "$(ls -A "$BATS_TEST_TMPDIR/elsewhere")" ]
+}
+
+@test "backup: the last good run's backup is kept, complete and marked, and the journal is gone" {
+  seed_lock
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(bk_dirs | wc -l)" -eq 1 ]
+  b="$(bk_dirs)"
+  [ -f "$b/complete" ] && [ -f "$b/kept" ]
+  [ "$(cat "$SD/last-backup")" = "$b" ]
+  grep -q 'sha256:own1' "$b/apm.lock.yaml"   # it holds what the run replaced
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "backup rotation: a new good run moves the previous kept backup into a dated trash dir, nothing is deleted" {
+  seed_lock
+  run "$FI" --ref $SHA --plugins none; [ "$status" -eq 0 ]
+  first="$(bk_dirs)"; echo precious >"$first/audit-note"
+  run "$FI" --ref $SHA --plugins none; [ "$status" -eq 0 ]
+  [ "$(bk_dirs | wc -l)" -eq 1 ]
+  second="$(bk_dirs)"; [ "$second" != "$first" ]
+  [ "$(cat "$SD/last-backup")" = "$second" ]
+  [ ! -e "$first" ]
+  moved="$SD/trash.$(date +%Y%m%d)/${first##*/}"
+  [ -f "$moved/complete" ] && [ "$(cat "$moved/audit-note")" = precious ]
+  [ "$(stat -c %a "$SD/trash.$(date +%Y%m%d)" 2>/dev/null || stat -f %Lp "$SD/trash.$(date +%Y%m%d)")" = 700 ]
+  run "$FI" --ref $SHA --plugins none; [ "$status" -eq 0 ]
+  [ "$(bk_dirs | wc -l)" -eq 1 ]
+  [ "$(ls "$SD/trash.$(date +%Y%m%d)" | wc -l)" -eq 2 ]
+}
+
+@test "backup rotation: a failed run keeps the last good backup where it is, and keeps none of its own" {
+  seed_lock
+  run "$FI" --ref $SHA --plugins none; [ "$status" -eq 0 ]
+  first="$(bk_dirs)"
+  APM_MODE=fail run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ "$(bk_dirs)" = "$first" ]
+  [ "$(cat "$SD/last-backup")" = "$first" ]
+  [ -f "$first/complete" ]
+  [ ! -e "$SD/trash.$(date +%Y%m%d)" ]
+}
+
+@test "backup rotation: only what the pointer and our marker name is moved; a look-alike dir is left alone" {
+  seed_lock
+  mkdir -p -m 700 "$SD/fleet-install-backup.foreign"; : >"$SD/fleet-install-backup.foreign/complete"   # no kept marker, not the pointer
+  run "$FI" --ref $SHA --plugins none; [ "$status" -eq 0 ]
+  [ -d "$SD/fleet-install-backup.foreign" ]
+  # a pointer to a dir without our marker, to a path outside the state dir, and to a symlink: none is moved
+  mkdir -p "$BATS_TEST_TMPDIR/outside"; : >"$BATS_TEST_TMPDIR/outside/complete"; : >"$BATS_TEST_TMPDIR/outside/kept"
+  ln -s "$BATS_TEST_TMPDIR/outside" "$SD/fleet-install-backup.link"
+  for ptr in "$SD/fleet-install-backup.foreign" "$BATS_TEST_TMPDIR/outside" "$SD/fleet-install-backup.link"; do
+    echo "$ptr" >"$SD/last-backup"
+    run "$FI" --ref $SHA --plugins none; [ "$status" -eq 0 ]
+  done
+  [ -d "$SD/fleet-install-backup.foreign" ] && [ -f "$BATS_TEST_TMPDIR/outside/kept" ] && [ -L "$SD/fleet-install-backup.link" ]
+  [ ! -e "$SD/trash.$(date +%Y%m%d)" ]
+}
+
+@test "recovery: a killed run is restored from the state dir, and its backup is not kept for audit" {
+  mkdir -p "$HOME/.apm"; killed_run 1
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig skill" ]
+  [ ! -d "$SD/fleet-install-backup.abc123" ]
+  [ "$(bk_dirs | wc -l)" -eq 1 ]   # only this run's own backup is kept
+  [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
 }
