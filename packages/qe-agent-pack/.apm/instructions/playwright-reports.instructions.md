@@ -19,4 +19,4 @@ jq -r '.suites[].specs[] | "\(.title): \(.ok)"' playwright-results.json
 ```
 
 Source: `general-rules/no-playwright-show-report-rule.mdc` (tag `archive/pre-apm-cleanup`) and
-`copilot/AGENTS.md` (Background Process Management).
+`baselines/copilot/AGENTS.md` (Background Process Management).
