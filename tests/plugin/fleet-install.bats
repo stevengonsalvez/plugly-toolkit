@@ -22,18 +22,35 @@ if [ "$*" = "install -g" ]; then
   echo "apm-env COLUMNS=$COLUMNS TERM=$TERM NO_COLOR=$NO_COLOR" >>"$CALLS"
   if [ -e "$LOCK" ]; then echo "apm-lock present" >>"$CALLS"; else echo "apm-lock absent" >>"$CALLS"; fi
 fi
+# apm skill dirs: a real copy of each path in APM_DEPLOY (relative to HOME), over whatever is there (a link included)
+deploy() { for p in ${APM_DEPLOY:-}; do rm -rf "${HOME:?}/$p"; mkdir -p "$HOME/$p"; echo "# deployed" >"$HOME/$p/SKILL.md"; done; }
+# what a killed or failing apm leaves behind: a hook entry merged into settings.json, MCP servers into ~/.claude.json (which the
+# harness also rewrites itself: numStartups), more text into the files in APM_TOUCH, the skills in APM_REMOVE gone, a new lock
+merge_configs() {
+  mkdir -p "$HOME/.claude"; f="$HOME/.claude/settings.json"; [ -f "$f" ] || echo '{}' >"$f"
+  jq '.hooks.SessionStart += [{"hooks":[{"type":"command","command":"apm-hook"}]}]' "$f" >"$f.n" && cat "$f.n" >"$f" && rm -f "$f.n"
+  f="$HOME/.claude.json"; [ -f "$f" ] || echo '{}' >"$f"
+  jq '.mcpServers.context7={command:"npx"} | .numStartups=99' "$f" >"$f.n" && mv "$f.n" "$f"
+  for p in ${APM_TOUCH:-}; do mkdir -p "$(dirname "$HOME/$p")"; echo "apm wrote" >>"$HOME/$p"; done
+  for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
+  deploy
+  printf 'lockfile_version: "1"\ndependencies: []\n# apm-new\n' >"$LOCK"
+}
 # a good run: apm rewrites its lock, and its stale cleanup deletes the paths (relative to HOME) in APM_REMOVE
 good() {
   # a lock like apm's: our own package changed its hash, the third-party one keeps its commit and (unless a test says otherwise) its hash
   printf 'lockfile_version: "1"\ndependencies:\n- repo_url: stevengonsalvez/plugly-toolkit\n  resolved_commit: aaa\n  content_hash: sha256:own2\n- repo_url: vercel-labs/agent-skills\n  resolved_commit: %s\n  content_hash: %s\n' \
     "${APM_TP_COMMIT:-ccc}" "${APM_TP_HASH:-sha256:tp1}" >"$LOCK"
   for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
+  deploy
   for p in ${APM_DANGLE:-}; do rm -rf "${HOME:?}/$p"; ln -s /nonexistent-fleet-install-target "$HOME/$p"; done
   exit 0
 }
 case "${APM_MODE:-ok}" in
   ok) good ;;
   fail) echo "[x] boom"; exit 1 ;;
+  hook-fail) merge_configs; echo "[x] boom"; exit 1 ;;
+  hook-hang) merge_configs; echo $$ >"$APM_PID"; exec sleep 30 ;;
   hang) echo $$ >"$APM_PID"; exec sleep 30 ;;
   mismatch-root)
     [ -e "$LOCK" ] || good
@@ -70,6 +87,16 @@ case "$1 $2" in
     [ "${LIST_MODE:-ok}" = garbage ] && { echo 'not json'; exit 0; }
     [ "${LIST_MODE:-ok}" = object ] && { echo '{"id":"x"}'; exit 0; }
     cat "$PLUGIN_LIST" 2>/dev/null || echo '[]' ;;
+  "plugin install")
+    [ "$3" = "${INSTALL_FAIL:-}" ] && exit 1
+    if [ -n "${INSTALL_SLOW:-}" ]; then   # lets a test signal the run in the middle of a reinstall
+      [ -e "$HOME/.apm/.fleet-install.journal" ] && echo "journal-present-at-install $3" >>"$CALLS"
+      echo $$ >>"$BATS_TEST_TMPDIR/install.pids"; : >"$BATS_TEST_TMPDIR/install.started"
+      sleep "$INSTALL_SLOW"
+    fi
+    [ "$3" = "${INSTALL_NOOP:-}" ] && exit 0   # claims success and installs nothing
+    [ -s "$PLUGIN_LIST" ] || echo '[]' >"$PLUGIN_LIST"
+    jq --arg id "$3" '. + [{id:$id,scope:"user",installPath:"",projectPath:""}]' "$PLUGIN_LIST" >"$PLUGIN_LIST.new" && mv "$PLUGIN_LIST.new" "$PLUGIN_LIST" ;;
   "plugin uninstall")
     # intent must already be journaled when claude runs
     grep -qx "$3" "$HOME/.apm/.fleet-install.journal" 2>/dev/null && echo "journaled $3" >>"$CALLS"
@@ -236,7 +263,7 @@ seed_installed() { mkdir -p "$HOME/.claude/plugins"; echo '{"plugins":{"keep":"m
   native_plugin godmode@plugly-toolkit
   APM_MODE=fail run "$FI" --ref $SHA --migrate-native
   [ "$status" -ne 0 ]
-  [ "$(tail -1 "$CALLS")" = "claude plugin install godmode@plugly-toolkit --scope user" ]
+  [ "$(grep '^claude plugin install' "$CALLS" | tail -1)" = "claude plugin install godmode@plugly-toolkit --scope user" ]
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
 }
 
@@ -679,15 +706,6 @@ SKILL_ONLY="illustration@plugly-toolkit beads@beads-marketplace debug-bridge@age
   absent "claude plugin install cloudflare"
 }
 
-@test "a journal left by a killed run blocks the next migrate run before anything is uninstalled" {
-  seed_installed; mkdir -p "$HOME/.apm"; echo "cloudflare@cloudflare" >"$HOME/.apm/.fleet-install.journal"
-  add_native beads@beads-marketplace user 0
-  run "$FI" --ref $SHA --migrate-native
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"cloudflare@cloudflare"*"claude plugin install <id> --scope user"* ]]
-  absent "claude plugin uninstall"; absent "^apm"
-}
-
 @test "no backup is published and nothing is uninstalled when the backup cannot be written" {
   seed_installed; add_native cloudflare@cloudflare user 0
   chmod 555 "$HOME/.claude/plugins"
@@ -757,7 +775,7 @@ deployed() { local p; for p in "$@"; do mkdir -p "$HOME/$(dirname "$p")"; echo "
   [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig .claude/skills/spawn/SKILL.md" ]   # the deleted skill is back, with its content
   lock_old
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: previous" ]
-  [ "$(tail -1 "$CALLS")" = "claude plugin install godmode@plugly-toolkit --scope user" ]
+  [ "$(grep '^claude plugin install' "$CALLS" | tail -1)" = "claude plugin install godmode@plugly-toolkit --scope user" ]
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
   [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
   [ -z "$(ls -A "$SD" 2>/dev/null | grep fleet-install-backup)" ]   # a rolled-back run keeps no backup
@@ -1204,4 +1222,312 @@ STUB
   [ ! -d "$SD/fleet-install-backup.abc123" ]
   [ "$(bk_dirs | wc -l)" -eq 1 ]   # only this run's own backup is kept
   [ -z "$(ls -A "$HOME/.apm" | grep fleet-install-backup)" ]
+}
+
+# --- hardening: a rollback or a recovery that is signalled, hook and config files, native reinstall, per-skill links ---------
+
+# start_bg <env assignments...>: run the script in the background, output to $BATS_TEST_TMPDIR/out, its pid in $pid
+# wait_for <file>: until the file exists (a stub reached the step a test wants to signal)
+wait_for() { local _; for _ in $(seq 150); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1; }
+# signal_run <sig>: a group-wide kill: the script and the claude stub it is waiting for
+signal_run() { kill -"$1" "$pid"; kill -"$1" $(cat "$BATS_TEST_TMPDIR/install.pids") 2>/dev/null || true; }
+plugin_ids() { jq -r '.[].id' "$PLUGIN_LIST" | sort | tr '\n' ' '; }
+
+@test "signal: TERM, INT or HUP during rollback is ignored: every native is reinstalled, the dirs restored, the journal there until then" {
+  for sig in TERM INT HUP; do
+    rm -rf "$HOME" "$BATS_TEST_TMPDIR/install."* "$SD"; mkdir -p "$HOME"; : >"$CALLS"; rm -f "$PLUGIN_LIST"
+    seed_installed; seed_lock; echo "name: previous" >"$HOME/.apm/apm.yml"
+    add_native cloudflare@cloudflare user 0; add_native beads@beads-marketplace user 0
+    deployed .claude/skills/spawn/SKILL.md
+    INSTALL_SLOW=1 APM_MODE=hook-fail APM_REMOVE=".claude/skills/spawn" "$FI" --ref $SHA --migrate-native >"$BATS_TEST_TMPDIR/out" 2>&1 &
+    pid=$!
+    wait_for "$BATS_TEST_TMPDIR/install.started"       # the first reinstall is running: rollback is under way
+    signal_run "$sig"
+    status=0; wait "$pid" || status=$?
+    [ "$status" -ne 0 ]                                   # apm failed; the run is still reported as failed
+    [ "$(plugin_ids)" = "beads@beads-marketplace cloudflare@cloudflare " ]   # BOTH came back, the second one after the signal
+    [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig .claude/skills/spawn/SKILL.md" ]
+    [ "$(grep -c '^journal-present-at-install' "$CALLS")" -eq 2 ]        # the journal outlived each reinstall ...
+    [ ! -e "$HOME/.apm/.fleet-install.journal" ]                          # ... and is gone once all of it succeeded
+    grep -q "restored the deployed skills" "$BATS_TEST_TMPDIR/out"
+  done
+}
+
+@test "signal: TERM during the journal recovery of a killed run is ignored: the restore and the reinstall finish, then the run goes on" {
+  mkdir -p "$HOME/.apm"; killed_run 1
+  echo "cloudflare@cloudflare" >>"$HOME/.apm/.fleet-install.journal"
+  echo '[]' >"$PLUGIN_LIST"
+  INSTALL_SLOW=1 "$FI" --ref $SHA --plugins none >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for "$BATS_TEST_TMPDIR/install.started"
+  signal_run TERM
+  status=0; wait "$pid" || status=$?
+  [ "$status" -eq 0 ]
+  [ "$(plugin_ids)" = "cloudflare@cloudflare " ]
+  [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig skill" ]
+  grep -q '^journal-present-at-install cloudflare@cloudflare' "$CALLS"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  grep -q "^apm install -g$" "$CALLS"
+}
+
+# every file apm 0.29.0 merges into at user scope, with content a user could have
+seed_configs() {
+  mkdir -p "$HOME/.claude/hooks/pkg" "$HOME/.codex" "$HOME/.gemini/config" "$HOME/.copilot/hooks" "$HOME/.config/opencode"
+  echo '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}' >"$HOME/.claude/settings.json"
+  echo '{"mcpServers":{"mine":{"command":"x"}},"numStartups":3,"projects":{"/p":{}}}' >"$HOME/.claude.json"
+  echo "echo mine" >"$HOME/.claude/hooks/pkg/run.sh"
+  echo '{"hooks":{}}' >"$HOME/.codex/hooks.json"; printf '[mcp_servers.mine]\ncommand = "x"\n' >"$HOME/.codex/config.toml"
+  echo '{"mcpServers":{}}' >"$HOME/.gemini/settings.json"; echo '{"mcpServers":{"m":{}}}' >"$HOME/.gemini/config/mcp_config.json"
+  echo '{"hooks":{}}' >"$HOME/.copilot/hooks/mine.json"; echo '{"mcpServers":{}}' >"$HOME/.copilot/mcp-config.json"
+  echo '{"mcp":{}}' >"$HOME/.config/opencode/opencode.json"
+}
+CFG_FILES=".claude/settings.json .claude/hooks/pkg/run.sh .codex/hooks.json .codex/config.toml .gemini/settings.json .gemini/config/mcp_config.json .copilot/hooks/mine.json .copilot/mcp-config.json .config/opencode/opencode.json"
+cfg_sums() { local f; for f in $CFG_FILES; do cksum <"$HOME/$f"; done; }
+
+@test "configs: apm fails after merging hooks and MCP servers: every hook and config file is byte-identical afterwards" {
+  seed_configs; seed_lock
+  before="$(cfg_sums)"; mcp_before="$(jq -S .mcpServers "$HOME/.claude.json")"
+  APM_MODE=hook-fail APM_TOUCH="$CFG_FILES .claude/hooks/new.sh .copilot/hooks/pkg-hooks.json" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ "$(cfg_sums)" = "$before" ]
+  [ "$(jq -S .mcpServers "$HOME/.claude.json")" = "$mcp_before" ]
+  ! grep -q apm-hook "$HOME/.claude/settings.json"
+  lock_old
+}
+
+@test "configs: ~/.claude.json gets back only its mcpServers; what the harness wrote meanwhile stays" {
+  seed_configs; seed_lock
+  APM_MODE=hook-fail run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ "$(jq -c .mcpServers "$HOME/.claude.json")" = '{"mine":{"command":"x"}}' ]
+  [ "$(jq .numStartups "$HOME/.claude.json")" = 99 ]
+  [ "$(jq -c .projects "$HOME/.claude.json")" = '{"/p":{}}' ]
+}
+
+@test "configs: files that did not exist before are removed again; an absent mcpServers key is removed" {
+  seed_lock; echo '{"numStartups":3}' >"$HOME/.claude.json"
+  APM_MODE=hook-fail APM_TOUCH=".codex/hooks.json .gemini/settings.json" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ ! -e "$HOME/.claude/settings.json" ] && [ ! -e "$HOME/.codex/hooks.json" ] && [ ! -e "$HOME/.gemini/settings.json" ]
+  [ "$(jq -c . "$HOME/.claude.json")" = '{"numStartups":99}' ]
+}
+
+@test "configs: a symlinked settings.json is saved by content and restored through its link, which stays" {
+  seed_lock; mkdir -p "$HOME/.claude" "$HOME/dotfiles"
+  echo '{"theme":"dark"}' >"$HOME/dotfiles/settings.json"; ln -s "$HOME/dotfiles/settings.json" "$HOME/.claude/settings.json"
+  APM_MODE=hook-fail run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -L "$HOME/.claude/settings.json" ]
+  [ "$(cat "$HOME/dotfiles/settings.json")" = '{"theme":"dark"}' ]
+}
+
+@test "configs: a good run keeps what apm merged and leaves the configs alone" {
+  seed_configs
+  APM_MODE=hook-fail run "$FI" --ref $SHA --plugins none; [ "$status" -ne 0 ]
+  seed_configs; : >"$CALLS"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .theme "$HOME/.claude/settings.json")" = '"dark"' ]
+}
+
+@test "configs: a run SIGKILLed after apm merged its hooks is undone at the next start: settings.json is byte-identical" {
+  seed_configs; seed_lock
+  before="$(cfg_sums)"
+  APM_MODE=hook-hang APM_TOUCH="$CFG_FILES" "$FI" --ref $SHA --plugins none >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for "$APM_PID"
+  grep -q apm-hook "$HOME/.claude/settings.json"            # apm had written its hook before the kill
+  kill -KILL "$pid"; kill -KILL "$(cat "$APM_PID")"; wait "$pid" 2>/dev/null || true
+  [ -e "$HOME/.apm/.fleet-install.journal" ]
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"a previous run was killed after its backup; restoring"* ]]
+  [ "$(cfg_sums)" = "$before" ]
+  ! grep -q apm-hook "$HOME/.claude/settings.json"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "natives: a rollback whose reinstall installs nothing fails loudly, names the plugin and keeps the journal and the backup" {
+  seed_installed; seed_lock
+  add_native cloudflare@cloudflare user 0; add_native beads@beads-marketplace user 0
+  INSTALL_NOOP=beads@beads-marketplace APM_MODE=fail run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"NOT INSTALLED"*"beads@beads-marketplace"* ]]
+  [[ "$output" == *"claude plugin install beads@beads-marketplace --scope user"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  [[ "$output" != *"NOT INSTALLED after the reinstall: cloudflare"* ]]
+  grep -qx 'beads@beads-marketplace' "$HOME/.apm/.fleet-install.journal"
+  grep -q '^backup ' "$HOME/.apm/.fleet-install.journal"
+  [ -n "$(ls "$SD" | grep fleet-install-backup)" ]
+  [ "$(plugin_ids)" = "cloudflare@cloudflare " ]
+}
+
+@test "natives: a reinstall that fails is named, fails the run and keeps the journal; the next run finishes the job first" {
+  seed_installed; seed_lock
+  add_native cloudflare@cloudflare user 0
+  INSTALL_FAIL=cloudflare@cloudflare APM_MODE=fail run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not reinstall cloudflare@cloudflare"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  [ -s "$HOME/.apm/.fleet-install.journal" ]
+  : >"$CALLS"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q "^claude plugin install cloudflare@cloudflare --scope user" "$CALLS"
+  [ "$(plugin_ids)" = "cloudflare@cloudflare " ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "natives: a rollback that reinstalls everything verifies against the listing and clears the journal" {
+  seed_installed; seed_lock
+  add_native cloudflare@cloudflare user 0; add_native beads@beads-marketplace user 0
+  APM_MODE=fail run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [ "$(plugin_ids)" = "beads@beads-marketplace cloudflare@cloudflare " ]
+  [ "$(grep -c '^claude plugin list' "$CALLS")" -ge 3 ]   # at the start, before the reinstall, and the check after it
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "journal: plugins a killed run uninstalled are installed again at the next start, before anything else" {
+  seed_installed; mkdir -p "$HOME/.apm"; printf 'cloudflare@cloudflare\nbeads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
+  echo '[]' >"$PLUGIN_LIST"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(plugin_ids)" = "beads@beads-marketplace cloudflare@cloudflare " ]
+  [ "$(grep -n 'plugin install cloudflare' "$CALLS" | head -1 | cut -d: -f1)" -lt "$(grep -n '^apm install -g$' "$CALLS" | head -1 | cut -d: -f1)" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "journal: ids that are installed already are a no-op: nothing is installed, the journal is cleared, the run goes on" {
+  mkdir -p "$HOME/.apm"; printf 'cloudflare@cloudflare\nbeads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
+  add_native cloudflare@cloudflare user 0; add_native beads@beads-marketplace user 0
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  absent "claude plugin install"; absent "claude plugin uninstall"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  grep -q "^apm install -g$" "$CALLS"
+}
+
+@test "journal: a plugin that cannot be installed again stops the run before apm, names it and keeps the journal" {
+  mkdir -p "$HOME/.apm"; printf 'cloudflare@cloudflare\n' >"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
+  INSTALL_NOOP=cloudflare@cloudflare run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cloudflare@cloudflare"*"claude plugin install"* ]]
+  absent "^apm"; absent "claude plugin uninstall"
+  grep -qx 'cloudflare@cloudflare' "$HOME/.apm/.fleet-install.journal"
+}
+
+@test "journal: a line that is not a plugin id is refused, nothing is installed" {
+  mkdir -p "$HOME/.apm"; printf -- '--scope=evil\n' >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  absent "claude plugin install"; absent "^apm"
+  [ -s "$HOME/.apm/.fleet-install.journal" ]
+}
+
+# a per-skill link as an earlier skills installer made it: ~/.<harness>/skills/<name> -> ../../.agents/skills/<name>
+agents_skill() { mkdir -p "$HOME/.agents/skills/$1"; echo "# deployed" >"$HOME/.agents/skills/$1/SKILL.md"; }
+skill_link() { mkdir -p "$HOME/$1"; ln -s "../../.agents/skills/$2" "$HOME/$1/$2"; }
+
+@test "links: a per-skill link to exactly ~/.agents/skills/<name> is moved aside so apm deploys its copy; the agents dir is untouched" {
+  seed_lock; agents_skill foo; agents_skill bar; skill_link .claude/skills foo; skill_link .codex/skills foo; skill_link .claude/skills bar
+  echo 'own' >"$HOME/.agents/skills/foo/notes.txt"
+  APM_DEPLOY=".claude/skills/foo .claude/skills/bar .codex/skills/foo" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"3 per-skill link(s)"* ]]
+  for l in .claude/skills/foo .claude/skills/bar .codex/skills/foo; do [ -d "$HOME/$l" ] && [ ! -L "$HOME/$l" ]; done   # apm's own copies
+  [ "$(cat "$HOME/.agents/skills/foo/notes.txt")" = own ]
+  one_apm_call
+}
+
+@test "links: the links are gone when apm runs, and the backup holds them as links" {
+  seed_lock; agents_skill foo; skill_link .claude/skills foo
+  cat >"$STUBS/apm" <<'APM'
+#!/usr/bin/env bash
+echo "apm $*" >>"$CALLS"
+[ -e "$HOME/.claude/skills/foo" ] || [ -L "$HOME/.claude/skills/foo" ] && echo "link-still-there" >>"$CALLS"
+b="$(ls -d "$HOME"/.local/state/plugly-toolkit/fleet-install-backup.* | head -1)"
+[ -L "$b/tree/.claude/skills/foo" ] && echo "backup-has-link" >>"$CALLS"
+echo lock-v2 >"$HOME/.apm/apm.lock.yaml"; exit 0
+APM
+  APM_MODE=ok run "$FI" --ref $SHA --plugins none
+  absent "link-still-there"; grep -q '^backup-has-link$' "$CALLS"
+}
+
+@test "links: apm fails after deploying its copy over a link: the link is back, as a link with its text, not a copy of the content" {
+  seed_lock; agents_skill foo; skill_link .claude/skills foo; skill_link .codex/skills foo
+  APM_MODE=hook-fail APM_DEPLOY=".claude/skills/foo .codex/skills/foo" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  for d in .claude/skills .codex/skills; do
+    [ -L "$HOME/$d/foo" ]
+    [ "$(readlink "$HOME/$d/foo")" = "../../.agents/skills/foo" ]
+  done
+  [ -f "$HOME/.claude/skills/foo/SKILL.md" ]
+}
+
+@test "links: a link whose skill apm does not deploy is put back after a good run, and is no loss; the deployed one stays apm's copy" {
+  seed_lock; agents_skill foo; agents_skill mine; skill_link .claude/skills foo; skill_link .claude/skills mine
+  APM_DEPLOY=".claude/skills/foo" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1 link(s) to ~/.agents/skills put back"* ]]
+  [ -d "$HOME/.claude/skills/foo" ] && [ ! -L "$HOME/.claude/skills/foo" ]
+  [ -L "$HOME/.claude/skills/mine" ] && [ "$(readlink "$HOME/.claude/skills/mine")" = "../../.agents/skills/mine" ]
+  [[ "$output" != *"LOSS"* ]]
+}
+
+@test "links: any other symlink in a deploy dir refuses the run before apm, naming it, and changes nothing" {
+  seed_lock; agents_skill foo; mkdir -p "$HOME/elsewhere/mine" "$HOME/.claude/skills"
+  ln -s "$HOME/elsewhere/mine" "$HOME/.claude/skills/mine"                 # a real dir somewhere else
+  ln -s ../../.agents/skills/foo "$HOME/.claude/skills/other-name"          # exactly-the-agents-dir, but another name
+  ln -s /nonexistent-target "$HOME/.claude/skills/dangling"
+  skill_link .claude/skills foo
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  for n in mine other-name dangling; do [[ "$output" == *".claude/skills/$n ->"* ]]; done
+  [[ "$output" == *"3 other symlink(s)"* ]]
+  absent "^apm"
+  [ -L "$HOME/.claude/skills/foo" ] && [ -L "$HOME/.claude/skills/mine" ]    # nothing was moved
+  lock_old
+  [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "links: a link to an agents-dir entry that is itself a symlink, or a link inside ~/.agents/skills, is not exactly the agents dir: refused" {
+  seed_lock; mkdir -p "$HOME/repo/foo" "$HOME/.agents/skills"; echo "# s" >"$HOME/repo/foo/SKILL.md"
+  ln -s "$HOME/repo/foo" "$HOME/.agents/skills/foo"                         # .agents/skills/foo -> a repo
+  skill_link .claude/skills foo
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *".claude/skills/foo ->"* ]] && [[ "$output" == *".agents/skills/foo ->"* ]]
+  absent "^apm"
+}
+
+@test "links: a --dry-run lists both kinds with their counts and changes nothing" {
+  seed_lock; agents_skill foo; agents_skill bar; skill_link .claude/skills foo; skill_link .claude/skills bar
+  mkdir -p "$HOME/elsewhere/mine"; ln -s "$HOME/elsewhere/mine" "$HOME/.claude/skills/mine"
+  run "$FI" --ref $SHA --dry-run --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"2 per-skill link(s)"*"would be moved into the backup"* ]]
+  [[ "$output" == *"~/.claude/skills/foo -> ../../.agents/skills/foo"* ]]
+  [[ "$output" == *"1 other symlink(s)"* ]]
+  [[ "$output" == *"~/.claude/skills/mine -> $HOME/elsewhere/mine"* ]]
+  [[ "$output" == *"a real run would stop here"* ]]
+  [ -L "$HOME/.claude/skills/foo" ] && [ -L "$HOME/.claude/skills/bar" ]
+  absent "^apm"; [ ! -e "$SD" ]
+}
+
+@test "links: a --dry-run with only per-skill links lists them and does not claim to stop" {
+  seed_lock; agents_skill foo; skill_link .claude/skills foo
+  run "$FI" --ref $SHA --dry-run --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"1 per-skill link(s)"* ]]
+  [[ "$output" != *"other symlink"* ]] && [[ "$output" != *"a real run would stop here"* ]]
+}
+
+@test "links: a --dry-run says what a journal left by a killed run would trigger" {
+  mkdir -p "$HOME/.apm"; echo "cloudflare@cloudflare" >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --dry-run --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"first finish what the journal"* ]]
+  [ -s "$HOME/.apm/.fleet-install.journal" ]
 }
