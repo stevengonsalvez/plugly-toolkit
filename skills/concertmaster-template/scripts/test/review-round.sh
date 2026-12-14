@@ -226,6 +226,14 @@ rm -f "$F"; cp "$ROOT/real-record" "$F"
 N="$(lines)"
 for w in 1 2; do ( for i in 1 2 3 4 5; do PATH="$ROOT/bsdbin:$PATH" "$R" acme-app "4$w$i" "$(h 1)" --round 1 >/dev/null 2>&1 || echo "failed $w$i"; done ) > "$ROOT/rcont.$w" & done; wait
 check "two BSD starts at once: all 10 rounds recorded, none failed, no lock left" '[ ! -s "$ROOT/rcont.1" ] && [ ! -s "$ROOT/rcont.2" ] && [ "$(lines)" = "$((N + 10))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+# a dead breaker's aside pid in a lock folder that cannot be written: the heal fails and the start is refused after the tries,
+# never spun on
+DB="$(sh -c 'echo $$')"; DO="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO" > "$F.lock/pid.stale.$DB.1"; chmod 500 "$F.lock"
+if [ -w "$F.lock" ]; then echo "SKIP the unwritable lock folder case: this user can write a mode 500 folder"; else
+  timeout 60 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 942 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
+  check "a lock folder that cannot be written, holding only a dead breaker's aside pid, is refused after the tries (exit 1, not spun on)" '[ "$A" = 1 ]'
+fi
+chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

@@ -155,6 +155,14 @@ check "a BSD mv whose message is in capitals is still read as BSD and the write 
 # two BSD writers at once, 10 writes each: every key is stored and no lock folder is left
 for w in a b; do ( for i in 1 2 3 4 5 6 7 8 9 10; do PATH="$ROOT/bsdbin:$PATH" "$S" set "pins.c$w$i" 1 >/dev/null 2>&1 || echo "failed $w$i"; done ) > "$ROOT/cont.$w" & done; wait
 check "two BSD writers at once: all 20 keys stored, no write failed, no lock left" '[ ! -s "$ROOT/cont.a" ] && [ ! -s "$ROOT/cont.b" ] && [ "$(for w in a b; do for i in 1 2 3 4 5 6 7 8 9 10; do "$S" get "pins.c$w$i"; done; done | grep -c "^1$")" = 20 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+# a dead breaker's aside pid in a lock folder that cannot be written: the heal fails and the write is refused after the tries,
+# never spun on
+DB="$(sh -c 'echo $$')"; DO="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO" > "$F.lock/pid.stale.$DB.1"; chmod 500 "$F.lock"
+if [ -w "$F.lock" ]; then echo "SKIP the unwritable lock folder case: this user can write a mode 500 folder"; else
+  timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.ro 1 >/dev/null 2>&1; A=$?
+  check "a lock folder that cannot be written, holding only a dead breaker's aside pid, is refused after the tries (exit 1, not spun on)" '[ "$A" = 1 ] && ! "$S" get pins.ro >/dev/null 2>&1'
+fi
+chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
