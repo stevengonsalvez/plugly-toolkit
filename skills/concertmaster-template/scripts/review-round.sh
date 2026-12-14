@@ -172,6 +172,7 @@ if [ "$n" -ge "$max" ]; then
   exit 1
 fi
 pause "${CM_REVIEW_HOLD_S:-}"   # test only: hold the lock between the cap check and the write
+gate "${CM_REVIEW_GATE_HELD:-}"   # test only: the same point, held until the test says go
 # the record is written whole into a temp file and renamed over the old one: an append that fails part way (a full disk) left a torn
 # last line, and every later start then refused the file as not JSON lines (#325). The old lines and the new one are chained with &&: a
 # read that fails writes nothing, never a file of the new line alone, and an old last line with no newline gets one first. The record

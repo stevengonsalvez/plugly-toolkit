@@ -132,19 +132,21 @@ OUT="$(pid_read "$MUT_NOPID" 81)"
 check "that test FAILS on a copy where the pid is never written (so it guards the pid write)" '[ "${OUT% *}" != "${OUT#* }" ]'
 rm -rf "${F:?}.lock"
 
-# race <script> <pr>: two rounds already recorded, a lock left by a dead start; P1 sees it dead and pauses 2 s before breaking it,
-# P2 breaks it and takes the lock for 3 s. Prints how many rounds were recorded for the two new heads (the cap allows one).
+# race <script> <pr>: two rounds already recorded, a lock left by a dead start; P1 sees it dead and stops before breaking it (test
+# gates, no sleeps), P2 breaks it and holds the lock past its cap check, P1 then tries to break P2's live lock. Prints how many rounds
+# were recorded for the two new heads (the cap allows one).
 race() {
-  local dead before
-  rm -rf "${F:?}.lock"
+  local dead before g="$ROOT/race-$2" p1 p2
+  rm -rf "${F:?}.lock"; rm -f "$g".*
   "$1" acme-app "$2" "$(h 1)" --round 1 >/dev/null 2>&1; "$1" acme-app "$2" "$(h 2)" --round 2 >/dev/null 2>&1
   dead="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$dead" > "$F.lock/pid"
   before="$(lines)"
-  CM_REVIEW_STALE_PAUSE_S=2 CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 3)" --round 3 >/dev/null 2>&1 &
-  local p1=$!
-  sleep 0.5
-  CM_REVIEW_HOLD_S=3 CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 4)" --round 3 >/dev/null 2>&1 &
-  local p2=$!
+  CM_REVIEW_GATE_STALE="$g.s" CM_REVIEW_GATE_BROKEN="$g.b" CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 3)" --round 3 >/dev/null 2>&1 & p1=$!
+  waitfor "$g.s.ready"   # P1 has read the dead owner
+  CM_REVIEW_GATE_HELD="$g.h" CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 4)" --round 3 >/dev/null 2>&1 & p2=$!
+  waitfor "$g.h.ready"   # P2 broke the dead lock, holds it and has passed its cap check
+  : > "$g.s.go"; waitfor "$g.b.ready"   # P1 set P2's pid aside (a copy that deletes the lock never gets here: 10 s, then on)
+  : > "$g.b.go"; : > "$g.h.go"
   wait "$p1" 2>/dev/null; wait "$p2" 2>/dev/null
   echo $(( $(lines) - before ))
 }
