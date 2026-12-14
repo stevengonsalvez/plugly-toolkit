@@ -124,6 +124,10 @@ echo "--- lock follow-ups (#325)"
 mkdir "$F.lock"
 check "with a BSD mv an empty lock folder (left when two plain renames race) is cleared and the write goes through" 'PATH="$ROOT/bsdbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.bsdempty 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsdempty)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 rmdir "$F.lock" 2>/dev/null
+# a grep that fails on the probe's match (missing, or no temp file for a herestring): the probe must still read BSD
+mkdir -p "$ROOT/badgrep"; REALGREP="$(command -v grep)"; export REALGREP
+printf '#!/bin/sh\ncase "$*" in *"illegal option"*) exit 2 ;; esac\nexec "$REALGREP" "$@"\n' > "$ROOT/badgrep/grep"; chmod +x "$ROOT/badgrep/grep"
+check "with a BSD mv and a failing grep the probe still reads BSD and the write goes through" 'PATH="$ROOT/badgrep:$ROOT/bsdbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.bsdgrep 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsdgrep)" = 1 ]'
 # W1 reads a dead owner and stops; another writer breaks that lock and holds it (a live pid); W1 renames aside and stops again;
 # a third writer comes now. It must be refused: the live owner still holds the lock.
 DEAD2="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DEAD2" > "$F.lock/pid"
