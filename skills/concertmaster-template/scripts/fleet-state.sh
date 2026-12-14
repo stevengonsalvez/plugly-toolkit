@@ -66,7 +66,7 @@ case "$STALE_MIN" in ''|*[!0-9]*)
 esac
 TS_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 usage() { sed -n '2,/^set -uo/{/^#/p;}' "$0" >&2; exit 2; }
-die() { cm_warn "fleet-state.sh: $*"; exit "${2:-1}"; }
+die() { cm_warn "fleet-state.sh: $1"; exit "${2:-1}"; }  # $1 only: $2 is the exit code
 epoch() { jq -nr --arg t "$1" '$t | fromdateiso8601' 2>/dev/null; }
 printf '%s' "$NOW" | grep -Eq "$TS_RE" || die "bad CM_NOW: $NOW" 2
 
