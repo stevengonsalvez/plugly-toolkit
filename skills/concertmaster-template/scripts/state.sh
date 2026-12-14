@@ -55,7 +55,7 @@ take() {
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
   else
-    # an empty lock folder is a leftover, as a held lock always holds its pid: two plain renames that race nest one prep folder
+    # an empty lock folder is a leftover, as a held lock is never empty (its pid, or that pid set aside during a break): two plain renames that race nest one prep folder
     # in the lock the other just took, so that holder's release cannot remove the folder and leaves it empty (#325). GNU mv -T
     # replaces an empty folder by itself.
     rmdir "$LOCKDIR" 2>/dev/null

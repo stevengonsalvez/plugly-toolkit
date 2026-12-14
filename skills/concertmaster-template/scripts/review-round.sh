@@ -70,10 +70,11 @@ gate() {
   while [ ! -e "$1.go" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
   return 0
 }
-# `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock always holds its pid)
+# `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock is never empty)
 HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
-# take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock therefore never exists without
-# its pid, so no other start can mistake a lock that is still being taken for a dead one. 0 = we hold it.
+# take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock is therefore never empty while
+# held (during a stale break its pid sits aside inside it), so no other start can mistake a lock that is still being taken for a dead
+# one. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
   mkdir "$prep" 2>/dev/null || return 1
@@ -81,7 +82,7 @@ take() {
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
   else
-    # an empty lock folder is a leftover, as a held lock always holds its pid: two plain renames that race nest one prep folder
+    # an empty lock folder is a leftover, as a held lock is never empty (its pid, or that pid set aside during a break): two plain renames that race nest one prep folder
     # in the lock the other just took, so that holder's release cannot remove the folder and leaves it empty (#325). GNU mv -T
     # replaces an empty folder by itself.
     rmdir "$LOCKDIR" 2>/dev/null
