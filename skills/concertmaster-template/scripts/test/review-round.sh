@@ -194,6 +194,22 @@ chmod +x "$ROOT/tornjq/jq"
 N="$(lines)"; BEFORE="$(cat "$F")"
 PATH="$ROOT/tornjq:$PATH" "$R" acme-app 34 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
 check "a record write that fails part way exits 1, leaves the file as it was and no temp file, and the next start records" '[ "$A" = 1 ] && [ "$(cat "$F")" = "$BEFORE" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ] && "$R" acme-app 34 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ]'
+# a read of the old record that fails: nothing is written (the && chain), never a file of the new line alone
+mkdir -p "$ROOT/badcat"; REALCAT="$(command -v cat)"; export REALCAT
+cat > "$ROOT/badcat/cat" <<'SHIM'
+#!/bin/sh
+for a; do case "$a" in */review-rounds.jsonl) exit 1 ;; esac; done
+exec "$REALCAT" "$@"
+SHIM
+chmod +x "$ROOT/badcat/cat"
+N="$(lines)"; BEFORE="$(cat "$F")"
+PATH="$ROOT/badcat:$PATH" "$R" acme-app 37 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
+check "a read of the old record that fails exits 1, leaves the file byte for byte and no temp file" '[ "$A" = 1 ] && [ "$(cat "$F")" = "$BEFORE" ] && [ "$(lines)" = "$N" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ]'
+check "the record is 0600 after a write" '"$R" acme-app 38 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(stat -c %a "$F")" = 600 ]'
+cp "$F" "$ROOT/real-record"; rm -f "$F"; ln -s "$ROOT/real-record" "$F"; BEFORE="$(cat "$ROOT/real-record")"
+OUT="$("$R" acme-app 39 "$(h 1)" --round 1 2>&1)"; A=$?
+check "a symlinked record is refused, naming it, and the link and its target are left as they were" '[ "$A" = 1 ] && grep -q "is a symlink" <<<"$OUT" && [ -L "$F" ] && [ "$(cat "$ROOT/real-record")" = "$BEFORE" ]'
+rm -f "$F"; cp "$ROOT/real-record" "$F"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
