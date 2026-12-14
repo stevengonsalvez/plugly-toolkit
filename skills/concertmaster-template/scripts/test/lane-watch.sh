@@ -182,6 +182,12 @@ printf '#!/usr/bin/env bash\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK"
 rm -f -- "$LK" "$ROOT/ln.mark"
 OUT="$(LNMARK="$ROOT/ln.mark" PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ -e "$ROOT/ln.mark" ] && [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "a lock name that vanished after ln failed is tried again: the lock is taken" || fail "vanished name" "rc=$RC $OUT"
+# a BSD mv with a GNU ln (#325): GNU_T gates mv -fT as well as ln -sfT, so both are probed and the stamp is still written
+MVB="$ROOT/mvbin"; mkdir -p "$MVB"; REALMV="$(command -v mv)"; export REALMV
+printf '#!/usr/bin/env bash\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; exit 64 ;; esac; done\nexec "$REALMV" "$@"\n' > "$MVB/mv"; chmod +x "$MVB/mv"
+rm -f -- "$LK" "$CM_HOME/watch/lane-watch.alive"
+OUT="$(PATH="$MVB:$PATH" "$W" --once 2>&1)"; RC=$?
+[ "$RC" != 4 ] && [ "$RC" != 1 ] && [ -s "$CM_HOME/watch/lane-watch.alive" ] && pass "with a BSD mv and a GNU ln the stamp is still written (mv is probed too)" || fail "BSD mv" "rc=$RC $OUT"
 # argv[0] must be a shell; an option's value is not the script
 tail -f "$FAKE/lane-watch.sh" >/dev/null 2>&1 & TL=$!; ln -sfn "$TL" "$LK"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
