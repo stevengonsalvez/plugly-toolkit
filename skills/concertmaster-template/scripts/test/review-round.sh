@@ -217,7 +217,15 @@ chmod +x "$ROOT/badcat/cat"
 N="$(lines)"; BEFORE="$(cat "$F")"
 PATH="$ROOT/badcat:$PATH" "$R" acme-app 37 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
 check "a read of the old record that fails exits 1, leaves the file byte for byte and no temp file" '[ "$A" = 1 ] && [ "$(cat "$F")" = "$BEFORE" ] && [ "$(lines)" = "$N" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ]'
-check "the record is 0600 after a write" '"$R" acme-app 38 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(stat -c %a "$F")" = 600 ]'
+check "the record is 0600 after a write" '"$R" acme-app 38 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(ls -l -- "$F" | cut -c1-10)" = "-rw-------" ]'
+# whatever the umask: under 0400 the temp file comes out write-only and is set to 0600 before the rename. (That umask also leaves
+# the lock's own pid file unreadable, so the lock stays behind; it is cleared here, that is outside this check.)
+( umask 0400; "$R" acme-app 940 "$(h 1)" --round 1 >/dev/null 2>&1 ); A=$?
+check "...also under umask 0400" '[ "$A" = 0 ] && [ "$(ls -l -- "$F" | cut -c1-10)" = "-rw-------" ]'
+chmod -R u+rwx "$F.lock" 2>/dev/null; rm -rf "${F:?}.lock"
+# an old last line with no newline gets one before the new line, so no two records share a line
+printf '%s' "$(cat "$F")" > "$F.nonl" && mv -f "$F.nonl" "$F"; N="$(jq -Rn '[inputs | fromjson] | length' "$F")"
+check "a record whose last line has no newline: the new line starts on its own line and every line parses" '"$R" acme-app 941 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(jq -Rn "[inputs | fromjson] | length" "$F")" = "$((N + 1))" ]'
 cp "$F" "$ROOT/real-record"; rm -f "$F"; ln -s "$ROOT/real-record" "$F"; BEFORE="$(cat "$ROOT/real-record")"
 OUT="$("$R" acme-app 39 "$(h 1)" --round 1 2>&1)"; A=$?
 check "a symlinked record is refused, naming it, and the link and its target are left as they were" '[ "$A" = 1 ] && grep -q "is a symlink" <<<"$OUT" && [ -L "$F" ] && [ "$(cat "$ROOT/real-record")" = "$BEFORE" ]'
