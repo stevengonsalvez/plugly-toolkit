@@ -567,5 +567,11 @@ setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T05:00:00Z)"
 "$F" check --worktree name:lane-a --apply >/dev/null 2>&1
 grep -qF 'cm:running x\ncm:child foo' "$LEADF" && grep -q '^cm:blocked cm:state stale$' "$LEADF" && pass "...and by check --apply while it adds the stale blocker" || fail "literal n apply" "$(cat "$LEADF")"
 
+# A die with an exit code prints its message alone: the code is not glued to the end of it.
+OUT="$(CM_NOW=noon "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 2 ] && [ "$OUT" = "concertmaster: fleet-state.sh: bad CM_NOW: noon" ] && pass "a die with an exit code prints the message alone (exit 2)" || fail "die message" "rc=$RC $OUT"
+OUT="$("$F" write --freeze maybe 2>&1)"; RC=$?
+[ "$RC" = 2 ] && [ "$OUT" = "concertmaster: fleet-state.sh: --freeze must be on or off" ] && pass "...and so does a bad --freeze (exit 2)" || fail "die message freeze" "rc=$RC $OUT"
+
 printf '\npassed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
