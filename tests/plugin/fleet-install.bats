@@ -56,6 +56,7 @@ good() {
   # APM_LOCK_DEPLOYED: paths (relative to HOME) its lock lists as deployed, as apm 0.29.0 records them; APM_LOCK_BAD: a lock that is no YAML
   if [ -n "${APM_LOCK_DEPLOYED:-}" ]; then { echo '  deployed_files:'; for p in $APM_LOCK_DEPLOYED; do echo "  - $p"; done; } >>"$LOCK"; fi
   [ -z "${APM_LOCK_SCALAR:-}" ] || echo '  deployed_files: not-a-list' >>"$LOCK"   # valid YAML, not a list
+  [ -z "${APM_LOCK_EXTRA:-}" ] || printf '%s\n' "$APM_LOCK_EXTRA" >>"$LOCK"   # a line verbatim at the end of the lock
   [ -z "${APM_LOCK_BAD:-}" ] || echo '{{{' >"$LOCK"
   for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
   deploy
@@ -1285,7 +1286,7 @@ signal_group() { kill -"$1" -- "-$pid"; }
 
 @test "signal: a group-wide TERM during the journal recovery of a killed run is deferred: restore and reinstall finish, then the run exits 143 before apm" {
   mkdir -p "$HOME/.apm"; killed_run 1
-  echo "cloudflare@cloudflare" >>"$HOME/.apm/.fleet-install.journal"
+  printf 'enabled cloudflare@cloudflare\ncloudflare@cloudflare\n' >>"$HOME/.apm/.fleet-install.journal"
   echo '[]' >"$PLUGIN_LIST"
   INSTALL_SLOW=1 start_group "$FI" --ref $SHA --plugins none
   wait_for "$BATS_TEST_TMPDIR/install.started"
@@ -1697,17 +1698,41 @@ APM
   [ "$(cat "$BATS_TEST_TMPDIR/setting.at-uninstall.godmode@plugly-toolkit")" = true ]
 }
 
-@test "enabled: a listing that does not say is settled from settings.json; with neither, the state is unknown and no state line is written" {
-  seed_lock; real_claude $MIGRATED
+# a claude whose listing has no "enabled" field at all: the state is only in settings.json
+no_enabled_field() { sed -i 's/enabled:(\$s\[0\].enabledPlugins\[.key\]==true),//' "$STUBS/claude"; }
+
+@test "enabled: a listing that does not say is settled from settings.json when the state is journaled" {
+  seed_lock; real_claude orchestrate@plugly-toolkit demo@plugly-toolkit
   jq '.enabledPlugins={"demo@plugly-toolkit":false,"orchestrate@plugly-toolkit":true}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"
-  sed -i 's/enabled:(\$s\[0\].enabledPlugins\[.key\]==true),//' "$STUBS/claude"      # a claude whose listing has no "enabled" field
+  no_enabled_field
   run "$FI" --ref $SHA --migrate-native --plugins none
   [ "$status" -eq 0 ]
   J="$BATS_TEST_TMPDIR/journal.at-uninstall"
   grep -qx 'disabled demo@plugly-toolkit' "$J.demo@plugly-toolkit"
   grep -qx 'enabled orchestrate@plugly-toolkit' "$J.orchestrate@plugly-toolkit"
-  grep -qx 'godmode@plugly-toolkit' "$J.godmode@plugly-toolkit"
-  lacks '^enabled godmode' "$J.godmode@plugly-toolkit"; lacks '^disabled godmode' "$J.godmode@plugly-toolkit"
+}
+
+@test "enabled: a plugin whose state neither the listing nor settings.json gives is not uninstalled: it could not be put back in its state" {
+  seed_lock; real_claude $MIGRATED
+  jq '.enabledPlugins={}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"
+  no_enabled_field
+  run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot tell whether godmode@plugly-toolkit is enabled"* ]]
+  absent "claude plugin uninstall"; absent "^apm"
+}
+
+@test "enabled: a CLI that never lists the enabled field is verified against the live settings.json: the rollback restores, verifies and clears the journal" {
+  seed_lock; real_claude $MIGRATED
+  set_enabled demo@plugly-toolkit false
+  no_enabled_field
+  APM_MODE=fail run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"NOT ENABLED"* ]] && [[ "$output" != *"NOT DISABLED"* ]] && [[ "$output" != *"ROLLBACK INCOMPLETE"* ]]
+  [ "$(jq -r '.enabledPlugins|[.["godmode@plugly-toolkit"],.["orchestrate@plugly-toolkit"],.["demo@plugly-toolkit"]]|map(tostring)|join(" ")' "$HOME/.claude/settings.json")" = "true true false" ]
+  grep -q "^claude plugin enable godmode@plugly-toolkit --scope user" "$CALLS"
+  absent "plugin enable demo@plugly-toolkit"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
 }
 
 @test "enabled: a plugin that cannot be enabled fails the rollback loudly, names it and keeps its journal line" {
@@ -1825,6 +1850,52 @@ OTHERS_ON="bar@elsewhere foo@elsewhere"
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
 }
 
+@test "enabled: an old journal for a plugin that is NOT installed and has no saved state: it is not installed (an install enables it), named, and its line stays" {
+  seed_lock; mkdir -p "$HOME/.apm"; echo '[]' >"$PLUGIN_LIST"
+  printf 'cloudflare@cloudflare\n' >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"NOT INSTALLED, STATE UNKNOWN"*"cloudflare@cloudflare"* ]]
+  [[ "$output" == *"claude plugin install cloudflare@cloudflare --scope user"* ]]
+  absent "claude plugin install cloudflare"; absent "^apm"
+  grep -qx 'cloudflare@cloudflare' "$HOME/.apm/.fleet-install.journal"
+  [ "$(plugin_ids)" = "" ]
+}
+
+@test "enabled: an old journal for a plugin that is not installed, whose backup says it was disabled: it is installed and disabled again, never left enabled" {
+  seed_lock; real_claude $OTHERS
+  rm -rf "$BATS_TEST_TMPDIR/native-bar@elsewhere"                 # the record lists it, its install dir is gone: it has to be installed again
+  b="$SD/fleet-install-backup.old2"; mkdir -p -m 700 "$b/tree" "$b/cfg/.claude"
+  echo "skills .claude/skills claude" >"$b/slots"; printf 'lock=0\nmanifest=0\n' >"$b/meta"; : >"$b/complete"
+  echo '{"enabledPlugins":{"foo@elsewhere":true,"bar@elsewhere":false}}' >"$b/cfg/.claude/settings.json"
+  mkdir -p "$HOME/.apm"; printf 'backup lock=0 manifest=0 path=%s\nfoo@elsewhere\nbar@elsewhere\n' "$b" >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q "^claude plugin install bar@elsewhere --scope user" "$CALLS"
+  grep -q "^claude plugin disable bar@elsewhere --scope user" "$CALLS"
+  [ "$(enabled_ids)" = "foo@elsewhere" ]
+}
+
+@test "enabled: the states read from the backup are in the journal before the backup goes: a recovery that fails half way is retried with them" {
+  seed_lock; real_claude $OTHERS
+  jq '.enabledPlugins={}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"
+  b="$SD/fleet-install-backup.old3"; mkdir -p -m 700 "$b/tree" "$b/cfg/.claude"
+  echo "skills .claude/skills claude" >"$b/slots"; printf 'lock=0\nmanifest=0\n' >"$b/meta"; : >"$b/complete"
+  echo '{"enabledPlugins":{"foo@elsewhere":true,"bar@elsewhere":false}}' >"$b/cfg/.claude/settings.json"
+  mkdir -p "$HOME/.apm"; printf 'backup lock=0 manifest=0 path=%s\nfoo@elsewhere\nbar@elsewhere\n' "$b" >"$HOME/.apm/.fleet-install.journal"
+  ENABLE_FAIL=foo@elsewhere run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ ! -d "$b" ]                                                    # the backup is gone ...
+  grep -qx 'enabled foo@elsewhere' "$HOME/.apm/.fleet-install.journal"      # ... and what it said stays in the journal
+  grep -qx 'disabled bar@elsewhere' "$HOME/.apm/.fleet-install.journal"
+  : >"$CALLS"
+  run "$FI" --ref $SHA --plugins none                              # the retry has no backup: it works from those lines
+  [ "$status" -eq 0 ]
+  [ "$(enabled_ids)" = "foo@elsewhere" ]
+  absent "plugin enable bar@elsewhere"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
 @test "enabled: an old journal for a plugin that is installed and enabled is fine: nothing is touched" {
   seed_lock; real_claude $OTHERS
   mkdir -p "$HOME/.apm"; printf '%s\n' $OTHERS >"$HOME/.apm/.fleet-install.journal"
@@ -1906,7 +1977,7 @@ OTHERS_ON="bar@elsewhere foo@elsewhere"
 }
 
 @test "journal: plugins a killed run uninstalled are installed again at the next start, before anything else" {
-  seed_installed; mkdir -p "$HOME/.apm"; printf 'cloudflare@cloudflare\nbeads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
+  seed_installed; mkdir -p "$HOME/.apm"; printf 'enabled cloudflare@cloudflare\ncloudflare@cloudflare\nenabled beads@beads-marketplace\nbeads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
   echo '[]' >"$PLUGIN_LIST"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
@@ -1987,7 +2058,7 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
 
 @test "links: a link whose skill apm does not deploy is put back after a good run, and is no loss; the deployed one stays apm's copy" {
   seed_lock; agents_skill foo; agents_skill mine; skill_link .claude/skills foo; skill_link .claude/skills mine
-  APM_DEPLOY="$OWN_SKILLS .claude/skills/foo" run "$FI" --ref $SHA --plugins none
+  APM_DEPLOY="$OWN_SKILLS .claude/skills/foo" APM_LOCK_DEPLOYED=".claude/skills/spawn .claude/skills/export .claude/skills/illustration .claude/skills/foo" run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   [[ "$output" == *"1 link(s) to ~/.agents/skills put back"* ]]
   [ -d "$HOME/.claude/skills/foo" ]
@@ -2019,9 +2090,9 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   one_apm_call
 }
 
-@test "links: a link in a dir where apm deploys nothing at all is put back, and the run commits" {
+@test "links: a link in a dir apm does not use, while it deploys the same target to ~/.agents/skills, is put back, and the run commits" {
   seed_lock; agents_skill ego-browser; agents_skill other; skill_link .gemini/skills ego-browser; skill_link .gemini/skills other
-  APM_DEPLOY=".claude/skills/spawn" run "$FI" --ref $SHA --plugins none
+  APM_DEPLOY=".claude/skills/spawn" APM_LOCK_DEPLOYED=".agents/skills/spawn .agents/skills/ego-browser" run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   [[ "$output" != *"LOSS"* ]] && [[ "$output" == *"2 link(s) to ~/.agents/skills put back"* ]]
   [ -L "$HOME/.gemini/skills/ego-browser" ] && [ -L "$HOME/.gemini/skills/other" ]
@@ -2071,6 +2142,41 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED="./.claude/skills/mine" run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
+}
+
+@test "links: a dir that got none of its deployments, with nothing else of its target in the lock, keeps the loss: the intended paths are not known offline" {
+  seed_lock; agents_skill mine; skill_link .claude/skills mine
+  # every deployment to ~/.claude/skills failed and the lock does not record the attempts; the claude target has no other skills dir
+  APM_DEPLOY="" APM_LOCK_DEPLOYED=".agents/skills/spawn" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
+  [ -L "$HOME/.claude/skills/mine" ]
+}
+
+# lock_case <extra lock lines> <paths the packages deployed>: a lock with those lines. Its other evidence says the link would go back
+# (~/.agents/skills holds the same target's skills), so only the malformed field can be what refuses it.
+lock_case() {
+  rm -rf "$HOME" "$SD"; mkdir -p "$HOME"; : >"$CALLS"
+  seed_lock; agents_skill mine; skill_link .gemini/skills mine
+  APM_LOCK_DEPLOYED="$2" APM_LOCK_EXTRA="$1" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ] || { echo "run went through with: $1" >&2; return 1; }
+  [[ "$output" == *"the lock cannot be read"* ]] && [[ "$output" == *"LOSS"*".gemini/skills/mine"* ]] || { echo "no refusal for: $1" >&2; return 1; }
+}
+
+@test "links: a lock with deployed_files or local_deployed_files present as null or false is malformed, not empty: no link is put back" {
+  LOCAL=$'local_deployed_files:\n- .agents/skills/mine'
+  lock_case $'  deployed_files: null\n'"$LOCAL" ""
+  lock_case $'  deployed_files: false\n'"$LOCAL" ""
+  lock_case 'local_deployed_files: null' ".agents/skills/mine"
+  lock_case 'local_deployed_files: false' ".agents/skills/mine"
+  lock_case 'local_deployed_files: not-a-list' ".agents/skills/mine"
+}
+
+@test "links: an absent deployed_files or local_deployed_files is empty, and a present empty list is too" {
+  seed_lock; agents_skill ego; skill_link .gemini/skills ego
+  APM_LOCK_DEPLOYED=".agents/skills/ego" APM_LOCK_EXTRA='local_deployed_files: []' run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ -L "$HOME/.gemini/skills/ego" ]
 }
 
 @test "links: a lock whose deployed_files is not a list (valid YAML) is not evidence of no deployment: no link is put back" {
@@ -2209,7 +2315,7 @@ GIT
   [ "$status" -ne 0 ]
   grep -q 'record-at-install cloudflare@cloudflare {"plugins":{"keep":"me"}}' "$CALLS"      # the saved record, not the one the uninstall left
   # the listing says installed, the directory is gone: not installed
-  : >"$CALLS"; rm -f "$HOME/.apm/.fleet-install.journal"; printf 'beads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
+  : >"$CALLS"; rm -f "$HOME/.apm/.fleet-install.journal"; printf 'enabled beads@beads-marketplace\nbeads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
   rm -rf "$BATS_TEST_TMPDIR/installed/beads@beads-marketplace"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
@@ -2228,7 +2334,7 @@ GIT
 
 @test "journal: a backup missing a part the restore needs refuses before anything is touched" {
   mkdir -p "$HOME/.apm"; killed_run 1; rm "$SD/fleet-install-backup.abc123/apm.lock.yaml"
-  echo "cloudflare@cloudflare" >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
+  printf 'enabled cloudflare@cloudflare\ncloudflare@cloudflare\n' >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   [[ "$output" == *"incomplete or malformed"* ]]
@@ -2237,7 +2343,7 @@ GIT
 }
 
 @test "journal: the backup is still there while the plugins are reinstalled, and gone once everything worked" {
-  mkdir -p "$HOME/.apm"; killed_run 1; echo "cloudflare@cloudflare" >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
+  mkdir -p "$HOME/.apm"; killed_run 1; printf 'enabled cloudflare@cloudflare\ncloudflare@cloudflare\n' >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   grep -q '^backup-present-at-install cloudflare@cloudflare' "$CALLS"
@@ -2245,7 +2351,7 @@ GIT
 }
 
 @test "journal: recovery restored the content but a plugin is not back: the backup is dropped, the plugin id stays, the run stops" {
-  mkdir -p "$HOME/.apm"; killed_run 1; echo "cloudflare@cloudflare" >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
+  mkdir -p "$HOME/.apm"; killed_run 1; printf 'enabled cloudflare@cloudflare\ncloudflare@cloudflare\n' >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
   INSTALL_FAIL=cloudflare@cloudflare run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
   [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig skill" ]

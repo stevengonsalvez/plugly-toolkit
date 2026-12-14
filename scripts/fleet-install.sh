@@ -45,7 +45,7 @@
 # anything is restored or deleted; every restore step runs in its own session, and the commit (journal removal) is checked.
 # apm refuses to deploy a skill over a symlink. A per-skill link ~/.<harness>/skills/<name> that resolves to exactly
 # ~/.agents/skills/<name> (an earlier skills installer made them) is moved into the backup, so apm deploys its own copy, and put back on
-# rollback, and after a good run for a name our own packages do not ship, in a dir apm does not deploy to or for a name apm does not know; any other
+# rollback, and after a good run for a name our own packages do not ship, in a dir apm does not use or for a name apm does not know; any other
 # symlink in a skill deploy dir, a symlinked config file, an unreadable ~/.claude.json and a name with a tab or newline refuse the run
 # before anything changes. --dry-run lists both kinds of links.
 set -uo pipefail
@@ -113,10 +113,16 @@ plugin_ok() {
 won=() woff=()
 in_won() { local x; for x in ${won[@]+"${won[@]}"}; do [ "$x" = "$1" ] && return 0; done; return 1; }
 in_woff() { local x; for x in ${woff[@]+"${woff[@]}"}; do [ "$x" = "$1" ] && return 0; done; return 1; }
-# plugin_state <id> <listing>: on | off | unknown | none for the user-scope entry. Only an explicit true or false counts: a missing or null
-# "enabled" field is unknown, and an unknown state is never taken for a good one.
+# plugin_state <id> <listing>: on | off | unknown | none for the user-scope entry. Only an explicit true or false counts. A listing that does
+# not say (a missing or null "enabled") falls back to enabledPlugins in the live ~/.claude/settings.json, which is where Claude keeps it;
+# with neither the state is unknown, and an unknown state is never taken for a good one.
 plugin_state() {
-  jq -r --arg id "$1" '[.[]|select(.id==$id and .scope=="user")|.enabled]|if length==0 then "none" elif all(.==true) then "on" elif all(.==false) then "off" else "unknown" end' <<<"$2" 2>/dev/null || echo unknown
+  local st
+  st="$(jq -r --arg id "$1" '[.[]|select(.id==$id and .scope=="user")|.enabled]|if length==0 then "none" elif all(.==true) then "on" elif all(.==false) then "off" else "unknown" end' <<<"$2" 2>/dev/null)" || st=unknown
+  if [ "$st" = unknown ]; then
+    st="$(jq -r --arg id "$1" '.enabledPlugins[$id] | if .==true then "on" elif .==false then "off" else "unknown" end' "$HOME/.claude/settings.json" 2>/dev/null)" || st=unknown
+  fi
+  echo "${st:-unknown}"
 }
 # reconcile_natives <id>...: every id must be installed at user scope afterwards, with its install dir on disk, and in the state it had before
 # the run: enabled for an id in won, disabled for one in woff. Whatever the listing does not show is installed again, by full id (a plugin
@@ -124,12 +130,15 @@ plugin_state() {
 # against a fresh `claude plugin list --json`: one still missing or in the wrong state is named and fails the call. An id with no record that
 # is installed but not enabled is ambiguous: it is left alone, named, and fails the call (the journal keeps it).
 reconcile_natives() {
-  local id now miss=() noton=() notoff=() amb=() st acted=0
+  local id now miss=() noton=() notoff=() amb=() unres=() st acted=0
   [ "$#" -gt 0 ] || return 0
   command -v claude >/dev/null || { echo "fleet-install: claude is not installed, so these plugins cannot be installed again: $*" >&2; return 1; }
   now="$(claude plugin list --json 2>/dev/null)" && jq -e 'type=="array"' <<<"$now" >/dev/null 2>&1 || now="[]"
   for id in "$@"; do
     plugin_ok "$id" "$now" && continue
+    # An install enables the plugin. With no record of its state before the run, installing it could turn a disabled plugin on, and the
+    # state could not be put right afterwards: it is not touched, named, and its journal line stays.
+    if ! in_won "$id" && ! in_woff "$id"; then unres+=("$id"); continue; fi
     shield claude plugin install "$id" --scope user >&2 || echo "fleet-install: could not reinstall $id" >&2
     acted=1
   done
@@ -152,13 +161,20 @@ reconcile_natives() {
       || { echo "fleet-install: claude plugin list --json failed after setting the enabled state, so these plugins cannot be verified: $*" >&2; return 1; }
   fi
   for id in "$@"; do
-    if ! plugin_ok "$id" "$now"; then miss+=("$id"); continue; fi
+    if ! plugin_ok "$id" "$now"; then
+      if in_won "$id" || in_woff "$id"; then miss+=("$id"); fi
+      continue
+    fi
     st="$(plugin_state "$id" "$now")"
     if in_won "$id"; then [ "$st" = on ] || noton+=("$id")
     elif in_woff "$id"; then [ "$st" = off ] || notoff+=("$id")
     elif [ "$st" != on ]; then amb+=("$id"); fi
   done
-  [ "${#miss[@]}" = 0 ] && [ "${#noton[@]}" = 0 ] && [ "${#notoff[@]}" = 0 ] && [ "${#amb[@]}" = 0 ] && return 0
+  [ "${#miss[@]}" = 0 ] && [ "${#noton[@]}" = 0 ] && [ "${#notoff[@]}" = 0 ] && [ "${#amb[@]}" = 0 ] && [ "${#unres[@]}" = 0 ] && return 0
+  if [ "${#unres[@]}" -gt 0 ]; then
+    echo "fleet-install: NOT INSTALLED, STATE UNKNOWN: ${unres[*]} are not installed, and the journal has no record whether they were enabled before the run (an older run wrote it), so they were not installed again: an install enables a plugin." >&2
+    for id in "${unres[@]}"; do echo "  claude plugin install $(q "$id") --scope user   # then disable it if it should be, and put 'enabled $id' or 'disabled $id' above its id in $jrn" >&2; done
+  fi
   if [ "${#miss[@]}" -gt 0 ]; then
     echo "fleet-install: NOT INSTALLED after the reinstall: ${miss[*]}" >&2
     for id in "${miss[@]}"; do echo "  claude plugin install $(q "$id") --scope user" >&2; done
@@ -405,8 +421,9 @@ fi
 # scope with the harness homes at their defaults, like the skill dirs above; OpenCode gets no hooks or MCP config from apm at user
 # scope, its file is listed in case that changes.
 slots="$work/slots.txt"; : >"$slots" || die "cannot write $slots"
+: >"$work/tslots" || die "cannot write $work/tslots"   # "<target> <skills dir>", for every target, shared dirs included
 cfgs="$work/cfgs.txt"; : >"$cfgs" || die "cannot write $cfgs"
-slot() { local r; grep -qF -- "$1 $2 " "$slots"; r=$?; [ "$r" -le 1 ] || die "cannot read $slots"; [ "$r" = 0 ] || echo "$1 $2 $3" >>"$slots" || die "cannot write $slots"; }
+slot() { local r; [ "$1" != skills ] || echo "$3 $2" >>"$work/tslots" || die "cannot write $work/tslots"; grep -qF -- "$1 $2 " "$slots"; r=$?; [ "$r" -le 1 ] || die "cannot read $slots"; [ "$r" = 0 ] || echo "$1 $2 $3" >>"$slots" || die "cannot write $slots"; }
 cfg() { echo "$1 $2 $3" >>"$cfgs" || die "cannot write $cfgs"; }
 yq '.targets[]' "$work/wrapper.yml" >"$work/targets.txt" 2>/dev/null && [ -s "$work/targets.txt" ] || die "cannot read targets from apm/apm.yml at $REF"
 while IFS= read -r t; do
@@ -486,32 +503,51 @@ scan_links() {
 }
 # lock_ready: apm's lock (~/.apm/apm.lock.yaml) read once into $work/lock.deployed (every path of every package's deployed_files and of
 # local_deployed_files, relative to HOME: a leading $HOME/ or ./ is stripped) and $work/lock.names (the skill names in them, lower-cased).
-# The schema is checked first: dependencies must be a list of mappings whose deployed_files, if there, is a list of strings (a scalar is valid
-# YAML and would otherwise read as "nothing deployed"). lockfiles=bad when any of it fails.
+# The schema is checked first: dependencies must be a list of mappings whose deployed_files, if the key is there, is a list of strings, and the
+# same for local_deployed_files. Only an ABSENT key counts as empty: a scalar, null or false is valid YAML and would otherwise read as
+# "nothing deployed". lockfiles=bad when any of it fails.
 lock_ready() {
   [ -z "$lockfiles" ] || return 0
   lockfiles=bad
   [ -f "$alock" ] && [ ! -L "$alock" ] || return 0
   yq -o=json '.' "$alock" >"$work/lock.json" 2>/dev/null \
-    && jq -e '(.dependencies|type=="array") and all(.dependencies[]; type=="object" and ((.deployed_files // [])|type=="array" and all(.[]; type=="string"))) and ((.local_deployed_files // [])|type=="array" and all(.[]; type=="string"))' "$work/lock.json" >/dev/null 2>&1 \
-    && jq -r --arg h "$HOME/" '[(.dependencies[]|(.deployed_files // [])), (.local_deployed_files // [])]|add|.[]|ltrimstr($h)|ltrimstr("./")' "$work/lock.json" >"$work/lock.deployed" 2>/dev/null \
+    && jq -e 'def okl: if . == null then false else (type=="array" and all(.[]; type=="string")) end; (.dependencies|type=="array") and all(.dependencies[]; type=="object" and ((has("deployed_files")|not) or (.deployed_files|okl))) and ((has("local_deployed_files")|not) or (.local_deployed_files|okl))' "$work/lock.json" >/dev/null 2>&1 \
+    && jq -r --arg h "$HOME/" '[(.dependencies[]|(if has("deployed_files") then .deployed_files else [] end)), (if has("local_deployed_files") then .local_deployed_files else [] end)]|add|.[]|ltrimstr($h)|ltrimstr("./")' "$work/lock.json" >"$work/lock.deployed" 2>/dev/null \
     && awk -F/ '{for(i=1;i<NF;i++) if($i=="skills"){print tolower($(i+1)); break}}' "$work/lock.deployed" | LC_ALL=C sort -u >"$work/lock.names" \
     && lockfiles=ok
   return 0
 }
+# alt_deployed <dir under HOME>: the lock lists something under another skills dir of a target that also uses <dir> (apm 0.29.0 deploys the
+# gemini, codex and copilot skills into ~/.agents/skills, so ~/.gemini/skills stays empty): positive evidence that apm deployed that target's
+# skills, just not into <dir>.
+alt_deployed() {
+  local t d t2 e
+  while read -r t d; do
+    [ "$d" = "$1" ] || continue
+    while read -r t2 e; do
+      { [ "$t2" = "$t" ] && [ "$e" != "$1" ]; } || continue
+      P="$e/" awk 'BEGIN{p=ENVIRON["P"]} index($0, p)==1 {f=1} END{exit !f}' "$work/lock.deployed" && return 0
+    done <"$work/tslots"
+  done <"$work/tslots"
+  return 1
+}
 # lock_blocks <dir under HOME> <name>: a moved link must NOT be put back, because apm may have meant to deploy <dir>/<name> and failed. True when
 #  - the lock cannot be read or fails its schema (what cannot be shown not to be a deployment is treated as one), or
 #  - the lock lists <dir>/<name>, or something inside it, as deployed (apm put it there and it is gone), or
-#  - apm deploys into <dir> at all (the lock lists some path directly under it) and apm knows the name: the manifest's skills at the ref, or
-#    any path of the lock, in any dir. A package that deployed the name elsewhere and not here, into a dir it does deploy to, failed.
-# A dir the lock lists nothing under is not one apm deploys to (apm 0.29.0 puts the gemini and codex skills in ~/.agents/skills only): every
-# link in it goes back. A name apm does not know at all (a skill the user installed) goes back anywhere.
+#  - apm deploys into <dir> (the lock lists some path directly under it) and knows the name: the manifest's skills at the ref, or any path of
+#    the lock, in any dir. A package that deployed the name elsewhere and not here, into a dir it does deploy to, failed; or
+#  - the lock lists nothing under <dir> and nothing under another skills dir of the same target (alt_deployed): the intended target paths are
+#    not known offline, and a dir that got none of its deployments is as likely a failure as a dir apm never uses. Intent unknown: the loss stays.
+# A name apm does not know at all (a skill the user installed) goes back in a dir apm deploys to.
 lock_blocks() {
   local lc
   lock_ready
   [ "$lockfiles" = ok ] || return 0
   P="$1/$2" awk 'BEGIN{p=ENVIRON["P"]} $0==p || index($0, p "/")==1 {f=1} END{exit !f}' "$work/lock.deployed" && return 0
-  P="$1/" awk 'BEGIN{p=ENVIRON["P"]} index($0, p)==1 {f=1} END{exit !f}' "$work/lock.deployed" || return 1
+  if ! P="$1/" awk 'BEGIN{p=ENVIRON["P"]} index($0, p)==1 {f=1} END{exit !f}' "$work/lock.deployed"; then
+    alt_deployed "$1" && return 1
+    return 0
+  fi
   lc="$(printf '%s' "$2" | tr 'A-Z' 'a-z')"
   has "$lc" "$work/provided.txt" && return 0
   has "$lc" "$work/lock.names"
@@ -909,8 +945,9 @@ recover_journal() {
     for id in ${ids[@]+"${ids[@]}"}; do
       if in_won "$id" || in_woff "$id"; then continue; fi
       case "$(jq -r --arg id "$id" '.enabledPlugins[$id] | if .==true then "on" elif .==false then "off" else "?" end' "$rb/cfg/.claude/settings.json" 2>/dev/null)" in
-        on) won+=("$id") ;; off) woff+=("$id") ;;
-      esac
+        on)  won+=("$id");  printf 'enabled %s\n' "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
+        off) woff+=("$id"); printf 'disabled %s\n' "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
+      esac   # written to the journal at once: the backup that is the source goes before the plugins are checked, and a retry must not lose them
     done
   fi
   if [ -n "$rb" ] && [ -d "$rb" ]; then
@@ -1016,14 +1053,13 @@ else
     # that fails or dies half way is reconciled by rollback too.
     # Whether each id was enabled is journaled with it (one write, before the uninstall): `claude plugin uninstall` also removes the id
     # from enabledPlugins, and a rollback must give back both. The listing's "enabled" is read as it is, true or false; a listing that
-    # does not say falls back to enabledPlugins in ~/.claude/settings.json, and then to no record (the state is unknown, never guessed).
+    # does not say falls back to enabledPlugins in ~/.claude/settings.json; with neither the id is not uninstalled (its state is never guessed).
     for id in ${hook_dups[@]+"${hook_dups[@]}"} ${skill_dups[@]+"${skill_dups[@]}"}; do
       st="$(plugin_state "$id" "$listing")"
-      case "$st" in on|off) ;; *) st="$(jq -r --arg id "$id" '.enabledPlugins[$id] | if .==true then "on" elif .==false then "off" else "?" end' "$HOME/.claude/settings.json" 2>/dev/null)" ;; esac
       case "$st" in
         on)  won+=("$id");  printf 'enabled %s\n%s\n' "$id" "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
         off) woff+=("$id"); printf 'disabled %s\n%s\n' "$id" "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
-        *)   printf '%s\n' "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
+        *)   die "cannot tell whether $id is enabled (neither claude plugin list --json nor settings.json says), so it is not uninstalled: it could not be put back in its state" ;;
       esac
       removed+=("$id")
       claude plugin uninstall "$id" --scope user || die "could not uninstall $id"
@@ -1074,8 +1110,8 @@ else
   # A moved link whose skill apm did not deploy goes back as it was (from the backup's copy of it): its target is still the real dir in
   # ~/.agents/skills, so nothing is shadowed, and nothing replaced it, so it is not a loss. A failed deployment must stay a loss and never
   # be hidden by a link, so it does not go back when it is a name our own packages ship (apm should have deployed it), or lock_blocks says
-  # apm deploys, or may have meant to deploy, that name in that dir. A dir apm never deploys to (apm 0.29.0 puts the gemini and codex
-  # skills in ~/.agents/skills only) has nothing in the lock, so every link in it goes back.
+  # apm deploys, or may have meant to deploy, that name in that dir. A dir apm does not use (apm 0.29.0 puts the gemini and codex skills in
+  # ~/.agents/skills only) has nothing in the lock while another dir of the same target does, so every link in it goes back.
   if [ -s "$work/links.move" ]; then
     relinked=0
     while IFS=$'\t' read -r dir n l; do
