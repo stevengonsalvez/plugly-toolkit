@@ -154,7 +154,7 @@ main() {
   if [ -d "$T" ] && [ ! -L "$T" ]; then
     legacy=1
     # legacy was just removed, so the perl rename (no mv -T on stock macOS, #325) cannot land inside it either
-    rm -rf -- "${R:?}/legacy" && { mv -T -- "$T" "$R/legacy" 2>/dev/null || perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$T" "$R/legacy"; } || { legacy=0; echo "TICK FAILED: cannot move the old $T aside: the previous run stays published"; return 2; }
+    rm -rf -- "${R:?}/legacy" && { mv -T -- "$T" "$R/legacy" 2>/dev/null || perl -e 'rename($ARGV[0], $ARGV[1]) or die "rename $ARGV[0] -> $ARGV[1]: $!\n"' "$T" "$R/legacy"; } || { legacy=0; echo "TICK FAILED: cannot move the old $T aside: the previous run stays published"; return 2; }
   fi
   ln -s "tick.d/$id" "$CM_HOME/tick.new.$$" && { mv -fT -- "$CM_HOME/tick.new.$$" "$T" 2>/dev/null || perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$CM_HOME/tick.new.$$" "$T"; } \
     || {
