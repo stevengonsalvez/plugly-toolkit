@@ -120,5 +120,23 @@ mkdir -p "$ROOT/bsdbin"; BSDMV="$(command -v mv)"; export BSDMV
 printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/bsdbin/mv"; chmod +x "$ROOT/bsdbin/mv"
 check "with a BSD mv the write goes through and the lock is gone (probe captured, not piped under pipefail)" 'PATH="$ROOT/bsdbin:$PATH" "$S" set pins.bsd 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsd)" = 1 ] && [ ! -e "$F.lock" ]'
 
+echo "--- lock follow-ups (#325)"
+mkdir "$F.lock"
+check "with a BSD mv an empty lock folder (left when two plain renames race) is cleared and the write goes through" 'PATH="$ROOT/bsdbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.bsdempty 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsdempty)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+rmdir "$F.lock" 2>/dev/null
+# W1 reads a dead owner and stops; another writer breaks that lock and holds it (a live pid); W1 renames aside and stops again;
+# a third writer comes now. It must be refused: the live owner still holds the lock.
+DEAD2="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DEAD2" > "$F.lock/pid"
+sleep 30 & LIVE2=$!
+GS="$ROOT/g-stale"; GB="$ROOT/g-broken"
+CM_TEST=1 CM_STATE_GATE_STALE="$GS" CM_STATE_GATE_BROKEN="$GB" CM_STATE_LOCK_TRIES=3 "$S" set pins.w1 1 >/dev/null 2>&1 & W1=$!
+waitfor "$GS.ready"; RS=$?
+rm -f "$F.lock/pid"; rmdir "$F.lock"; mkdir "$F.lock"; printf '%s\n' "$LIVE2" > "$F.lock/pid"
+: > "$GS.go"; waitfor "$GB.ready"; RB=$?
+CM_STATE_LOCK_TRIES=3 "$S" set pins.w3 1 >/dev/null 2>&1; R3=$?
+: > "$GB.go"; wait "$W1"; RW1=$?
+check "a stale-lock break lets no third writer in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$RS" = 0 ] && [ "$RB" = 0 ] && [ "$R3" = 1 ] && ! "$S" get pins.w3 >/dev/null 2>&1 && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE2" ] && [ "$RW1" = 1 ]'
+kill "$LIVE2" 2>/dev/null; wait "$LIVE2" 2>/dev/null; rm -rf "${F:?}.lock"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

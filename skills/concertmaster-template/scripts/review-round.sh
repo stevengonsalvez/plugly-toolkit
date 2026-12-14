@@ -72,25 +72,31 @@ take() {
   printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
-  elif [ ! -e "$LOCKDIR" ] && mv -- "$prep" "$LOCKDIR" 2>/dev/null && [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ]; then
-    return 0   # shortcut: no mv -T (stock macOS), so the rename can slip into a lock taken a moment earlier; the pid check above catches it, the window is not closed
+  else
+    # an empty lock folder is a leftover, as a held lock always holds its pid: two plain renames that race nest one prep folder
+    # in the lock the other just took, so that holder's release cannot remove the folder and leaves it empty (#325). GNU mv -T
+    # replaces an empty folder by itself.
+    rmdir "$LOCKDIR" 2>/dev/null
+    if [ ! -e "$LOCKDIR" ] && mv -- "$prep" "$LOCKDIR" 2>/dev/null && [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ]; then
+      return 0   # shortcut: no mv -T (stock macOS), so the rename can slip into a lock taken a moment earlier; the pid check above catches it, the window is not closed
+    fi
   fi
   rm -f "$prep/pid" "$LOCKDIR/${prep##*/}/pid" 2>/dev/null; rmdir "$prep" "$LOCKDIR/${prep##*/}" 2>/dev/null
   return 1
 }
-# break_stale <pid>: the owner <pid> is dead. Rename the lock ASIDE (only one start can win that rename), then read the pid again in
-# what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our rename) put it back.
+# break_stale: the owner is dead. Rename the lock's pid file ASIDE, inside the lock (only one start can win that rename), then read
+# the pid again in what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our
+# rename) put it back. The lock folder itself never moves and is never empty meanwhile, so no other start can take it while a live
+# pid is aside (#325: renaming the whole folder aside let a third start in). A live owner that releases in that moment finds no
+# pid and leaves the lock, which reads as stale once that owner has exited.
 break_stale() {
-  local aside="$LOCKDIR.stale.$$.$RANDOM" p2
+  local aside="$LOCKDIR/pid.stale.$$.$RANDOM" p2
   pause "${CM_REVIEW_STALE_PAUSE_S:-}"
-  mv -- "$LOCKDIR" "$aside" 2>/dev/null || return 0
-  p2="$(head -n 1 "$aside/pid" 2>/dev/null)"
-  if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then
-    if [ "$HAVE_MVT" = 1 ]; then mv -T -- "$aside" "$LOCKDIR" 2>/dev/null || true
-    else [ -e "$LOCKDIR" ] || mv -- "$aside" "$LOCKDIR" 2>/dev/null || true; fi
-    return 0
-  fi
-  rm -f "$aside/pid" 2>/dev/null; rmdir "$aside" 2>/dev/null
+  mv -- "$LOCKDIR/pid" "$aside" 2>/dev/null || return 0
+  pause "${CM_REVIEW_BROKEN_PAUSE_S:-}"
+  p2="$(head -n 1 "$aside" 2>/dev/null)"
+  if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then mv -- "$aside" "$LOCKDIR/pid" 2>/dev/null || true; return 0; fi
+  rm -f "$aside" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null
   return 0
 }
 release() { [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ] || return 0; rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }

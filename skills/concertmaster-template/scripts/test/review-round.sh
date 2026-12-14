@@ -148,7 +148,7 @@ race() {
 }
 check "two starts that both find a dead lock, with ONE round left under the cap: exactly one round is recorded" '[ "$(race "$R" 82)" = 1 ]'
 check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
-MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR" "\$aside" 2>/dev/null \|\| return 0$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
+MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR/pid" "\$aside" 2>/dev/null \|\| return 0$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
 check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
 rm -rf "${F:?}.lock"; unset CM_TEST
 
@@ -167,6 +167,22 @@ echo "--- a BSD mv (stock macOS) that refuses -T: the lock falls back to a plain
 mkdir -p "$ROOT/bsdbin"; BSDMV="$(command -v mv)"; export BSDMV
 printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/bsdbin/mv"; chmod +x "$ROOT/bsdbin/mv"
 check "with a BSD mv a round is recorded and the lock is gone (probe captured, not piped under pipefail)" 'N="$(lines)"; PATH="$ROOT/bsdbin:$PATH" "$R" acme-app 30 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+
+echo "--- lock follow-ups (#325)"
+mkdir -p "$CM_HOME"; mkdir "$F.lock"
+check "with a BSD mv an empty lock folder (left when two plain renames race) is cleared and a round is recorded" 'N="$(lines)"; PATH="$ROOT/bsdbin:$PATH" CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 31 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+rmdir "$F.lock" 2>/dev/null
+# P1 reads a dead owner and pauses 2 s; meanwhile another start breaks that lock and holds it (a live pid); P1 renames aside at
+# 2 s and pauses 3 s; a third start comes at 3 s. It must be refused: the live owner still holds the lock.
+export CM_TEST=1
+DEAD3="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DEAD3" > "$F.lock/pid"
+sleep 30 & LIVE3=$!
+CM_REVIEW_STALE_PAUSE_S=2 CM_REVIEW_BROKEN_PAUSE_S=3 CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 32 "$(h 1)" --round 1 >/dev/null 2>&1 & P1=$!
+sleep 1; rm -f "$F.lock/pid"; rmdir "$F.lock"; mkdir "$F.lock"; printf '%s\n' "$LIVE3" > "$F.lock/pid"
+sleep 2; N="$(lines)"; CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 33 "$(h 1)" --round 1 >/dev/null 2>&1; P3=$?
+wait "$P1"
+check "a stale-lock break lets no third start in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$P3" = 1 ] && [ "$(lines)" = "$N" ] && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE3" ]'
+kill "$LIVE3" 2>/dev/null; wait "$LIVE3" 2>/dev/null; rm -rf "${F:?}.lock"; unset CM_TEST
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
