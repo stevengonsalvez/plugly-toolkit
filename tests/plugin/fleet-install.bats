@@ -1542,6 +1542,238 @@ JQ
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
 }
 
+# --- enabled state: `claude plugin uninstall` also drops the id from enabledPlugins in settings.json, which a rollback does not restore ---
+
+# real_claude <id>...: a claude stub that works like the real CLI: its listing is built from Claude's record of installed plugins
+# (~/.claude/plugins/installed_plugins.json) and enabledPlugins in ~/.claude/settings.json; uninstall removes the id from both, install
+# adds it to both, enable only sets it in settings. The ids are installed and enabled (godmode ships hooks, the others skills).
+real_claude() {
+  local id n sk d rec='{"plugins":{}}' en='{}'
+  mkdir -p "$HOME/.claude/plugins"
+  for id in "$@"; do
+    n="${id%@*}"; d="$BATS_TEST_TMPDIR/native-$id"; mkdir -p "$d/skills"
+    case "$n" in godmode) mkdir -p "$d/hooks"; echo '{}' >"$d/hooks/hooks.json"; sk=godmode ;; orchestrate) sk=spawn ;; demo) sk=export ;; *) sk=$n ;; esac
+    mkdir -p "$d/skills/$sk"; echo "# $sk" >"$d/skills/$sk/SKILL.md"
+    rec="$(jq --arg id "$id" --arg d "$d" '.plugins[$id]={installPath:$d}' <<<"$rec")"; en="$(jq --arg id "$id" '.[$id]=true' <<<"$en")"
+  done
+  echo "$rec" >"$HOME/.claude/plugins/installed_plugins.json"
+  echo "{\"theme\":\"dark\",\"enabledPlugins\":$en}" >"$HOME/.claude/settings.json"
+  cat >"$STUBS/claude" <<'CLAUDE'
+#!/usr/bin/env bash
+echo "claude $*" >>"$CALLS"
+R="$HOME/.claude/plugins/installed_plugins.json"; S="$HOME/.claude/settings.json"
+upd() { jq "${@:2}" "$1" >"$1.n" && mv -f "$1.n" "$1"; }
+case "$1 $2" in
+  "plugin list") jq --slurpfile s "$S" '[.plugins|to_entries[]|{id:.key,scope:"user",enabled:($s[0].enabledPlugins[.key]==true),installPath:.value.installPath,projectPath:""}]' "$R" ;;
+  "plugin uninstall")
+    grep -qx "$3" "$HOME/.apm/.fleet-install.journal" 2>/dev/null && echo "journaled $3" >>"$CALLS"
+    upd "$R" --arg id "$3" 'del(.plugins[$id])'; upd "$S" --arg id "$3" 'del(.enabledPlugins[$id])' ;;
+  "plugin install")
+    [ "$3" = "${INSTALL_FAIL:-}" ] && exit 1
+    mkdir -p "$BATS_TEST_TMPDIR/native-$3"
+    upd "$R" --arg id "$3" --arg d "$BATS_TEST_TMPDIR/native-$3" '.plugins[$id]={installPath:$d}'; upd "$S" --arg id "$3" '.enabledPlugins[$id]=true' ;;
+  "plugin enable")
+    [ "$3" = "${ENABLE_FAIL:-}" ] && exit 1
+    [ "$3" = "${ENABLE_NOOP:-}" ] && exit 0
+    upd "$S" --arg id "$3" '.enabledPlugins[$id]=true' ;;
+esac
+exit 0
+CLAUDE
+}
+# enabled_ids: the ids Claude lists as installed and enabled, sorted
+enabled_ids() { claude plugin list --json | jq -r '[.[]|select(.enabled)|.id]|sort|join(" ")'; }
+# set_enabled <id> <true|false>: the id's entry in enabledPlugins, as the user left it
+set_enabled() { jq --arg id "$1" --argjson v "$2" '.enabledPlugins[$id]=$v' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"; }
+# kill_run <pid>: SIGKILL a run started with setsid, its whole group, and the apm stub
+kill_run() { kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1"; kill -KILL "$(cat "$APM_PID")" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
+MIGRATED="godmode@plugly-toolkit orchestrate@plugly-toolkit demo@plugly-toolkit"
+ALL_ON="demo@plugly-toolkit godmode@plugly-toolkit orchestrate@plugly-toolkit"
+
+@test "enabled: a rollback after a loss leaves every migrated native installed AND enabled" {
+  seed_lock; deployed .claude/skills/spawn/SKILL.md
+  real_claude $MIGRATED
+  [ "$(enabled_ids)" = "$ALL_ON" ]
+  APM_REMOVE=".claude/skills/spawn" run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"* ]]
+  for id in $MIGRATED; do grep -q "^claude plugin uninstall $id --scope user" "$CALLS"; done
+  [ "$(enabled_ids)" = "$ALL_ON" ]
+  [ "$(jq -r .theme "$HOME/.claude/settings.json")" = dark ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "enabled: only the journaled ids are enabled again; the rest of enabledPlugins is left as it is" {
+  seed_lock; real_claude $MIGRATED other@elsewhere
+  set_enabled other@elsewhere false
+  APM_MODE=fail run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [ "$(jq -r '.enabledPlugins["other@elsewhere"]' "$HOME/.claude/settings.json")" = false ]
+  ! grep -q "plugin enable other@elsewhere" "$CALLS"
+  [ "$(enabled_ids)" = "$ALL_ON" ]
+}
+
+@test "enabled: a plugin that was disabled before the run is not enabled by the rollback" {
+  seed_lock; real_claude $MIGRATED
+  set_enabled demo@plugly-toolkit false
+  APM_MODE=fail run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [ "$(enabled_ids)" = "godmode@plugly-toolkit orchestrate@plugly-toolkit" ]
+  ! grep -q "plugin enable demo@plugly-toolkit" "$CALLS"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "enabled: the enabled state is journaled with the id, before the uninstall" {
+  seed_lock; real_claude $MIGRATED
+  set_enabled demo@plugly-toolkit false
+  cat >"$STUBS/apm" <<'APM'
+#!/usr/bin/env bash
+echo "apm $*" >>"$CALLS"
+cp "$HOME/.apm/.fleet-install.journal" "$BATS_TEST_TMPDIR/journal.at-apm"
+echo lock-v2 >"$HOME/.apm/apm.lock.yaml"; exit 0
+APM
+  run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -eq 0 ]
+  grep -qx 'disabled demo@plugly-toolkit' "$BATS_TEST_TMPDIR/journal.at-apm"
+  ! grep -q '^disabled godmode' "$BATS_TEST_TMPDIR/journal.at-apm"
+  [ "$(grep -c '^godmode@plugly-toolkit$' "$BATS_TEST_TMPDIR/journal.at-apm")" = 1 ]
+}
+
+@test "enabled: a plugin that cannot be enabled fails the rollback loudly, names it and keeps its journal line" {
+  seed_lock; real_claude $MIGRATED
+  ENABLE_FAIL=orchestrate@plugly-toolkit APM_MODE=fail run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not enable orchestrate@plugly-toolkit"* ]]
+  [[ "$output" == *"NOT ENABLED after the reinstall"*"orchestrate@plugly-toolkit"* ]]
+  [[ "$output" == *"claude plugin enable orchestrate@plugly-toolkit --scope user"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  grep -qx 'orchestrate@plugly-toolkit' "$HOME/.apm/.fleet-install.journal"
+  [ "$(enabled_ids)" = "demo@plugly-toolkit godmode@plugly-toolkit" ]
+}
+
+@test "enabled: an enable that claims success and changes nothing is caught by the check against the listing" {
+  seed_lock; real_claude $MIGRATED
+  ENABLE_NOOP=demo@plugly-toolkit APM_MODE=fail run "$FI" --ref $SHA --migrate-native --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"NOT ENABLED after the reinstall"*"demo@plugly-toolkit"* ]]
+  [[ "$output" != *"NOT ENABLED after the reinstall"*"godmode"* ]]
+  grep -qx 'demo@plugly-toolkit' "$HOME/.apm/.fleet-install.journal"
+}
+
+@test "enabled: a run killed after its uninstalls is finished at the next start: every id installed and enabled again" {
+  seed_lock; real_claude $MIGRATED
+  APM_MODE=hang setsid "$FI" --ref $SHA --migrate-native --plugins none >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for "$APM_PID"
+  [ "$(enabled_ids)" = "" ]                                       # uninstalled, and gone from enabledPlugins
+  kill_run "$pid"
+  [ -e "$HOME/.apm/.fleet-install.journal" ]
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"a previous run was killed"* ]]
+  [ "$(enabled_ids)" = "$ALL_ON" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "enabled: the recovery of a killed run, with the record put back, enables what is installed but disabled" {
+  seed_lock; real_claude $MIGRATED
+  APM_MODE=hang setsid "$FI" --ref $SHA --migrate-native --plugins none >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for "$APM_PID"
+  kill_run "$pid"
+  grep -q '^record ' "$HOME/.apm/.fleet-install.journal"
+  : >"$CALLS"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  for id in $MIGRATED; do grep -q "^claude plugin enable $id --scope user" "$CALLS"; done   # the record lists them, so no reinstall
+  absent "claude plugin install"
+}
+
+@test "enabled: a killed run's journal recovery leaves a plugin that was disabled before disabled" {
+  seed_lock; real_claude $MIGRATED
+  set_enabled demo@plugly-toolkit false
+  APM_MODE=hang setsid "$FI" --ref $SHA --migrate-native --plugins none >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for "$APM_PID"
+  kill_run "$pid"
+  grep -qx 'disabled demo@plugly-toolkit' "$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(enabled_ids)" = "godmode@plugly-toolkit orchestrate@plugly-toolkit" ]
+  ! grep -q "plugin enable demo@plugly-toolkit" "$CALLS"
+}
+
+# ids of plugins apm does not replace: a run with them installed is not refused at the start, so its journal recovery runs
+OTHERS="foo@elsewhere bar@elsewhere"
+OTHERS_ON="bar@elsewhere foo@elsewhere"
+
+@test "enabled: a journal written before the enabled state was recorded (bare ids) treats every id as enabled before" {
+  seed_lock; real_claude $OTHERS
+  jq '.enabledPlugins={}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"   # installed, not enabled
+  mkdir -p "$HOME/.apm"; printf '%s\n' $OTHERS >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  for id in $OTHERS; do grep -q "^claude plugin enable $id --scope user" "$CALLS"; done
+  [ "$(enabled_ids)" = "$OTHERS_ON" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "enabled: a journal with a disabled line keeps that one disabled and enables the others" {
+  seed_lock; real_claude $OTHERS
+  jq '.enabledPlugins={}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"
+  mkdir -p "$HOME/.apm"; printf 'disabled bar@elsewhere\nbar@elsewhere\nfoo@elsewhere\n' >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(enabled_ids)" = "foo@elsewhere" ]
+  ! grep -q "plugin enable bar@elsewhere" "$CALLS"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "enabled: a journaled id that is installed and enabled already is not touched" {
+  seed_lock; real_claude $OTHERS
+  mkdir -p "$HOME/.apm"; printf '%s\n' $OTHERS >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  absent "claude plugin enable"; absent "claude plugin install"
+}
+
+@test "enabled: the journal recovery stops the run before apm when an id cannot be enabled, names it and keeps the journal" {
+  seed_lock; real_claude $OTHERS
+  jq '.enabledPlugins={}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"
+  mkdir -p "$HOME/.apm"; printf '%s\n' $OTHERS >"$HOME/.apm/.fleet-install.journal"
+  ENABLE_FAIL=bar@elsewhere run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"NOT ENABLED after the reinstall"*"bar@elsewhere"* ]]
+  [[ "$output" == *"claude plugin enable bar@elsewhere --scope user"* ]]
+  absent "^apm"
+  grep -qx 'bar@elsewhere' "$HOME/.apm/.fleet-install.journal"
+  : >"$CALLS"                                      # once it can be enabled, the next run finishes the job and goes on
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(enabled_ids)" = "$OTHERS_ON" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "enabled: a disabled line for an id the journal does not list (the run died between the two writes) is ignored" {
+  seed_lock; real_claude $OTHERS
+  jq '.enabledPlugins={}' "$HOME/.claude/settings.json" >"$HOME/s.n" && mv "$HOME/s.n" "$HOME/.claude/settings.json"
+  mkdir -p "$HOME/.apm"; printf 'disabled bar@elsewhere\nfoo@elsewhere\n' >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(enabled_ids)" = "foo@elsewhere" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+# a negative control: main refuses this too (the line is no plugin id there either)
+@test "enabled: a disabled line that does not name a plugin id is refused before anything is installed or enabled" {
+  seed_lock; real_claude $OTHERS
+  mkdir -p "$HOME/.apm"; printf 'disabled not-an-id\nfoo@elsewhere\n' >"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not a plugin id"* ]]
+  absent "claude plugin enable"; absent "claude plugin install"; absent "^apm"
+  [ -s "$HOME/.apm/.fleet-install.journal" ]
+}
+
 @test "journal: plugins a killed run uninstalled are installed again at the next start, before anything else" {
   seed_installed; mkdir -p "$HOME/.apm"; printf 'cloudflare@cloudflare\nbeads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
   echo '[]' >"$PLUGIN_LIST"
