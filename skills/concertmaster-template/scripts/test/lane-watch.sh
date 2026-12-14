@@ -163,8 +163,8 @@ grep -qx rename "$ROOT/mark" && pass "the put-back case reached the rename windo
   && pass "a live breaker's link renamed in a race is put back: the starter exits 4 and the lock is left" || fail "put back" "rc=$RC $(cat "$ROOT/putback.out") brk=$(readlink "$LK.break") lock=$(readlink "$LK")"
 kill "$LB" 2>/dev/null; wait "$LB" 2>/dev/null; rm -f -- "$LK" "$LK.break"
 # a translated ln (the message is not English): a live holder is still exit 4 and a stale lock is still taken
-LNB="$ROOT/lnbin"; mkdir -p "$LNB"
-printf '#!/usr/bin/env bash\n/bin/ln "$@" 2>/dev/null && exit 0\necho "ln: symbolische Verknüpfung konnte nicht angelegt werden: Die Datei existiert bereits" >&2\nexit 1\n' > "$LNB/ln"; chmod +x "$LNB/ln"
+LNB="$ROOT/lnbin"; mkdir -p "$LNB"; REALLN="$(command -v ln)"; export REALLN   # the shims call the real ln wherever it is
+printf '#!/usr/bin/env bash\n"$REALLN" "$@" 2>/dev/null && exit 0\necho "ln: symbolische Verknüpfung konnte nicht angelegt werden: Die Datei existiert bereits" >&2\nexit 1\n' > "$LNB/ln"; chmod +x "$LNB/ln"
 bash "$FAKE/lane-watch.sh" & LV=$!; ln -sfn "$LV" "$LK"
 OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" = 4 ] && grep -q "already armed (pid $LV" <<<"$OUT" && pass "with a translated ln message a live holder is still exit 4 (judged by the filesystem)" || fail "locale live" "rc=$RC $OUT"
@@ -173,12 +173,12 @@ OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "with a translated ln message a stale lock is still taken" || fail "locale stale" "rc=$RC $OUT"
 # a BSD ln (stock macOS) that refuses -T: read as BSD, so the lock is taken with a plain ln -s (#300; the probe was piped
 # into grep under pipefail and read BSD as GNU, so every lock create failed)
-printf '#!/usr/bin/env bash\nfor a; do case "$a" in --) break ;; -*T*) echo "ln: illegal option -- T" >&2; echo "usage: ln [-Ffhinsv] source_file [target_file]" >&2; exit 64 ;; esac; done\nexec /bin/ln "$@"\n' > "$LNB/ln"
+printf '#!/usr/bin/env bash\nfor a; do case "$a" in --) break ;; -*T*) echo "ln: illegal option -- T" >&2; echo "usage: ln [-Ffhinsv] source_file [target_file]" >&2; exit 64 ;; esac; done\nexec "$REALLN" "$@"\n' > "$LNB/ln"
 rm -f -- "$LK"
 OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && ! grep -q "cannot create" <<<"$OUT" && pass "with a BSD ln that refuses -T the lock is still taken" || fail "BSD ln" "rc=$RC $OUT"
 # ln fails with EEXIST, then the name is gone before the check (another starter removed it): tried again, not exit 1
-printf '#!/usr/bin/env bash\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK" ] || { : > "$LNMARK"; echo "ln: File exists" >&2; exit 1; } ;; esac\nexec /bin/ln "$@"\n' > "$LNB/ln"
+printf '#!/usr/bin/env bash\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK" ] || { : > "$LNMARK"; echo "ln: File exists" >&2; exit 1; } ;; esac\nexec "$REALLN" "$@"\n' > "$LNB/ln"
 rm -f -- "$LK" "$ROOT/ln.mark"
 OUT="$(LNMARK="$ROOT/ln.mark" PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ -e "$ROOT/ln.mark" ] && [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "a lock name that vanished after ln failed is tried again: the lock is taken" || fail "vanished name" "rc=$RC $OUT"

@@ -118,7 +118,7 @@ check "an empty and an over-long log text are refused" '[ "$A1" = 2 ] && [ "$A2"
 echo "--- a BSD mv (stock macOS) that refuses -T: the lock falls back to a plain rename (#300)"
 mkdir -p "$ROOT/bsdbin"; BSDMV="$(command -v mv)"; export BSDMV
 printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/bsdbin/mv"; chmod +x "$ROOT/bsdbin/mv"
-check "with a BSD mv the write goes through and the lock is gone (probe captured, not piped under pipefail)" 'PATH="$ROOT/bsdbin:$PATH" "$S" set pins.bsd 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsd)" = 1 ] && [ ! -e "$F.lock" ]'
+check "with a BSD mv the write goes through and the lock is gone (probe captured, not piped under pipefail)" 'PATH="$ROOT/bsdbin:$PATH" "$S" set pins.bsd 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsd)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 
 echo "--- lock follow-ups (#325)"
 mkdir "$F.lock"
