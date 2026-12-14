@@ -100,7 +100,8 @@ judge() {
 # reads the dead pid; one that reads another pid (a live breaker's, renamed in a race) is put back.
 # shortcut: that rename and put-back is not atomic. With a crashed breaker and three starters at once, two can hold the
 # break and one can remove a lock another just took; the loser stops at its next held check (before every pass and before
-# every print), so the cost is at most one duplicate pass, never two printing watches. A kill right after the rename
+# every print). The cost is a duplicate pass and, when the lock changes hands between a held check and the print after it,
+# one set of events printed by both watches. A kill right after the rename
 # leaves lane-watch.lock.break.<pid>, which nothing reads. A real fix needs an atomic compare-and-rename the shell lacks.
 # tpause <where>: tests only, widens a race window and says where it is (CM_LANE_WATCH_TEST_MARK)
 tpause() {

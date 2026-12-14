@@ -164,7 +164,9 @@ grep -qx rename "$ROOT/mark" && pass "the put-back case reached the rename windo
 kill "$LB" 2>/dev/null; wait "$LB" 2>/dev/null; rm -f -- "$LK" "$LK.break"
 # a translated ln (the message is not English): a live holder is still exit 4 and a stale lock is still taken
 LNB="$ROOT/lnbin"; mkdir -p "$LNB"; REALLN="$(command -v ln)"; export REALLN   # the shims call the real ln wherever it is
-printf '#!/usr/bin/env bash\n"$REALLN" "$@" 2>/dev/null && exit 0\necho "ln: symbolische Verknüpfung konnte nicht angelegt werden: Die Datei existiert bereits" >&2\nexit 1\n' > "$LNB/ln"; chmod +x "$LNB/ln"
+# the forwarding shims take -T themselves (passed on as -n), so these cases run the GNU path on a host whose ln refuses -T
+GNUT='args=(); for a; do case "$a" in --) ;; -*T*) a="${a//T/n}" ;; esac; args+=("$a"); done; set -- "${args[@]}"'
+printf '#!/usr/bin/env bash\n%s\n"$REALLN" "$@" 2>/dev/null && exit 0\necho "ln: symbolische Verknüpfung konnte nicht angelegt werden: Die Datei existiert bereits" >&2\nexit 1\n' "$GNUT" > "$LNB/ln"; chmod +x "$LNB/ln"
 bash "$FAKE/lane-watch.sh" & LV=$!; ln -sfn "$LV" "$LK"
 OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" = 4 ] && grep -q "already armed (pid $LV" <<<"$OUT" && pass "with a translated ln message a live holder is still exit 4 (judged by the filesystem)" || fail "locale live" "rc=$RC $OUT"
@@ -178,7 +180,7 @@ rm -f -- "$LK"
 OUT="$(PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && ! grep -q "cannot create" <<<"$OUT" && pass "with a BSD ln that refuses -T the lock is still taken" || fail "BSD ln" "rc=$RC $OUT"
 # ln fails with EEXIST, then the name is gone before the check (another starter removed it): tried again, not exit 1
-printf '#!/usr/bin/env bash\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK" ] || { : > "$LNMARK"; echo "ln: File exists" >&2; exit 1; } ;; esac\nexec "$REALLN" "$@"\n' > "$LNB/ln"
+printf '#!/usr/bin/env bash\n%s\ncase "${*: -1}" in *lane-watch.lock) [ -e "$LNMARK" ] || { : > "$LNMARK"; echo "ln: File exists" >&2; exit 1; } ;; esac\nexec "$REALLN" "$@"\n' "$GNUT" > "$LNB/ln"
 rm -f -- "$LK" "$ROOT/ln.mark"
 OUT="$(LNMARK="$ROOT/ln.mark" PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ -e "$ROOT/ln.mark" ] && [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "a lock name that vanished after ln failed is tried again: the lock is taken" || fail "vanished name" "rc=$RC $OUT"
