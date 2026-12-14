@@ -34,11 +34,13 @@
 # (read with git ls-tree) or --accept-drop names it. Each uninstall is journaled (~/.apm/.fleet-install.journal) before it
 # runs. Rollback and the journal recovery at the next start defer TERM, INT and HUP while they work (the run exits 143 afterwards), log
 # to <state dir>/fleet-install.log, restore Claude's plugin record, reinstall every journaled plugin that is no longer installed (each in
-# its own session, killed after $FLEET_INSTALL_TIMEOUT seconds, default 300), enable every one that is installed but disabled (the uninstall
+# its own session, killed after $FLEET_INSTALL_TIMEOUT seconds, default 300), put each back in the enabled state it had (the uninstall
 # also dropped it from enabledPlugins in settings.json, which is not restored as a whole: only the journaled ids are touched; the journal
-# says "disabled <id>" for one that was disabled before the run, which stays so, and a journal without such lines means every id was
-# enabled), check each against `claude plugin list --json` (listed, enabled, and its install dir on disk), and clear the journal only
-# when every step succeeded; a plugin still missing or disabled fails the run loudly (names printed). If the content is back but a plugin is not, only the plugin ids stay in the journal. The saved copy of Claude's plugin
+# says "enabled <id>" or "disabled <id>" before the id, written with it ahead of the uninstall; an id with no such line, from an older run,
+# is settled from the backup's copy of settings.json, and else left alone and reported, never guessed), check each against
+# `claude plugin list --json` (listed, in that state, and its install dir on disk), and clear the journal only when every step succeeded;
+# a plugin still missing or in the wrong state fails the run loudly (names printed). If the content is back but a plugin is not, only the
+# plugin ids and their state lines stay in the journal. The saved copy of Claude's plugin
 # record is journaled ("record <path>") and put back by a recovery too; a backup that is incomplete or malformed is refused before
 # anything is restored or deleted; every restore step runs in its own session, and the commit (journal removal) is checked.
 # apm refuses to deploy a skill over a symlink. A per-skill link ~/.<harness>/skills/<name> that resolves to exactly
@@ -104,47 +106,74 @@ plugin_ok() {
   while IFS= read -r p; do [ -n "$p" ] && [ -d "$p" ] && return 0; done < <(jq -r --arg id "$1" '.[]|select(.id==$id and .scope=="user")|(.installPath // "")' <<<"$2" 2>/dev/null)
   return 1
 }
-# plugin_on <id> <listing>: installed as above, and not disabled (a listing without an "enabled" field counts as enabled)
-plugin_on() { plugin_ok "$1" "$2" && jq -e --arg id "$1" '[.[]|select(.id==$id and .scope=="user")]|any(.enabled != false)' <<<"$2" >/dev/null 2>&1; }
-# wasoff: the journaled ids that were NOT enabled before the run (journal lines "disabled <id>"). Every other journaled id was enabled:
-# `claude plugin uninstall` also drops it from enabledPlugins in settings.json, which a rollback does not restore, so it is enabled again.
-wasoff=()
-was_off() { local x; for x in ${wasoff[@]+"${wasoff[@]}"}; do [ "$x" = "$1" ] && return 0; done; return 1; }
-# reconcile_natives <id>...: every id must be installed at user scope afterwards, with its install dir on disk, and enabled unless it was
-# disabled before the run. Whatever the listing does not show is installed again, by full id; an id installed but disabled is enabled
-# (both under shield); then ALL ids are checked against a fresh `claude plugin list --json`: one still missing or disabled is named and
-# fails the call.
+# won / woff: the journaled ids that were enabled / disabled before the run (journal lines "enabled <id>" and "disabled <id>", written with
+# the id before its uninstall). An id in neither list has no record (a journal of an older run, or a listing that did not say): its state is
+# unknown, and it is never enabled or disabled on a guess. `claude plugin uninstall` also drops the id from enabledPlugins in settings.json,
+# which a rollback does not restore as a whole, so the state is put back per id.
+won=() woff=()
+in_won() { local x; for x in ${won[@]+"${won[@]}"}; do [ "$x" = "$1" ] && return 0; done; return 1; }
+in_woff() { local x; for x in ${woff[@]+"${woff[@]}"}; do [ "$x" = "$1" ] && return 0; done; return 1; }
+# plugin_state <id> <listing>: on | off | unknown | none for the user-scope entry. Only an explicit true or false counts: a missing or null
+# "enabled" field is unknown, and an unknown state is never taken for a good one.
+plugin_state() {
+  jq -r --arg id "$1" '[.[]|select(.id==$id and .scope=="user")|.enabled]|if length==0 then "none" elif all(.==true) then "on" elif all(.==false) then "off" else "unknown" end' <<<"$2" 2>/dev/null || echo unknown
+}
+# reconcile_natives <id>...: every id must be installed at user scope afterwards, with its install dir on disk, and in the state it had before
+# the run: enabled for an id in won, disabled for one in woff. Whatever the listing does not show is installed again, by full id (a plugin
+# installs enabled); then an id in the wrong state is enabled or disabled (all under shield, like a reinstall); then ALL ids are checked
+# against a fresh `claude plugin list --json`: one still missing or in the wrong state is named and fails the call. An id with no record that
+# is installed but not enabled is ambiguous: it is left alone, named, and fails the call (the journal keeps it).
 reconcile_natives() {
-  local id now miss=() off=() en=0
+  local id now miss=() noton=() notoff=() amb=() st acted=0
   [ "$#" -gt 0 ] || return 0
   command -v claude >/dev/null || { echo "fleet-install: claude is not installed, so these plugins cannot be installed again: $*" >&2; return 1; }
   now="$(claude plugin list --json 2>/dev/null)" && jq -e 'type=="array"' <<<"$now" >/dev/null 2>&1 || now="[]"
   for id in "$@"; do
     plugin_ok "$id" "$now" && continue
     shield claude plugin install "$id" --scope user >&2 || echo "fleet-install: could not reinstall $id" >&2
+    acted=1
   done
-  now="$(claude plugin list --json 2>/dev/null)" && jq -e 'type=="array"' <<<"$now" >/dev/null 2>&1 \
-    || { echo "fleet-install: claude plugin list --json failed after the reinstall, so these plugins cannot be verified: $*" >&2; return 1; }
-  for id in "$@"; do
-    plugin_ok "$id" "$now" && ! was_off "$id" && ! plugin_on "$id" "$now" || continue
-    shield claude plugin enable "$id" --scope user >&2 || echo "fleet-install: could not enable $id" >&2
-    en=1
-  done
-  if [ "$en" = 1 ]; then
+  if [ "$acted" = 1 ]; then
     now="$(claude plugin list --json 2>/dev/null)" && jq -e 'type=="array"' <<<"$now" >/dev/null 2>&1 \
-      || { echo "fleet-install: claude plugin list --json failed after enabling, so these plugins cannot be verified: $*" >&2; return 1; }
+      || { echo "fleet-install: claude plugin list --json failed after the reinstall, so these plugins cannot be verified: $*" >&2; return 1; }
+  fi
+  acted=0
+  for id in "$@"; do
+    plugin_ok "$id" "$now" || continue
+    st="$(plugin_state "$id" "$now")"
+    if in_won "$id" && [ "$st" != on ]; then
+      shield claude plugin enable "$id" --scope user >&2 || echo "fleet-install: could not enable $id" >&2; acted=1
+    elif in_woff "$id" && [ "$st" != off ]; then
+      shield claude plugin disable "$id" --scope user >&2 || echo "fleet-install: could not disable $id" >&2; acted=1
+    fi
+  done
+  if [ "$acted" = 1 ]; then
+    now="$(claude plugin list --json 2>/dev/null)" && jq -e 'type=="array"' <<<"$now" >/dev/null 2>&1 \
+      || { echo "fleet-install: claude plugin list --json failed after setting the enabled state, so these plugins cannot be verified: $*" >&2; return 1; }
   fi
   for id in "$@"; do
-    if ! plugin_ok "$id" "$now"; then miss+=("$id"); elif ! was_off "$id" && ! plugin_on "$id" "$now"; then off+=("$id"); fi
+    if ! plugin_ok "$id" "$now"; then miss+=("$id"); continue; fi
+    st="$(plugin_state "$id" "$now")"
+    if in_won "$id"; then [ "$st" = on ] || noton+=("$id")
+    elif in_woff "$id"; then [ "$st" = off ] || notoff+=("$id")
+    elif [ "$st" != on ]; then amb+=("$id"); fi
   done
-  [ "${#miss[@]}" = 0 ] && [ "${#off[@]}" = 0 ] && return 0
+  [ "${#miss[@]}" = 0 ] && [ "${#noton[@]}" = 0 ] && [ "${#notoff[@]}" = 0 ] && [ "${#amb[@]}" = 0 ] && return 0
   if [ "${#miss[@]}" -gt 0 ]; then
     echo "fleet-install: NOT INSTALLED after the reinstall: ${miss[*]}" >&2
     for id in "${miss[@]}"; do echo "  claude plugin install $(q "$id") --scope user" >&2; done
   fi
-  if [ "${#off[@]}" -gt 0 ]; then
-    echo "fleet-install: NOT ENABLED after the reinstall (they were enabled before this run): ${off[*]}" >&2
-    for id in "${off[@]}"; do echo "  claude plugin enable $(q "$id") --scope user" >&2; done
+  if [ "${#noton[@]}" -gt 0 ]; then
+    echo "fleet-install: NOT ENABLED after the reinstall (they were enabled before this run): ${noton[*]}" >&2
+    for id in "${noton[@]}"; do echo "  claude plugin enable $(q "$id") --scope user" >&2; done
+  fi
+  if [ "${#notoff[@]}" -gt 0 ]; then
+    echo "fleet-install: NOT DISABLED after the reinstall (they were disabled before this run): ${notoff[*]}" >&2
+    for id in "${notoff[@]}"; do echo "  claude plugin disable $(q "$id") --scope user" >&2; done
+  fi
+  if [ "${#amb[@]}" -gt 0 ]; then
+    echo "fleet-install: ENABLED STATE UNKNOWN: ${amb[*]} are installed, not listed as enabled, and the journal has no record whether they were enabled before the run (an older run wrote it), so they were not touched." >&2
+    echo "  Enable or disable each as it should be, then put the line 'enabled <id>' or 'disabled <id>' above its id in $jrn, and run again" >&2
   fi
   return 1
 }
@@ -855,8 +884,8 @@ recover_journal() {
       '') ;;
       backup\ *) b="${line#*path=}"; own_bk "$b" || die "the journal $jrn names a backup outside $sdir ($b); remove that line by hand"; rb="$b" ;;
       apm\ *) ;;
-      disabled\ *) [[ "${line#disabled }" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "the journal $jrn has a line that is not a plugin id ('$line'); fix or remove it by hand"
-         wasoff+=("${line#disabled }") ;;   # a journal without these lines (an older run) means every id was enabled
+      enabled\ *|disabled\ *) [[ "${line#* }" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "the journal $jrn has a line that is not a plugin id ('$line'); fix or remove it by hand"
+         if [ "${line%% *}" = enabled ]; then won+=("${line#* }"); else woff+=("${line#* }"); fi ;;   # what the id's state was before the run
       record\ *) rec="${line#record }"   # the saved copy of Claude's plugin record: next to the live one, under the name the migrate step gave it
          case "$rec" in "$pdst".bak-*) [[ "${rec#"$pdst".bak-}" != */* ]] || die "the journal $jrn names a plugin record copy that is not ours ($rec)" ;; *) die "the journal $jrn names a plugin record copy that is not ours ($rec)" ;; esac ;;
       *) [[ "$line" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "the journal $jrn has a line that is not a plugin id ('$line'); fix or remove it by hand"
@@ -873,6 +902,17 @@ recover_journal() {
     fi
   fi
   [ -z "$rec" ] || { [ -f "$rec" ] && [ ! -L "$rec" ]; } || die "the plugin record copy $rec named by the journal is gone; nothing was changed, the journal and the backup are kept"
+  # An id without a state line comes from a journal an older run wrote, or from a listing that did not say. The state is read from the
+  # copy of ~/.claude/settings.json the backup took before the first uninstall (enabledPlugins) when there is one; an id it does not settle
+  # stays unknown, and is not enabled or disabled on a guess.
+  if [ -n "$rb" ] && [ -f "$rb/complete" ] && [ -f "$rb/cfg/.claude/settings.json" ] && [ ! -L "$rb/cfg/.claude/settings.json" ]; then
+    for id in ${ids[@]+"${ids[@]}"}; do
+      if in_won "$id" || in_woff "$id"; then continue; fi
+      case "$(jq -r --arg id "$id" '.enabledPlugins[$id] | if .==true then "on" elif .==false then "off" else "?" end' "$rb/cfg/.claude/settings.json" 2>/dev/null)" in
+        on) won+=("$id") ;; off) woff+=("$id") ;;
+      esac
+    done
+  fi
   if [ -n "$rb" ] && [ -d "$rb" ]; then
     if [ -f "$rb/complete" ]; then
       echo "fleet-install: a previous run was killed after its backup; restoring from $rb" >&2
@@ -890,7 +930,7 @@ recover_journal() {
   unjournal_backup || die "cannot update the journal $jrn"
   [ "$nok" = 0 ] || die "plugins a previous run uninstalled are still missing (named above); the journal $jrn keeps their ids. Install them, then run again"
   rm -f "$jrn" || die "cannot remove the journal $jrn"
-  wasoff=()   # that journal is done: what it said about the enabled state is not about this run
+  won=() woff=()   # that journal is done: what it said about the enabled state is not about this run
   critical_end
   [ "$stopreq" = 0 ] || exit 143
 }
@@ -975,11 +1015,16 @@ else
     # Rollback is armed (txn=1) and knows the backup; now each uninstall is journaled BEFORE claude runs, so an uninstall
     # that fails or dies half way is reconciled by rollback too.
     # Whether each id was enabled is journaled with it (one write, before the uninstall): `claude plugin uninstall` also removes the id
-    # from enabledPlugins, and a rollback must give back both. A listing without an "enabled" field counts as enabled.
+    # from enabledPlugins, and a rollback must give back both. The listing's "enabled" is read as it is, true or false; a listing that
+    # does not say falls back to enabledPlugins in ~/.claude/settings.json, and then to no record (the state is unknown, never guessed).
     for id in ${hook_dups[@]+"${hook_dups[@]}"} ${skill_dups[@]+"${skill_dups[@]}"}; do
-      if jq -e --arg id "$id" '[.[]|select(.id==$id and .scope=="user")]|length>0 and all(.[]; .enabled == false)' <<<"$listing" >/dev/null 2>&1; then
-        wasoff+=("$id"); printf 'disabled %s\n%s\n' "$id" "$id" >>"$jrn" || die "cannot write the journal $jrn"
-      else printf '%s\n' "$id" >>"$jrn" || die "cannot write the journal $jrn"; fi
+      st="$(plugin_state "$id" "$listing")"
+      case "$st" in on|off) ;; *) st="$(jq -r --arg id "$id" '.enabledPlugins[$id] | if .==true then "on" elif .==false then "off" else "?" end' "$HOME/.claude/settings.json" 2>/dev/null)" ;; esac
+      case "$st" in
+        on)  won+=("$id");  printf 'enabled %s\n%s\n' "$id" "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
+        off) woff+=("$id"); printf 'disabled %s\n%s\n' "$id" "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
+        *)   printf '%s\n' "$id" >>"$jrn" || die "cannot write the journal $jrn" ;;
+      esac
       removed+=("$id")
       claude plugin uninstall "$id" --scope user || die "could not uninstall $id"
     done
