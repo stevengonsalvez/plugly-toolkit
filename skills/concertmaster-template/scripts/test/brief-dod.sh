@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # brief-dod.sh (test): the definition-of-done rule (SKILL.md hard rule 31). Structure only (every marked brief template
 # in references/lanes.md ends with the DONE: and NOT DONE: placeholder lines) plus behaviour cases for
@@ -87,6 +88,17 @@ expect "a quoted pair outside a fence passes" 0 - $'> DONE: merged at sha\n> NOT
 big="$T/big.txt"; head -c 300000 /dev/zero | tr '\0' a > "$big"; "$HF" dod - < "$big" >/dev/null 2>&1; [ "$?" -eq 1 ] && pass "a large body without the lines is refused, not passed" || fail "large body" "want exit 1"
 expect "a comparison in real text passes" 0 - $'DONE: p95 < 200ms and errors > 0 on the named run\nNOT DONE: PR open'
 expect "curly-quoted e.g. example refused" 1 - $'DONE: \xe2\x80\x9ce.g. every PR merged\xe2\x80\x9d\nNOT DONE: y'
+expect "single-curly-quoted e.g. example refused" 1 - $'DONE: \xe2\x80\x98e.g. every PR merged\xe2\x80\x99\nNOT DONE: y'
+# BSD awk (macOS) does not read a \x escape of a non-ASCII byte in a regex, so the curly quotes must reach the dod awk
+# program as bytes through -v (#301); gawk, mawk and busybox read both, so this is checked on the program text. Only the
+# four exact -v values, bash $'...' strings that bash turns into bytes, are taken out of the awk line: any other value
+# there, even under one of those names, is checked. An octal or \u escape counts as well as a \x one.
+prog="$(awk '/^_dod_awk\(\) \{/ {on = 1; next} on && /^}/ {exit} on' "$HF" \
+  | sed -E '1s/-v (LDQ=\$'\''\\xe2\\x80\\x9c'\''|RDQ=\$'\''\\xe2\\x80\\x9d'\''|LSQ=\$'\''\\xe2\\x80\\x98'\''|RSQ=\$'\''\\xe2\\x80\\x99'\'')//g')"
+if [ -z "$prog" ]; then fail "dod awk program" "the _dod_awk program was not found in $HF"
+elif grep -qE '\\(x[89a-fA-F][0-9a-fA-F]|[23][0-7][0-7]|u[0-9a-fA-F]{4})' <<<"$prog"; then
+  fail "dod awk program" "a \\x, octal or \\u escape of a non-ASCII byte (BSD awk ignores it)"
+else pass "the dod awk program holds no escape of a non-ASCII byte"; fi
 expect "Todo list renders is real text" 0 - $'DONE: Todo list renders\nNOT DONE: Todoist import fails'
 expect "<target sha> shape refused" 1 - $'DONE: merged\nNOT DONE: <target sha>'
 expect "< target sha > padded placeholder refused" 1 - $'DONE: merged\nNOT DONE: < target sha >'
