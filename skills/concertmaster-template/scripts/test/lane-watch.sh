@@ -186,6 +186,7 @@ OUT="$(LNMARK="$ROOT/ln.mark" PATH="$LNB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ -e "$ROOT/ln.mark" ] && [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ ! -L "$LK" ] && pass "a lock name that vanished after ln failed is tried again: the lock is taken" || fail "vanished name" "rc=$RC $OUT"
 # a BSD mv with a GNU ln (#325): GNU_T gates mv -fT as well as ln -sfT, so both are probed and the stamp is still written
 MVB="$ROOT/mvbin"; mkdir -p "$MVB"; REALMV="$(command -v mv)"; export REALMV
+printf '#!/usr/bin/env bash\n%s\nexec "$REALLN" "$@"\n' "$GNUT" > "$MVB/ln"; chmod +x "$MVB/ln"   # a GNU-capable ln on any host
 printf '#!/usr/bin/env bash\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; exit 64 ;; esac; done\nexec "$REALMV" "$@"\n' > "$MVB/mv"; chmod +x "$MVB/mv"
 rm -f -- "$LK" "$CM_HOME/watch/lane-watch.alive"
 OUT="$(PATH="$MVB:$PATH" "$W" --once 2>&1)"; RC=$?
