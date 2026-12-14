@@ -35,10 +35,10 @@ cm_takes_T() {
     mv) out="$(LC_ALL=C mv -T -- /nonexistent-cm-1 /nonexistent-cm-2 2>&1)" ;;
     *) return 2 ;;
   esac
-  case "$out" in
-    *[Ii]llegal\ [Oo]ption*|*[Ii]nvalid\ [Oo]ption*|*[Uu]nknown\ [Oo]ption*|*[Uu]nrecognized\ [Oo]ption*) return 1 ;;
-  esac
-  return 0
+  local nc=0 r=0; shopt -q nocasematch && nc=1; shopt -s nocasematch   # any letter case, as grep -i did
+  case "$out" in *"illegal option"*|*"invalid option"*|*"unknown option"*|*"unrecognized option"*) r=1 ;; esac
+  [ "$nc" = 1 ] || shopt -u nocasematch
+  return "$r"
 }
 
 # cm_claude_pids <proc-root> [pgrep options]: pids of real claude agents, one per line. `pgrep -x claude`

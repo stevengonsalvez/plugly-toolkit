@@ -149,6 +149,9 @@ sleep 30 & LIVE4=$!; mkdir "$F.lock"; printf '%s\n' "$LIVE4" > "$F.lock/pid.stal
 ERR4="$(CM_STATE_LOCK_TRIES=3 "$S" set pins.healed2 1 2>&1 >/dev/null)"; R4=$?
 check "...and one whose aside pid is a live owner is put back and waited for (refused naming that pid)" '[ "$R4" = 1 ] && grep -q "pid $LIVE4, which is running" <<<"$ERR4" && [ "$(head -n 1 "$F.lock/pid")" = "$LIVE4" ] && [ -z "$(ls "$F.lock" | grep stale)" ]'
 kill "$LIVE4" 2>/dev/null; wait "$LIVE4" 2>/dev/null; rm -rf "${F:?}.lock"
+# the probe reads any letter case, as grep -i did
+mkdir -p "$ROOT/capsbin"; printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "MV: ILLEGAL OPTION -- T" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/capsbin/mv"; chmod +x "$ROOT/capsbin/mv"
+check "a BSD mv whose message is in capitals is still read as BSD and the write goes through" 'PATH="$ROOT/capsbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.caps 1 >/dev/null 2>&1 && [ "$("$S" get pins.caps)" = 1 ]'
 # two BSD writers at once, 10 writes each: every key is stored and no lock folder is left
 for w in a b; do ( for i in 1 2 3 4 5 6 7 8 9 10; do PATH="$ROOT/bsdbin:$PATH" "$S" set "pins.c$w$i" 1 >/dev/null 2>&1 || echo "failed $w$i"; done ) > "$ROOT/cont.$w" & done; wait
 check "two BSD writers at once: all 20 keys stored, no write failed, no lock left" '[ ! -s "$ROOT/cont.a" ] && [ ! -s "$ROOT/cont.b" ] && [ "$(for w in a b; do for i in 1 2 3 4 5 6 7 8 9 10; do "$S" get "pins.c$w$i"; done; done | grep -c "^1$")" = 20 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
