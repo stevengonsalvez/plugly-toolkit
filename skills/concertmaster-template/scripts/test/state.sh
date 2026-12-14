@@ -137,10 +137,21 @@ CM_TEST=1 CM_STATE_GATE_STALE="$GS" CM_STATE_GATE_BROKEN="$GB" CM_STATE_LOCK_TRI
 waitfor "$GS.ready"; RS=$?
 rm -f "$F.lock/pid"; rmdir "$F.lock"; mkdir "$F.lock"; printf '%s\n' "$LIVE2" > "$F.lock/pid"
 : > "$GS.go"; waitfor "$GB.ready"; RB=$?
-CM_STATE_LOCK_TRIES=3 "$S" set pins.w3 1 >/dev/null 2>&1; R3=$?
+ERR3="$(CM_STATE_LOCK_TRIES=3 "$S" set pins.w3 1 2>&1 >/dev/null)"; R3=$?
 : > "$GB.go"; wait "$W1"; RW1=$?
-check "a stale-lock break lets no third writer in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$RS" = 0 ] && [ "$RB" = 0 ] && [ "$R3" = 1 ] && ! "$S" get pins.w3 >/dev/null 2>&1 && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE2" ] && [ "$RW1" = 1 ]'
+check "a stale-lock break lets no third writer in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$RS" = 0 ] && [ "$RB" = 0 ] && [ "$R3" = 1 ] && grep -q "an unknown writer" <<<"$ERR3" && ! "$S" get pins.w3 >/dev/null 2>&1 && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE2" ] && [ "$RW1" = 1 ]'
 kill "$LIVE2" 2>/dev/null; wait "$LIVE2" 2>/dev/null; rm -rf "${F:?}.lock"
+# a breaker that died with the pid aside left only pid.stale.<its pid>.<n>: once it is gone the pid goes back, so a dead owner is
+# broken and a live one is waited for, never an unknown writer forever
+DB="$(sh -c 'echo $$')"; DO="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO" > "$F.lock/pid.stale.$DB.1"
+check "a lock left with only a dead breaker's aside pid of a dead owner is healed and the write goes through" 'CM_STATE_LOCK_TRIES=3 "$S" set pins.healed 1 >/dev/null 2>&1 && [ "$("$S" get pins.healed)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+sleep 30 & LIVE4=$!; mkdir "$F.lock"; printf '%s\n' "$LIVE4" > "$F.lock/pid.stale.$DB.1"
+ERR4="$(CM_STATE_LOCK_TRIES=3 "$S" set pins.healed2 1 2>&1 >/dev/null)"; R4=$?
+check "...and one whose aside pid is a live owner is put back and waited for (refused naming that pid)" '[ "$R4" = 1 ] && grep -q "pid $LIVE4, which is running" <<<"$ERR4" && [ "$(head -n 1 "$F.lock/pid")" = "$LIVE4" ] && [ -z "$(ls "$F.lock" | grep stale)" ]'
+kill "$LIVE4" 2>/dev/null; wait "$LIVE4" 2>/dev/null; rm -rf "${F:?}.lock"
+# two BSD writers at once, 10 writes each: every key is stored and no lock folder is left
+for w in a b; do ( for i in 1 2 3 4 5 6 7 8 9 10; do PATH="$ROOT/bsdbin:$PATH" "$S" set "pins.c$w$i" 1 >/dev/null 2>&1 || echo "failed $w$i"; done ) > "$ROOT/cont.$w" & done; wait
+check "two BSD writers at once: all 20 keys stored, no write failed, no lock left" '[ ! -s "$ROOT/cont.a" ] && [ ! -s "$ROOT/cont.b" ] && [ "$(for w in a b; do for i in 1 2 3 4 5 6 7 8 9 10; do "$S" get "pins.c$w$i"; done; done | grep -c "^1$")" = 20 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

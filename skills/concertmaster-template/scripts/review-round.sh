@@ -17,8 +17,9 @@
 # loss is known and accepted. Without --round a start is refused (exit 2), so the safeguard cannot be skipped by leaving it out.
 # The key is lower case (`org/repo#number`), because GitHub names are not case sensitive.
 # Reads and writes of the file run under a lock: the directory `<state file>.lock`, built with its `pid` file inside and renamed into
-# place in one step, so it never exists without the pid. A lock whose pid is no longer running is broken by renaming it aside and reading
-# the pid again (a live one that took its place is put back); one held by a live process is waited for and then refused, naming the lock path.
+# place in one step, so it is never empty while held. A lock whose pid is no longer running is broken by renaming its pid file aside
+# inside it and reading that pid again (a live one that took its place is put back); a pid left aside by a breaker that died is put back
+# once that breaker is gone; one held by a live process is waited for and then refused, naming the lock path.
 #
 # Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
@@ -62,6 +63,13 @@ LOCKDIR="$FILE.lock"
 LOCK_TRIES="${CM_REVIEW_LOCK_TRIES:-100}"; [[ $LOCK_TRIES =~ ^[1-9][0-9]*$ ]] || LOCK_TRIES=100
 # test-only pauses (CM_TEST=1): HOLD sits inside the lock between the cap check and the write, STALE_PAUSE sits between seeing a dead owner and breaking its lock
 pause() { [ "${CM_TEST:-}" = 1 ] && [[ ${1:-} =~ ^[0-9]+$ ]] && sleep "$1"; return 0; }
+# test-only gate (CM_TEST=1): touch <prefix>.ready, then wait (at most 10s) for <prefix>.go, so a test can hold a start at a known point
+gate() {
+  [ "${CM_TEST:-}" = 1 ] && [ -n "${1:-}" ] || return 0
+  local n=0; : > "$1.ready"
+  while [ ! -e "$1.go" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  return 0
+}
 # `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock always holds its pid)
 HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
 # take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock therefore never exists without
@@ -93,11 +101,27 @@ break_stale() {
   local aside="$LOCKDIR/pid.stale.$$.$RANDOM" p2
   pause "${CM_REVIEW_STALE_PAUSE_S:-}"
   mv -- "$LOCKDIR/pid" "$aside" 2>/dev/null || return 0
-  pause "${CM_REVIEW_BROKEN_PAUSE_S:-}"
+  gate "${CM_REVIEW_GATE_BROKEN:-}"
   p2="$(head -n 1 "$aside" 2>/dev/null)"
   if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then mv -- "$aside" "$LOCKDIR/pid" 2>/dev/null || true; return 0; fi
   rm -f "$aside" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null
   return 0
+}
+# heal_aside: a breaker that died between moving the pid file aside and putting it back or removing the lock left only
+# pid.stale.<its pid>.<n> in the lock (#325). Once that breaker is gone, the file goes back as the pid, and the checks in
+# lock() then wait for a live owner or break a dead one. A live breaker's file is left alone: it finishes in a moment.
+# 0 = it changed or found something to read again.
+heal_aside() {
+  local f b
+  for f in "$LOCKDIR"/pid.stale.*; do
+    [ -f "$f" ] || continue
+    b="${f##*/pid.stale.}"; b="${b%%.*}"
+    [[ $b =~ ^[0-9]+$ ]] || continue
+    ! kill -0 "$b" 2>/dev/null || continue
+    [ -e "$LOCKDIR/pid" ] || mv -- "$f" "$LOCKDIR/pid" 2>/dev/null || true
+    return 0
+  done
+  return 1
 }
 release() { [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ] || return 0; rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }
 lock() {
@@ -106,7 +130,8 @@ lock() {
   while ! take; do
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a start that died
-    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then break_stale; continue; fi
+    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then gate "${CM_REVIEW_GATE_STALE:-}"; break_stale; continue; fi
+    if [ -z "$holder" ] && heal_aside; then continue; fi
     n=$((n + 1))
     [ "$n" -le "$LOCK_TRIES" ] || die "the review state is locked: $LOCKDIR is held by $([ -n "$holder" ] && echo "pid $holder, which is running" || echo "an unknown start"); if it is a leftover remove that directory" 1
     sleep 0.1

@@ -28,6 +28,8 @@ R="$SCRIPTS/review-round.sh"
 F="$CM_HOME/review-rounds.jsonl"
 h() { printf '%040d' "$1"; }   # a full 40 character hex head: h 1, h 2, ...
 lines() { if [ -f "$F" ]; then wc -l < "$F" | tr -d ' '; else echo 0; fi; }
+# waitfor <file>: wait up to 10s for a file to appear (the test-only gates of review-round.sh touch <prefix>.ready)
+waitfor() { local n=0; while [ ! -e "$1" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; [ -e "$1" ]; }
 
 echo "--- three rounds pass, the fourth is refused (default cap 3)"
 OUT1="$("$R" acme-app 7 "$(h 1)" --round 1)"; RC1=$?
@@ -172,17 +174,27 @@ echo "--- lock and record follow-ups (#325)"
 mkdir -p "$CM_HOME"; mkdir "$F.lock"
 check "with a BSD mv an empty lock folder (left when two plain renames race) is cleared and a round is recorded" 'N="$(lines)"; PATH="$ROOT/bsdbin:$PATH" CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 31 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 rmdir "$F.lock" 2>/dev/null
-# P1 reads a dead owner and pauses 2 s; meanwhile another start breaks that lock and holds it (a live pid); P1 renames aside at
-# 2 s and pauses 3 s; a third start comes at 3 s. It must be refused: the live owner still holds the lock.
+# P1 reads a dead owner and stops (test gate); another start breaks that lock and holds it (a live pid); P1 renames the pid aside
+# and stops again; a third start comes now, finds the lock with no pid (an unknown start) and is refused: the live owner still holds it.
 export CM_TEST=1
 DEAD3="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DEAD3" > "$F.lock/pid"
 sleep 30 & LIVE3=$!
-CM_REVIEW_STALE_PAUSE_S=2 CM_REVIEW_BROKEN_PAUSE_S=3 CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 32 "$(h 1)" --round 1 >/dev/null 2>&1 & P1=$!
-sleep 1; rm -f "$F.lock/pid"; rmdir "$F.lock"; mkdir "$F.lock"; printf '%s\n' "$LIVE3" > "$F.lock/pid"
-sleep 2; N="$(lines)"; CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 33 "$(h 1)" --round 1 >/dev/null 2>&1; P3=$?
-wait "$P1"
-check "a stale-lock break lets no third start in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$P3" = 1 ] && [ "$(lines)" = "$N" ] && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE3" ]'
-kill "$LIVE3" 2>/dev/null; wait "$LIVE3" 2>/dev/null; rm -rf "${F:?}.lock"; unset CM_TEST
+GS="$ROOT/rg-stale"; GB="$ROOT/rg-broken"
+CM_REVIEW_GATE_STALE="$GS" CM_REVIEW_GATE_BROKEN="$GB" CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 32 "$(h 1)" --round 1 >/dev/null 2>&1 & P1=$!
+waitfor "$GS.ready"; RS=$?
+rm -f "$F.lock/pid"; rmdir "$F.lock"; mkdir "$F.lock"; printf '%s\n' "$LIVE3" > "$F.lock/pid"
+: > "$GS.go"; waitfor "$GB.ready"; RB=$?
+N="$(lines)"; ERR3="$(CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 33 "$(h 1)" --round 1 2>&1)"; P3=$?
+: > "$GB.go"; wait "$P1"
+check "a stale-lock break lets no third start in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$RS" = 0 ] && [ "$RB" = 0 ] && [ "$P3" = 1 ] && grep -q "an unknown start" <<<"$ERR3" && [ "$(lines)" = "$N" ] && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE3" ]'
+kill "$LIVE3" 2>/dev/null; wait "$LIVE3" 2>/dev/null; rm -rf "${F:?}.lock"
+# a breaker that died with the pid aside: healed once it is gone
+DB="$(sh -c 'echo $$')"; DO="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO" > "$F.lock/pid.stale.$DB.1"
+check "a lock left with only a dead breaker's aside pid of a dead owner is healed and a round is recorded" 'N="$(lines)"; CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 35 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+sleep 30 & LIVE5=$!; mkdir "$F.lock"; printf '%s\n' "$LIVE5" > "$F.lock/pid.stale.$DB.1"
+ERR5="$(CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 36 "$(h 1)" --round 1 2>&1)"; R5=$?
+check "...and one whose aside pid is a live owner is put back and waited for (refused naming that pid)" '[ "$R5" = 1 ] && grep -q "pid $LIVE5, which is running" <<<"$ERR5" && [ "$(head -n 1 "$F.lock/pid")" = "$LIVE5" ]'
+kill "$LIVE5" 2>/dev/null; wait "$LIVE5" 2>/dev/null; rm -rf "${F:?}.lock"; unset CM_TEST
 # a record write that fails part way (a full disk): jq writes half a line, then fails
 mkdir -p "$ROOT/tornjq"; REALJQ="$(command -v jq)"; export REALJQ
 cat > "$ROOT/tornjq/jq" <<'SHIM'
@@ -210,6 +222,10 @@ cp "$F" "$ROOT/real-record"; rm -f "$F"; ln -s "$ROOT/real-record" "$F"; BEFORE=
 OUT="$("$R" acme-app 39 "$(h 1)" --round 1 2>&1)"; A=$?
 check "a symlinked record is refused, naming it, and the link and its target are left as they were" '[ "$A" = 1 ] && grep -q "is a symlink" <<<"$OUT" && [ -L "$F" ] && [ "$(cat "$ROOT/real-record")" = "$BEFORE" ]'
 rm -f "$F"; cp "$ROOT/real-record" "$F"
+# two BSD starts at once, 5 rounds each on their own PRs: every round recorded, no lock folder left
+N="$(lines)"
+for w in 1 2; do ( for i in 1 2 3 4 5; do PATH="$ROOT/bsdbin:$PATH" "$R" acme-app "4$w$i" "$(h 1)" --round 1 >/dev/null 2>&1 || echo "failed $w$i"; done ) > "$ROOT/rcont.$w" & done; wait
+check "two BSD starts at once: all 10 rounds recorded, none failed, no lock left" '[ ! -s "$ROOT/rcont.1" ] && [ ! -s "$ROOT/rcont.2" ] && [ "$(lines)" = "$((N + 10))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

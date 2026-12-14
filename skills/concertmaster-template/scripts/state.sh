@@ -47,7 +47,7 @@ gate() {
   return 0
 }
 # take, break_stale, release and lock follow review-round.sh: the lock is a folder built WITH its pid inside and renamed into place in one
-# step, so it never exists without its pid; `mv -T` fails onto a non-empty folder (a held lock always holds its pid). 0 = we hold it.
+# step, so it is never empty while held (during a stale break its pid sits aside in it); `mv -T` fails onto a non-empty folder. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
   mkdir "$prep" 2>/dev/null || return 1
@@ -80,6 +80,22 @@ break_stale() {
   rm -f "$aside" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null
   return 0
 }
+# heal_aside: a breaker that died between moving the pid file aside and putting it back or removing the lock left only
+# pid.stale.<its pid>.<n> in the lock (#325). Once that breaker is gone, the file goes back as the pid, and the checks in
+# lock() then wait for a live owner or break a dead one. A live breaker's file is left alone: it finishes in a moment.
+# 0 = it changed or found something to read again.
+heal_aside() {
+  local f b
+  for f in "$LOCKDIR"/pid.stale.*; do
+    [ -f "$f" ] || continue
+    b="${f##*/pid.stale.}"; b="${b%%.*}"
+    [[ $b =~ ^[0-9]+$ ]] || continue
+    ! kill -0 "$b" 2>/dev/null || continue
+    [ -e "$LOCKDIR/pid" ] || mv -- "$f" "$LOCKDIR/pid" 2>/dev/null || true
+    return 0
+  done
+  return 1
+}
 release() { [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ] || return 0; rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }
 lock() {
   local n=0 holder
@@ -88,6 +104,7 @@ lock() {
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a writer that died
     if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then gate "${CM_STATE_GATE_STALE:-}"; break_stale; continue; fi
+    if [ -z "$holder" ] && heal_aside; then continue; fi
     n=$((n + 1))
     [ "$n" -le "$LOCK_TRIES" ] || die "the state is locked ($LOCKDIR): held by $([ -n "$holder" ] && echo "pid $holder, which is running" || echo "an unknown writer"); if it is a leftover remove that directory" 1
     sleep 0.1
