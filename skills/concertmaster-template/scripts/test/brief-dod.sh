@@ -3,7 +3,8 @@
 # shellcheck disable=SC2015  # pass() always succeeds, so A && pass || fail is if-then-else here
 # brief-dod.sh (test): the definition-of-done rule (SKILL.md hard rule 31). Structure only (every marked brief template
 # in references/lanes.md ends with the DONE: and NOT DONE: placeholder lines) plus behaviour cases for
-# `scripts/handoff.sh dod`: no wording of the docs is asserted. No network, no git.
+# `scripts/handoff.sh dod`. One phrase of the docs is asserted: the marker-template limit, in SKILL.md and lanes.md
+# alike, so the docs cannot drift from the lint. No network, no git.
 #
 #   scripts/test/brief-dod.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -16,6 +17,12 @@ pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 LANES="$SK/references/lanes.md"; SKILLMD="$SK/SKILL.md"
 for f in "$LANES" "$SKILLMD" "$HF"; do [ -r "$f" ] || { echo "cannot read $f" >&2; exit 1; }; done
+
+# the one doc phrase asserted: the limit beside a marker template, the same words in both docs
+LIMIT='no other `cm:` and no `<`, `>`, `{` or `}` on that line'
+for f in "$SKILLMD" "$LANES"; do
+  grep -qF -- "$LIMIT" "$f" && pass "$(basename "$f") states the marker-template limit" || fail "$(basename "$f")" "does not state: $LIMIT"
+done
 
 # structure: every brief template of lanes.md is marked `<!-- brief-template -->` right above its ```text fence and ends
 # with the DONE and NOT DONE placeholder lines, so a new brief cannot ship without them (no wording is asserted)
@@ -136,6 +143,18 @@ expect "a non-ASCII letter glued before the marker is refused" 1 - $'DONE: \xc3\
 expect "four-word angle prose after a template, a word before the marker, is refused" 1 - $'DONE: post cm:x <PR url> <what done looks like>\nNOT DONE: y'
 expect "a template followed by a tab and text is accepted" 0 - $'DONE: post cm:review-ready <PR url>\tthen wait\nNOT DONE: y'
 expect "a glued token after a template, with a word before the marker, is still refused" 1 - $'DONE: post cm:x <PR url><what>\nNOT DONE: y'
+# the template is matched on the raw line: inline code can neither join a marker nor end a token, and nothing beside a
+# template, inline code included, holds another cm: or any < > { }
+expect "inline code glued to the closing > of a template is refused" 1 - $'DONE: post cm:x <PR url>`suffix`\nNOT DONE: y'
+expect "inline code splitting the marker is refused" 1 - $'DONE: post c`note`m:x <PR url>\nNOT DONE: y'
+expect "a second marker in inline code beside a template is refused" 1 - $'DONE: cm:x <PR url> `cm:y`\nNOT DONE: y'
+expect "a colon token beside a template is refused" 1 - $'DONE: cm:x <PR url> <x:y>\nNOT DONE: y'
+expect "a dotted token glued to text beside a template is refused" 1 - $'DONE: cm:x <PR url> <a.b>suffix\nNOT DONE: y'
+expect "angle text in inline code beside a template is refused" 1 - $'DONE: cm:x <PR url> `<sha>` kept\nNOT DONE: y'
+expect "a single brace beside a template is refused" 1 - $'DONE: cm:x <PR url> {x}\nNOT DONE: y'
+expect "plain inline code beside a template is accepted" 0 - $'DONE: cm:review-ready <PR url> after `make test` passes\nNOT DONE: y'
+expect "the same value twice after a marker is accepted (documented)" 0 - $'DONE: cm:x <PR url> <PR url>\nNOT DONE: y'
+expect "the text around a template is not joined when it is taken out" 0 - $'DONE: c cm:x <PR url> m:y\nNOT DONE: y'
 expect "a pair inside a list-item fence is an example" 1 - $'- ```\n  DONE: x\n  NOT DONE: y\n  ```'
 expect "CRLF brief: fence closer matches, real pair after it passes" 0 - $'```\r\nDONE: example\r\nNOT DONE: example\r\n```\r\nDONE: real\r\nNOT DONE: also real\r\n'
 # a validator that fails is exit 2, never a pass: a broken awk first on PATH
