@@ -130,9 +130,11 @@ removed: the exact command is printed instead. Project and local scope copies ar
 Before the first uninstall it copies `~/.claude/plugins/installed_plugins.json` (verified with `cmp`, then published under a
 unique name; symlinked `~/.claude` paths are refused) and journals each plugin in `~/.apm/.fleet-install.journal` before
 uninstalling it. If apm fails or the run is interrupted, every journaled plugin that is no longer installed is installed
-again by full id, each one checked against `claude plugin list --json`, and the file is put back. The rollback ignores TERM,
-INT and HUP while it works, and the journal is cleared only when every step, the reinstalls included, succeeded; a plugin
-that is still missing fails the run loudly (it is named, with the command) and keeps the journal. A journal left by a run
+again by full id, each one checked against `claude plugin list --json` (listed, with its install dir on disk), after the saved
+`installed_plugins.json` is put back. The rollback defers TERM, INT and HUP while it works (the run exits 143 afterwards), writes
+to `<state dir>/fleet-install.log`, runs each reinstall in its own session under a timeout (`FLEET_INSTALL_TIMEOUT`, default 300
+seconds), and clears the journal only when every step, the reinstalls included, succeeded; a plugin that is still missing fails
+the run loudly (it is named, with the command) and its id stays in the journal. A journal left by a run
 that was killed outright is finished at the next start, before anything else, with or without `--migrate-native`: the backup
 it names is restored and every plugin it lists that is not installed is installed again (ones that are installed already
 are left alone, and the journal is cleared). Run it with no other plugin operation on the host: it does not detect another `claude` process installing or
@@ -153,7 +155,11 @@ and the manifest into a backup dir under `~/.local/state/plugly-toolkit` (`$XDG_
 files apm merges hook entries and MCP servers into are in that backup too (`~/.claude/settings.json`, `~/.codex/hooks.json`,
 `~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.copilot/mcp-config.json`, `~/.gemini/config/mcp_config.json`, and the
 hook script dirs `~/.<harness>/hooks`), so a failed or killed apm run cannot leave a hook entry behind that then fires twice
-next to the reinstalled native plugin. In `~/.claude.json`, which Claude Code rewrites itself, only `mcpServers` is saved and put back. After apm succeeds, every skill (a folder with
+next to the reinstalled native plugin. A restore puts every deploy dir back to its listing (what apm added is removed) and puts
+back only the keys apm owns in the config files (`hooks`, `mcpServers`, the `[mcp_servers]` tables), never a whole file: the
+harnesses write the same files themselves (compare-and-swap, retried). A symlinked config file, or a `~/.claude.json` that is
+not valid JSON, refuses the run before anything changes. A killed run's journal also names its apm (pid, process group, start
+time); while that apm is alive the next run refuses to recover. After apm succeeds, every skill (a folder with
 a `SKILL.md`) and agent file that was healthy before and is gone or broken now (a dangling link, a missing `SKILL.md`) is a
 loss: its name is printed, everything is restored from the backup (dirs, lock, manifest, removed native plugins), and the run
 exits non-zero. Two things are not a loss: a name one of OUR packages no longer ships for that target at the selected ref (read
@@ -163,8 +169,8 @@ that cannot be read completely, or is behind a symlink, or a target this script 
 A run killed outright is undone from the journal at the next start. apm refuses to deploy a skill over a symlink, and an earlier
 skills installer leaves per-skill links `~/.claude/skills/<name> -> ../../.agents/skills/<name>`. A link in a skill deploy dir
 that resolves to exactly `~/.agents/skills/<name>` is moved into the backup so apm deploys its own copy (put back on rollback,
-and after a good run for any skill apm did not deploy); any other symlink in a skill deploy dir refuses the run before apm
-runs. `--dry-run` changes nothing and lists both kinds with counts.
+and after a good run for a name our own packages do not ship, in a dir where apm deployed everything they ship); any other
+symlink in a skill deploy dir refuses the run before apm runs. `--dry-run` changes nothing and lists both kinds with counts.
 `--dry-run` prints blockers first, then only what a real run would do, and labels the rest remediation. Only plugins named
 by an `apm_dependency` or `apm_skills_only` in `external-dependencies.yaml`, or by a `plugins/<name>` entry of this repo in
 `apm.yml`, count as installed by apm. One run at a
