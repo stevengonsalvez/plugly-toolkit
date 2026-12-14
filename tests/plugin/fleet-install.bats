@@ -40,10 +40,13 @@ merge_configs() {
     read -r jf jk jv <<<"$APM_JSONSET"; jq --argjson v "$jv" ".\"$jk\"=\$v | .x=2" "$HOME/$jf" >"$HOME/$jf.n" && mv "$HOME/$jf.n" "$HOME/$jf"
   fi
   if [ -n "${APM_SYMLINK_CFG:-}" ]; then mv "$HOME/.claude.json" "$HOME/.claude.json.real"; ln -s "$HOME/.claude.json.real" "$HOME/.claude.json"; fi
+  if [ -n "${APM_SYMLINK_RECORD:-}" ]; then mv "$HOME/.claude/plugins/installed_plugins.json" "$HOME/.claude/plugins/installed_plugins.json.real"; ln -s "$HOME/.claude/plugins/installed_plugins.json.real" "$HOME/.claude/plugins/installed_plugins.json"; fi
   for p in ${APM_TOUCH:-}; do mkdir -p "$(dirname "$HOME/$p")"; echo "apm wrote" >>"$HOME/$p"; done
   for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
   deploy
   printf 'lockfile_version: "1"\ndependencies: []\n# apm-new\n' >"$LOCK"
+  [ -z "${APM_LOCKDIR:-}" ] || chmod 555 "$HOME/$APM_LOCKDIR"   # nothing in that dir can be removed or written any more
+  [ -z "${APM_ARM:-}" ] || : >"$APM_ARM"                        # tells a stub that the restore phase has begun
 }
 # a good run: apm rewrites its lock, and its stale cleanup deletes the paths (relative to HOME) in APM_REMOVE
 good() {
@@ -1297,7 +1300,8 @@ signal_group() { kill -"$1" -- "-$pid"; }
   deployed .claude/skills/spawn/SKILL.md
   status=0
   ( sleep 0.5; APM_MODE=hook-fail APM_REMOVE=".claude/skills/spawn" exec "$FI" --ref $SHA --migrate-native ) 2> >(true) >"$BATS_TEST_TMPDIR/out" || status=$?
-  [ "$status" -ne 141 ] && [ "$status" -ne 0 ]          # not killed by SIGPIPE: it failed because apm failed
+  [ "$status" -ne 141 ]
+  [ "$status" -ne 0 ]          # not killed by SIGPIPE: it failed because apm failed
   [ "$(plugin_ids)" = "cloudflare@cloudflare " ]
   [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
@@ -1349,7 +1353,9 @@ cfg_sums() { local f; for f in $CFG_FILES; do cksum <"$HOME/$f"; done; }
   seed_lock; echo '{"numStartups":3}' >"$HOME/.claude.json"
   APM_MODE=hook-fail APM_TOUCH=".codex/hooks.json .gemini/settings.json" run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [ ! -e "$HOME/.claude/settings.json" ] && [ ! -e "$HOME/.codex/hooks.json" ] && [ ! -e "$HOME/.gemini/settings.json" ]
+  [ ! -e "$HOME/.claude/settings.json" ]
+  [ ! -e "$HOME/.codex/hooks.json" ]
+  [ ! -e "$HOME/.gemini/settings.json" ]
   [ "$(jq -c . "$HOME/.claude.json")" = '{"numStartups":99}' ]
 }
 
@@ -1361,7 +1367,8 @@ cfg_sums() { local f; for f in $CFG_FILES; do cksum <"$HOME/$f"; done; }
   [[ "$output" == *"settings.json is a symlink"* ]]
   absent "^apm"
   [ -L "$HOME/.claude/settings.json" ]
-  [ ! -e "$HOME/.apm/.fleet-install.journal" ] && [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
 }
 
 @test "configs: ~/.claude.json that is not valid JSON refuses the run: no apm, nothing changed" {
@@ -1371,7 +1378,8 @@ cfg_sums() { local f; for f in $CFG_FILES; do cksum <"$HOME/$f"; done; }
   [[ "$output" == *".claude.json cannot be read as a JSON object"* ]]
   absent "^apm"
   [ "$(cat "$HOME/.claude.json")" = '{"mcpServers": ' ]
-  [ ! -e "$HOME/.apm/.fleet-install.journal" ] && [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+  [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
 }
 
 @test "configs: a key that was there as null or false comes back as null or false, not deleted" {
@@ -1392,7 +1400,8 @@ cfg_sums() { local f; for f in $CFG_FILES; do cksum <"$HOME/$f"; done; }
   [ "$(jq -r .theme "$HOME/.claude/settings.json")" = light ]                        # the harness's key stays
   [ "$(jq -c '.hooks|keys' "$HOME/.claude/settings.json")" = '["Stop"]' ]            # apm's hook entry is gone
   ! grep -q 'context7' "$HOME/.codex/config.toml"
-  grep -q '^\[projects."/x"\]' "$HOME/.codex/config.toml" && grep -q '^\[mcp_servers.mine\]' "$HOME/.codex/config.toml"
+  grep -q '^\[projects."/x"\]' "$HOME/.codex/config.toml"
+  grep -q '^\[mcp_servers.mine\]' "$HOME/.codex/config.toml"
 }
 
 @test "configs: the secrets of the MCP servers never appear on a command line" {
@@ -1455,9 +1464,12 @@ JQ
   APM_MODE=merge-ok run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   kept="$(head -1 "$SD/last-backup")"
-  [ -f "$kept/complete" ] && [ ! -e "$kept/cfg" ] && [ ! -e "$kept/cfgs" ]
+  [ -f "$kept/complete" ]
+  [ ! -e "$kept/cfg" ]
+  [ ! -e "$kept/cfgs" ]
   [ ! -e "$SD/trash.20200101" ]
-  [ -d "$SD/trash.$(date +%Y%m%d)" ] && [ -d "$SD/trash.lookalike" ]
+  [ -d "$SD/trash.$(date +%Y%m%d)" ]
+  [ -d "$SD/trash.lookalike" ]
 }
 
 @test "configs: a run SIGKILLed after apm merged its hooks is undone at the next start: settings.json is byte-identical" {
@@ -1612,8 +1624,10 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   APM_DEPLOY="$OWN_SKILLS .claude/skills/foo" run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   [[ "$output" == *"1 link(s) to ~/.agents/skills put back"* ]]
-  [ -d "$HOME/.claude/skills/foo" ] && [ ! -L "$HOME/.claude/skills/foo" ]
-  [ -L "$HOME/.claude/skills/mine" ] && [ "$(readlink "$HOME/.claude/skills/mine")" = "../../.agents/skills/mine" ]
+  [ -d "$HOME/.claude/skills/foo" ]
+  [ ! -L "$HOME/.claude/skills/foo" ]
+  [ -L "$HOME/.claude/skills/mine" ]
+  [ "$(readlink "$HOME/.claude/skills/mine")" = "../../.agents/skills/mine" ]
   [[ "$output" != *"LOSS"* ]]
 }
 
@@ -1621,7 +1635,8 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   seed_lock; agents_skill spawn; skill_link .claude/skills spawn
   APM_DEPLOY=".claude/skills/export .claude/skills/illustration" run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [[ "$output" == *"skill apm should have deployed"* ]] && [[ "$output" == *"LOSS"*".claude/skills/spawn"* ]]
+  [[ "$output" == *"skill apm should have deployed"* ]]
+  [[ "$output" == *"LOSS"*".claude/skills/spawn"* ]]
   [ -L "$HOME/.claude/skills/spawn" ]                          # undone: the link is back from the backup
 }
 
@@ -1629,7 +1644,8 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   seed_lock; agents_skill mine; skill_link .claude/skills mine
   APM_DEPLOY=".claude/skills/export" run "$FI" --ref $SHA --plugins none     # spawn and illustration missing
   [ "$status" -ne 0 ]
-  [[ "$output" == *"did not deploy every skill of our own packages"* ]] && [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
+  [[ "$output" == *"did not deploy every skill of our own packages"* ]]
+  [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
   [ -L "$HOME/.claude/skills/mine" ]
 }
 
@@ -1671,7 +1687,8 @@ GIT
   for n in mine other-name dangling; do [[ "$output" == *".claude/skills/$n ->"* ]]; done
   [[ "$output" == *"3 other symlink(s)"* ]]
   absent "^apm"
-  [ -L "$HOME/.claude/skills/foo" ] && [ -L "$HOME/.claude/skills/mine" ]    # nothing was moved
+  [ -L "$HOME/.claude/skills/foo" ]
+  [ -L "$HOME/.claude/skills/mine" ]    # nothing was moved
   lock_old
   [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
   [ ! -e "$HOME/.apm/.fleet-install.journal" ]
@@ -1683,7 +1700,8 @@ GIT
   skill_link .claude/skills foo
   run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [[ "$output" == *".claude/skills/foo ->"* ]] && [[ "$output" == *".agents/skills/foo ->"* ]]
+  [[ "$output" == *".claude/skills/foo ->"* ]]
+  [[ "$output" == *".agents/skills/foo ->"* ]]
   absent "^apm"
 }
 
@@ -1697,7 +1715,8 @@ GIT
   [[ "$output" == *"1 other symlink(s)"* ]]
   [[ "$output" == *"~/.claude/skills/mine -> $HOME/elsewhere/mine"* ]]
   [[ "$output" == *"a real run would stop here"* ]]
-  [ -L "$HOME/.claude/skills/foo" ] && [ -L "$HOME/.claude/skills/bar" ]
+  [ -L "$HOME/.claude/skills/foo" ]
+  [ -L "$HOME/.claude/skills/bar" ]
   absent "^apm"; [ ! -e "$SD" ]
 }
 
@@ -1706,7 +1725,8 @@ GIT
   run "$FI" --ref $SHA --dry-run --plugins none
   [ "$status" -eq 0 ]
   [[ "$output" == *"1 per-skill link(s)"* ]]
-  [[ "$output" != *"other symlink"* ]] && [[ "$output" != *"a real run would stop here"* ]]
+  [[ "$output" != *"other symlink"* ]]
+  [[ "$output" != *"a real run would stop here"* ]]
 }
 
 @test "links: a --dry-run says what a journal left by a killed run would trigger" {
@@ -1723,10 +1743,13 @@ GIT
   seed_configs; seed_lock; deployed .claude/skills/spawn/SKILL.md
   APM_MODE=hook-fail APM_TOUCH=".claude/hooks/new.sh .copilot/hooks/pkg-hooks.json" APM_DEPLOY=".claude/skills/newskill .gemini/skills/x" run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [ ! -e "$HOME/.claude/hooks/new.sh" ] && [ ! -e "$HOME/.copilot/hooks/pkg-hooks.json" ]   # entries of dirs that existed
-  [ ! -e "$HOME/.claude/skills/newskill" ] && [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
+  [ ! -e "$HOME/.claude/hooks/new.sh" ]
+  [ ! -e "$HOME/.copilot/hooks/pkg-hooks.json" ]   # entries of dirs that existed
+  [ ! -e "$HOME/.claude/skills/newskill" ]
+  [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
   [ ! -e "$HOME/.gemini/skills" ]                                                          # a dir that did not exist
-  [ -f "$HOME/.claude/hooks/pkg/run.sh" ] && [ -f "$HOME/.copilot/hooks/mine.json" ]        # what was there stays
+  [ -f "$HOME/.claude/hooks/pkg/run.sh" ]
+  [ -f "$HOME/.copilot/hooks/mine.json" ]        # what was there stays
 }
 
 @test "restore: a killed run's backup is mirrored too: what apm added to a deploy dir is gone after the recovery" {
@@ -1737,7 +1760,8 @@ GIT
   [ -d "$HOME/.claude/skills/newskill" ]
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
-  [ ! -e "$HOME/.claude/skills/newskill" ] && [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
+  [ ! -e "$HOME/.claude/skills/newskill" ]
+  [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
 }
 
 @test "order: Claude's plugin record is back before the natives are reinstalled, and a listed plugin whose install dir is gone is reinstalled" {
@@ -1769,7 +1793,7 @@ GIT
   echo "cloudflare@cloudflare" >>"$HOME/.apm/.fleet-install.journal"; echo '[]' >"$PLUGIN_LIST"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [[ "$output" == *"is missing parts"* ]]
+  [[ "$output" == *"incomplete or malformed"* ]]
   [ "$(cat "$HOME/.apm/apm.yml")" = "name: half-written" ]
   absent "claude plugin install"
 }
@@ -1799,7 +1823,8 @@ GIT
   [ "$status" -ne 0 ]
   [ $((SECONDS - t0)) -lt 60 ]                                  # not the 600 s the stub would sleep
   grep -q '^hang-started cloudflare@cloudflare' "$CALLS"
-  [[ "$output" == *"could not reinstall cloudflare@cloudflare"* ]] && [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  [[ "$output" == *"could not reinstall cloudflare@cloudflare"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
   grep -qx 'cloudflare@cloudflare' "$HOME/.apm/.fleet-install.journal"
 }
 
@@ -1822,7 +1847,8 @@ stop_live() { kill "$live" 2>/dev/null || true; }
   stop_live
   [ "$status" -ne 0 ]
   [[ "$output" == *"apm of a previous run is still running"* ]]
-  [ "$(cat "$HOME/.apm/apm.yml")" = "name: half-written" ] && [ -d "$SD/fleet-install-backup.abc123" ]
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: half-written" ]
+  [ -d "$SD/fleet-install-backup.abc123" ]
   absent "^apm"
   sleep 0.3; wait "$live" 2>/dev/null || true
   run "$FI" --ref $SHA --plugins none
@@ -1834,11 +1860,199 @@ stop_live() { kill "$live" 2>/dev/null || true; }
   mkdir -p "$HOME/.apm"; killed_run 1; start_live
   printf 'apm pid=999999 pgid=%s start=Mon Jan  1 00:00:00 2001\n' "$liveg" >>"$HOME/.apm/.fleet-install.journal"
   run "$FI" --ref $SHA --plugins none
-  [ "$status" -ne 0 ] && [[ "$output" == *"still running"* ]]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"still running"* ]]
   # same pid as a live process, but another start time and a group nobody is in: a recycled pid
   grep -v '^apm ' "$HOME/.apm/.fleet-install.journal" >"$HOME/.apm/j" && mv "$HOME/.apm/j" "$HOME/.apm/.fleet-install.journal"
   printf 'apm pid=%s pgid=999998 start=Mon Jan  1 00:00:00 2001\n' "$live" >>"$HOME/.apm/.fleet-install.journal"
   run "$FI" --ref $SHA --plugins none
   stop_live
   [ "$status" -eq 0 ]
+}
+
+# --- round 2: the commit, a malformed backup, the plugin record, ~/.claude.json, an older backup format, shielded restore steps ------
+
+@test "commit: a journal that cannot be removed means the run is not committed: it is undone, not left to be undone by the next run" {
+  seed_configs; seed_lock
+  cat >"$STUBS/rm" <<RM
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in */.fleet-install.journal) [ -e "$BATS_TEST_TMPDIR/rm-failed" ] || { : >"$BATS_TEST_TMPDIR/rm-failed"; exit 1; } ;; esac; done
+exec $(command -v rm) "\$@"
+RM
+  chmod +x "$STUBS/rm"
+  APM_MODE=merge-ok run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -e "$BATS_TEST_TMPDIR/rm-failed" ]
+  [[ "$output" == *"cannot remove the journal"* ]]
+  ! grep -q apm-hook "$HOME/.claude/settings.json"        # undone
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "recover: a backup with its tree gone, a malformed meta or a config copy missing is refused before anything is restored or deleted" {
+  for broken in tree lock cfg; do
+    rm -rf "$SD" "$HOME/.apm" "$HOME/.claude"; mkdir -p "$HOME/.apm"; : >"$CALLS"; killed_run 1; b="$SD/fleet-install-backup.abc123"
+    case "$broken" in
+      tree) echo "present .claude/skills" >"$b/dirs"; : >"$b/cfgs"; rm -rf "$b/tree" ;;
+      lock) printf 'lock=x\nmanifest=1\n' >"$b/meta" ;;
+      cfg)  echo "present .claude/skills" >"$b/dirs"; echo "json present .claude/settings.json hooks" >"$b/cfgs" ;;
+    esac
+    run "$FI" --ref $SHA --plugins none
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"incomplete or malformed"* ]]
+    [ "$(cat "$HOME/.apm/apm.yml")" = "name: half-written" ]
+    [ "$(cat "$HOME/.apm/apm.lock.yaml")" = garbage ]               # the live lock is not deleted or replaced
+    [ -d "$b" ]
+    [ -s "$HOME/.apm/.fleet-install.journal" ]
+    absent "^apm"
+  done
+}
+
+@test "recover: Claude's plugin record is restored from the journal after a killed run, before the plugins are reinstalled" {
+  seed_installed; seed_lock; add_native cloudflare@cloudflare user 0
+  APM_MODE=hang "$FI" --ref $SHA --migrate-native >"$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!; wait_for "$APM_PID"
+  grep -q '^record ' "$HOME/.apm/.fleet-install.journal"
+  kill -KILL "$pid"; kill -KILL "$(cat "$APM_PID")"; wait "$pid" 2>/dev/null || true
+  [ "$(tr -d '\n ' <"$HOME/.claude/plugins/installed_plugins.json")" = '{"plugins":{}}' ]     # what the uninstall left
+  : >"$CALLS"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q 'record-at-install cloudflare@cloudflare {"plugins":{"keep":"me"}}' "$CALLS"
+  [ "$(tr -d '\n ' <"$HOME/.claude/plugins/installed_plugins.json")" = '{"plugins":{"keep":"me"}}' ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "recover: a journal that names a plugin record copy which is not ours or is gone is refused before anything is touched" {
+  mkdir -p "$HOME/.apm"; killed_run 1
+  echo "record $HOME/elsewhere/installed_plugins.json" >>"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]; [[ "$output" == *"not ours"* ]]
+  grep -v '^record ' "$HOME/.apm/.fleet-install.journal" >"$HOME/.apm/j" && mv "$HOME/.apm/j" "$HOME/.apm/.fleet-install.journal"
+  echo "record $HOME/.claude/plugins/installed_plugins.json.bak-gone" >>"$HOME/.apm/.fleet-install.journal"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]; [[ "$output" == *"is gone"* ]]
+  [ "$(cat "$HOME/.apm/apm.yml")" = "name: half-written" ]
+}
+
+@test "rollback: the plugin record cannot be put back: the content backup and its journal line stay, the rollback is incomplete" {
+  seed_installed; seed_lock; add_native cloudflare@cloudflare user 0
+  APM_MODE=hook-fail APM_SYMLINK_RECORD=1 run "$FI" --ref $SHA --migrate-native
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  grep -q '^backup ' "$HOME/.apm/.fleet-install.journal"
+  grep -q '^record ' "$HOME/.apm/.fleet-install.journal"
+  [ -n "$(ls "$SD" | grep fleet-install-backup)" ]
+}
+
+@test "claude.json: a read that catches the harness mid-write is read again, never answered with a whole-file restore" {
+  seed_configs; seed_lock
+  cat >"$STUBS/jq" <<JQ
+#!/usr/bin/env bash
+# once the restore phase has begun, the first check of ~/.claude.json sees a cut-off file
+case "\$*" in *'type=="object"'*.claude.json) if [ -e "$BATS_TEST_TMPDIR/arm" ] && [ ! -e "$BATS_TEST_TMPDIR/cut" ]; then : >"$BATS_TEST_TMPDIR/cut"; exit 1; fi ;; esac
+exec $(command -v jq) "\$@"
+JQ
+  chmod +x "$STUBS/jq"
+  APM_MODE=hook-fail APM_ARM="$BATS_TEST_TMPDIR/arm" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -e "$BATS_TEST_TMPDIR/cut" ]
+  [ "$(jq .numStartups "$HOME/.claude.json")" = 99 ]                       # the harness's own key was not rolled back to the snapshot
+  [ "$(jq -c '.mcpServers|keys' "$HOME/.claude.json")" = '["mine"]' ]      # apm's server is gone
+}
+
+@test "claude.json: a file that stays unreadable is never replaced from the snapshot: the rollback fails and keeps the journal" {
+  seed_configs; seed_lock
+  cat >"$STUBS/jq" <<JQ
+#!/usr/bin/env bash
+case "\$*" in *'type=="object"'*.claude.json) [ -e "$BATS_TEST_TMPDIR/arm" ] && exit 1 ;; esac
+exec $(command -v jq) "\$@"
+JQ
+  chmod +x "$STUBS/jq"
+  APM_MODE=hook-fail APM_ARM="$BATS_TEST_TMPDIR/arm" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot be read as JSON"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  [ "$(jq .numStartups "$HOME/.claude.json")" = 99 ]
+  grep -q '^backup ' "$HOME/.apm/.fleet-install.journal"
+}
+
+@test "configs: a file that cannot be removed is a failed restore, not a good one" {
+  seed_lock
+  APM_MODE=hook-fail APM_TOUCH=".codex/hooks.json" APM_LOCKDIR=.codex run "$FI" --ref $SHA --plugins none
+  chmod 755 "$HOME/.codex"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not remove"*".codex/hooks.json"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  grep -q '^backup ' "$HOME/.apm/.fleet-install.journal"
+}
+
+@test "claude.json: a harness write that lands in place just before the rename is not lost: detected after it, put back, the restore retried" {
+  seed_configs; seed_lock
+  cat >"$STUBS/mv" <<MV
+#!/usr/bin/env bash
+# the harness rewrites ~/.claude.json in place, once, right before the restore renames over it
+case "\$*" in *" \$HOME/.claude.json") if [ -e "$BATS_TEST_TMPDIR/arm" ] && [ ! -e "$BATS_TEST_TMPDIR/raced" ]; then : >"$BATS_TEST_TMPDIR/raced"; $(command -v jq) '.numStartups=555' "\$HOME/.claude.json" >"$BATS_TEST_TMPDIR/h.json" && cat "$BATS_TEST_TMPDIR/h.json" >"\$HOME/.claude.json"; fi ;; esac
+exec $(command -v mv) "\$@"
+MV
+  chmod +x "$STUBS/mv"
+  APM_MODE=hook-fail APM_ARM="$BATS_TEST_TMPDIR/arm" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -e "$BATS_TEST_TMPDIR/raced" ]
+  [ "$(jq .numStartups "$HOME/.claude.json")" = 555 ]
+  [ "$(jq -c '.mcpServers|keys' "$HOME/.claude.json")" = '["mine"]' ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "legacy: a journal and backup written by the previous version (file and mcp rows without keys) are restored key by key, not misread" {
+  mkdir -p "$HOME/.apm" "$HOME/.codex"; killed_run 1; b="$SD/fleet-install-backup.abc123"
+  mkdir -p "$b/cfg/.claude"
+  echo '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}' >"$b/cfg/.claude/settings.json"
+  echo '{"mine":{"command":"x"}}' >"$b/cfg/.claude.json"                      # kind mcp: only the mcpServers value
+  printf 'file present .claude/settings.json\nmcp present .claude.json\nfile absent .codex/config.toml\n' >"$b/cfgs"
+  echo '{"theme":"light","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}],"SessionStart":[{"hooks":[{"type":"command","command":"apm-hook"}]}]}}' >"$HOME/.claude/settings.json"
+  echo '{"mcpServers":{"mine":{"command":"x"},"context7":{"command":"npx"}},"numStartups":99}' >"$HOME/.claude.json"
+  printf '[mcp_servers.context7]\ncommand = "npx"\n\n[projects."/x"]\ntrust_level = "trusted"\n' >"$HOME/.codex/config.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.hooks|keys' "$HOME/.claude/settings.json")" = '["Stop"]' ]
+  [ "$(jq -r .theme "$HOME/.claude/settings.json")" = light ]
+  [ "$(jq -c '.mcpServers|keys' "$HOME/.claude.json")" = '["mine"]' ]
+  [ "$(jq .numStartups "$HOME/.claude.json")" = 99 ]
+  ! grep -q context7 "$HOME/.codex/config.toml"
+  grep -q '^\[projects."/x"\]' "$HOME/.codex/config.toml"
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "signal: a group-wide TERM while a deployed entry is being restored does not cut the copy in half: the restore finishes, then exit 143" {
+  seed_lock; deployed .claude/skills/spawn/SKILL.md
+  cat >"$STUBS/cp" <<CP
+#!/usr/bin/env bash
+# the copy of a deployed entry out of a backup tree (its source is inside one): slow, so the group can be signalled while it runs
+src="\${@: -2:1}"
+case "\$src" in */tree/*) [ -e "$BATS_TEST_TMPDIR/cp-slow" ] || { : >"$BATS_TEST_TMPDIR/cp-slow"; : >"$BATS_TEST_TMPDIR/cp.started"; sleep 1.5; } ;; esac
+exec $(command -v cp) "\$@"
+CP
+  chmod +x "$STUBS/cp"
+  APM_MODE=hook-fail APM_REMOVE=".claude/skills/spawn" start_group "$FI" --ref $SHA --plugins none
+  wait_for "$BATS_TEST_TMPDIR/cp.started"
+  signal_group TERM
+  status=0; wait "$pid" || status=$?
+  [ "$status" -eq 143 ]
+  [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig .claude/skills/spawn/SKILL.md" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "restore: a listing of a deploy dir that dies is a failed restore, never an empty list that counts as done" {
+  seed_lock; deployed .claude/skills/spawn/SKILL.md
+  cat >"$STUBS/find" <<FIND
+#!/usr/bin/env bash
+case "\$*" in *-print0*) [ -e "$BATS_TEST_TMPDIR/arm" ] && exit 143 ;; esac
+exec $(command -v find) "\$@"
+FIND
+  chmod +x "$STUBS/find"
+  APM_MODE=hook-fail APM_ARM="$BATS_TEST_TMPDIR/arm" APM_DEPLOY=".claude/skills/newskill" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot list"* ]]
+  [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
+  grep -q '^backup ' "$HOME/.apm/.fleet-install.journal"
 }

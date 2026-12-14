@@ -36,7 +36,9 @@
 # to <state dir>/fleet-install.log, restore Claude's plugin record, reinstall every journaled plugin that is no longer installed (each in
 # its own session, killed after $FLEET_INSTALL_TIMEOUT seconds, default 300), check each against `claude plugin list --json` (listed, and its
 # install dir on disk), and clear the journal only when every step succeeded; a plugin still missing fails the run loudly (names
-# printed). If the content is back but a plugin is not, only the plugin ids stay in the journal.
+# printed). If the content is back but a plugin is not, only the plugin ids stay in the journal. The saved copy of Claude's plugin
+# record is journaled ("record <path>") and put back by a recovery too; a backup that is incomplete or malformed is refused before
+# anything is restored or deleted; every restore step runs in its own session, and the commit (journal removal) is checked.
 # apm refuses to deploy a skill over a symlink. A per-skill link ~/.<harness>/skills/<name> that resolves to exactly
 # ~/.agents/skills/<name> (an earlier skills installer made them) is moved into the backup, so apm deploys its own copy, and put back on
 # rollback, and after a good run for a name our own packages do not ship (in a dir where everything they ship was deployed); any other
@@ -83,13 +85,16 @@ critical_end() { # restores the traps and stderr; the caller decides what a stop
   fi
   exit_on_signals
 }
-# shield <cmd>...: the command in its own session (a group kill cannot reach it), no stdin, killed after $TMO seconds. Where setsid
-# or timeout is missing the command runs without it.
+setsid_ok=""
+# shq <cmd>...: the command in its own session, so a group kill cannot cut it in half (every step of a restore runs like this), no stdin.
+# Where setsid is missing the command runs as it is.
+shq() {
+  [ -n "$setsid_ok" ] || { if command -v setsid >/dev/null && setsid -w true 2>/dev/null; then setsid_ok=1; else setsid_ok=0; fi; }
+  if [ "$setsid_ok" = 1 ]; then setsid -w "$@" </dev/null; else "$@" </dev/null; fi
+}
+# shield <cmd>...: shq, and killed after $TMO seconds where timeout exists.
 shield() {
-  local t=()
-  if command -v timeout >/dev/null; then t=(timeout -k 10 "$TMO"); fi
-  if command -v setsid >/dev/null && setsid -w true 2>/dev/null; then setsid -w ${t[@]+"${t[@]}"} "$@" </dev/null
-  else ${t[@]+"${t[@]}"} "$@" </dev/null; fi
+  if command -v timeout >/dev/null; then shq timeout -k 10 "$TMO" "$@"; else shq "$@"; fi
 }
 # plugin_ok <id> <listing>: the id is installed at user scope and its install dir exists
 plugin_ok() {
@@ -117,6 +122,15 @@ reconcile_natives() {
   for id in "${miss[@]}"; do echo "  claude plugin install $(q "$id") --scope user" >&2; done
   return 1
 }
+# restore_record <saved copy>: Claude's own record of installed plugins goes back as it was before the first uninstall
+restore_record() {
+  local ptmp
+  if nofollow "$HOME/.claude" "$HOME/.claude/plugins" "$pdst" && [ -f "$1" ]; then
+    ptmp="$(mktemp "$pdst.rollback.XXXXXX")" && cp -p "$1" "$ptmp" && mv -f "$ptmp" "$pdst" && { echo "fleet-install: restored $pdst from $1" >&2; return 0; }
+    echo "fleet-install: could not restore $pdst; the previous copy is $1" >&2; return 1
+  fi
+  echo "fleet-install: $pdst or its directory is a symlink, or the saved copy $1 is gone; not restoring it" >&2; return 1
+}
 # rollback: the manifest, the deployed dirs and configs, Claude's own plugin record, then the natives. The journal and the backup go
 # only when all of it is done; if the content is back but a native is not, only the plugin ids stay in the journal.
 rollback() {
@@ -130,12 +144,9 @@ rollback() {
     if restore_content "$bkdir" 0; then echo "fleet-install: restored the deployed skills and agents, the hook and config files, and $alock, from $bkdir" >&2
     else cdone=0; echo "fleet-install: the backup is kept at $bkdir" >&2; fi
   fi
-  if [ -n "$pbak" ]; then   # before the natives: it lists them as installed, and the reinstall below checks their dirs
-    if nofollow "$HOME/.claude" "$HOME/.claude/plugins" "$pdst"; then
-      local ptmp; ptmp="$(mktemp "$pdst.rollback.XXXXXX")" && cp -p "$pbak" "$ptmp" && mv -f "$ptmp" "$pdst" \
-        && echo "fleet-install: restored $pdst from $pbak" >&2 || { nok=0; echo "fleet-install: could not restore $pdst; the previous copy is $pbak" >&2; }
-    else nok=0; echo "fleet-install: $pdst or its directory became a symlink; not restoring it. The previous copy is $pbak" >&2; fi
-  fi
+  # before the natives: it lists them as installed, and the reinstall below checks their dirs. It is content: if it cannot be put back,
+  # the backup and its journal line stay, and the next run does it from the journal.
+  if [ -n "$pbak" ]; then restore_record "$pbak" || cdone=0; fi
   # Every journaled id (an uninstall may have died half way) is checked against what is installed now and reinstalled by full id if missing.
   [ "${#removed[@]}" = 0 ] || reconcile_natives "${removed[@]}" || nok=0
   [ "$cdone" = 0 ] || { drop_backup; unjournal_backup; }   # the content is done: no backup record is needed any more
@@ -539,7 +550,7 @@ journal_strip() { # <grep -e options>: drop those lines from the journal; the fi
   grep -v "$@" "$jrn" >"$t"; [ $? -le 1 ] || { rm -f "$t"; return 1; }
   if [ -s "$t" ]; then mv -f "$t" "$jrn"; else rm -f "$t" "$jrn"; fi
 }
-unjournal_backup() { journal_strip -e '^backup ' -e '^apm '; }   # the plugin ids of a migrate run stay
+unjournal_backup() { journal_strip -e '^backup ' -e '^apm ' -e '^record '; }   # the plugin ids of a migrate run stay
 # check_inputs: what a run refuses before it touches anything: a config path that is a symlink (it is rewritten in place and the
 # link could point anywhere), and a name in a deploy dir with a tab or a newline (every list in this script is line and tab delimited).
 check_inputs() {
@@ -579,12 +590,33 @@ cfg_save() {
   fi
   printf '%s %s %s %s\n' "$kind" "$state" "$rel" "$keys" >>"$bkdir/cfgs"
 }
-# cfg_swap <file> <new> <cksum read before>: publish <new> over the file only if nothing else wrote it meanwhile (the harness does)
-cfg_swap() { [ "$(cksum <"$1")" = "$3" ] && mv -f "$2" "$1"; }
-# cfg_put <backup dir> <kind> <state> <rel> <keys>: put back what apm owns in one file, never the rest of it, and only if it differs.
-# Compare-and-swap on the file's checksum, retried a few times; a file that keeps changing, or that cannot be fixed, fails the restore.
+# json_obj <file>: the file is one JSON object; a file the harness is writing right now may be cut off, so it is read again a few times
+json_obj() { local i; for i in 1 2 3 4 5; do jq -e 'type=="object"' "$1" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
+# cfg_commit <file> <new file, or - to remove it> <cksum read before>: publish <new> only if nothing else wrote the file since that
+# read, as far as a shell can tell. A hard link to the inode about to be replaced is made first and compared with the checksum, the
+# file must still be that inode, and after the rename the old inode is compared again: a write that slipped in between puts the
+# harness's latest content back (return 1: the caller reads again and retries). Return 2: the rename or remove itself failed.
+cfg_commit() {
+  local f="$1" new="$2" c0="$3" hl="$1.rollback-hl.$$" r
+  if ! ln -- "$f" "$hl" 2>/dev/null; then   # no hard links here: the plain check
+    [ "$(cksum <"$f")" = "$c0" ] || return 1
+    if [ "$new" = - ]; then rm -f -- "$f" || return 2; else mv -f "$new" "$f" || return 2; fi
+    return 0
+  fi
+  if [ "$(cksum <"$hl")" = "$c0" ] && [ "$f" -ef "$hl" ]; then
+    if [ "$new" = - ]; then rm -f -- "$f"; else mv -f "$new" "$f"; fi; r=$?
+    if [ "$r" != 0 ]; then rm -f "$hl"; return 2; fi
+    if [ "$(cksum <"$hl")" = "$c0" ]; then rm -f "$hl"; return 0; fi
+    mv -f "$hl" "$f" 2>/dev/null; return 1
+  fi
+  rm -f "$hl"; return 1
+}
+# cfg_put <backup dir> <kind> <state> <rel> <keys> [source]: put back what apm owns in one file, never the rest of it, and only if it
+# differs. [source] is the saved whole file when it is not <backup>/cfg/<rel>. Compare-and-swap (cfg_commit), retried a few times; a file
+# that keeps changing, or that cannot be fixed, fails the restore. A file that is not JSON after several reads is replaced as a whole,
+# except ~/.claude.json, which the harness writes constantly and which is never replaced from a snapshot.
 cfg_put() {
-  local b="$1" kind="$2" state="$3" rel="$4" keys="$5" f="$HOME/$4" bf="$1/cfg/$4" dir i c0 tmp keyjson curk bakk; dir="$(dirname "$rel")"
+  local b="$1" kind="$2" state="$3" rel="$4" keys="$5" f="$HOME/$4" bf="${6:-$1/cfg/$4}" dir i c0 r tmp keyjson curk bakk; dir="$(dirname "$rel")"
   safe_rel "$dir" || { echo "fleet-install: $HOME/$dir is, or is behind, a symlink; not restoring $f" >&2; return 1; }
   if [ -L "$f" ]; then echo "fleet-install: $f is a symlink; not restoring it" >&2; return 1; fi
   if [ ! -e "$f" ]; then [ "$state" = absent ] && return 0; put_file "$bf" "$f" && return 0; echo "fleet-install: could not restore $f" >&2; return 1; fi
@@ -592,9 +624,11 @@ cfg_put() {
   if [ "$kind" = json ]; then
     keyjson="$(jq -cn --arg k "$keys" '$k|split(",")')" || return 1
     [ "$state" = present ] || { [ -s "$work/empty.json" ] || echo '{}' >"$work/empty.json"; bf="$work/empty.json"; }
-    if ! jq -e 'type=="object"' "$f" >/dev/null 2>&1; then   # apm left something that is not JSON: only a whole-file restore repairs that
-      echo "fleet-install: $f is no longer JSON; it is replaced as a whole" >&2
-      if [ "$state" = present ]; then put_file "$bf" "$f" || { echo "fleet-install: could not restore $f" >&2; return 1; }; else rm -f -- "$f"; fi
+    if ! json_obj "$f"; then
+      if [ "$rel" = .claude.json ]; then echo "fleet-install: $f cannot be read as JSON (the harness may be writing it); its MCP servers are not put back" >&2; return 1; fi
+      echo "fleet-install: $f is no longer JSON; it is replaced as a whole" >&2   # apm left something that is not JSON
+      if [ "$state" = present ]; then put_file "$bf" "$f" || { echo "fleet-install: could not restore $f" >&2; return 1; }
+      else rm -f -- "$f" || { echo "fleet-install: could not remove $f" >&2; return 1; }; fi
       return 0
     fi
   fi
@@ -603,20 +637,30 @@ cfg_put() {
     tmp="$(mktemp "$f.rollback.XXXXXX")" || return 1
     if [ "$kind" = json ]; then
       # the secrets in these files (MCP server env) stay off argv: the saved copy is read from a file
-      cp -p "$f" "$tmp" && jq --argjson keys "$keyjson" --slurpfile s "$bf" 'reduce $keys[] as $k (.; if ($s[0]|has($k)) then .[$k]=$s[0][$k] else del(.[$k]) end)' "$f" >"$tmp" || { rm -f "$tmp"; echo "fleet-install: could not restore the keys of $f" >&2; return 1; }
+      cp -p "$f" "$tmp" && jq --argjson keys "$keyjson" --slurpfile s "$bf" 'reduce $keys[] as $k (.; if ($s[0]|has($k)) then .[$k]=$s[0][$k] else del(.[$k]) end)' "$f" >"$tmp" || { rm -f "$tmp"; echo "fleet-install: could not restore the keys of $f (is the harness writing it?)" >&2; return 1; }
       if jq -e --slurpfile n "$tmp" '. == $n[0]' "$f" >/dev/null 2>&1; then rm -f "$tmp"; return 0; fi   # ours already as saved: a rewrite would only reformat the file
       if [ "$state" = present ] && jq -e --slurpfile o "$bf" '. == $o[0]' "$tmp" >/dev/null 2>&1; then cp -p "$bf" "$tmp"   # only our keys differed: the original, byte for byte
       elif [ "$state" = absent ] && jq -e '. == {}' "$tmp" >/dev/null 2>&1; then   # a file apm made and nothing else wrote to
-        rm -f "$tmp"; if [ "$(cksum <"$f")" = "$c0" ]; then rm -f -- "$f"; return 0; fi; continue
+        rm -f "$tmp"; cfg_commit "$f" - "$c0"; r=$?
+        [ "$r" != 0 ] || return 0
+        [ "$r" != 2 ] || { echo "fleet-install: could not remove $f" >&2; return 1; }
+        continue
       fi
     else
       curk="$(toml_part "$f" "$keys" keep)"; bakk=""; [ "$state" != present ] || bakk="$(toml_part "$bf" "$keys" keep)"
       if [ "$curk" = "$bakk" ]; then rm -f "$tmp"; return 0; fi
       cp -p "$f" "$tmp" && { toml_part "$f" "$keys" drop; [ "$state" != present ] || toml_part "$bf" "$keys" keep; } >"$tmp" || { rm -f "$tmp"; echo "fleet-install: could not restore the $keys tables of $f" >&2; return 1; }
-      if [ "$state" = absent ] && [ -z "$(tr -d ' \t\r\n' <"$tmp")" ]; then rm -f "$tmp"; if [ "$(cksum <"$f")" = "$c0" ]; then rm -f -- "$f"; return 0; fi; continue; fi
+      if [ "$state" = absent ] && [ -z "$(tr -d ' \t\r\n' <"$tmp")" ]; then
+        rm -f "$tmp"; cfg_commit "$f" - "$c0"; r=$?
+        [ "$r" != 0 ] || return 0
+        [ "$r" != 2 ] || { echo "fleet-install: could not remove $f" >&2; return 1; }
+        continue
+      fi
     fi
-    if cfg_swap "$f" "$tmp" "$c0"; then return 0; fi
+    cfg_commit "$f" "$tmp" "$c0"; r=$?
+    [ "$r" != 0 ] || return 0
     rm -f "$tmp"
+    [ "$r" != 2 ] || { echo "fleet-install: could not write $f" >&2; return 1; }
   done
   echo "fleet-install: $f kept changing while it was restored; its apm-owned keys are not put back" >&2; return 1
 }
@@ -639,13 +683,48 @@ make_backup() {
   if [ "$had" = 1 ]; then cp -a "$dst" "$bkdir/apm.yml" && cmp -s "$dst" "$bkdir/apm.yml" || return 1; fi
   : >"$bkdir/complete"
 }
+# backup_valid <backup dir>: a complete backup, every part its records promise present and well formed. Nothing is restored or deleted
+# from one that is not. A backup without "dirs" is one an earlier version of this script made (its "cfgs" rows may be the old
+# file/mcp kind): valid as it is.
+backup_valid() {
+  local b="$1" lock man kind dir t state rel keys why=""
+  if [ ! -f "$b/complete" ] || [ ! -f "$b/meta" ] || [ ! -f "$b/slots" ]; then why="complete, meta or slots missing"
+  else
+    lock="$(sed -n 's/^lock=//p' "$b/meta")"; man="$(sed -n 's/^manifest=//p' "$b/meta")"
+    case "$lock" in 0|1) ;; *) why="meta: lock='$lock'" ;; esac
+    case "$man" in 0|1) ;; *) why="meta: manifest='$man'" ;; esac
+    [ -n "$why" ] || { [ "$lock" != 1 ] || [ -f "$b/apm.lock.yaml" ]; } || why="apm.lock.yaml missing"
+    [ -n "$why" ] || { [ "$man" != 1 ] || [ -f "$b/apm.yml" ]; } || why="apm.yml missing"
+    if [ -z "$why" ]; then
+      while read -r kind dir t; do
+        case "$kind" in skills|agents|hooks) ;; *) why="slots: kind '$kind'"; break ;; esac
+        case "$dir" in ''|/*|*..*) why="slots: dir '$dir'"; break ;; esac
+        if [ -f "$b/dirs" ]; then
+          if grep -qxF -- "present $dir" "$b/dirs"; then [ -d "$b/tree/$dir" ] || { why="the tree of $dir is missing"; break; }
+          elif grep -qxF -- "absent $dir" "$b/dirs"; then :
+          else why="dirs: no record of $dir"; break; fi
+        fi
+      done <"$b/slots"
+    fi
+    [ -n "$why" ] || [ ! -f "$b/dirs" ] || [ -f "$b/cfgs" ] || why="cfgs missing"
+    if [ -z "$why" ] && [ -f "$b/cfgs" ]; then
+      while read -r kind state rel keys; do
+        case "$kind" in json|toml) [ -n "$keys" ] || { why="cfgs: no keys for $rel"; break; } ;; file|mcp) ;; *) why="cfgs: kind '$kind'"; break ;; esac
+        case "$rel" in ''|/*|*..*) why="cfgs: path '$rel'"; break ;; esac
+        case "$state" in present|link) [ -f "$b/cfg/$rel" ] || { why="the saved copy of $rel is missing"; break; } ;; absent) ;; *) why="cfgs: state '$state'"; break ;; esac
+      done <"$b/cfgs"
+    fi
+  fi
+  [ -z "$why" ] && return 0
+  echo "fleet-install: the backup $b is incomplete or malformed ($why)" >&2; return 1
+}
 # restore_content <backup dir> <1: also the manifest>: every deploy dir goes back to what it was: an entry that differs now is replaced
 # from the backup (removed first, so the copy never lands inside a directory), an entry the backup does not have is removed, and a dir
 # that did not exist is removed; then the apm-owned keys of the hook and config files, the lock (and manifest). Nothing is followed
 # through a symlink. A backup without a "dirs" record (an older script made it) only replaces what it holds.
 restore_content() {
   local b="$1" bad=0 kind dir t n tgt lockflag manflag state rel keys mirror=0
-  [ -f "$b/complete" ] || { echo "fleet-install: backup $b is incomplete; nothing restored from it" >&2; return 1; }
+  backup_valid "$b" || { echo "fleet-install: nothing is restored or deleted from it" >&2; return 1; }
   [ ! -L "$HOME/.apm" ] || { echo "fleet-install: $HOME/.apm is a symlink; not restoring" >&2; return 1; }
   lockflag="$(sed -n 's/^lock=//p' "$b/meta")"; manflag="$(sed -n 's/^manifest=//p' "$b/meta")"
   [ ! -f "$b/dirs" ] || mirror=1
@@ -653,7 +732,7 @@ restore_content() {
     if [ "$mirror" = 1 ] && grep -qxF -- "absent $dir" "$b/dirs"; then
       if [ -e "$HOME/$dir" ] || [ -L "$HOME/$dir" ]; then
         if ! safe_rel "$dir"; then echo "fleet-install: $HOME/$dir is behind a symlink; not removing it" >&2; bad=1; continue; fi
-        rm -rf -- "$HOME/$dir" || { echo "fleet-install: could not remove $HOME/$dir" >&2; bad=1; }
+        shq rm -rf -- "$HOME/$dir" || { echo "fleet-install: could not remove $HOME/$dir" >&2; bad=1; }
       fi
       continue
     fi
@@ -666,18 +745,30 @@ restore_content() {
       if [ -L "$b/tree/$dir/$n" ] || [ -L "$tgt" ]; then
         if [ -L "$b/tree/$dir/$n" ] && [ -L "$tgt" ] && [ "$(readlink "$b/tree/$dir/$n")" = "$(readlink "$tgt")" ]; then continue; fi
       elif [ -e "$tgt" ] && diff -rq "$b/tree/$dir/$n" "$tgt" >/dev/null 2>&1; then continue; fi
-      rm -rf -- "$tgt" && cp -a -- "$b/tree/$dir/$n" "$tgt" || { echo "fleet-install: could not restore $tgt" >&2; bad=1; }
+      shq rm -rf -- "$tgt" && shq cp -a -- "$b/tree/$dir/$n" "$tgt" || { echo "fleet-install: could not restore $tgt" >&2; bad=1; }
     done <"$b/.ls"
-    if [ "$mirror" = 1 ]; then   # what apm added since
+    if [ "$mirror" = 1 ]; then   # what apm added since; the listing is written out first, so a find that dies is a failure, not an empty list
+      shq find "$HOME/$dir" -mindepth 1 -maxdepth 1 -print0 >"$b/.live" 2>/dev/null || { echo "fleet-install: cannot list $HOME/$dir" >&2; bad=1; continue; }
       while IFS= read -r -d '' tgt; do
         n="${tgt##*/}"
-        grep -qxF -- "$n" "$b/.ls" || rm -rf -- "$tgt" || { echo "fleet-install: could not remove $tgt" >&2; bad=1; }
-      done < <(find "$HOME/$dir" -mindepth 1 -maxdepth 1 -print0)
+        grep -qxF -- "$n" "$b/.ls" || shq rm -rf -- "$tgt" || { echo "fleet-install: could not remove $tgt" >&2; bad=1; }
+      done <"$b/.live"
     fi
   done <"$b/slots"
   # the apm-owned keys of the hook and config files (a backup made by an older script has none)
   if [ -f "$b/cfgs" ]; then
-    while read -r kind state rel keys; do cfg_put "$b" "$kind" "$state" "$rel" "$keys" || bad=1; done <"$b/cfgs"
+    while read -r kind state rel keys; do
+      case "$kind" in
+        file|mcp)   # a row an earlier version made: no keys in it, and kind mcp holds only the mcpServers value. Decode it with this run's table.
+          keys="$(awk -v r="$rel" '$2==r {print $1, $3; exit}' "$cfgs")"
+          if [ -z "$keys" ]; then echo "fleet-install: the backup has a record of $rel, which this script does not manage; not restoring it" >&2; bad=1; continue; fi
+          [ "$state" != link ] || state=present
+          t=""
+          if [ "$kind" = mcp ] && [ "$state" = present ]; then t="$work/legacy-mcp.json"; jq -c '{mcpServers: .}' "$b/cfg/$rel" >"$t" || { bad=1; continue; }; fi
+          cfg_put "$b" "${keys%% *}" "$state" "$rel" "${keys#* }" "$t" || bad=1 ;;
+        *) cfg_put "$b" "$kind" "$state" "$rel" "$keys" || bad=1 ;;
+      esac
+    done <"$b/cfgs"
   fi
   if [ "$lockflag" = 1 ]; then put_file "$b/apm.lock.yaml" "$alock" || { echo "fleet-install: could not restore $alock" >&2; bad=1; }
   else { [ ! -d "$alock" ] && rm -f -- "$alock"; } || { echo "fleet-install: could not remove $alock" >&2; bad=1; }; fi
@@ -708,7 +799,7 @@ live_writer() {
 # the killed run stops everything. The backup goes only after the plugins were dealt with, and the journal only when all of it worked
 # (if the content is back but a plugin is not, the plugin ids stay).
 recover_journal() {
-  local line rb="" b id ids=() nok=0 lockflag manflag
+  local line rb="" rec="" b id ids=() nok=0 rcok=1
   [ -f "$jrn" ] || return 0
   critical_begin
   while IFS= read -r line; do
@@ -716,6 +807,8 @@ recover_journal() {
       '') ;;
       backup\ *) b="${line#*path=}"; own_bk "$b" || die "the journal $jrn names a backup outside $sdir ($b); remove that line by hand"; rb="$b" ;;
       apm\ *) ;;
+      record\ *) rec="${line#record }"   # the saved copy of Claude's plugin record: next to the live one, under the name the migrate step gave it
+         case "$rec" in "$pdst".bak-*) [[ "${rec#"$pdst".bak-}" != */* ]] || die "the journal $jrn names a plugin record copy that is not ours ($rec)" ;; *) die "the journal $jrn names a plugin record copy that is not ours ($rec)" ;; esac ;;
       *) [[ "$line" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "the journal $jrn has a line that is not a plugin id ('$line'); fix or remove it by hand"
          ids+=("$line") ;;
     esac
@@ -726,21 +819,23 @@ recover_journal() {
     state_ok 0 || die "cannot trust $sdir; the journal and the backup are kept"
     [ ! -L "$rb" ] || die "the backup $rb is a symlink; the journal and the backup are kept"
     if [ -f "$rb/complete" ]; then
-      lockflag="$(sed -n 's/^lock=//p' "$rb/meta" 2>/dev/null)"; manflag="$(sed -n 's/^manifest=//p' "$rb/meta" 2>/dev/null)"
-      { [ -f "$rb/meta" ] && [ -f "$rb/slots" ] && { [ "$lockflag" != 1 ] || [ -f "$rb/apm.lock.yaml" ]; } && { [ "$manflag" != 1 ] || [ -f "$rb/apm.yml" ]; }; } \
-        || die "the backup $rb is missing parts; nothing was changed, the journal and the backup are kept"
+      backup_valid "$rb" || die "nothing was changed; the journal and the backup are kept"
     fi
   fi
+  [ -z "$rec" ] || { [ -f "$rec" ] && [ ! -L "$rec" ]; } || die "the plugin record copy $rec named by the journal is gone; nothing was changed, the journal and the backup are kept"
   if [ -n "$rb" ] && [ -d "$rb" ]; then
     if [ -f "$rb/complete" ]; then
       echo "fleet-install: a previous run was killed after its backup; restoring from $rb" >&2
       restore_content "$rb" 1 || die "could not restore from $rb; the journal and the backup are kept"
     else echo "fleet-install: the backup $rb of a killed run is incomplete, so that run had changed nothing; discarding it" >&2; fi
   fi
+  # Claude's own record first: it lists the plugins as installed, and the check below looks at their dirs
+  if [ -n "$rec" ]; then restore_record "$rec" || rcok=0; fi
   if [ "${#ids[@]}" -gt 0 ]; then
     echo "fleet-install: a previous run was killed while it had plugins uninstalled; making sure they are installed: ${ids[*]}" >&2
     reconcile_natives "${ids[@]}" || nok=1
   fi
+  [ "$rcok" = 1 ] || die "the plugin record $pdst could not be put back (named above); the journal and the backup are kept"
   if [ -n "$rb" ] && [ -d "$rb" ]; then bkdir="$rb"; drop_backup; fi   # the content is done
   unjournal_backup || die "cannot update the journal $jrn"
   [ "$nok" = 0 ] || die "plugins a previous run uninstalled are still missing (named above); the journal $jrn keeps their ids. Install them, then run again"
@@ -823,6 +918,7 @@ else
       pfinal="$pdst.bak-$(date +%Y%m%d%H%M%S)-$$"
       ln "$ptmp" "$pfinal" 2>/dev/null || { rm -f "$ptmp"; die "cannot publish the backup $pfinal; nothing was uninstalled"; }
       rm -f "$ptmp"; pbak="$pfinal"
+      printf 'record %s\n' "$pbak" >>"$jrn" || die "cannot write the journal $jrn"   # a killed run is finished from this line, not from this shell
       echo "fleet-install: backed up $pdst to $pbak" >&2
     fi
     # Rollback is armed (txn=1) and knows the backup; now each uninstall is journaled BEFORE claude runs, so an uninstall
@@ -906,13 +1002,18 @@ else
   fi
   [ "$dropped" = 0 ] || echo "fleet-install: $dropped deployed skill/agent entr(ies) are gone because our own packages no longer ship them for that target at $REF; not a loss" >&2
   [ "$accepted" = 0 ] || echo "fleet-install: $accepted gone or broken entr(ies) accepted with --accept-drop" >&2
-  rm -f "$jrn"            # the transaction is over: a journal left behind would make the next run undo a good install
-  committed=1
+  # The commit: the transaction is over, and a journal left behind would make the next run undo a good install. The removal and the flag
+  # are one step no signal can split, and a journal that cannot be removed means the run is not committed: it is undone, backup intact.
+  trap 'stopreq=1' INT TERM HUP
+  if rm -f -- "$jrn" && [ ! -e "$jrn" ]; then committed=1; fi
+  exit_on_signals
+  [ "$committed" = 1 ] || die "cannot remove the journal $jrn; the run is undone"
   if [ "$lockmoved" = 1 ] && [ "$hadlock" = 1 ]; then
     keep="$(mktemp "$alock.bak-$(date +%Y%m%d%H%M%S).XXXXXX")" && cp -p "$bkdir/apm.lock.yaml" "$keep" && echo "fleet-install: the previous $alock is kept at $keep" >&2 \
       || echo "fleet-install: warning: could not keep the previous $alock; it is in $bkdir" >&2
   fi
   keep_backup
+  [ "$stopreq" = 0 ] || exit 143   # a stop that came during the commit: the run is committed, and ends here
 fi
 
 # --- 2b. Codex gets skills only (issue #330): move aside the toolkit agents an earlier run left in ~/.codex/agents ------------
