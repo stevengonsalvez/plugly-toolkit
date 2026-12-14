@@ -73,7 +73,7 @@ take() {
 # pid and leaves the lock, which reads as stale once that owner has exited.
 break_stale() {
   local aside="$LOCKDIR/pid.stale.$$.$RANDOM" p2
-  mv -- "$LOCKDIR/pid" "$aside" 2>/dev/null || return 0
+  mv -- "$LOCKDIR/pid" "$aside" 2>/dev/null || return 1   # 1 = nothing moved (a folder that cannot be written, or another breaker won)
   gate "${CM_STATE_GATE_BROKEN:-}"
   p2="$(head -n 1 "$aside" 2>/dev/null)"
   if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then mv -- "$aside" "$LOCKDIR/pid" 2>/dev/null || true; return 0; fi
@@ -105,10 +105,10 @@ lock() {
   while ! take; do
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a writer that died
-    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then gate "${CM_STATE_GATE_STALE:-}"; break_stale; continue; fi
+    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then gate "${CM_STATE_GATE_STALE:-}"; break_stale && continue; fi   # a break that moved nothing counts as a try (#325)
     if [ -z "$holder" ] && heal_aside; then continue; fi
     n=$((n + 1))
-    [ "$n" -le "$LOCK_TRIES" ] || die "the state is locked ($LOCKDIR): held by $([ -n "$holder" ] && echo "pid $holder, which is running" || echo "an unknown writer"); if it is a leftover remove that directory" 1
+    [ "$n" -le "$LOCK_TRIES" ] || die "the state is locked ($LOCKDIR): held by $([ -n "$holder" ] && { kill -0 "$holder" 2>/dev/null && echo "pid $holder, which is running" || echo "pid $holder, which is not running and could not be cleared"; } || echo "an unknown writer"); if it is a leftover remove that directory" 1
     sleep 0.1
   done
   trap release EXIT
