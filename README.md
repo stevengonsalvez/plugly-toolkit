@@ -159,7 +159,8 @@ next to the reinstalled native plugin. A restore puts every deploy dir back to i
 back only the keys apm owns in the config files (`hooks`, `mcpServers`, the `[mcp_servers]` tables), never a whole file: the
 harnesses write the same files themselves (compare-and-swap, retried). A symlinked config file, or a `~/.claude.json` that is
 not valid JSON, refuses the run before anything changes. A killed run's journal also names its apm (pid, process group, start
-time); while that apm is alive the next run refuses to recover. After apm succeeds, every skill (a folder with
+time); while that apm is alive the next run refuses to recover. A backup that is incomplete or malformed is refused before anything
+is restored or deleted, and the saved copy of Claude's plugin record is journaled so a recovery puts it back too. After apm succeeds, every skill (a folder with
 a `SKILL.md`) and agent file that was healthy before and is gone or broken now (a dangling link, a missing `SKILL.md`) is a
 loss: its name is printed, everything is restored from the backup (dirs, lock, manifest, removed native plugins), and the run
 exits non-zero. Two things are not a loss: a name one of OUR packages no longer ships for that target at the selected ref (read
