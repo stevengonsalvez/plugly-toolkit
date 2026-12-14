@@ -83,8 +83,8 @@ break_stale() {
 # heal_aside: a breaker that died between moving the pid file aside and putting it back or removing the lock left only
 # pid.stale.<its pid>.<n> in the lock (#325). Once that breaker is gone, the file goes back as the pid, and the checks in
 # lock() then wait for a live owner or break a dead one. A live breaker's file is left alone: it finishes in a moment.
-# Every such file is tried. 0 = the lock holds a pid again (this put it back, or another writer did): read it again. 1 = it
-# could not (no such file, a live breaker, or a rename that failed): the caller counts the try and waits, so a lock that cannot
+# Every such file is tried. 0 = the lock holds a non-empty pid again (this put it back, or another writer did): read it again.
+# 1 = it could not (no such file, a live breaker, a rename that failed, or a pid that is still empty): the caller counts the try and waits, so a lock that cannot
 # be healed is refused after the usual tries, never spun on.
 heal_aside() {
   local f b
@@ -94,7 +94,7 @@ heal_aside() {
     [[ $b =~ ^[0-9]+$ ]] || continue
     ! kill -0 "$b" 2>/dev/null || continue
     [ -e "$LOCKDIR/pid" ] || mv -- "$f" "$LOCKDIR/pid" 2>/dev/null
-    [ ! -e "$LOCKDIR/pid" ] || return 0
+    [ ! -s "$LOCKDIR/pid" ] || return 0
   done
   return 1
 }

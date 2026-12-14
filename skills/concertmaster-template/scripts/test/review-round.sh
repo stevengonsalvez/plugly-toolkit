@@ -244,6 +244,11 @@ if [ -w "$F.lock" ]; then echo "SKIP the unwritable lock folder case: this user 
   check "a lock folder that cannot be written, holding only a dead breaker's aside pid, is refused after the tries (exit 1, not spun on)" '[ "$A" = 1 ]'
 fi
 chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
+# an EMPTY pid beside a dead breaker's aside pid: nothing is healed, so the try is counted and the start is refused, never spun on
+DB="$(sh -c 'echo $$')"; N="$(lines)"; mkdir "$F.lock"; : > "$F.lock/pid"; printf '%s\n' "$DB" > "$F.lock/pid.stale.$DB.1"
+timeout 12 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 943 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
+check "a lock whose pid is empty, beside a dead breaker's aside pid, is refused after the tries (exit 1, not spun on), nothing recorded" '[ "$A" = 1 ] && [ "$(lines)" = "$N" ]'
+rm -rf "${F:?}.lock"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
