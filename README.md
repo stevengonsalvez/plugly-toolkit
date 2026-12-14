@@ -36,23 +36,45 @@ Drop the targets you do not use. This installs skills, agents and hooks. It does
 
 ### 3. A fleet host: `scripts/fleet-install.sh`
 
-Needs `apm`, `yq`, `jq` and `git` (plus `flock` for a real run; `claude` is optional).
+Needs `apm`, `yq`, `jq` and `git` (plus `flock` for a real run). `claude` is optional: without it the native plugin step is skipped.
 
 ```bash
 git clone https://github.com/stevengonsalvez/plugly-toolkit && cd plugly-toolkit
-scripts/fleet-install.sh --dry-run        # print what would run, change nothing
+scripts/fleet-install.sh --dry-run        # change nothing; print what a real run would do
 scripts/fleet-install.sh                  # apm install -g at this checkout's HEAD, then native Claude plugins
 scripts/fleet-install.sh --ref <sha>      # a full 40-hex commit of this checkout; its manifests decide what is installed
-scripts/fleet-install.sh --migrate-native # first uninstall native copies that apm replaces (below)
+scripts/fleet-install.sh --migrate-native # first uninstall native copies that apm fully replaces (below)
 scripts/fleet-install.sh --plugins none   # skip the native plugin step
+scripts/fleet-install.sh --accept-drop <name>   # a skill or agent that may vanish this run (repeat per name)
 ```
 
-What a run does:
+| Flag | Meaning |
+|---|---|
+| `--dry-run` | Changes nothing. Prints blockers first, then only what a real run would do; anything a real run would not do is labelled remediation, and `a real run would stop here` marks where a real run would refuse. |
+| `--ref <sha>` | Full 40-hex commit (default: this checkout's `HEAD`). `apm.yml`, `external-dependencies.yaml` and `apm/apm.yml` are read from that commit, not from the work tree. |
+| `--migrate-native` | Uninstall the native copies apm replaces. See below. |
+| `--plugins none` | Skip the native plugin step. Any other `--plugins` value is deprecated and ignored. |
+| `--accept-drop <name>` | Name of a deployed skill or agent that may vanish or break without counting as a loss (see the loss check). |
 
-1. Copies `apm/apm.yml` (the wrapper: the root package plus context7) to `~/.apm/apm.yml`, pinned to `--ref`, and runs `apm install -g`. The previous `~/.apm/apm.yml` is backed up and restored if apm fails. One run at a time (`flock`).
-2. Installs, with `claude plugin install`, the Claude plugins apm does not carry. A dry run lists them: egm, plugly-memory, ainb-fleet, caveman-stats, codex, caveman, ponytail. The list comes from `external-dependencies.yaml`. (plugly-memory lives in [stevengonsalvez/plugly-memory](https://github.com/stevengonsalvez/plugly-memory).)
-3. On apm 0.29.0 a re-run can fail with `Content hash mismatch` on this repo's own packages (the root, or a `stevengonsalvez/plugly-toolkit/...` subpath plugin). The script retries with `--update` only when every mismatched key is one of those; any other key, or a wrapped or truncated message, is not retried.
-4. Codex gets skills only (interim, [issue 330](https://github.com/stevengonsalvez/plugly-toolkit/issues/330)). Every real run, with or without `--migrate-native`, moves the toolkit agents an earlier run left in `~/.codex/agents` (matched by exact file name, one `<name>.toml` per agent in `packages/toolkit-agents`) into a dated backup directory `~/.codex/agents.toolkit-removed-<date>.<id>/`. Nothing is deleted, other files in `~/.codex/agents` stay, and a symlinked `~/.codex` or `~/.codex/agents` is not followed (it warns). `--dry-run` prints what it would move.
+What a real run does, in order:
+
+1. **Journal recovery.** If an earlier run was killed, it is undone first (below).
+2. **Checks, then a content backup.** If anything refuses the run here, the message ends `nothing was changed`.
+3. **Install.** Pins `apm/apm.yml` (the wrapper: the root package plus context7) to `--ref`, installs it as `~/.apm/apm.yml` and runs `apm install -g`. The previous `~/.apm/apm.yml` is kept as a `.bak-<time>` file when it differs.
+4. **Loss check.** Every skill (a folder with a `SKILL.md`) and agent file that was healthy before and is gone or broken now is a loss, unless one of this repo's own packages stopped shipping it at `--ref`, or `--accept-drop` names it. A loss prints the names, restores the backup and exits non-zero.
+5. **Codex agents.** Codex gets skills only (interim, [issue 330](https://github.com/stevengonsalvez/plugly-toolkit/issues/330)). Toolkit agents an earlier run left in `~/.codex/agents` (exact `<name>.toml` names) are moved, never deleted, into `~/.codex/agents.toolkit-removed-<date>.<id>/`. Other files there stay; a symlinked `~/.codex` or `~/.codex/agents` is not followed (warning only).
+6. **Native Claude plugins** that apm does not carry, with `claude plugin install`. The list comes from `external-dependencies.yaml`; `--dry-run` prints it. (plugly-memory lives in [stevengonsalvez/plugly-memory](https://github.com/stevengonsalvez/plugly-memory).)
+
+One run at a time (`flock` on `~/.apm/.fleet-install.lock`). It must be the only plugin operation on the host: it does not detect another `claude` process installing or removing plugins.
+
+#### Backup and recovery
+
+- **Where.** Before anything changes, the deployed skill and agent dirs of every target in the manifest, the hook and config files apm merges into (`settings.json`, `hooks.json`, `config.toml`, the MCP server lists), the hook script dirs, `~/.apm/apm.lock.yaml` and the manifest are copied into a backup dir under `${XDG_STATE_HOME:-~/.local/state}/plugly-toolkit` (mode 0700). It is never under `~/.apm` or a harness config dir, where apm or an agent could read it as primitives. A `complete` marker is written last, so a half-made backup is never used.
+- **Rollback.** If apm fails, the loss check fails, or the run is interrupted, deploy dirs go back to their listing (what apm added is removed), the previous manifest is restored, and removed native plugins are installed again. Of the config files only the keys apm owns (hooks, `mcpServers`, `[mcp_servers]`) are put back, never a whole file, because the harnesses write the same files.
+- **Killed run.** The run is journaled in `~/.apm/.fleet-install.journal`. The next start finishes the job first (restores the backup, reinstalls any journaled plugin that is missing), with or without `--migrate-native`. While the apm of the killed run is still alive, the next run refuses and changes nothing. A journal or backup that is incomplete, malformed or outside the state dir is refused too, and kept.
+- **After a good run** the backup stays for audit, with its config copies removed (they can hold secrets). The next good run moves the previous one to `<state dir>/trash.<date>/`; `trash.<date>` dirs older than 7 days are removed. The log is `<state dir>/fleet-install.log`.
+- **Hash mismatch.** apm 0.29.0 can fail a re-run with `Content hash mismatch` on this repo's own packages. When every mismatched key is `stevengonsalvez/plugly-toolkit` or a subpath of it, the script moves `~/.apm/apm.lock.yaml` aside and runs a plain `apm install -g` once more. It never runs `--update` (apm 0.29.0 then deleted the deployed skills of our own plugins). Any other key, or a wrapped or truncated message, is final. After a retry, a third-party package whose commit or hash changed refuses the run, unless `--ref` pins exactly the new commit.
+- **Symlinks.** apm refuses to deploy a skill over a symlink. A per-skill link `~/.<harness>/skills/<name>` that resolves to exactly `~/.agents/skills/<name>` (an earlier skills installer made them) is moved into the backup and put back on rollback. Any other symlink in a skill deploy dir, a symlinked config file or an unreadable `~/.claude.json` refuses the run before anything changes. `--dry-run` lists both kinds.
 
 #### `--migrate-native`
 
@@ -62,11 +84,12 @@ apm now installs some plugins that used to be native (godmode and others). A nat
 |---|---|---|
 | User-scope copy that ships hooks apm installs, and apm installs every skill the copy ships | run aborts, exact uninstall command printed | copy uninstalled |
 | User-scope copy with no hooks, MCP servers or commands, and apm installs every skill it ships | warns, command printed | copy uninstalled |
-| User-scope copy that ships MCP servers or commands, or a skill apm does not install | kept, reason and command printed | kept, never removed |
+| User-scope copy that ships MCP servers, commands or hooks apm does not replace, ships no skills, or ships a skill apm does not install | kept, reason and command printed | kept, never removed |
 | User-scope hooks copy that ships a skill apm does not install | run aborts | run aborts, copy kept |
 | Project or local scope copy | hooks copy aborts, skill-only copy warns, scoped command printed | same: only user scope is ever removed |
 
-Safety: copies are matched by full plugin id (`name@marketplace`, plus the pre-rename marketplace id), never by bare name, so a same-name plugin from another marketplace is untouched. Before the first uninstall it copies `~/.claude/plugins/installed_plugins.json` and journals each plugin in `~/.apm/.fleet-install.journal`; if apm fails or the run is interrupted, every removed plugin is installed again by full id and the file is put back. A journal left by a killed run blocks the next migrate run until resolved. Run it with no other plugin operation on the host: it does not detect another `claude` process.
+- **Matching** is by full plugin id (`name@marketplace`, plus the pre-rename marketplace id), never by bare name: a same-name plugin from another marketplace is untouched.
+- **Before the first uninstall** it copies `~/.claude/plugins/installed_plugins.json` and journals each plugin before uninstalling it. On failure or interruption the file is put back and every removed plugin is installed again by full id, each checked against `claude plugin list --json`. A plugin still missing fails the run loudly (named, with the command) and its id stays in the journal.
 
 ---
 
@@ -88,7 +111,7 @@ What `apm install -g` delivers per harness. **yes** means CI asserts it on a fre
 Notes:
 
 - **MCP** is installed only by `scripts/fleet-install.sh` (the wrapper), not by the plain `apm install -g stevengonsalvez/plugly-toolkit#<sha>`. The apm manifest has no MCP client for `opencode` and `agent-skills`. CI does not assert context7 for Antigravity.
-- **Codex agents** are not installed (interim, issue 330): apm compiles the Claude-format agents for Codex without their `tools` restriction, so read-only agents would run with full tools. CI asserts `~/.codex/agents` holds no files and rejects an injected agent.
+- **Codex agents** are not installed (interim, issue 330): apm compiles the Claude-format agents for Codex without their `tools` restriction, so read-only agents would run with full tools. CI asserts `~/.codex/agents` holds no files and rejects an injected agent. Toolkit agents an earlier install left there are moved to `~/.codex/agents.toolkit-removed-<date>.<id>/` by every real `scripts/fleet-install.sh` run (covered by `tests/plugin/fleet-install.bats`); a plain `apm install -g` does not move them.
 - **Hooks** asserted in CI are the godmode hooks (`sync.sh`). Other plugin hooks arrive with their plugin dependencies and are not asserted per harness.
 - **Kimi Code** has no apm target of its own. The `agent-skills` target writes `~/.agents/skills`, which the Kimi Code CLI docs list as a user-level skills directory (https://www.kimi.com/code/docs/en/kimi-code-cli/customization/skills). CI checks that files land there and never runs Kimi Code, so Kimi loading them is not verified here.
 - **freebuff**: apm 0.29.0 has no freebuff `--target` value, so nothing installs for it.
