@@ -168,7 +168,7 @@ mkdir -p "$ROOT/bsdbin"; BSDMV="$(command -v mv)"; export BSDMV
 printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/bsdbin/mv"; chmod +x "$ROOT/bsdbin/mv"
 check "with a BSD mv a round is recorded and the lock is gone (probe captured, not piped under pipefail)" 'N="$(lines)"; PATH="$ROOT/bsdbin:$PATH" "$R" acme-app 30 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 
-echo "--- lock follow-ups (#325)"
+echo "--- lock and record follow-ups (#325)"
 mkdir -p "$CM_HOME"; mkdir "$F.lock"
 check "with a BSD mv an empty lock folder (left when two plain renames race) is cleared and a round is recorded" 'N="$(lines)"; PATH="$ROOT/bsdbin:$PATH" CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 31 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
 rmdir "$F.lock" 2>/dev/null
@@ -183,6 +183,17 @@ sleep 2; N="$(lines)"; CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 33 "$(h 1)" --round 
 wait "$P1"
 check "a stale-lock break lets no third start in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$P3" = 1 ] && [ "$(lines)" = "$N" ] && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE3" ]'
 kill "$LIVE3" 2>/dev/null; wait "$LIVE3" 2>/dev/null; rm -rf "${F:?}.lock"; unset CM_TEST
+# a record write that fails part way (a full disk): jq writes half a line, then fails
+mkdir -p "$ROOT/tornjq"; REALJQ="$(command -v jq)"; export REALJQ
+cat > "$ROOT/tornjq/jq" <<'SHIM'
+#!/bin/sh
+case "$1" in -nc) printf '{"key":"torn'; exit 1 ;; esac
+exec "$REALJQ" "$@"
+SHIM
+chmod +x "$ROOT/tornjq/jq"
+N="$(lines)"; BEFORE="$(cat "$F")"
+PATH="$ROOT/tornjq:$PATH" "$R" acme-app 34 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
+check "a record write that fails part way exits 1, leaves the file as it was and no temp file, and the next start records" '[ "$A" = 1 ] && [ "$(cat "$F")" = "$BEFORE" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ] && "$R" acme-app 34 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(lines)" = "$((N + 1))" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

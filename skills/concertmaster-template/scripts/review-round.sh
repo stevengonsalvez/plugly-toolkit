@@ -145,7 +145,13 @@ if [ "$n" -ge "$max" ]; then
   exit 1
 fi
 pause "${CM_REVIEW_HOLD_S:-}"   # test only: hold the lock between the cap check and the write
-jq -nc --arg k "$KEY" --arg h "$head" --argjson at "$NOW" '{key: $k, head: $h, at: $at}' >> "$FILE" || die "cannot write $FILE" 1
+# the record is written whole into a temp file and renamed over the old one: an append that fails part way (a full disk) left a torn
+# last line, and every later start then refused the file as not JSON lines (#325)
+tmp="$(mktemp "$FILE.XXXXXX")" || die "cannot write $FILE: nothing recorded" 1
+if ! { if [ -e "$FILE" ]; then cat -- "$FILE"; fi; jq -nc --arg k "$KEY" --arg h "$head" --argjson at "$NOW" '{key: $k, head: $h, at: $at}'; } > "$tmp" \
+  || ! mv -f -- "$tmp" "$FILE"; then
+  rm -f -- "$tmp"; die "cannot write $FILE: nothing recorded" 1
+fi
 n=$((n + 1))
 printf 'round %s of %s for %s (head %s)\n' "$n" "$max" "$KEY" "$head"
 if [ "$n" = 1 ]; then echo "round 1: the threat model and the full acceptance list"; else echo "round $n: read the delta since the last head only"; fi
