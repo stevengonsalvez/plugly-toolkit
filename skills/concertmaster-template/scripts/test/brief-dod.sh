@@ -88,6 +88,12 @@ expect "a quoted pair outside a fence passes" 0 - $'> DONE: merged at sha\n> NOT
 big="$T/big.txt"; head -c 300000 /dev/zero | tr '\0' a > "$big"; "$HF" dod - < "$big" >/dev/null 2>&1; [ "$?" -eq 1 ] && pass "a large body without the lines is refused, not passed" || fail "large body" "want exit 1"
 expect "a comparison in real text passes" 0 - $'DONE: p95 < 200ms and errors > 0 on the named run\nNOT DONE: PR open'
 expect "curly-quoted e.g. example refused" 1 - $'DONE: \xe2\x80\x9ce.g. every PR merged\xe2\x80\x9d\nNOT DONE: y'
+expect "single-curly-quoted e.g. example refused" 1 - $'DONE: \xe2\x80\x98e.g. every PR merged\xe2\x80\x99\nNOT DONE: y'
+# BSD awk (macOS) does not read a \x escape of a non-ASCII byte in a regex, so the curly quotes must reach the dod awk
+# program as bytes through -v (#301); gawk, mawk and busybox read both, so this is checked on the program text
+prog="$(awk '/^_dod_awk\(\) \{/ {on = 1; next} on && /^}/ {exit} on' "$HF" | sed 1d)"
+[ -n "$prog" ] && ! grep -qE '\\x[89a-fA-F][0-9a-fA-F]' <<<"$prog" \
+  && pass "the dod awk program holds no \\x escape of a non-ASCII byte" || fail "dod awk program" "a \\x escape of a non-ASCII byte (BSD awk ignores it), or the program was not found"
 expect "Todo list renders is real text" 0 - $'DONE: Todo list renders\nNOT DONE: Todoist import fails'
 expect "<target sha> shape refused" 1 - $'DONE: merged\nNOT DONE: <target sha>'
 expect "< target sha > padded placeholder refused" 1 - $'DONE: merged\nNOT DONE: < target sha >'

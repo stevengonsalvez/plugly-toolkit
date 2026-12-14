@@ -209,14 +209,16 @@ cmd_check() {
 # line per refusal. `DONE` must not match inside `NOT DONE`: a label is anchored after the same prefix (quote and list
 # markers), may be bold or italic with the colon inside (`**DONE:**`) or after PAIRED markers (`**DONE**:`, `__DONE__:`;
 # `DONE**:` is not a label), and its value is what follows.
+# The curly quotes reach awk as literal bytes through -v, never as \x escapes in a regex: BSD awk (macOS) does not read
+# a \x escape of a non-ASCII byte in a regex, so a curly-quoted example passed there (#301).
 _dod_awk() {
-  awk '
+  awk -v LDQ=$'\xe2\x80\x9c' -v RDQ=$'\xe2\x80\x9d' -v LSQ=$'\xe2\x80\x98' -v RSQ=$'\xe2\x80\x99' '
     BEGIN { PFX = "^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+[ \t>]*)*" }   # quote marks, then any list markers: one prefix for fences and labels
     function LBL(w) { return "([*_]*" w ":|\\*\\*" w "\\*\\*:|\\*" w "\\*:|__" w "__:|_" w "_:)" }   # colon inside, or paired emphasis around the label
     function bare(x) { x = trim(x); sub(/^[*_]+[ \t]*/, "", x); return x }   # the value may follow a closing bold: **DONE:** merged
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
     function judge(v,    lv, lc, uq, nb) {
-      lv = tolower(v); gsub(/\xe2\x80\x9c|\xe2\x80\x9d/, "\"", lv); gsub(/\xe2\x80\x98|\xe2\x80\x99/, "\x27", lv)   # curly quotes
+      lv = tolower(v); gsub(LDQ "|" RDQ, "\"", lv); gsub(LSQ "|" RSQ, "\x27", lv)   # curly quotes, passed in as bytes
       lc = lv; sub(/[[:space:][:punct:]]+$/, "", lc)
       if (lc == "") return "line has no text"
       uq = lc; sub(/^[ \t"\x27`*_(\[]+/, "", uq)   # an example in quotes or brackets is still an example
