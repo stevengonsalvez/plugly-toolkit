@@ -375,8 +375,8 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     retired: a report (a `cm:` comment, a tick row, a digest line) never says idle or waiting without the
     named task or event. Templates and the standard NOT DONE set: `references/lanes.md` § Definition of
     done. `scripts/handoff.sh dod <file|->` exits 1 on a text missing either line, empty or still a
-    `{{placeholder}}` or `<angle prose>` (one lower-case `cm:<marker>` per line followed by `<one to three word>` values the lane
-    fills in when it reports, such as `cm:review-ready <PR url> <full head sha>`, is allowed, each set off by spaces or tabs); the Spawn recipe runs it before every send, and `scripts/test/brief-dod.sh` fails
+    `{{placeholder}}` or `<angle prose>` (one lower-case `cm:<marker>` per line followed by one or more `<one to three word>` values of letters, digits, `_`, `.` and `-` the lane
+    fills in when it reports, such as `cm:review-ready <PR url> <full head sha>`, is allowed, each set off by spaces or tabs, with no other `cm:` and no `<`, `>`, `{` or `}` on that line); the Spawn recipe runs it before every send, and `scripts/test/brief-dod.sh` fails
     when a brief template drops the lines. Why: lanes stopped at "PR open", "pushed" or "idle" and the
     work counted as finished with no merge, no review and no follow-ups filed (owner rule, 12 Dec 2026).
     Provenance: who: owner; when: 2026-12-12; link: https://github.com/stevengonsalvez/plugly-toolkit/issues/284
