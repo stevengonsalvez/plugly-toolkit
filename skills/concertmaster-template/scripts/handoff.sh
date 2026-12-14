@@ -226,15 +226,19 @@ _dod_awk() {
       # A marker template the lane fills in when it reports (`cm:review-ready <PR url> <full head sha>`) is instruction, not
       # missing content (#302): only for the angle check, ONE lower-case cm:<word> marker per line, after the line start, a
       # space or a tab, is taken out with the whole <one to three word> tokens right after it, each followed by a space, a
-      # tab or the line end (the appended space). Any other cm: left on that line is refused, so a template cannot carry
-      # a second marker. Braces are read on the text before that, so {{x}} after a marker is still refused, and so is
-      # longer angle prose, a CM: marker, glued text, or angle prose anywhere else on the line.
+      # tab or the line end (the appended space). It is matched on the raw line, before inline code is taken out, so code
+      # can neither join a marker nor end a token. What is left on that line, inline code included, may hold no other
+      # cm: and no < > { or }: a template line carries plain text beside it and nothing else. Braces are read on the text
+      # before that, so {{x}} after a marker is still refused, and so is longer angle prose, a CM: marker, glued text, or
+      # angle prose anywhere else on the line.
       nb = lv; gsub(/`[^`]*`/, "", nb)
-      na = v " "; gsub(/`[^`]*`/, "", na)
+      na = v " "
       if (match(na, /(^|[ \t])cm:[a-z][a-z-]*([ \t]+<[A-Za-z0-9_][A-Za-z0-9_.-]*([ ][A-Za-z0-9_.-]+)?([ ][A-Za-z0-9_.-]+)?>)+[ \t]/)) {
         na = substr(na, 1, RSTART - 1) " " substr(na, RSTART + RLENGTH)
         if (tolower(na) ~ /cm:/) return "has a second cm: marker beside a marker template: " substr(v, 1, 80)
+        if (na ~ /[<>{}]/) return "has angle or brace text beside a marker template: " substr(v, 1, 80)
       }
+      gsub(/`[^`]*`/, "", na)
       if (nb ~ /\{\{/ || nb ~ /\}\}/ || lv ~ /^<[^<>]*>$/ || na ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) return "is not filled in: " substr(v, 1, 80)
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
