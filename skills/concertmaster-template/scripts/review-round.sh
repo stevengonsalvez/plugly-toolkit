@@ -17,8 +17,9 @@
 # loss is known and accepted. Without --round a start is refused (exit 2), so the safeguard cannot be skipped by leaving it out.
 # The key is lower case (`org/repo#number`), because GitHub names are not case sensitive.
 # Reads and writes of the file run under a lock: the directory `<state file>.lock`, built with its `pid` file inside and renamed into
-# place in one step, so it never exists without the pid. A lock whose pid is no longer running is broken by renaming it aside and reading
-# the pid again (a live one that took its place is put back); one held by a live process is waited for and then refused, naming the lock path.
+# place in one step, so it is never empty while held. A lock whose pid is no longer running is broken by renaming its pid file aside
+# inside it and reading that pid again (a live one that took its place is put back); a pid left aside by a breaker that died is put back
+# once that breaker is gone; one held by a live process is waited for and then refused, naming the lock path.
 #
 # Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
@@ -62,36 +63,68 @@ LOCKDIR="$FILE.lock"
 LOCK_TRIES="${CM_REVIEW_LOCK_TRIES:-100}"; [[ $LOCK_TRIES =~ ^[1-9][0-9]*$ ]] || LOCK_TRIES=100
 # test-only pauses (CM_TEST=1): HOLD sits inside the lock between the cap check and the write, STALE_PAUSE sits between seeing a dead owner and breaking its lock
 pause() { [ "${CM_TEST:-}" = 1 ] && [[ ${1:-} =~ ^[0-9]+$ ]] && sleep "$1"; return 0; }
-# `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock always holds its pid)
+# test-only gate (CM_TEST=1): touch <prefix>.ready, then wait (at most 10s) for <prefix>.go, so a test can hold a start at a known point
+gate() {
+  [ "${CM_TEST:-}" = 1 ] && [ -n "${1:-}" ] || return 0
+  local n=0; : > "$1.ready"
+  while [ ! -e "$1.go" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  return 0
+}
+# `mv -T` renames onto a path without descending into it: it fails when the target is a non-empty directory (a held lock is never empty)
 HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
-# take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock therefore never exists without
-# its pid, so no other start can mistake a lock that is still being taken for a dead one. 0 = we hold it.
+# take: build the lock folder WITH the pid inside it, then rename it into place in one step. The lock is therefore never empty while
+# held (during a stale break its pid sits aside inside it), so no other start can mistake a lock that is still being taken for a dead
+# one. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
   mkdir "$prep" 2>/dev/null || return 1
   printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
-  elif [ ! -e "$LOCKDIR" ] && mv -- "$prep" "$LOCKDIR" 2>/dev/null && [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ]; then
-    return 0   # shortcut: no mv -T (stock macOS), so the rename can slip into a lock taken a moment earlier; the pid check above catches it, the window is not closed
+  else
+    # an empty lock folder is a leftover, as a held lock is never empty (its pid, or that pid set aside during a break): two plain renames that race nest one prep folder
+    # in the lock the other just took, so that holder's release cannot remove the folder and leaves it empty (#325). GNU mv -T
+    # replaces an empty folder by itself.
+    rmdir "$LOCKDIR" 2>/dev/null
+    if [ ! -e "$LOCKDIR" ] && mv -- "$prep" "$LOCKDIR" 2>/dev/null && [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ]; then
+      return 0   # shortcut: no mv -T (stock macOS), so the rename can slip into a lock taken a moment earlier; the pid check above catches it, the window is not closed
+    fi
   fi
   rm -f "$prep/pid" "$LOCKDIR/${prep##*/}/pid" 2>/dev/null; rmdir "$prep" "$LOCKDIR/${prep##*/}" 2>/dev/null
   return 1
 }
-# break_stale <pid>: the owner <pid> is dead. Rename the lock ASIDE (only one start can win that rename), then read the pid again in
-# what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our rename) put it back.
+# break_stale: the owner is dead. Rename the lock's pid file ASIDE, inside the lock (only one start can win that rename), then read
+# the pid again in what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our
+# rename) put it back. The lock folder itself never moves and is never empty meanwhile, so no other start can take it while a live
+# pid is aside (#325: renaming the whole folder aside let a third start in). A live owner that releases in that moment finds no
+# pid and leaves the lock, which reads as stale once that owner has exited.
 break_stale() {
-  local aside="$LOCKDIR.stale.$$.$RANDOM" p2
+  local aside="$LOCKDIR/pid.stale.$$.$RANDOM" p2
   pause "${CM_REVIEW_STALE_PAUSE_S:-}"
-  mv -- "$LOCKDIR" "$aside" 2>/dev/null || return 0
-  p2="$(head -n 1 "$aside/pid" 2>/dev/null)"
-  if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then
-    if [ "$HAVE_MVT" = 1 ]; then mv -T -- "$aside" "$LOCKDIR" 2>/dev/null || true
-    else [ -e "$LOCKDIR" ] || mv -- "$aside" "$LOCKDIR" 2>/dev/null || true; fi
-    return 0
-  fi
-  rm -f "$aside/pid" 2>/dev/null; rmdir "$aside" 2>/dev/null
+  mv -- "$LOCKDIR/pid" "$aside" 2>/dev/null || return 0
+  gate "${CM_REVIEW_GATE_BROKEN:-}"
+  p2="$(head -n 1 "$aside" 2>/dev/null)"
+  if [[ $p2 =~ ^[0-9]+$ ]] && kill -0 "$p2" 2>/dev/null; then mv -- "$aside" "$LOCKDIR/pid" 2>/dev/null || true; return 0; fi
+  rm -f "$aside" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null
   return 0
+}
+# heal_aside: a breaker that died between moving the pid file aside and putting it back or removing the lock left only
+# pid.stale.<its pid>.<n> in the lock (#325). Once that breaker is gone, the file goes back as the pid, and the checks in
+# lock() then wait for a live owner or break a dead one. A live breaker's file is left alone: it finishes in a moment.
+# Every such file is tried. 0 = the lock holds a non-empty pid again (this put it back, or another writer did): read it again.
+# 1 = it could not (no such file, a live breaker, a rename that failed, or a pid that is still empty): the caller counts the try and waits, so a lock that cannot
+# be healed is refused after the usual tries, never spun on.
+heal_aside() {
+  local f b
+  for f in "$LOCKDIR"/pid.stale.*; do
+    [ -f "$f" ] || continue
+    b="${f##*/pid.stale.}"; b="${b%%.*}"
+    [[ $b =~ ^[0-9]+$ ]] || continue
+    ! kill -0 "$b" 2>/dev/null || continue
+    [ -e "$LOCKDIR/pid" ] || mv -- "$f" "$LOCKDIR/pid" 2>/dev/null
+    [ ! -s "$LOCKDIR/pid" ] || return 0
+  done
+  return 1
 }
 release() { [ "$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)" = "$$" ] || return 0; rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null; }
 lock() {
@@ -100,7 +133,8 @@ lock() {
   while ! take; do
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a start that died
-    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then break_stale; continue; fi
+    if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then gate "${CM_REVIEW_GATE_STALE:-}"; break_stale; continue; fi
+    if [ -z "$holder" ] && heal_aside; then continue; fi
     n=$((n + 1))
     [ "$n" -le "$LOCK_TRIES" ] || die "the review state is locked: $LOCKDIR is held by $([ -n "$holder" ] && echo "pid $holder, which is running" || echo "an unknown start"); if it is a leftover remove that directory" 1
     sleep 0.1
@@ -139,7 +173,25 @@ if [ "$n" -ge "$max" ]; then
   exit 1
 fi
 pause "${CM_REVIEW_HOLD_S:-}"   # test only: hold the lock between the cap check and the write
-jq -nc --arg k "$KEY" --arg h "$head" --argjson at "$NOW" '{key: $k, head: $h, at: $at}' >> "$FILE" || die "cannot write $FILE" 1
+gate "${CM_REVIEW_GATE_HELD:-}"   # test only: the same point, held until the test says go
+# the record is written whole into a temp file and renamed over the old one: an append that fails part way (a full disk) left a torn
+# last line, and every later start then refused the file as not JSON lines (#325). The old lines and the new one are chained with &&: a
+# read that fails writes nothing, never a file of the new line alone, and an old last line with no newline gets one first. The record
+# is private: 0600 after every write, whatever the umask, and a symlink there is refused, as the rename would replace the link.
+old_lines() {
+  local last
+  [ -e "$FILE" ] || return 0
+  cat -- "$FILE" || return 1
+  [ -s "$FILE" ] || return 0
+  last="$(tail -c 1 -- "$FILE")" || return 1   # a failed tail is not "ends in a newline"
+  [ -z "$last" ] || echo
+}
+[ ! -L "$FILE" ] || die "$FILE is a symlink: the record is replaced by a rename, so it must be a plain file; nothing recorded" 1
+tmp="$(mktemp "$FILE.XXXXXX")" || die "cannot write $FILE: nothing recorded" 1
+if ! { old_lines && jq -nc --arg k "$KEY" --arg h "$head" --argjson at "$NOW" '{key: $k, head: $h, at: $at}'; } > "$tmp" \
+  || ! chmod 600 "$tmp" || ! mv -f -- "$tmp" "$FILE"; then
+  rm -f -- "$tmp"; die "cannot write $FILE: nothing recorded" 1
+fi
 n=$((n + 1))
 printf 'round %s of %s for %s (head %s)\n' "$n" "$max" "$KEY" "$head"
 if [ "$n" = 1 ]; then echo "round 1: the threat model and the full acceptance list"; else echo "round $n: read the delta since the last head only"; fi

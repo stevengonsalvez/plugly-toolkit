@@ -202,6 +202,12 @@ PATH="$SHIM:$PATH" "$SCRIPTS/tick-runner.sh" > "$STUB/out" 2>&1; r=$?
 check "legacy upgrade, publication fails: exit 2 and the old flat tick/ is back, readable" "rc=$r/$([ -d "$CM_HOME/tick" ] && [ ! -L "$CM_HOME/tick" ] && echo dir)/$(cat "$CM_HOME/tick/rc" 2>/dev/null)/$(has "$STUB/out" 'cannot publish')" "rc=2/dir/legacy a rc=0 1s/yes"
 rm -f "$SHIM/mv" "$SHIM/perl"
 rm -rf -- "${CM_HOME:?}/tick" "${CM_HOME:?}/tick.d"
+# a BSD mv (stock macOS) refuses -T: the old flat tick/ is moved aside by a perl rename instead, as the publish does (#325)
+mkdir -p "$CM_HOME/tick"; printf 'legacy a rc=0 1s\n' > "$CM_HOME/tick/rc"
+printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; exit 64 ;; esac; done\nexec /bin/mv "$@"\n' > "$SHIM/mv"; chmod +x "$SHIM/mv"
+PATH="$SHIM:$PATH" "$SCRIPTS/tick-runner.sh" > "$STUB/out" 2>&1; r=$?
+check "legacy upgrade with a BSD mv: exit 0, tick/ is the link, the old flat tick/ was moved aside and removed" "rc=$r/$([ -L "$CM_HOME/tick" ] && echo link)/$([ -e "$CM_HOME/tick.d/legacy" ] && echo left)/$(has "$STUB/out" 'cannot move')" "rc=0/link//no"
+rm -f "$SHIM/mv"; rm -rf -- "${CM_HOME:?}/tick" "${CM_HOME:?}/tick.d"
 # the old flat tick/ is cleared of a stale legacy copy with &&: when that fails nothing is moved or published
 mkdir -p "$CM_HOME/tick" "$CM_HOME/tick.d/legacy"; printf 'legacy a rc=0 1s\n' > "$CM_HOME/tick/rc"
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */legacy) exit 1 ;; esac; done\nexec /bin/rm "$@"\n' > "$SHIM/rm"; chmod +x "$SHIM/rm"

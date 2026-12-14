@@ -72,7 +72,8 @@ LOCK="$DIR/lane-watch.lock"
 alive_watch() { cm_watch_pid "${1:-}" '(^|/)lane-watch\.sh$'; }
 # GNU ln and mv take -T (never into a directory); without it (BSD) a name that exists is checked first. Probed in the C
 # locale, and every failure below is judged by the filesystem, never by the text of a message (it may be translated).
-GNU_T=0; cm_takes_T ln && GNU_T=1
+# GNU_T gates `ln -sfT` and `mv -fT` both, so both are probed (#325).
+GNU_T=0; cm_takes_T ln && cm_takes_T mv && GNU_T=1
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 # mklock <pid> <path>: 0 created; 1 the name exists; 2 another failure (no space, no permission), already warned.
 # A name that existed when ln failed and was removed before the check (another starter broke it) is tried again.
@@ -99,7 +100,8 @@ judge() {
 # reads the dead pid; one that reads another pid (a live breaker's, renamed in a race) is put back.
 # shortcut: that rename and put-back is not atomic. With a crashed breaker and three starters at once, two can hold the
 # break and one can remove a lock another just took; the loser stops at its next held check (before every pass and before
-# every print), so the cost is at most one duplicate pass, never two printing watches. A kill right after the rename
+# every print). The cost is a duplicate pass and, when the lock changes hands between a held check and the print after it,
+# one set of events printed by both watches. A kill right after the rename
 # leaves lane-watch.lock.break.<pid>, which nothing reads. A real fix needs an atomic compare-and-rename the shell lacks.
 # tpause <where>: tests only, widens a race window and says where it is (CM_LANE_WATCH_TEST_MARK)
 tpause() {

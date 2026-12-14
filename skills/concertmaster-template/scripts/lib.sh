@@ -26,7 +26,8 @@ cm_proc_root() {
 }
 # cm_takes_T <ln|mv>: 0 when the command takes -T (GNU coreutils), 1 when it refuses the option (BSD, macOS), 2 for
 # another command. The probe's output is captured before it is matched: in a `cmd | grep -q` pipe under pipefail the
-# pipe takes the probe's own failure (it always fails, on a path that does not exist), so BSD read as GNU (#300).
+# pipe takes the probe's own failure (it always fails, on a path that does not exist), so BSD read as GNU (#300). It is
+# matched with a case, not grep: a grep that fails (missing, or no temp file for a herestring) read as GNU too (#325).
 cm_takes_T() {
   local out
   case "${1:-}" in
@@ -34,7 +35,10 @@ cm_takes_T() {
     mv) out="$(LC_ALL=C mv -T -- /nonexistent-cm-1 /nonexistent-cm-2 2>&1)" ;;
     *) return 2 ;;
   esac
-  ! LC_ALL=C grep -qiE 'illegal option|invalid option|unknown option|unrecognized option' <<<"$out"
+  local nc=0 r=0; shopt -q nocasematch && nc=1; shopt -s nocasematch   # any letter case, as grep -i did
+  case "$out" in *"illegal option"*|*"invalid option"*|*"unknown option"*|*"unrecognized option"*) r=1 ;; esac
+  [ "$nc" = 1 ] || shopt -u nocasematch
+  return "$r"
 }
 
 # cm_claude_pids <proc-root> [pgrep options]: pids of real claude agents, one per line. `pgrep -x claude`

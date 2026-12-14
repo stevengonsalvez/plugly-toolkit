@@ -118,7 +118,56 @@ check "an empty and an over-long log text are refused" '[ "$A1" = 2 ] && [ "$A2"
 echo "--- a BSD mv (stock macOS) that refuses -T: the lock falls back to a plain rename (#300)"
 mkdir -p "$ROOT/bsdbin"; BSDMV="$(command -v mv)"; export BSDMV
 printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "mv: illegal option -- T" >&2; echo "usage: mv [-f | -i | -n] [-hv] source target" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/bsdbin/mv"; chmod +x "$ROOT/bsdbin/mv"
-check "with a BSD mv the write goes through and the lock is gone (probe captured, not piped under pipefail)" 'PATH="$ROOT/bsdbin:$PATH" "$S" set pins.bsd 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsd)" = 1 ] && [ ! -e "$F.lock" ]'
+check "with a BSD mv the write goes through and the lock is gone (probe captured, not piped under pipefail)" 'PATH="$ROOT/bsdbin:$PATH" "$S" set pins.bsd 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsd)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+
+echo "--- lock follow-ups (#325)"
+mkdir "$F.lock"
+check "with a BSD mv an empty lock folder (left when two plain renames race) is cleared and the write goes through" 'PATH="$ROOT/bsdbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.bsdempty 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsdempty)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+rmdir "$F.lock" 2>/dev/null
+# a grep that fails on the probe's match (missing, or no temp file for a herestring): the probe must still read BSD
+mkdir -p "$ROOT/badgrep"; REALGREP="$(command -v grep)"; export REALGREP
+printf '#!/bin/sh\ncase "$*" in *"illegal option"*) exit 2 ;; esac\nexec "$REALGREP" "$@"\n' > "$ROOT/badgrep/grep"; chmod +x "$ROOT/badgrep/grep"
+check "with a BSD mv and a failing grep the probe still reads BSD and the write goes through" 'PATH="$ROOT/badgrep:$ROOT/bsdbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.bsdgrep 1 >/dev/null 2>&1 && [ "$("$S" get pins.bsdgrep)" = 1 ]'
+# W1 reads a dead owner and stops; another writer breaks that lock and holds it (a live pid); W1 renames aside and stops again;
+# a third writer comes now. It must be refused: the live owner still holds the lock.
+DEAD2="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DEAD2" > "$F.lock/pid"
+sleep 30 & LIVE2=$!
+GS="$ROOT/g-stale"; GB="$ROOT/g-broken"
+CM_TEST=1 CM_STATE_GATE_STALE="$GS" CM_STATE_GATE_BROKEN="$GB" CM_STATE_LOCK_TRIES=3 "$S" set pins.w1 1 >/dev/null 2>&1 & W1=$!
+waitfor "$GS.ready"; RS=$?
+rm -f "$F.lock/pid"; rmdir "$F.lock"; mkdir "$F.lock"; printf '%s\n' "$LIVE2" > "$F.lock/pid"
+: > "$GS.go"; waitfor "$GB.ready"; RB=$?
+ERR3="$(CM_STATE_LOCK_TRIES=3 "$S" set pins.w3 1 2>&1 >/dev/null)"; R3=$?
+: > "$GB.go"; wait "$W1"; RW1=$?
+check "a stale-lock break lets no third writer in while a live owner's pid is aside, and leaves that lock as it was (fails when the lock folder is renamed aside)" '[ "$RS" = 0 ] && [ "$RB" = 0 ] && [ "$R3" = 1 ] && grep -q "an unknown writer" <<<"$ERR3" && ! "$S" get pins.w3 >/dev/null 2>&1 && [ "$(head -n 1 "$F.lock/pid" 2>/dev/null)" = "$LIVE2" ] && [ "$RW1" = 1 ]'
+kill "$LIVE2" 2>/dev/null; wait "$LIVE2" 2>/dev/null; rm -rf "${F:?}.lock"
+# a breaker that died with the pid aside left only pid.stale.<its pid>.<n>: once it is gone the pid goes back, so a dead owner is
+# broken and a live one is waited for, never an unknown writer forever
+DB="$(sh -c 'echo $$')"; DO="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO" > "$F.lock/pid.stale.$DB.1"
+check "a lock left with only a dead breaker's aside pid of a dead owner is healed and the write goes through" 'CM_STATE_LOCK_TRIES=3 "$S" set pins.healed 1 >/dev/null 2>&1 && [ "$("$S" get pins.healed)" = 1 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+sleep 30 & LIVE4=$!; mkdir "$F.lock"; printf '%s\n' "$LIVE4" > "$F.lock/pid.stale.$DB.1"
+ERR4="$(CM_STATE_LOCK_TRIES=3 "$S" set pins.healed2 1 2>&1 >/dev/null)"; R4=$?
+check "...and one whose aside pid is a live owner is put back and waited for (refused naming that pid)" '[ "$R4" = 1 ] && grep -q "pid $LIVE4, which is running" <<<"$ERR4" && [ "$(head -n 1 "$F.lock/pid")" = "$LIVE4" ] && [ -z "$(ls "$F.lock" | grep stale)" ]'
+kill "$LIVE4" 2>/dev/null; wait "$LIVE4" 2>/dev/null; rm -rf "${F:?}.lock"
+# the probe reads any letter case, as grep -i did
+mkdir -p "$ROOT/capsbin"; printf '#!/bin/sh\nfor a; do case "$a" in --) break ;; -*T*) echo "MV: ILLEGAL OPTION -- T" >&2; exit 64 ;; esac; done\nexec "$BSDMV" "$@"\n' > "$ROOT/capsbin/mv"; chmod +x "$ROOT/capsbin/mv"
+check "a BSD mv whose message is in capitals is still read as BSD and the write goes through" 'PATH="$ROOT/capsbin:$PATH" CM_STATE_LOCK_TRIES=3 "$S" set pins.caps 1 >/dev/null 2>&1 && [ "$("$S" get pins.caps)" = 1 ]'
+# two BSD writers at once, 10 writes each: every key is stored and no lock folder is left
+for w in a b; do ( for i in 1 2 3 4 5 6 7 8 9 10; do PATH="$ROOT/bsdbin:$PATH" "$S" set "pins.c$w$i" 1 >/dev/null 2>&1 || echo "failed $w$i"; done ) > "$ROOT/cont.$w" & done; wait
+check "two BSD writers at once: all 20 keys stored, no write failed, no lock left" '[ ! -s "$ROOT/cont.a" ] && [ ! -s "$ROOT/cont.b" ] && [ "$(for w in a b; do for i in 1 2 3 4 5 6 7 8 9 10; do "$S" get "pins.c$w$i"; done; done | grep -c "^1$")" = 20 ] && [ -z "$(ls -d "$CM_HOME"/*.lock* 2>/dev/null)" ]'
+# a dead breaker's aside pid in a lock folder that cannot be written: the heal fails and the write is refused after the tries,
+# never spun on
+DB="$(sh -c 'echo $$')"; DO="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO" > "$F.lock/pid.stale.$DB.1"; chmod 500 "$F.lock"
+if [ -w "$F.lock" ]; then echo "SKIP the unwritable lock folder case: this user can write a mode 500 folder"; else
+  timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.ro 1 >/dev/null 2>&1; A=$?
+  check "a lock folder that cannot be written, holding only a dead breaker's aside pid, is refused after the tries (exit 1, not spun on)" '[ "$A" = 1 ] && ! "$S" get pins.ro >/dev/null 2>&1'
+fi
+chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
+# an EMPTY pid beside a dead breaker's aside pid: nothing is healed, so the try is counted and the write is refused, never spun on
+DB="$(sh -c 'echo $$')"; mkdir "$F.lock"; : > "$F.lock/pid"; printf '%s\n' "$DB" > "$F.lock/pid.stale.$DB.1"
+timeout 12 env CM_STATE_LOCK_TRIES=3 "$S" set pins.emptypid 1 >/dev/null 2>&1; A=$?
+check "a lock whose pid is empty, beside a dead breaker's aside pid, is refused after the tries (exit 1, not spun on)" '[ "$A" = 1 ] && ! "$S" get pins.emptypid >/dev/null 2>&1'
+rm -rf "${F:?}.lock"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
