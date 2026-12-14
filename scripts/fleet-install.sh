@@ -41,7 +41,7 @@
 # anything is restored or deleted; every restore step runs in its own session, and the commit (journal removal) is checked.
 # apm refuses to deploy a skill over a symlink. A per-skill link ~/.<harness>/skills/<name> that resolves to exactly
 # ~/.agents/skills/<name> (an earlier skills installer made them) is moved into the backup, so apm deploys its own copy, and put back on
-# rollback, and after a good run for a name our own packages do not ship (in a dir where everything they ship was deployed); any other
+# rollback, and after a good run for a name our own packages do not ship and apm's lock does not list as deployed there; any other
 # symlink in a skill deploy dir, a symlinked config file, an unreadable ~/.claude.json and a name with a tab or newline refuse the run
 # before anything changes. --dry-run lists both kinds of links.
 set -uo pipefail
@@ -429,15 +429,15 @@ scan_links() {
   done <"$slots"
   LC_ALL=C sort -o "$work/links.move" "$work/links.move" && LC_ALL=C sort -o "$work/links.other" "$work/links.other"
 }
-# dir_confirmed <dir under HOME>: apm deployed there every skill our own packages ship at the ref (so a put-back link can never hide
-# a deployment that failed). Answers are cached.
-confirmed="" unconfirmed=""
-dir_confirmed() {
-  case " $confirmed " in *" $1 "*) return 0 ;; esac
-  case " $unconfirmed " in *" $1 "*) return 1 ;; esac
-  LC_ALL=C sort -u "$work/now.skills" >"$work/now.skills.s" && ls -A "$HOME/$1" 2>/dev/null | tr 'A-Z' 'a-z' | LC_ALL=C sort -u >"$work/ls.cur" || return 1
-  if [ -z "$(LC_ALL=C comm -23 "$work/now.skills.s" "$work/ls.cur")" ]; then confirmed="$confirmed $1"; return 0; fi
-  unconfirmed="$unconfirmed $1"; return 1
+# lock_deploys <dir under HOME> <name>: apm's own record (~/.apm/apm.lock.yaml, deployed_files of every package) lists <dir>/<name>, or
+# something inside it, as deployed. An unreadable lock answers "yes": what cannot be shown not to be a deployment is treated as one.
+lock_deploys() {
+  if [ -z "${lockfiles-}" ]; then
+    { [ -f "$alock" ] && [ ! -L "$alock" ] && yq -o=json '.' "$alock" | jq -r '[.dependencies[]?.deployed_files[]?, .local_deployed_files[]?]|.[]|strings' >"$work/lock.deployed.tmp" \
+      && mv -f "$work/lock.deployed.tmp" "$work/lock.deployed"; } 2>/dev/null && lockfiles=ok || lockfiles=bad
+  fi
+  [ "$lockfiles" = ok ] || return 0
+  P="$1/$2" awk 'BEGIN{p=ENVIRON["P"]} $0==p || index($0, p "/")==1 {f=1} END{exit !f}' "$work/lock.deployed"
 }
 # print_links <dry|run|block>: the two lists, with counts, for a dry run, a run that moves the links, or a refusal
 print_links() {
@@ -971,19 +971,21 @@ else
   fi
   # Loss check: a healthy skill or agent before that is gone or broken now is a loss, unless one of our own packages dropped it
   # at the selected ref, or --accept-drop names it. The names are printed and the backup is put back.
-  # A moved link whose skill apm did not deploy goes back as it was (from the backup's copy of it): nothing replaced it, so it is not a
-  # loss. Only for a name our own packages do not ship, and only in a dir where everything they ship was deployed: a failed
-  # deployment must stay a loss and never be hidden by a link.
+  # A moved link whose skill apm did not deploy goes back as it was (from the backup's copy of it): its target is still the real dir in
+  # ~/.agents/skills, so nothing is shadowed, and nothing replaced it, so it is not a loss. Two things stop it, because a failed
+  # deployment must stay a loss and never be hidden by a link: a name our own packages ship (apm should have deployed it), and a name
+  # apm's lock lists as deployed to that dir (apm meant to put it there and it is not there). A dir apm never deploys to (apm 0.29.0
+  # puts the gemini and codex skills in ~/.agents/skills only) lists nothing, so every link in it goes back.
   if [ -s "$work/links.move" ]; then
     relinked=0
     while IFS=$'\t' read -r dir n l; do
       [ -e "$HOME/$dir/$n" ] || [ -L "$HOME/$dir/$n" ] && continue
       if has "$(printf '%s' "$n" | tr 'A-Z' 'a-z')" "$work/now.skills"; then echo "fleet-install: ~/$dir/$n is a skill apm should have deployed; its link is not put back" >&2; continue; fi
-      if ! dir_confirmed "$dir"; then echo "fleet-install: apm did not deploy every skill of our own packages to ~/$dir; the link ~/$dir/$n is not put back" >&2; continue; fi
+      if lock_deploys "$dir" "$n"; then echo "fleet-install: apm's lock says it deployed ~/$dir/$n (or could not be read), but it is not there; the link is not put back" >&2; continue; fi
       bl="$(readlink "$bkdir/tree/$dir/$n")" && safe_rel "$dir" && ln -s -- "$bl" "$HOME/$dir/$n" || die "could not put the link $HOME/$dir/$n back"
       relinked=$((relinked+1))
     done <"$work/links.move"
-    [ "$relinked" = 0 ] || echo "fleet-install: $relinked link(s) to ~/.agents/skills put back: apm deploys no skill of that name" >&2
+    [ "$relinked" = 0 ] || echo "fleet-install: $relinked link(s) to ~/.agents/skills put back: apm deploys no skill of that name there" >&2
   fi
   snapshot "$work/after.txt" || die "cannot inventory the deployed skills and agents after apm ran"
   LC_ALL=C comm -23 "$work/before.txt" "$work/after.txt" >"$work/gone.txt" || die "cannot compare the deployed skills and agents"

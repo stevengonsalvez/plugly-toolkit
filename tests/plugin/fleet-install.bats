@@ -53,6 +53,9 @@ good() {
   # a lock like apm's: our own package changed its hash, the third-party one keeps its commit and (unless a test says otherwise) its hash
   printf 'lockfile_version: "1"\ndependencies:\n- repo_url: stevengonsalvez/plugly-toolkit\n  resolved_commit: aaa\n  content_hash: sha256:own2\n- repo_url: vercel-labs/agent-skills\n  resolved_commit: %s\n  content_hash: %s\n' \
     "${APM_TP_COMMIT:-ccc}" "${APM_TP_HASH:-sha256:tp1}" >"$LOCK"
+  # APM_LOCK_DEPLOYED: paths (relative to HOME) its lock lists as deployed, as apm 0.29.0 records them; APM_LOCK_BAD: a lock that is no YAML
+  if [ -n "${APM_LOCK_DEPLOYED:-}" ]; then { echo '  deployed_files:'; for p in $APM_LOCK_DEPLOYED; do echo "  - $p"; done; } >>"$LOCK"; fi
+  [ -z "${APM_LOCK_BAD:-}" ] || echo '{{{' >"$LOCK"
   for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
   deploy
   for p in ${APM_DANGLE:-}; do rm -rf "${HOME:?}/$p"; ln -s /nonexistent-fleet-install-target "$HOME/$p"; done
@@ -1640,13 +1643,42 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   [ -L "$HOME/.claude/skills/spawn" ]                          # undone: the link is back from the backup
 }
 
-@test "links: no link is put back in a dir where apm did not deploy everything our own packages ship: a failed deployment is never masked" {
+@test "links: a link in a dir where apm deploys some of our own skills, but not that name, is put back and is no loss" {
+  # apm 0.29.0 puts the gemini and codex skills in ~/.agents/skills, so ~/.gemini/skills holds none of the lock's deployments
+  seed_lock; agents_skill ego-browser; skill_link .gemini/skills ego-browser
+  APM_DEPLOY=".gemini/skills/export" APM_LOCK_DEPLOYED=".agents/skills/ego-browser .agents/skills/export .gemini/skills/export" run "$FI" --ref $SHA --plugins none   # spawn and illustration are not in that dir
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]]
+  [[ "$output" == *"1 link(s) to ~/.agents/skills put back"* ]]
+  [ -L "$HOME/.gemini/skills/ego-browser" ]
+  [ "$(readlink "$HOME/.gemini/skills/ego-browser")" = "../../.agents/skills/ego-browser" ]
+  [ -d "$HOME/.gemini/skills/export" ] && [ ! -L "$HOME/.gemini/skills/export" ]   # a name apm did deploy there stays apm's copy
+  one_apm_call
+}
+
+@test "links: a link in a dir where apm deploys nothing at all is put back, and the run commits" {
+  seed_lock; agents_skill ego-browser; agents_skill other; skill_link .gemini/skills ego-browser; skill_link .gemini/skills other
+  APM_DEPLOY=".claude/skills/spawn" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]] && [[ "$output" == *"2 link(s) to ~/.agents/skills put back"* ]]
+  [ -L "$HOME/.gemini/skills/ego-browser" ] && [ -L "$HOME/.gemini/skills/other" ]
+  [ ! -e "$HOME/.apm/.fleet-install.journal" ]
+}
+
+@test "links: a link whose name apm's lock lists as deployed to that dir, but is not there, is not put back: a failed deployment is never masked" {
   seed_lock; agents_skill mine; skill_link .claude/skills mine
-  APM_DEPLOY=".claude/skills/export" run "$FI" --ref $SHA --plugins none     # spawn and illustration missing
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED=".claude/skills/mine .claude/skills/mine/SKILL.md" run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [[ "$output" == *"did not deploy every skill of our own packages"* ]]
+  [[ "$output" == *"apm's lock says it deployed ~/.claude/skills/mine"* ]]
   [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
-  [ -L "$HOME/.claude/skills/mine" ]
+  [ -L "$HOME/.claude/skills/mine" ]                           # undone: the link is back from the backup
+}
+
+@test "links: a lock that cannot be read puts no link back: it cannot be shown that apm did not deploy the name" {
+  seed_lock; agents_skill mine; skill_link .gemini/skills mine
+  APM_LOCK_BAD=1 run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"or could not be read"* ]] && [[ "$output" == *"LOSS"*".gemini/skills/mine"* ]]
 }
 
 @test "links: a link that changed between the scan and the move (now another target) is not removed, and the run is undone" {
