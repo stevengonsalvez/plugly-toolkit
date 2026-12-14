@@ -178,7 +178,14 @@ gate "${CM_REVIEW_GATE_HELD:-}"   # test only: the same point, held until the te
 # last line, and every later start then refused the file as not JSON lines (#325). The old lines and the new one are chained with &&: a
 # read that fails writes nothing, never a file of the new line alone, and an old last line with no newline gets one first. The record
 # is private: 0600 after every write, whatever the umask, and a symlink there is refused, as the rename would replace the link.
-old_lines() { [ -e "$FILE" ] || return 0; cat -- "$FILE" || return 1; [ ! -s "$FILE" ] || [ -z "$(tail -c 1 -- "$FILE")" ] || echo; }
+old_lines() {
+  local last
+  [ -e "$FILE" ] || return 0
+  cat -- "$FILE" || return 1
+  [ -s "$FILE" ] || return 0
+  last="$(tail -c 1 -- "$FILE")" || return 1   # a failed tail is not "ends in a newline"
+  [ -z "$last" ] || echo
+}
 [ ! -L "$FILE" ] || die "$FILE is a symlink: the record is replaced by a rename, so it must be a plain file; nothing recorded" 1
 tmp="$(mktemp "$FILE.XXXXXX")" || die "cannot write $FILE: nothing recorded" 1
 if ! { old_lines && jq -nc --arg k "$KEY" --arg h "$head" --argjson at "$NOW" '{key: $k, head: $h, at: $at}'; } > "$tmp" \

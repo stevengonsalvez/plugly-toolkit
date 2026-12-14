@@ -249,6 +249,17 @@ DB="$(sh -c 'echo $$')"; N="$(lines)"; mkdir "$F.lock"; : > "$F.lock/pid"; print
 timeout 12 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 943 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
 check "a lock whose pid is empty, beside a dead breaker's aside pid, is refused after the tries (exit 1, not spun on), nothing recorded" '[ "$A" = 1 ] && [ "$(lines)" = "$N" ]'
 rm -rf "${F:?}.lock"
+# a tail that fails after cat read the record: not read as "the last line ends in a newline", so nothing is written
+mkdir -p "$ROOT/badtail"; REALTAIL="$(command -v tail)"; export REALTAIL
+cat > "$ROOT/badtail/tail" <<'SHIM'
+#!/bin/sh
+for a; do case "$a" in */review-rounds.jsonl) exit 1 ;; esac; done
+exec "$REALTAIL" "$@"
+SHIM
+chmod +x "$ROOT/badtail/tail"
+printf '%s' "$(cat "$F")" > "$F.nonl" && mv -f "$F.nonl" "$F"; cp "$F" "$ROOT/before-tail"; N="$(lines)"
+PATH="$ROOT/badtail:$PATH" "$R" acme-app 944 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
+check "a failing tail on a record with no final newline exits 1 and leaves the file byte for byte and no temp file" '[ "$A" = 1 ] && cmp -s "$F" "$ROOT/before-tail" && [ "$(lines)" = "$N" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ]'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
