@@ -1,405 +1,231 @@
-# plugly-toolkit: Portable AI-Agent Skills & Configs
+# plugly-toolkit
 
-One canonical source. Many AI tools. Write a skill once, install it into
-Claude Code, Codex, Copilot, Gemini and Antigravity through `apm`, plus any
-harness that reads `~/.agents/skills` (OpenCode, Kimi Code). Hermes reads
-`~/.claude/skills`, so a Claude install covers it. Amazon Q, Cursor, Cline, Roo and
-Clawdhub were only served by the removed installer: they are archived at tag
-`archive/pre-apm-cleanup` and their rule directories stay here for reference.
+Skills, agents, hooks and MCP servers for AI coding harnesses, kept in one repo and installed with [apm](https://github.com/microsoft/apm). The root `apm.yml` is the only install path: `apm install -g` on one machine, or `scripts/fleet-install.sh` on a host that also needs the Claude plugins apm cannot carry. Every manifest entry is pinned to a commit; pin your own install the same way and read a skill before trusting it with credentials (the Google Workspace, gogcli and cookie skills touch them).
 
-This repository is the **sole canonical home** for the skills, agents and
-plugins, installed through `apm` (see below). The legacy `bootstrap.js` installer
-is archived at tag and branch `archive/pre-apm-cleanup`. It is consumed as an external
-source by [`ainb`](https://github.com/stevengonsalvez/agents-in-a-box)
-(the Rust unit manager) and is installable directly by any SKILL.md-aware
-agent harness.
+Status: active and experimental. The legacy installers are archived (see [Archive](#archive)).
 
-## Renamed from ainb-toolkit
+- [Install](#install): apm one-liner, fleet script, `--migrate-native`
+- [Harness support](#harness-support): what each harness receives, and what is not verified
+- [Home config](#home-config): `baselines/` and `scripts/install-home-config`
+- [Upgrading](#upgrading): from the old installer or `<plugin>@ainb-toolkit` ids
+- [Archive](#archive): what moved to `archive/pre-apm-cleanup`
+- [Contributing and testing](#contributing-and-testing): the gate commands
 
-This repository was `stevengonsalvez/ainb-toolkit`. GitHub redirects the old
-URL, and the old names keep working:
+---
 
-| Old | New | What keeps working |
+## Install
+
+### 1. Get apm
+
+CI pins apm 0.29.0, the version this repo is verified against.
+
+```bash
+pip install "apm-cli==0.29.0"      # as CI does
+uv tool install apm-cli==0.29.0    # or with uv
+apm --version
+```
+
+### 2. One machine: `apm install -g`
+
+```bash
+SHA="$(git ls-remote https://github.com/stevengonsalvez/plugly-toolkit refs/heads/main | cut -f1)" \
+  && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] \
+  && apm install -g "stevengonsalvez/plugly-toolkit#$SHA" -t claude,codex,copilot,gemini,antigravity,opencode,agent-skills
+```
+
+The chain stops, with nothing installed, if the lookup fails or does not return a full commit (bash or zsh).
+
+Drop the targets you do not use. This installs skills, agents and hooks. It does not install the context7 MCP server: that lives in the `apm/apm.yml` wrapper, because a package that declares MCP makes apm exit 1 for a target with no MCP client (opencode, agent-skills) when it is the only target.
+
+### 3. A fleet host: `scripts/fleet-install.sh`
+
+Needs `apm`, `yq`, `jq` and `git` (plus `flock` for a real run). `claude` is optional: without it the native plugin step is skipped.
+
+```bash
+git clone https://github.com/stevengonsalvez/plugly-toolkit && cd plugly-toolkit
+scripts/fleet-install.sh --dry-run        # read this output first
+scripts/fleet-install.sh                  # then the real run, at this checkout's HEAD
+```
+
+Variants (run one; every line is valid as written):
+
+| Flag | Example | Meaning |
 |---|---|---|
-| `stevengonsalvez/ainb-toolkit` | `stevengonsalvez/plugly-toolkit` | old clone, apm and web URLs redirect. A raw URL to a file that no longer exists on `main` (for example `bootstrap.js`) returns 404: use the [archived installer](https://github.com/stevengonsalvez/plugly-toolkit/blob/archive/pre-apm-cleanup/bootstrap.js) |
-| marketplace id `ainb-toolkit` | `plugly-toolkit` | plugins already registered as `<plugin>@ainb-toolkit` keep updating in place with `claude plugin marketplace update ainb-toolkit && claude plugin update <plugin>@ainb-toolkit`; fresh machines install `<plugin>@plugly-toolkit` |
-| `AINB_TOOLKIT_DIR` | `PLUGLY_TOOLKIT_DIR` | the old variable is still read; the checkout probe also tries `~/d/git/ainb-toolkit` |
+| `--dry-run` | `scripts/fleet-install.sh --dry-run --migrate-native` | Preview. Limits are listed under "Preflight order". |
+| `--ref` | `scripts/fleet-install.sh --ref "$(git rev-parse HEAD)"` | A full 40-hex commit of this checkout (default: its `HEAD`). `apm.yml`, `external-dependencies.yaml` and `apm/apm.yml` are read from that commit, not from the work tree. |
+| `--migrate-native` | `scripts/fleet-install.sh --migrate-native` | Uninstall the native copies apm replaces. Read the exposure under [`--migrate-native`](#--migrate-native) first. |
+| `--plugins none` | `scripts/fleet-install.sh --plugins none` | Skip the native plugin step. Any other `--plugins` value is deprecated and ignored. |
+| `--accept-drop` | `scripts/fleet-install.sh --accept-drop code-reviewer` | A skill or agent name that may vanish or break this run without counting as a loss (repeat the flag per name). See the loss check. |
 
-A plugin registered as `<plugin>@ainb-toolkit` needs no action: refresh it with
-`claude plugin marketplace update ainb-toolkit`, then update each plugin in place with
-`claude plugin update <plugin>@ainb-toolkit`. `tests/plugin/e2e-legacy-upgrade.sh`
-(`npm run test:plugin:e2e:legacy`) exercises these commands, a rerun and the move below
-against the real Claude CLI in a sandbox HOME. It is not run in CI and skips without the
-`claude` CLI. Its legacy tree is the pinned pre-rename commit only in a clone with full
-history; a shallow clone falls back to the current manifest renamed to `ainb-toolkit`,
-which proves the update mechanics but not the shipped pre-rename plugin contents. To move a machine to the new marketplace id
-yourself, keep the working copy until the new one is confirmed:
+#### Preflight order
 
-Run it as one chain, so a failure stops before anything is removed:
+A real run goes through these in order; the first refusal ends it.
 
-```bash
-claude plugin marketplace add stevengonsalvez/plugly-toolkit \
-  && claude plugin install godmode@plugly-toolkit \
-  && LIST="$(claude plugin list --json)" \
-  && printf '%s' "$LIST" | jq -es 'length == 1 and (.[0] | type == "array") and (.[0] | any(.[]; .id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user"))' >/dev/null \
-  && claude plugin uninstall godmode@ainb-toolkit
-```
+1. Tools present; `--ref` is a full 40-hex commit that exists in this checkout; the three manifests are read from it.
+2. Native duplicate check, which runs `claude plugin list --json` (the run dies if that fails). A blocker stops the run here (see `--migrate-native`).
+3. `~/.apm` and its lock file `~/.apm/.fleet-install.lock` are created and locked (`flock`): a second run is refused.
+4. Journal recovery of a killed earlier run (below).
+5. If `~/.apm/apm.yml` exists and differs from the wrapper, a copy `~/.apm/apm.yml.bak-<time>.<random>` is written.
+6. Input checks and inventory: a symlinked config file, a name with a tab or newline in a deploy dir, an unreadable or symlinked deploy dir, or a symlink in a skill deploy dir that is not one of the movable links (below) refuses the run.
+7. The content backup, then the install.
 
-The old copy is only uninstalled after the new marketplace is registered, the new
-plugin is installed, and the parsed registry shows that exact id enabled in the
-user scope. The listing is captured first, so a call that prints valid output and then fails
-does not pass either. Needs `jq`. If any step fails, the old
-`godmode@ainb-toolkit` is still installed and keeps working: nothing was removed,
-so fix the cause and rerun the chain, or keep using the old id with
-`claude plugin marketplace update ainb-toolkit && claude plugin update godmode@ainb-toolkit`.
-Never run the uninstall on its own first: a fresh
-`claude plugin marketplace add stevengonsalvez/ainb-toolkit` now registers the
-renamed manifest as `plugly-toolkit`, so the old id cannot be recreated once the
-old copy is gone.
+A refusal at step 6 or 7 ends with `nothing was changed`; steps 3 and 5 may already have left the lock file, `~/.apm` and a `.bak-*` copy behind.
 
-The `ainb` CLI, its `AINB_*` variables and the `test-ainb` skill belong to
-[agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) and are
-not renamed.
+`--dry-run` is a preview, not a guarantee:
 
-## Status
+- It exits 0 even where a real run would stop; it prints `a real run would stop here` instead. Blockers come first, and anything a real run would not do is labelled remediation.
+- It runs steps 1, 2 and the input checks, and lists symlinks in the skill deploy dirs. It takes no lock, does not run journal recovery (it only mentions a pending journal), does not inventory the deploy dirs and does not try the backup. An unreadable or symlinked agent dir, an unreadable `~/.claude.json` or a state dir it cannot use is only found by a real run.
+- The script writes nothing. The `claude` CLI it calls may write its own files.
 
-Active and experimental. The repository contains installable agent skills,
-plugins, utilities, and a generated catalogue. Pin revisions for production
-use, review external dependencies before installation, and run the checks
-listed in [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change.
+#### What a real run does after preflight
 
-## Related repositories
+1. **Install.** Pins `apm/apm.yml` (the wrapper: the root package plus context7) to `--ref`, installs it as `~/.apm/apm.yml` and runs `apm install -g`. With `--migrate-native`, the matched native plugins are uninstalled first (journaled one by one).
+2. **Own-package hash mismatch retry, third-party check, loss check** (below). Any refusal here restores the backup and exits non-zero.
+3. **Commit.** The journal is removed and the backup is kept for audit.
+4. **Codex agent cleanup** (below). It runs after the commit.
+5. **Native Claude plugins** that apm does not carry, with `claude plugin install`. The list comes from `external-dependencies.yaml`; `--dry-run` prints it. (plugly-memory lives in [stevengonsalvez/plugly-memory](https://github.com/stevengonsalvez/plugly-memory).)
 
-| Repo | What it holds |
-|---|---|
-| **stevengonsalvez/plugly-toolkit** (this repo) | Canonical skills (`skills/`), agents (`packages/toolkit-agents/.apm/agents/`), utilities, home baselines (`baselines/`), the `external-dependencies.yaml` manifest, and the frozen `catalog.yaml` snapshot. The legacy `bootstrap.js` installer is archived at tag `archive/pre-apm-cleanup`. |
-| [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) | The `ainb` TUI/CLI unit manager (Rust). Installs/browses skills from this repo as a pinned external source, generates the enriched `catalog-index.json` release asset, and ships the `reflect` plugin + `reflect-kb` retrieval CLI. |
+Run it as the only plugin operation on the host: it does not detect another `claude` process installing or removing plugins.
 
----
+#### Loss check
 
-## Install with `ainb` (recommended)
+After apm succeeds, the script compares what was deployed before with what is deployed now, by name only:
 
-`ainb` (from the agents-in-a-box repo) treats this repo as an external
-skill provider and handles install / update / sync / drift across tool
-home dirs:
+- a **skill** is a folder with a `SKILL.md` (links followed) in a skill deploy dir; an **agent** is any non-directory file in an agent deploy dir;
+- it is a loss when one of those paths is gone, or a skill lost its `SKILL.md` or became a dangling link.
 
-```bash
-# Browse this repo's curated catalog
-ainb skill browse "" --catalog ainb
+Not detected: changes inside a skill or agent that is still there, extra or edited files in a skill folder, and the content of hook and config files. A loss prints the names, restores the backup and exits non-zero.
 
-# Add this repo as a source, then install any skill
-ainb source add gh:stevengonsalvez/plugly-toolkit
-ainb skill install gh:stevengonsalvez/plugly-toolkit@main/skills/<name> --targets claude --yes
+A gone name is not a loss when:
 
-# Verify + sync changes back to this repo
-ainb skill check
-ainb skill sync --to-repo
-```
+- one of this repo's own packages stopped shipping it: a skill that the previously installed ref shipped and `--ref` does not, or an agent that `--ref` does not ship for that target, when `--ref` ships it for another target or the previous ref shipped it (for any target). The previous ref is read from the old `~/.apm/apm.yml` when its pin is a commit of this checkout; otherwise nothing counts as dropped by ref;
+- it is named by `--accept-drop`. The match is case-insensitive, on the folder name of a skill or the file name of an agent (a `.agent.md`, `.md` or `.toml` suffix stripped), in any target and of either kind: one name covers every target and both a skill and an agent of that name.
 
-See the agents-in-a-box repo for `ainb` install (homebrew tap or
-`cargo install`).
+Do not edit the skill and agent deploy dirs, or run a harness that writes to them, while a run or a recovery is in progress: a rollback puts each deploy dir back to the backup listing, so an entry that differs is replaced and an entry the backup does not have is removed, including anything added after the backup was taken.
 
----
+#### Backup and recovery
 
-## Install with `apm` (fleet hosts)
+- **Where.** Before anything changes, the deployed skill and agent dirs of every target in the manifest, the hook and config files apm merges into (`settings.json`, `hooks.json`, `config.toml`, the MCP server lists), the hook script dirs, `~/.apm/apm.lock.yaml` and the manifest are copied into a backup dir under `${XDG_STATE_HOME:-~/.local/state}/plugly-toolkit` (mode 0700; a relative `XDG_STATE_HOME` is treated as unset). It is never under `~/.apm` or a harness config dir, where apm or an agent could read it as primitives. A `complete` marker is written last.
+- **Rollback.** If apm fails, a check fails or the run is interrupted, deploy dirs go back to the backup listing (what apm added is removed), the previous manifest and lock are restored, and removed native plugins are installed again. Of the config files only the keys apm owns (hooks, `mcpServers`, `[mcp_servers]`) are put back, never a whole file, because the harnesses write the same files.
+- **Killed run.** The run is journaled in `~/.apm/.fleet-install.journal`. The next start finishes the job first, with or without `--migrate-native`: it restores the backup and reinstalls every journaled plugin that is missing. A backup without its `complete` marker is discarded (that run had changed nothing). A backup that has the marker but is malformed, or a journal that names a backup outside the state dir, refuses the run and is kept. While the apm of the killed run is still alive, the next run refuses and changes nothing.
+- **After a good run** the backup stays for audit, with its config copies removed (they can hold secrets). The next good run moves the previous one to `<state dir>/trash.<date>/`; `trash.<date>` dirs older than 7 days are removed. The log is `<state dir>/fleet-install.log`.
+- **Hash mismatch.** apm 0.29.0 can fail a re-run with `Content hash mismatch` on this repo's own packages. When every mismatched key is `stevengonsalvez/plugly-toolkit` or a subpath of it, the script moves `~/.apm/apm.lock.yaml` aside and runs a plain `apm install -g` once more. It never runs `--update` (apm 0.29.0 then deleted the deployed skills of our own plugins). Any other key, or a wrapped or truncated message, is final.
+- **Third-party pins.** Only after such a retry, and only when a previous lock existed, the new lock is compared with the old one for third-party entries present in both. A changed resolved commit or content hash refuses the run and restores the backup, unless the commit changed and `apm.yml` at `--ref` pins that package to exactly the new commit (a pin bump). A changed hash under the same commit always refuses.
+- **Symlinks.** apm refuses to deploy a skill over a symlink. A per-skill link `~/.<harness>/skills/<name>` that resolves to exactly `~/.agents/skills/<name>` (an earlier skills installer made them) is moved into the backup and put back on rollback. Any other symlink in a skill deploy dir refuses the run before apm runs. `--dry-run` lists both kinds.
 
-One command installs the toolkit's skills, agents, hooks and plugins for Claude, Codex, Copilot, Gemini and
-Antigravity, its skills and agents for OpenCode, and its skills for any harness that reads `~/.agents/skills` (Kimi Code):
+#### Codex: no toolkit agents
 
-```bash
-apm install -g stevengonsalvez/plugly-toolkit#<sha> -t claude,codex,copilot,gemini,antigravity,opencode,agent-skills
-```
+Codex gets the skills, hooks and context7 like the other harnesses, but no toolkit agents (interim, [issue 330](https://github.com/stevengonsalvez/plugly-toolkit/issues/330)). Every real run, after the install is committed, looks in `~/.codex/agents` for entries named `<name>.toml`, one for each agent file under `packages/toolkit-agents/.apm/agents` at `--ref` (the file name with `.md` replaced by `.toml`). Any entry with exactly such a name is moved, never deleted, into `~/.codex/agents.toolkit-removed-<date>.<id>/`, whoever wrote it: a user-authored agent with the same file name is moved too. Other files stay.
 
-`scripts/fleet-install.sh` does the same from a checkout, adds the context7 MCP server (declared in the
-`apm/apm.yml` wrapper), and installs natively the Claude plugins apm cannot carry (caveman, ponytail, egm, reflect,
-ainb-fleet, codex, caveman-stats):
+This step is outside the loss check and the rollback. A failed move ends the run after the install is committed. Run `scripts/fleet-install.sh --dry-run` first: it prints `+ move N toolkit agent(s) ... : <names>`, so check that list for your own agents. To undo, move the files back from the dated dir.
 
-```bash
-scripts/fleet-install.sh                    # apm install -g at this checkout's commit, then native plugins
-scripts/fleet-install.sh --ref <sha>        # a specific full 40-hex commit of this checkout; its manifests decide what is installed
-scripts/fleet-install.sh --migrate-native   # first uninstall user-scope native copies of plugins apm now installs (hooks and skill-only)
-scripts/fleet-install.sh --dry-run          # print what would run
-```
+A symlinked `~/.codex` or `~/.codex/agents` is different at the two stages: the inventory before the install refuses the real run (nothing changed), and the cleanup's own check, which a dry run also reaches, only warns and skips the move.
 
-It refuses to run while a native copy of a plugin apm installs (godmode, ...) still ships hooks, in any scope, because
-both copies would register them. Native copies that only duplicate skills warn, with the uninstall commands.
-`--migrate-native` removes a user-scope copy only when apm replaces all of it: the copy's hooks are ones apm installs,
-and apm installs EVERY skill the copy ships. A skill-only copy that ships hooks, MCP servers or commands, or a skill
-apm does not install (the higgsfield plugin ships one apm.yml leaves out; cloudflare ships an MCP server), is never
-removed: the exact command is printed instead. Project and local scope copies are listed with the command to remove them.
-Before the first uninstall it copies `~/.claude/plugins/installed_plugins.json` (verified with `cmp`, then published under a
-unique name; symlinked `~/.claude` paths are refused) and journals each plugin in `~/.apm/.fleet-install.journal` before
-uninstalling it. If apm fails or the run is interrupted, every journaled plugin that is no longer installed is installed
-again by full id, each one checked against `claude plugin list --json` (listed, with its install dir on disk), after the saved
-`installed_plugins.json` is put back. The rollback defers TERM, INT and HUP while it works (the run exits 143 afterwards), writes
-to `<state dir>/fleet-install.log`, runs each reinstall in its own session under a timeout (`FLEET_INSTALL_TIMEOUT`, default 300
-seconds), and clears the journal only when every step, the reinstalls included, succeeded; a plugin that is still missing fails
-the run loudly (it is named, with the command) and its id stays in the journal. A journal left by a run
-that was killed outright is finished at the next start, before anything else, with or without `--migrate-native`: the backup
-it names is restored and every plugin it lists that is not installed is installed again (ones that are installed already
-are left alone, and the journal is cleared). Run it with no other plugin operation on the host: it does not detect another `claude` process installing or
-removing plugins. Duplicates are matched by full plugin id (`name@marketplace`, and the pre-rename marketplace id), read
-from the selected ref's manifests: a same-name plugin from another marketplace is never touched. The skills apm installs
-come from that ref: skill-folder dependencies in `apm.yml`, this repo's `skills/` and `plugins/<name>/skills/`, and
-`apm_skills` in `external-dependencies.yaml` for a dependency that is a whole repo (it cannot be listed offline).
-apm 0.29.0 can fail a second run with `Content hash mismatch` on our own packages. When every mismatched key is
-`stevengonsalvez/plugly-toolkit` or one of its subpaths, the script moves `~/.apm/apm.lock.yaml` aside and runs a plain
-`apm install -g` once more. It never runs `apm install -g --update`: that run once deleted the deployed skills of our own
-plugins. Any other failure, including a mismatch on a third-party package, is final after one apm call. After the
-reinstall, any third-party package whose resolved commit or content hash differs from the backed-up lock refuses the run
-and restores the backup, unless the selected ref's `apm.yml` pins that dependency to exactly the new resolved commit (a pin bump).
+#### `--migrate-native`
 
-Before anything changes, the script copies (`cp -a`) the skill and agent dirs of every target in the manifest
-(`~/.claude/skills`, `~/.agents/skills`, `~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/...`, ...), the apm lock
-and the manifest into a backup dir under `~/.local/state/plugly-toolkit` (`$XDG_STATE_HOME`), and journals its path first. The
-files apm merges hook entries and MCP servers into are in that backup too (`~/.claude/settings.json`, `~/.codex/hooks.json`,
-`~/.codex/config.toml`, `~/.gemini/settings.json`, `~/.copilot/mcp-config.json`, `~/.gemini/config/mcp_config.json`, and the
-hook script dirs `~/.<harness>/hooks`), so a failed or killed apm run cannot leave a hook entry behind that then fires twice
-next to the reinstalled native plugin. A restore puts every deploy dir back to its listing (what apm added is removed) and puts
-back only the keys apm owns in the config files (`hooks`, `mcpServers`, the `[mcp_servers]` tables), never a whole file: the
-harnesses write the same files themselves (compare-and-swap, retried). A symlinked config file, or a `~/.claude.json` that is
-not valid JSON, refuses the run before anything changes. A killed run's journal also names its apm (pid, process group, start
-time); while that apm is alive the next run refuses to recover. A backup that is incomplete or malformed is refused before anything
-is restored or deleted, and the saved copy of Claude's plugin record is journaled so a recovery puts it back too. After apm succeeds, every skill (a folder with
-a `SKILL.md`) and agent file that was healthy before and is gone or broken now (a dangling link, a missing `SKILL.md`) is a
-loss: its name is printed, everything is restored from the backup (dirs, lock, manifest, removed native plugins), and the run
-exits non-zero. Two things are not a loss: a name one of OUR packages no longer ships for that target at the selected ref (read
-with `git ls-tree`, measured against the ref the previous run installed, for example Codex agents since issue #330), and a name
-passed as `--accept-drop <name>` (repeat the flag per name). A third-party or unknown name that vanishes is a loss. A deploy dir
-that cannot be read completely, or is behind a symlink, or a target this script does not know, aborts the run before apm runs.
-A run killed outright is undone from the journal at the next start. apm refuses to deploy a skill over a symlink, and an earlier
-skills installer leaves per-skill links `~/.claude/skills/<name> -> ../../.agents/skills/<name>`. A link in a skill deploy dir
-that resolves to exactly `~/.agents/skills/<name>` is moved into the backup so apm deploys its own copy (put back on rollback,
-and after a good run for a name our own packages do not ship, in a dir where apm deployed everything they ship); any other
-symlink in a skill deploy dir refuses the run before apm runs. `--dry-run` changes nothing and lists both kinds with counts.
-`--dry-run` prints blockers first, then only what a real run would do, and labels the rest remediation. Only plugins named
-by an `apm_dependency` or `apm_skills_only` in `external-dependencies.yaml`, or by a `plugins/<name>` entry of this repo in
-`apm.yml`, count as installed by apm. One run at a
-time (`flock`); a failed or interrupted run restores the previous `~/.apm/apm.yml`. `--plugins native|apm` is deprecated and
-ignored; `--plugins none` still skips the native plugins. Every entry in `apm.yml` is pinned to a commit
-(`scripts/apm-pin.py` refreshes the pins from `~/.apm/apm.lock.yaml` after an `apm install -g`, and CI runs
-`scripts/apm-pin.py --check apm.yml`, which also rejects branch, tag and short-sha refs); pinned is not reviewed, so read a skill before trusting it with credentials
-(the Google Workspace, gogcli and cookie skills do touch them).
+apm now installs some plugins that used to be native (godmode and others). A native copy next to the apm copy registers hooks twice or doubles skills.
 
-What each default target receives (what CI asserts on a fresh HOME per target):
+| Situation | Without `--migrate-native` | With `--migrate-native` |
+|---|---|---|
+| User-scope copy that ships hooks apm installs, and apm installs every skill the copy ships | run aborts, exact uninstall command printed | copy uninstalled, **even if it also ships MCP servers or commands** |
+| User-scope copy with no hooks, MCP servers or commands, and apm installs every skill it ships | warns, command printed | copy uninstalled |
+| User-scope copy without hooks that ships MCP servers, commands or hooks apm does not replace, ships no skills, or ships a skill apm does not install | kept, reason and command printed | kept, never removed |
+| User-scope hooks copy that ships a skill apm does not install | run aborts | run aborts, copy kept |
+| Project or local scope copy | hooks copy aborts, skill-only copy warns, scoped command printed | same: only user scope is ever removed |
 
-| Target | Skills | Agents | Hooks | MCP (context7) |
-|---|---|---|---|---|
-| `claude` | yes | yes | yes | yes |
-| `codex` | yes | yes | yes | yes |
-| `copilot` | yes | yes | yes | yes |
-| `gemini` | yes | no | yes | yes |
-| `antigravity` | yes | no | no | no |
-| `opencode` | yes | yes | no | no |
-| `agent-skills` (`~/.agents/skills`) | yes | no | no | no |
+**Exposure.** For a hooks copy the script checks the skill names only. It does not check for MCP servers (`.mcp.json` or `mcpServers` in `plugin.json`) or a `commands/` folder, which apm skill folders do not replace. Such a copy is uninstalled and what it provided is gone. Before running with `--migrate-native`, read the `--dry-run --migrate-native` list of `claude plugin uninstall` commands and, for each plugin on it, look in its install dir (`installPath` in `claude plugin list --json`) for `.mcp.json` and `commands/`. If either is there, reinstall or replace it by hand afterwards, or do not migrate that plugin.
 
-OpenCode agents are not the Claude-format files. apm copies agent files unchanged, OpenCode refuses to load an agent
-whose `tools` is not a name-to-boolean mapping, and Claude Code reads that mapping as all tools, so one file cannot serve
-both. The Claude-format agents live in `packages/toolkit-agents` (not deployed to opencode); the OpenCode ones live in
-`packages/toolkit-agents-opencode` (deployed to opencode only), generated by `scripts/generate-opencode-agents`.
-A writer agent carries deny rules for every tool its Claude source does not list (tools it lists stay under your own
-OpenCode permission policy). A read-only agent (one whose source lists no Write, Edit or MultiEdit) starts from `"*": deny`,
-so nothing unmapped or added by an MCP server reaches it, then gets read, grep, glob and list, `ask` for bash and the web
-tools where its source grants them, and keeps OpenCode's `ask` rule for env files. `scripts/opencode-agent-policy.json`
-pins exactly which rules each agent may have, and CI runs mutations (Bash or Edit added to a read-only agent, a scoped
-allow) against the real CLI. CI fails when the two trees drift, and loads every installed agent in the real OpenCode CLI and checks the
-permissions it resolves. The root `plugin.json` must not name `agents`: apm would deploy them to every target.
-
-Skills deliberately not installed by apm, so a diff against a long-lived host shows them as extra: the NanoClaw
-and OpenClaw sets (handled separately), plugin-owned skills (caveman, beads, higgsfield, cloudflare,
-browser-harness; Orca's own skills ship with Orca), the plugly project skills, and the machine-local
-`concertmaster`, `review-this` and `orca-model-fleet`. The fpl skills live in `stevengonsalvez/fpl`.
-
-`apm.yml` at the repo root is the package; `apm/apm.yml` is the thin wrapper that adds the MCP servers. apm can only relocate a hook written as `"${CLAUDE_PLUGIN_ROOT}/path"`, so a plugin whose hooks build
-the root another way ships a generated `hooks/claude-codex-hooks.json` for apm (see
-`plugins/godmode/scripts/gen-claude-codex-hooks.cjs`); the native runtimes keep reading `hooks/hooks.json`.
+- **Matching** is by full plugin id (`name@marketplace`, plus the pre-rename marketplace id), never by bare name: a same-name plugin from another marketplace is untouched.
+- **Before the first uninstall** it copies `~/.claude/plugins/installed_plugins.json` and journals each plugin before uninstalling it. On failure or interruption the file is put back and every removed plugin is installed again by full id, each checked against `claude plugin list --json`. A plugin still missing fails the run loudly (named, with the command) and its id stays in the journal.
 
 ---
 
-## Home config (not installed by apm)
+## Harness support
 
-apm installs skills, agents, plugin hooks and MCP servers. It does not install the tool home config: `baselines/claude-code-4.5/{CLAUDE.md,settings.json,statusline.sh,output-styles}`, `utilities/hooks` (the `pre_tool_use.py` family that `langfuse-setup` relies on), `utilities/utils`, `utilities/reflections`, and the Codex `baselines/codex/config.toml` and `AGENTS.md` symlink. `scripts/install-home-config` copies them and never overwrites an existing file, so a machine's own `settings.json`, statusline and `CLAUDE.md` survive. It requires absolute `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, refuses to write through a symlinked directory below the config root, checks every source before the first write and renames each file into place, so an interrupted run leaves no truncated file. An `AGENTS.md` that already exists (including a symlink) is kept; a new one links to the Claude `CLAUDE.md`, which must be a regular file:
+What `apm install -g` delivers per harness. **yes** means CI asserts it on a fresh HOME: skills, agents and hooks per target by `scripts/assert-apm-install`, MCP once, in the wrapper-install HOME, by `scripts/assert-apm-inventory`. **no** means the repo's manifests or CI show none is installed. **not verified** means nothing in the repo asserts it either way.
+
+| Harness | apm target | Skills | Agents | Hooks | MCP (context7) |
+|---|---|---|---|---|---|
+| Claude Code | `claude` | yes, `~/.claude/skills` | yes | yes | yes |
+| Codex | `codex` | yes, `~/.agents/skills` | no toolkit agents (interim, issue 330) | yes | yes |
+| Copilot | `copilot` | yes, `~/.agents/skills` | yes | yes | yes |
+| Gemini CLI | `gemini` | yes, `~/.agents/skills` | not verified | yes | yes |
+| Antigravity | `antigravity` | yes, `~/.gemini/antigravity-cli/skills` | not verified | not verified | not verified |
+| OpenCode | `opencode` | yes, `~/.config/opencode/skills` | yes (generated OpenCode format) | not verified | not verified |
+| Kimi Code | `agent-skills` | yes, `~/.agents/skills` | not verified | not verified | not verified |
+| freebuff | none | not supported | not supported | not supported | not supported |
+
+Notes:
+
+- **MCP** is installed only by `scripts/fleet-install.sh` (the wrapper), not by the plain `apm install -g stevengonsalvez/plugly-toolkit#<sha>`. `apm.yml` records that apm exits 1 for a package that declares MCP when the only target has no MCP client (`opencode`, `agent-skills`), which is why context7 lives in the wrapper. CI asserts context7 only for claude, copilot, gemini and codex; the other cells are not verified.
+- **Codex agents**: no toolkit agents are installed (interim, issue 330; skills, hooks and context7 are): apm compiles the Claude-format agents for Codex without their `tools` restriction, so read-only agents would run with full tools. CI asserts `~/.codex/agents` holds no files and rejects an injected agent. Toolkit-named agents an earlier install left there are moved aside by `scripts/fleet-install.sh` only, by file name, after the install: see [Codex: no toolkit agents](#codex-no-toolkit-agents) before running it. A plain `apm install -g` does not touch them.
+- **Agents** for `gemini`, `antigravity` and `agent-skills`: `packages/toolkit-agents` lists those targets in its `apm.yml`, but `assert-apm-install` has no agents dir for them, so nothing here proves they receive or load the agents.
+- **Hooks** asserted in CI are the godmode hooks (`sync.sh`), for claude, codex, copilot and gemini only. Other plugin hooks arrive with their plugin dependencies and are not asserted per harness.
+- **Kimi Code** has no apm target of its own. The `agent-skills` target writes `~/.agents/skills`, which the Kimi Code CLI docs list as a user-level skills directory (https://www.kimi.com/code/docs/en/kimi-code-cli/customization/skills). CI checks that files land there and never runs Kimi Code, so Kimi loading them is not verified here.
+- **freebuff**: apm 0.29.0 has no freebuff `--target` value, so nothing installs for it.
+- **OpenCode agents** are not the Claude-format files. apm copies agent files unchanged, OpenCode refuses an agent whose `tools` is not a name-to-boolean mapping, and Claude Code reads that mapping as all tools, so one file cannot serve both. The Claude-format agents live in `packages/toolkit-agents` (declared for claude, copilot, gemini, antigravity and agent-skills; not opencode, and not codex while issue 330 is open); the OpenCode ones live in `packages/toolkit-agents-opencode` (deployed to opencode only), generated by `scripts/generate-opencode-agents` with permissions pinned in `scripts/opencode-agent-policy.json`. CI fails when the two trees drift, loads every installed agent in the real OpenCode CLI (1.19.6), and checks that read-only agents stay read-only. The root `plugin.json` must not name `agents`: apm would deploy them to every target.
+- Apart from the OpenCode agent load, no harness CLI is run by CI; the other cells are file placement.
+- apm only deploys to harnesses it detects when no `-t` is given (CI creates `~/.claude`, `~/.codex`, `~/.copilot`, `~/.gemini/antigravity-cli`, `~/.config/opencode` and `~/.agents` before a wrapper install). The explicit `-t` form above does not need them.
+
+---
+
+## Home config
+
+apm installs skills, agents, plugin hooks and MCP servers. It does not install tool home config. `baselines/` holds reference copies of it (Claude Code, Codex, Copilot, Gemini, Antigravity); apm reads nothing in that folder. See [`baselines/README.md`](baselines/README.md).
+
+`scripts/install-home-config` copies the supported files and never overwrites an existing file or symlink:
+
+- Claude Code: `CLAUDE.md`, `settings.json`, `statusline.sh`, `output-styles/`, plus `utilities/hooks`, `utilities/utils` and `utilities/reflections`
+- Codex: `config.toml`, and `AGENTS.md` as a link to the Claude `CLAUDE.md` (an existing `AGENTS.md` is kept)
 
 ```bash
 scripts/install-home-config --dry-run   # list what would be copied or kept
 scripts/install-home-config             # copy only what is missing
 ```
 
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` override `~/.claude` and `~/.codex`. Repo-side changes to a file that already exists on a machine do not propagate; adopting one is a hand-merge (see `skills/sync-learnings/SKILL.md`, "Files the archived installer did NOT redeploy over").
+`HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` must be absolute (the last two override `~/.claude` and `~/.codex`). It checks every source before the first write, refuses to write through a symlinked directory below the config root, and renames each file into place. The Copilot, Gemini and Antigravity baselines are copied by hand.
+
+Going the other way, the `sync-learnings` skill writes machine changes back into `baselines/`, neutralizing machine paths and filtering Codex `config.toml`. It finds this checkout through `PLUGLY_TOOLKIT_DIR` (the pre-rename `AINB_TOOLKIT_DIR` is still read). A file that already exists on a machine is not updated by a repo change: adopting it is a hand merge.
 
 ---
 
-## Legacy installer (archived)
+## Upgrading
 
-The `bootstrap.js` node installer, the Nix flake, the catalog generator and the manifest
-scripts are no longer on `main`. They are kept at tag and branch `archive/pre-apm-cleanup`; check
-that ref out if you need one. Install through `apm` or `ainb` (above). To use the flake,
-pin the archive ref, since `main` no longer has a `flake.nix`:
+### From the old installer
+
+`bootstrap.js` and its siblings are gone from `main`. To move a host to apm:
 
 ```bash
-nix build "github:stevengonsalvez/plugly-toolkit?ref=archive/pre-apm-cleanup#skills"
+scripts/fleet-install.sh --dry-run --migrate-native   # see what would be removed and installed
+scripts/fleet-install.sh --migrate-native             # do it
+scripts/install-home-config --dry-run                 # then check the home config
 ```
 
----
+Not verified: how apm treats a skill folder the old installer left in a harness skills directory. The one case documented below is `security-audit`.
 
-## Plugins (in-repo marketplace)
+### From `<plugin>@ainb-toolkit` ids
 
-This repo is also a Claude Code plugin **marketplace**
-(`.claude-plugin/marketplace.json`). Plugins live under `plugins/<name>/` and
-install via the plugin CLI or `apm` (strangler pattern: families migrate from
-`skills/` to plugins when touched):
+This repository was `stevengonsalvez/ainb-toolkit`. GitHub redirects the old URL, so old clones and apm sources keep working. A raw URL to a file that no longer exists on `main` (for example `bootstrap.js`) returns 404: use the [archived copy](https://github.com/stevengonsalvez/plugly-toolkit/blob/archive/pre-apm-cleanup/bootstrap.js).
+
+A plugin registered as `<plugin>@ainb-toolkit` needs no action: refresh it with `claude plugin marketplace update ainb-toolkit`, then update each plugin in place with `claude plugin update <plugin>@ainb-toolkit`. Fresh machines install `<plugin>@plugly-toolkit`. `tests/plugin/e2e-legacy-upgrade.sh` (`npm run test:plugin:e2e:legacy`) exercises these commands, a rerun and the move below against the real Claude CLI in a sandbox HOME. It is not run in CI and skips without the `claude` CLI.
+
+To move a machine to the new marketplace id, run this as one chain, so a failure stops before anything is removed:
 
 ```bash
-claude plugin marketplace add stevengonsalvez/plugly-toolkit
-claude plugin install godmode@plugly-toolkit
+claude plugin marketplace add stevengonsalvez/plugly-toolkit \
+  && claude plugin install godmode@plugly-toolkit \
+  && LIST="$(claude plugin list --json)" \
+  && printf '%s' "$LIST" | jq -es 'length == 1 and (.[0] | type == "array") and (.[0] | any(.[]; .id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user"))' >/dev/null \
+  && test -d "$(printf '%s' "$LIST" | jq -er 'first(.[] | select(.id == "godmode@plugly-toolkit" and .enabled == true and .scope == "user") | .installPath | select(type == "string" and length > 0))')" \
+  && claude plugin uninstall godmode@ainb-toolkit
 ```
 
-First migrant: **godmode** (hook-enforced status publishing, cross-machine
-sidecar sync on `refs/godmode/<slug>`, single-driver lease). Details:
-`docs/godmode-plugin.md`. Updating own plugins: edit here, bump the version
-(all three provider manifests together; `claude plugin update` delivers ONLY
-on a version change, observed 2026-07-16), push, then
-`claude plugin marketplace update <id>` then `claude plugin update <name>@<id>` on each machine, where `<id>` is the marketplace id you registered (`plugly-toolkit`, or `ainb-toolkit` on a machine not yet migrated).
+The old copy is only uninstalled after the new marketplace is registered, the new plugin is installed, the parsed registry shows that exact id enabled in the user scope, and its `installPath` is a directory on disk. The listing is captured first, so a call that prints valid output and then fails does not pass either. Needs `jq`. The guarantee covers a failure before the uninstall: then the old `godmode@ainb-toolkit` is still installed and keeps working, so fix the cause and rerun the chain, or keep using the old id. If the uninstall itself fails or is interrupted, the state is not guaranteed: run `claude plugin list --json` and check both ids before anything else. Never run the uninstall on its own first: a fresh `claude plugin marketplace add stevengonsalvez/ainb-toolkit` now registers the renamed manifest as `plugly-toolkit`, so the old id cannot be recreated once the old copy is gone.
 
-## Repository layout
-
-This repo is **flattened**: the canonical source trees live directly at
-the repo root (there is no `packages/` wrapper). `apm` and `scripts/fleet-install.sh`
-install the skills, agents and plugins listed in `apm.yml` (or individually
-by `ainb`); `scripts/install-home-config` installs the home config. The per-tool
-rule directories and the rest of the tree are not installed.
-
-```
-skills/                 91 skills: agent-invokable SKILL.md bundles
-packages/toolkit-agents/.apm/agents/   16 agents across 5 categories
-├── (root)              distinguished-engineer, web-search-researcher
-├── engineering/        code-archaeologist, code-reviewer, docs, perf, security, test-engineer
-├── meta/               agentmaker (create new agents)
-├── swarm/              leader/worker primitives for multi-agent work
-└── universal/          backend, frontend, superstar, deep-reasoner, fast-worker
-utilities/
-├── config/             Shared tool config templates
-├── hooks/              Event hooks (session-start, pre-commit, etc.)
-├── reflections/        Session reflection templates
-└── utils/              Shell utility libraries
-```
-
-Home config baselines for Claude Code, Codex, Copilot, Gemini and Antigravity live in `baselines/` (reference copies, not installed by apm; see `baselines/README.md`).
-
-> The **plugly-memory** Claude Code plugin and its retrieval CLI are NOT in
-> this repo: they live in
-> [stevengonsalvez/plugly-memory](https://github.com/stevengonsalvez/plugly-memory)
-> and replace the retired `reflect` plugin and `reflect-kb` CLI. Install with
-> `claude plugin marketplace add stevengonsalvez/plugly-memory && claude plugin install plugly-memory@plugly-memory`;
-> `scripts/fleet-install.sh` does this from `external-dependencies.yaml`.
-
-### Skills at a glance (91 total, grouped by purpose)
+The `ainb` CLI, its `AINB_*` variables and the `test-ainb` skill belong to [agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box) and are not renamed.
 
 <details>
-<summary><b>Planning & Workflow</b> (15)</summary>
-
-`plan` · `plan-gh` · `plan-tdd` · `implement` · `validate` · `workflow` · `discuss` · `brainstorm` · `interview` · `critique` · `research` · `handover` · `prime` · `recover-sessions` · `make-a-goal`
-</details>
-
-<details>
-<summary><b>Coding & GitHub</b> (13)</summary>
-
-`coding-agent` · `spawn-agent` · `attach-agent-worktree` · `list-agent-worktrees` · `cleanup-agent-worktree` · `merge-agent-work` · `do-issues` · `gh-issue` · `make-github-issues` · `find-missing-tests` · `commit` · `sync-learnings` · `git-history-surgery`
-</details>
-
-<details>
-<summary><b>Multi-agent / Swarm</b> (7)</summary>
-
-`swarm-create` · `swarm-join` · `swarm-status` · `swarm-inbox` · `swarm-shutdown` · `swarm-orchestration` · `swarm-agent-troubleshooting`
-
-> Read more: [Progressive subagents](https://stevengonsalvez.com/tools-tips/progressive-subagents), chaining agents without blowing the context budget.
-</details>
-
-<details>
-<summary><b>Session & Learning</b> (8)</summary>
-
-`session-info` · `session-metrics` · `session-summary` · `health-check` · `instincts` · `reflect` · `compound-docs` · `research-cache`
-</details>
-
-<details>
-<summary><b>Testing</b> (5)</summary>
-
-`expect-test` · `webapp-testing` · `browser-verify` · `test-driven-development` · `mobile-e2e-mcp`
-</details>
-
-<details>
-<summary><b>Design & UI</b> (13)</summary>
-
-`frontend-design` · `frontend-slides` · `liquid-glass` · `tui-style-guide` · `ui-ux-pro-max` · `react-components` · `stitch-design` · `stitch-loop` · `shadcn-ui` · `design-md` · `enhance-prompt` · `remotion` · `remotion-best-practices`
-</details>
-
-<details>
-<summary><b>Dev infra & tooling</b> (12)</summary>
-
-`tmux-monitor` · `tmux-status` · `start-local` · `start-ios` · `start-android` · `expose` · `plugins` · `oracle` · `debug-bridge` · `media-processing` · `standup` · `tmux-message`
-
-> Read more: [oracle](https://stevengonsalvez.com/tools-tips/oracle), reaching for a second-opinion reasoning pass mid-task.
-</details>
-
-<details>
-<summary><b>Security & Observability</b> (6)</summary>
-
-`security-audit` (external, Cloudflare) · `security-scan` · `sentry-cli` · `posthog-replay-analysis` · `claude-langfuse` · `langfuse-setup`
-</details>
-
-<details>
-<summary><b>Research & Knowledge</b> (4)</summary>
-
-`crypto-research` · `nano-banana-pro` · `notebooklm` · `explain-to-me`
-</details>
-
-<details>
-<summary><b>Productivity</b> (5)</summary>
-
-`resume-formatter` · `ats-resume-matcher` · `retro-pdf` · `skill-creator` · `token-usage`
-</details>
-
-<details>
-<summary><b>Meta / autonomous patterns</b> (5)</summary>
-
-`autonomous-loops` · `agent-ops` · `cost-aware-pipeline` · `scrapling-official` · `fireworks-tech-graph`
-
-> Read more: [The Token Optimisation Playbook](https://stevengonsalvez.com/blog/token-optimisation-playbook) and [Token Optimisation 101](https://stevengonsalvez.com/tools-tips/token-optimisation-101), the thinking behind `cost-aware-pipeline` and the token/burndown skills.
-</details>
-
----
-
-## External dependencies (`external-dependencies.yaml`)
-
-Skills and plugins authored elsewhere, installed by `apm` and
-`scripts/fleet-install.sh` into each tool's home dir. Sections in the manifest:
-
-| Section | Install mechanism | Target |
-|---|---|---|
-| `bundled-skills` | (included in `skills/`) | deployed by apm |
-| `agent-skills` | pinned apm git dependency in `apm.yml` | `~/.TOOL/skills/<name>/` |
-| `claude-plugins` | `claude plugin marketplace install` | Claude plugin cache |
-| `npx-skills` | `npx skills add <pkg> --yes` | `~/.agents/skills/` (then symlinked into tool dirs) |
-| `nanoclaw-skills` | Synced from `stevengonsalvez/nanoclaw` container/skills/ | `~/.claude/skills/` (shared with claude-code-4.5) |
-| `security-skills` | Installed into security-focused agents | tool-specific |
-| `mcp-servers` | `claude mcp add` (user scope) | `~/.claude.json` |
-| `mcporter-servers` | `mcporter.json` | `~/.mcporter/` |
-| `marketplaces` | `claude plugin marketplace add` | Claude plugin cache |
-
-> On why we lean on `mcporter` rather than piling on raw MCP servers, see [Why MCP is mostly the wrong abstraction](https://stevengonsalvez.com/blog/death-of-mcp).
-
-### Key manifest flags
-
-- **`applies-to: [claude, codex, copilot, gemini, hermes-agent, nanoclaw]`**: controls which tools install this entry
-- **`catalog-only: true`**: listed for discoverability, never installed (useful for documenting alternatives)
-- **`subpath: <dir>`**: repo has `SKILL.md` under a subdirectory; the installer extracts just that
-- **`multi-subpath: <dir>`**: repo bundles multiple skills under `<dir>/<name>/SKILL.md`; the installer flattens each as a sibling install
-
-### How the manifest is used
-
-`scripts/fleet-install.sh` reads the entries carrying an `apm_dependency` and installs them through apm. Other entries document external sources. The legacy installer that generated per-tool `setup-external.sh` scripts from this manifest is archived at tag `archive/pre-apm-cleanup`.
-
-### Migrating `security-audit` (bundled to external)
+<summary><b>security-audit: bundled skill to external (read before upgrading a host that has the old directory)</b></summary>
 
 `security-audit` is no longer bundled in `skills/`. It is Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill), pinned to one commit and installed through `external-dependencies.yaml` and `apm/apm.yml`. The `/security-audit` trigger is unchanged; the old single-file red/blue/auditor behaviour is not.
 
@@ -460,61 +286,115 @@ else
 fi
 ```
 
----
-
-## Supported tools
-
-`apm` targets: `claude`, `codex`, `copilot`, `gemini`, `antigravity`, `opencode` and `agent-skills` (any harness that reads `~/.agents/skills`, such as Kimi Code). OpenCode gets skills and agents (see above).
-
-| apm target | Home dir | Notes |
-|---|---|---|
-| `claude` | `~/.claude/` | Skills, agents, plugin hooks. Hermes and nanoclaw read this dir |
-| `codex` | `~/.codex/` | Skills, agents, hooks |
-| `copilot` | `~/.copilot/` | GitHub Copilot CLI |
-| `gemini` | `~/.gemini/` | Gemini CLI |
-| `antigravity` | `~/.gemini/antigravity-cli/` | Antigravity CLI |
-| `opencode` | `~/.config/opencode/` | Skills and agents (generated, OpenCode format) |
-| `agent-skills` | `~/.agents/skills/` | Skills only |
-
-Not served by the current installer, archived at tag `archive/pre-apm-cleanup` (the directories `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, `general-rules/`, `claude-desktop/`, `ccstatusline/`, `otel/`, `knowledge/` and `workflows/` were removed from main and live in that tag): Amazon Q, Cursor, Cline, Roo and Clawdhub. Copy their rule files by hand, or check out the tag and run its `bootstrap.js`.
+</details>
 
 ---
 
-## Workflow: add a new skill end-to-end
+## Archive
 
-1. **Author**: create `skills/<name>/SKILL.md` with frontmatter `name`, `description`, and a matching body.
-2. **Test locally**: copy to `~/.claude/skills/<name>/` and invoke via the skill harness. (Or run `scripts/fleet-install.sh --dry-run` to see what apm would deploy.)
-3. **Propagate**: `scripts/fleet-install.sh` for apm targets, or `ainb skill install` per tool.
-4. **Verify**, from the repo root: `scripts/check-agentskills-conformance skills` and `python -m pytest -c tests/pytest.ini tests/e2e -m "not heavy"`.
-5. **Commit**: canonical changes go in `skills/<name>/`.
+The pre-apm tree is kept at the annotated tag and the branch `archive/pre-apm-cleanup`. Nothing there is maintained.
 
-For **externally-authored** skills (git clones), add an entry to
-`external-dependencies.yaml` under `agent-skills:` and set `applies-to`
-appropriately; add an `apm_dependency` for `scripts/fleet-install.sh` to install it.
+What moved there (removed from `main`):
 
----
+- Installers and generators: `bootstrap.js`, `bootstrap.test.js`, `bin/generate-catalog.sh`, `scripts/{build-catalog,publish,validate-manifests,update-externals}.sh`, `flake.nix`, `skills-lock.json`, and the stale root `.claude-plugin/plugin.json`
+- Per-tool rule trees: `amazonq/`, `cursor/`, `cline/`, `roo/`, `clawdhub/`, `general-rules/`, `claude-desktop/`, `ccstatusline/`, `otel/`, `knowledge/`, `workflows/`
+- Amazon Q, Cursor, Cline, Roo and Clawdhub are no longer served by anything on `main`. Copy their rule files from the archive by hand.
 
-## Spec-Driven Development (SDD)
+The home baselines (`claude-code-4.5/`, `codex/`, `copilot/`, `gemini/`, `antigravity/`) were not archived: they moved to [`baselines/`](baselines/README.md). `catalog.yaml` stays as a frozen snapshot; its generator is in the archive.
 
-Spec Kit integration drives a spec → plan → tasks workflow via slash
-commands in Claude Code.
+Get it:
 
 ```bash
-# The `--sdd` installer step went away with `bootstrap.js` (tag `archive/pre-apm-cleanup`).
-# Install Spec Kit assets into the project from its own repository, then in Claude Code:
-/specify "Your feature"
-/plan
-/tasks
+git clone --branch archive/pre-apm-cleanup https://github.com/stevengonsalvez/plugly-toolkit.git plugly-toolkit-archive
+# or, inside an existing clone:
+git fetch origin tag archive/pre-apm-cleanup && git checkout archive/pre-apm-cleanup
 ```
-
-- Artifacts land under `specs/<feature-branch>/` (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md, tasks.md)
-- Works on any `^[0-9]{3}-` feature branch
 
 ---
 
-## References
+## Plugins (in-repo marketplace)
 
-- **Manifest**: [`external-dependencies.yaml`](external-dependencies.yaml)
-- **Internal catalog**: [`catalog.yaml`](catalog.yaml), auto-generated filesystem-derived manifest of every skill, agent and utility this repo owned (the "internal" set; anything installed but not listed here is external). Frozen: its generator is archived at tag `archive/pre-apm-cleanup`, and its `workflows` and `output-styles` entries now live in that tag and in `baselines/`.
-- **Legacy installer source**: tag `archive/pre-apm-cleanup` (`bootstrap.js`)
-- **Unit manager (`ainb`)**: [stevengonsalvez/agents-in-a-box](https://github.com/stevengonsalvez/agents-in-a-box)
+This repo is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). Plugins live under `plugins/<name>/`; apm installs the ones listed in `apm.yml`, and the plugin CLI installs any of them natively:
+
+```bash
+claude plugin marketplace add stevengonsalvez/plugly-toolkit
+claude plugin install godmode@plugly-toolkit
+```
+
+Details: [`docs/godmode-plugin.md`](docs/godmode-plugin.md), [`docs/orchestrate-plugin.md`](docs/orchestrate-plugin.md). To ship a plugin change, edit it here, bump the version in all three provider manifests together (`claude plugin update` delivers only on a version change), push, then `claude plugin marketplace update <id>` and `claude plugin update <name>@<id>` on each machine. `scripts/apm-pin.py` refreshes the apm pins of own plugins and packages.
+
+---
+
+## Repository layout
+
+```
+apm.yml                  root package: the one install manifest
+apm/apm.yml              wrapper used by fleet-install: root package + context7 MCP
+plugin.json              names the package for apm (must not name agents)
+skills/                  SKILL.md bundles, installed for every harness
+packages/toolkit-agents/             Claude-format agents (claude, copilot)
+packages/toolkit-agents-opencode/    generated OpenCode-format agents (opencode only)
+packages/qe-agent-pack, test-writer-pack   separately installable packs
+plugins/                 godmode, orchestrate, illustration, demo, agytoggle, caveman-stats
+baselines/               reference home config, not installed by apm
+utilities/               hooks, utils and reflections copied by install-home-config
+scripts/                 fleet-install.sh, install-home-config, apm-pin.py, asserts, generators
+tests/                   bats (plugin), pytest (e2e), apm inventory
+external-dependencies.yaml   third-party plugins and skills; fleet-install reads claude-plugins from it
+catalog.yaml             frozen snapshot of what this repo owned
+```
+
+---
+
+## Contributing and testing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. To add a skill: create `skills/<name>/SKILL.md` (frontmatter `name` and `description`), run the conformance check below, and commit it; apm picks up everything under `skills/`.
+
+One-time setup, from the repo root:
+
+```bash
+pip install -r tests/requirements-test.txt
+npm ci
+npm install -g bats@1.13.0      # CI uses this version; add sudo if your npm prefix needs it
+```
+
+The gates CI runs (`.github/workflows/ci.yml`):
+
+```bash
+bats tests/plugin
+(cd tests && python -m pytest e2e -m "not heavy")
+scripts/check-agentskills-conformance skills packages/qe-agent-pack/.apm/skills packages/test-writer-pack/.apm/skills
+scripts/generate-backstage-catalog --check
+scripts/validate-backstage-catalog packages/qe-agent-pack/catalog-info.yaml
+scripts/generate-opencode-agents --check
+scripts/sync-qe-agent-pack --check
+python3 scripts/apm-pin.py --check apm.yml
+python3 scripts/apm-pin.py --check --wrapper apm/apm.yml
+```
+
+CI also proves that the conformance check rejects `tests/fixtures/agentskills/broken` and the catalogue validator rejects `tests/fixtures/backstage/invalid-catalog-info.yaml`.
+
+**apm install asserts.** These install a pushed commit into a throwaway HOME, so push first:
+
+```bash
+SHA="$(git rev-parse HEAD)"; H="$(mktemp -d)"; set -o pipefail   # pipefail: a failed apm must stop the chain
+HOME="$H" apm install -g "stevengonsalvez/plugly-toolkit#$SHA" --target claude 2>&1 | tee "$H/apm.log" \
+  && scripts/assert-apm-install claude "$H" "$H/apm.log"     # targets: claude codex copilot gemini antigravity opencode agent-skills
+```
+
+```bash
+# the wrapper path, twice, then the fixed inventory (what apm-wrapper-install runs); SHA is the one set above
+H="$(mktemp -d)"; mkdir -p "$H"/.claude "$H"/.codex "$H"/.copilot "$H"/.gemini/antigravity-cli "$H"/.config/opencode "$H"/.agents \
+  && HOME="$H" scripts/fleet-install.sh --ref "$SHA" --plugins none \
+  && HOME="$H" scripts/fleet-install.sh --ref "$SHA" --plugins none \
+  && scripts/assert-apm-inventory "$H" tests/apm/inventory.txt
+```
+
+```bash
+# opencode only: load every installed agent in the real CLI, then the policy mutations
+npm install --prefix "$H/oc" opencode-ai@1.19.6 --no-audit --no-fund \
+  && scripts/assert-opencode-agents "$H" "$H/oc/node_modules/.bin/opencode" \
+  && scripts/check-opencode-policy-mutations "$H/oc/node_modules/.bin/opencode"
+```
+
+`npm test` (jest) is not run by CI. Today it passes `godmode-apm-hooks.test.js` and fails to load `plugins/agytoggle/agytoggle.test.js` (an ESM `import` under jest). Generated files (the Backstage catalogue, the OpenCode agents) change only through their generator; CI checks they are in sync.

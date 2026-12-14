@@ -226,7 +226,8 @@ STUB
     : > "$BATS_TEST_TMPDIR/calls"
     run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" CALLS="$BATS_TEST_TMPDIR/calls" LIST_JSON="$1" LIST_RC="${2:-0}" bash -c "$CHAIN"
   }
-  GOOD='[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user"}]'
+  mkdir -p "$BATS_TEST_TMPDIR/installed"
+  GOOD='[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user","installPath":"'"$BATS_TEST_TMPDIR"'/installed"}]'
   run_chain "$GOOD"
   [ "$status" -eq 0 ]
   grep -q 'plugin uninstall godmode@ainb-toolkit' "$BATS_TEST_TMPDIR/calls"
@@ -234,6 +235,13 @@ STUB
   run_chain "$GOOD" 1
   [ "$status" -ne 0 ]
   run grep -Fq 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"; [ "$status" -eq 1 ]
+  # an install dir that is not on disk, or no install dir at all: never uninstall
+  for bad in '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user","installPath":"'"$BATS_TEST_TMPDIR"'/missing"}]' \
+             '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"user"}]'; do
+    run_chain "$bad"
+    [ "$status" -ne 0 ]
+    run grep -Fq 'plugin uninstall' "$BATS_TEST_TMPDIR/calls"; [ "$status" -eq 1 ]
+  done
   # disabled, other scope, empty, or anything but ONE top-level array (an array then []): never uninstall
   for bad in '[{"id":"godmode@plugly-toolkit","enabled":false,"scope":"user"}]' '[{"id":"godmode@plugly-toolkit","enabled":true,"scope":"project"}]' '' \
              "${GOOD}[]" "[]${GOOD}" "${GOOD}${GOOD}"; do
