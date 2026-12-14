@@ -55,6 +55,7 @@ good() {
     "${APM_TP_COMMIT:-ccc}" "${APM_TP_HASH:-sha256:tp1}" >"$LOCK"
   # APM_LOCK_DEPLOYED: paths (relative to HOME) its lock lists as deployed, as apm 0.29.0 records them; APM_LOCK_BAD: a lock that is no YAML
   if [ -n "${APM_LOCK_DEPLOYED:-}" ]; then { echo '  deployed_files:'; for p in $APM_LOCK_DEPLOYED; do echo "  - $p"; done; } >>"$LOCK"; fi
+  [ -z "${APM_LOCK_SCALAR:-}" ] || echo '  deployed_files: not-a-list' >>"$LOCK"   # valid YAML, not a list
   [ -z "${APM_LOCK_BAD:-}" ] || echo '{{{' >"$LOCK"
   for p in ${APM_REMOVE:-}; do rm -rf "${HOME:?}/$p"; done
   deploy
@@ -1875,10 +1876,10 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   [ -L "$HOME/.claude/skills/spawn" ]                          # undone: the link is back from the backup
 }
 
-@test "links: a link in a dir where apm deploys some of our own skills, but not that name, is put back and is no loss" {
+@test "links: a link in a dir apm does not deploy to (nothing of the lock is under it) is put back and is no loss, whatever else is there" {
   # apm 0.29.0 puts the gemini and codex skills in ~/.agents/skills, so ~/.gemini/skills holds none of the lock's deployments
   seed_lock; agents_skill ego-browser; skill_link .gemini/skills ego-browser
-  APM_DEPLOY=".gemini/skills/export" APM_LOCK_DEPLOYED=".agents/skills/ego-browser .agents/skills/export .gemini/skills/export" run "$FI" --ref $SHA --plugins none   # spawn and illustration are not in that dir
+  APM_DEPLOY=".gemini/skills/export" APM_LOCK_DEPLOYED=".agents/skills/ego-browser .agents/skills/export" run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   [[ "$output" != *"LOSS"* ]]
   [[ "$output" == *"1 link(s) to ~/.agents/skills put back"* ]]
@@ -1901,7 +1902,7 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   seed_lock; agents_skill mine; skill_link .claude/skills mine
   APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED=".claude/skills/mine .claude/skills/mine/SKILL.md" run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [[ "$output" == *"apm's lock says it deployed ~/.claude/skills/mine"* ]]
+  [[ "$output" == *"may have meant to deploy ~/.claude/skills/mine"* ]]
   [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
   [ -L "$HOME/.claude/skills/mine" ]                           # undone: the link is back from the backup
 }
@@ -1910,7 +1911,7 @@ OWN_SKILLS=".claude/skills/spawn .claude/skills/export .claude/skills/illustrati
   seed_lock; agents_skill mine; skill_link .gemini/skills mine
   APM_LOCK_BAD=1 run "$FI" --ref $SHA --plugins none
   [ "$status" -ne 0 ]
-  [[ "$output" == *"or could not be read"* ]] && [[ "$output" == *"LOSS"*".gemini/skills/mine"* ]]
+  [[ "$output" == *"the lock cannot be read"* ]] && [[ "$output" == *"LOSS"*".gemini/skills/mine"* ]]
 }
 
 @test "links: a link that changed between the scan and the move (now another target) is not removed, and the run is undone" {
@@ -2027,6 +2028,14 @@ GIT
   [ ! -e "$HOME/.claude/skills/newskill" ]
   [ -f "$HOME/.claude/skills/spawn/SKILL.md" ]
 }
+@test "links: a skill the user installed, which no package of apm knows, goes back even in a dir apm deploys to" {
+  seed_lock; agents_skill mine; skill_link .claude/skills mine
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED=".claude/skills/export .agents/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]]
+  [ -L "$HOME/.claude/skills/mine" ]
+}
+
 
 @test "order: Claude's plugin record is back before the natives are reinstalled, and a listed plugin whose install dir is gone is reinstalled" {
   seed_installed; seed_lock
@@ -2036,6 +2045,41 @@ GIT
   grep -q 'record-at-install cloudflare@cloudflare {"plugins":{"keep":"me"}}' "$CALLS"      # the saved record, not the one the uninstall left
   # the listing says installed, the directory is gone: not installed
   : >"$CALLS"; rm -f "$HOME/.apm/.fleet-install.journal"; printf 'beads@beads-marketplace\n' >"$HOME/.apm/.fleet-install.journal"
+@test "links: a package that deployed a skill to other dirs but left it out of a dir apm does deploy to (a failed deployment the lock does not record) is a loss, not a put-back" {
+  seed_lock; agents_skill foo; skill_link .claude/skills foo
+  # foo is a third-party skill: not one of ours, not a path of this dir in the lock, but the lock has it under ~/.agents/skills and has other skills under ~/.claude/skills
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED=".claude/skills/export .agents/skills/foo .agents/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"*".claude/skills/foo"* ]]
+  [ -L "$HOME/.claude/skills/foo" ]
+}
+
+@test "links: a skill the manifest installs (a path dependency, its folder name), missing from a dir apm deploys to and from the lock, is a loss, not a put-back" {
+  seed_lock; agents_skill browser; skill_link .claude/skills browser      # browserbase/skills/skills/browser is in apm.yml
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED=".claude/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"*".claude/skills/browser"* ]]
+}
+
+@test "links: lock paths written as \$HOME/... or ./... are read as the relative ones" {
+  seed_lock; agents_skill mine; skill_link .claude/skills mine
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED="$HOME/.claude/skills/mine" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
+  rm -rf "$HOME" "$SD"; mkdir -p "$HOME"; : >"$CALLS"
+  seed_lock; agents_skill mine; skill_link .claude/skills mine
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED="./.claude/skills/mine" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LOSS"*".claude/skills/mine"* ]]
+}
+
+@test "links: a lock whose deployed_files is not a list (valid YAML) is not evidence of no deployment: no link is put back" {
+  seed_lock; agents_skill mine; skill_link .gemini/skills mine
+  APM_LOCK_SCALAR=1 run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the lock cannot be read"* ]] && [[ "$output" == *"LOSS"*".gemini/skills/mine"* ]]
+}
+
   rm -rf "$BATS_TEST_TMPDIR/installed/beads@beads-marketplace"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]

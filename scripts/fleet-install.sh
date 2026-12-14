@@ -43,14 +43,14 @@
 # anything is restored or deleted; every restore step runs in its own session, and the commit (journal removal) is checked.
 # apm refuses to deploy a skill over a symlink. A per-skill link ~/.<harness>/skills/<name> that resolves to exactly
 # ~/.agents/skills/<name> (an earlier skills installer made them) is moved into the backup, so apm deploys its own copy, and put back on
-# rollback, and after a good run for a name our own packages do not ship and apm's lock does not list as deployed there; any other
+# rollback, and after a good run for a name our own packages do not ship, in a dir apm does not deploy to or for a name apm does not know; any other
 # symlink in a skill deploy dir, a symlinked config file, an unreadable ~/.claude.json and a name with a tab or newline refuse the run
 # before anything changes. --dry-run lists both kinds of links.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY=0 MIGRATE=0 NATIVE=1 REF=
 work="" txn=0 committed=0 swapped=0 had=0 bak="" dst="" removed=() pbak="" pdst="$HOME/.claude/plugins/installed_plugins.json"
-alock="$HOME/.apm/apm.lock.yaml" bkdir="" hadlock=0 lockmoved=0 accept=()
+alock="$HOME/.apm/apm.lock.yaml" lockfiles="" bkdir="" hadlock=0 lockmoved=0 accept=()
 sbase="${XDG_STATE_HOME:-}"; case "$sbase" in /*) sbase="${sbase%/}" ;; *) sbase="$HOME/.local/state" ;; esac   # XDG: relative means unset
 sdir="$sbase/plugly-toolkit"
 jrn="$HOME/.apm/.fleet-install.journal"
@@ -455,15 +455,37 @@ scan_links() {
   done <"$slots"
   LC_ALL=C sort -o "$work/links.move" "$work/links.move" && LC_ALL=C sort -o "$work/links.other" "$work/links.other"
 }
-# lock_deploys <dir under HOME> <name>: apm's own record (~/.apm/apm.lock.yaml, deployed_files of every package) lists <dir>/<name>, or
-# something inside it, as deployed. An unreadable lock answers "yes": what cannot be shown not to be a deployment is treated as one.
-lock_deploys() {
-  if [ -z "${lockfiles-}" ]; then
-    { [ -f "$alock" ] && [ ! -L "$alock" ] && yq -o=json '.' "$alock" | jq -r '[.dependencies[]?.deployed_files[]?, .local_deployed_files[]?]|.[]|strings' >"$work/lock.deployed.tmp" \
-      && mv -f "$work/lock.deployed.tmp" "$work/lock.deployed"; } 2>/dev/null && lockfiles=ok || lockfiles=bad
-  fi
+# lock_ready: apm's lock (~/.apm/apm.lock.yaml) read once into $work/lock.deployed (every path of every package's deployed_files and of
+# local_deployed_files, relative to HOME: a leading $HOME/ or ./ is stripped) and $work/lock.names (the skill names in them, lower-cased).
+# The schema is checked first: dependencies must be a list of mappings whose deployed_files, if there, is a list of strings (a scalar is valid
+# YAML and would otherwise read as "nothing deployed"). lockfiles=bad when any of it fails.
+lock_ready() {
+  [ -z "$lockfiles" ] || return 0
+  lockfiles=bad
+  [ -f "$alock" ] && [ ! -L "$alock" ] || return 0
+  yq -o=json '.' "$alock" >"$work/lock.json" 2>/dev/null \
+    && jq -e '(.dependencies|type=="array") and all(.dependencies[]; type=="object" and ((.deployed_files // [])|type=="array" and all(.[]; type=="string"))) and ((.local_deployed_files // [])|type=="array" and all(.[]; type=="string"))' "$work/lock.json" >/dev/null 2>&1 \
+    && jq -r --arg h "$HOME/" '[(.dependencies[]|(.deployed_files // [])), (.local_deployed_files // [])]|add|.[]|ltrimstr($h)|ltrimstr("./")' "$work/lock.json" >"$work/lock.deployed" 2>/dev/null \
+    && awk -F/ '{for(i=1;i<NF;i++) if($i=="skills"){print tolower($(i+1)); break}}' "$work/lock.deployed" | LC_ALL=C sort -u >"$work/lock.names" \
+    && lockfiles=ok
+  return 0
+}
+# lock_blocks <dir under HOME> <name>: a moved link must NOT be put back, because apm may have meant to deploy <dir>/<name> and failed. True when
+#  - the lock cannot be read or fails its schema (what cannot be shown not to be a deployment is treated as one), or
+#  - the lock lists <dir>/<name>, or something inside it, as deployed (apm put it there and it is gone), or
+#  - apm deploys into <dir> at all (the lock lists some path directly under it) and apm knows the name: the manifest's skills at the ref, or
+#    any path of the lock, in any dir. A package that deployed the name elsewhere and not here, into a dir it does deploy to, failed.
+# A dir the lock lists nothing under is not one apm deploys to (apm 0.29.0 puts the gemini and codex skills in ~/.agents/skills only): every
+# link in it goes back. A name apm does not know at all (a skill the user installed) goes back anywhere.
+lock_blocks() {
+  local lc
+  lock_ready
   [ "$lockfiles" = ok ] || return 0
-  P="$1/$2" awk 'BEGIN{p=ENVIRON["P"]} $0==p || index($0, p "/")==1 {f=1} END{exit !f}' "$work/lock.deployed"
+  P="$1/$2" awk 'BEGIN{p=ENVIRON["P"]} $0==p || index($0, p "/")==1 {f=1} END{exit !f}' "$work/lock.deployed" && return 0
+  P="$1/" awk 'BEGIN{p=ENVIRON["P"]} index($0, p)==1 {f=1} END{exit !f}' "$work/lock.deployed" || return 1
+  lc="$(printf '%s' "$2" | tr 'A-Z' 'a-z')"
+  has "$lc" "$work/provided.txt" && return 0
+  has "$lc" "$work/lock.names"
 }
 # print_links <dry|run|block>: the two lists, with counts, for a dry run, a run that moves the links, or a refusal
 print_links() {
@@ -1005,16 +1027,16 @@ else
   # Loss check: a healthy skill or agent before that is gone or broken now is a loss, unless one of our own packages dropped it
   # at the selected ref, or --accept-drop names it. The names are printed and the backup is put back.
   # A moved link whose skill apm did not deploy goes back as it was (from the backup's copy of it): its target is still the real dir in
-  # ~/.agents/skills, so nothing is shadowed, and nothing replaced it, so it is not a loss. Two things stop it, because a failed
-  # deployment must stay a loss and never be hidden by a link: a name our own packages ship (apm should have deployed it), and a name
-  # apm's lock lists as deployed to that dir (apm meant to put it there and it is not there). A dir apm never deploys to (apm 0.29.0
-  # puts the gemini and codex skills in ~/.agents/skills only) lists nothing, so every link in it goes back.
+  # ~/.agents/skills, so nothing is shadowed, and nothing replaced it, so it is not a loss. A failed deployment must stay a loss and never
+  # be hidden by a link, so it does not go back when it is a name our own packages ship (apm should have deployed it), or lock_blocks says
+  # apm deploys, or may have meant to deploy, that name in that dir. A dir apm never deploys to (apm 0.29.0 puts the gemini and codex
+  # skills in ~/.agents/skills only) has nothing in the lock, so every link in it goes back.
   if [ -s "$work/links.move" ]; then
     relinked=0
     while IFS=$'\t' read -r dir n l; do
       [ -e "$HOME/$dir/$n" ] || [ -L "$HOME/$dir/$n" ] && continue
       if has "$(printf '%s' "$n" | tr 'A-Z' 'a-z')" "$work/now.skills"; then echo "fleet-install: ~/$dir/$n is a skill apm should have deployed; its link is not put back" >&2; continue; fi
-      if lock_deploys "$dir" "$n"; then echo "fleet-install: apm's lock says it deployed ~/$dir/$n (or could not be read), but it is not there; the link is not put back" >&2; continue; fi
+      if lock_blocks "$dir" "$n"; then echo "fleet-install: apm deploys or may have meant to deploy ~/$dir/$n (its lock or the manifest says so, or the lock cannot be read), and it is not there; the link is not put back" >&2; continue; fi
       bl="$(readlink "$bkdir/tree/$dir/$n")" && safe_rel "$dir" && ln -s -- "$bl" "$HOME/$dir/$n" || die "could not put the link $HOME/$dir/$n back"
       relinked=$((relinked+1))
     done <"$work/links.move"
