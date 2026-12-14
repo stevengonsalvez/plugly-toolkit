@@ -92,7 +92,9 @@ working on a named task, waiting on a named event, or retired. A report that say
 waiting names the task or event (`cm:idle 0 open beads, waiting on a new item from the
 concertmaster`), never the bare word; `cm:done` is the claim that DONE holds and no NOT DONE state does. `scripts/handoff.sh dod <file|->` refuses a text with
 either line missing, empty or still a `{{placeholder}}`, an `e.g.` example or only punctuation; the Spawn recipe runs it before every
-send, local or remote target alike.
+send, local or remote target alike. A `cm:` marker the lane posts with values only it knows goes in inline code,
+`` DONE: PR merged; `cm:review-ready <PR url> <full head sha>` posted ``: the check leaves inline code out, and refuses the
+bare `<PR url>` as an unfilled placeholder.
 
 ## Reporting contract (all lanes)
 

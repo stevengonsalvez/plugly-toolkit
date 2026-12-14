@@ -100,6 +100,15 @@ elif grep -qE '\\(x[89a-fA-F][0-9a-fA-F]|[23][0-7][0-7]|u[0-9a-fA-F]{4})' <<<"$p
   fail "dod awk program" "a \\x, octal or \\u escape of a non-ASCII byte (BSD awk ignores it)"
 else pass "the dod awk program holds no escape of a non-ASCII byte"; fi
 expect "Todo list renders is real text" 0 - $'DONE: Todo list renders\nNOT DONE: Todoist import fails'
+# a cm: marker whose values only the lane knows passes in inline code; bare, it is refused with a hint to put it there (#302).
+# Angle prose with no cm: marker gets no such hint: inline code is not a way to leave a task unfilled
+expect "a cm: marker template in inline code passes" 0 - $'DONE: PR merged; `cm:review-ready <PR url> <full head sha>` posted\nNOT DONE: y'
+expect "a bare cm: marker template is refused" 1 - $'DONE: PR merged; cm:review-ready <PR url> <full head sha> posted\nNOT DONE: y'
+grep -q 'a cm: marker the lane fills in goes in inline code' <<<"$LAST" && pass "...with the hint to write it in inline code" || fail "marker hint" "$LAST"
+expect "angle prose with no cm: marker is refused" 1 - $'DONE: ship <the thing> today\nNOT DONE: y'
+! grep -q 'inline code' <<<"$LAST" && pass "...with no inline code hint" || fail "no marker hint" "$LAST"
+expect "a cm: marker glued to a word (scm:x <PR url>) is refused" 1 - $'DONE: scm:x <PR url>\nNOT DONE: y'
+! grep -q 'inline code' <<<"$LAST" && pass "...with no inline code hint" || fail "glued marker hint" "$LAST"
 expect "<target sha> shape refused" 1 - $'DONE: merged\nNOT DONE: <target sha>'
 expect "< target sha > padded placeholder refused" 1 - $'DONE: merged\nNOT DONE: < target sha >'
 expect "a spaced comparison is prose, not a placeholder" 0 - $'DONE: latency < budget and cost > floor on the named run\nNOT DONE: PR open'

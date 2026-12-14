@@ -226,7 +226,12 @@ _dod_awk() {
       if (uq ~ /^(tbd|todo|xxx|n\/a|na)$/ || uq ~ /^(e\.g|eg )/) return "is not filled in: " substr(v, 1, 80)
       # a placeholder: braces, a value that is one bracket pair, or an unspaced <word words> not glued to an identifier
       nb = lv; gsub(/`[^`]*`/, "", nb)
-      if (nb ~ /\{\{/ || nb ~ /\}\}/ || lv ~ /^<[^<>]*>$/ || nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) return "is not filled in: " substr(v, 1, 80)
+      if (nb ~ /\{\{/ || nb ~ /\}\}/ || lv ~ /^<[^<>]*>$/) return "is not filled in: " substr(v, 1, 80)
+      if (nb ~ /(^|[^A-Za-z0-9_])<([A-Za-z0-9_]|[A-Za-z0-9_][A-Za-z0-9_ -]*[A-Za-z0-9_])>/) {
+        # a cm: marker whose values only the lane knows is written in inline code, which the check above leaves out (#302);
+        # the hint is given only beside a cm: marker, so it never suggests quoting a task that was simply left unfilled
+        return "is not filled in: " substr(v, 1, 80) (nb ~ /(^|[^a-z0-9_:])cm:[a-z][a-z0-9-]*[ \t]/ ? " (a cm: marker the lane fills in goes in inline code: `cm:review-ready <PR url> <full head sha>`)" : "")
+      }
       if (lc !~ /[[:alnum:]]/) return "has no words in it: " substr(v, 1, 80)
       return ""
     }
