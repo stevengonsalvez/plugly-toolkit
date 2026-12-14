@@ -152,7 +152,7 @@ race() {
 }
 check "two starts that both find a dead lock, with ONE round left under the cap: exactly one round is recorded" '[ "$(race "$R" 82)" = 1 ]'
 check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
-MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR/pid" "\$aside" 2>/dev/null \|\| return 0$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
+MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR/pid" "\$aside" 2>/dev/null \|\| return 1 .*$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
 check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
 rm -rf "${F:?}.lock"; unset CM_TEST
 
@@ -260,6 +260,14 @@ chmod +x "$ROOT/badtail/tail"
 printf '%s' "$(cat "$F")" > "$F.nonl" && mv -f "$F.nonl" "$F"; cp "$F" "$ROOT/before-tail"; N="$(lines)"
 PATH="$ROOT/badtail:$PATH" "$R" acme-app 944 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
 check "a failing tail on a record with no final newline exits 1 and leaves the file byte for byte and no temp file" '[ "$A" = 1 ] && cmp -s "$F" "$ROOT/before-tail" && [ "$(lines)" = "$N" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ]'
+# a dead owner's lock in a folder that cannot be written: the stale break moves nothing, so the pass counts and the start is
+# refused after the tries, saying the pid is not running, never spun on
+DO3="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO3" > "$F.lock/pid"; chmod 500 "$F.lock"
+if [ -w "$F.lock" ]; then echo "SKIP the unwritable stale lock case: this user can write a mode 500 folder"; else
+  ERR7="$(timeout 60 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 951 "$(h 1)" --round 1 2>&1 >/dev/null)"; A=$?
+  check "a dead owner's lock in a folder that cannot be written is refused after the tries, saying the pid is not running (exit 1, not spun on)" '[ "$A" = 1 ] && grep -q "pid $DO3, which is not running" <<<"$ERR7"'
+fi
+chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

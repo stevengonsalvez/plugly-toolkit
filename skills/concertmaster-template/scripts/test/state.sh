@@ -168,6 +168,14 @@ DB="$(sh -c 'echo $$')"; mkdir "$F.lock"; : > "$F.lock/pid"; printf '%s\n' "$DB"
 timeout 12 env CM_STATE_LOCK_TRIES=3 "$S" set pins.emptypid 1 >/dev/null 2>&1; A=$?
 check "a lock whose pid is empty, beside a dead breaker's aside pid, is refused after the tries (exit 1, not spun on)" '[ "$A" = 1 ] && ! "$S" get pins.emptypid >/dev/null 2>&1'
 rm -rf "${F:?}.lock"
+# a dead owner's lock in a folder that cannot be written: the stale break moves nothing, so the pass counts and the write is
+# refused after the tries, saying the pid is not running, never spun on
+DO3="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO3" > "$F.lock/pid"; chmod 500 "$F.lock"
+if [ -w "$F.lock" ]; then echo "SKIP the unwritable stale lock case: this user can write a mode 500 folder"; else
+  ERR7="$(timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.stuck3 1 2>&1 >/dev/null)"; A=$?
+  check "a dead owner's lock in a folder that cannot be written is refused after the tries, saying the pid is not running (exit 1, not spun on)" '[ "$A" = 1 ] && grep -q "pid $DO3, which is not running" <<<"$ERR7" && ! "$S" get pins.stuck3 >/dev/null 2>&1'
+fi
+chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
