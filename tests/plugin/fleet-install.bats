@@ -2356,7 +2356,7 @@ GIT
   [ "$status" -ne 0 ]
   [ "$(cat "$HOME/.claude/skills/spawn/SKILL.md")" = "orig skill" ]
   [ ! -d "$SD/fleet-install-backup.abc123" ]
-  [ "$(cat "$HOME/.apm/.fleet-install.journal")" = "cloudflare@cloudflare" ]
+  [ "$(cat "$HOME/.apm/.fleet-install.journal")" = "$(printf 'enabled cloudflare@cloudflare\ncloudflare@cloudflare')" ]   # the id, with its state line
   absent "^apm"
 }
 
