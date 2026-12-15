@@ -115,7 +115,7 @@ mkdir -p "$CM_HOME" 2>/dev/null
 if ln -s -- "$$" "$LOCK" 2>/dev/null; then trap '[ "$(readlink -- "$LOCK" 2>/dev/null)" != "$$" ] || rm -f -- "$LOCK"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 else
   holder="$(readlink -- "$LOCK" 2>/dev/null)"
-  if [[ "$holder" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder" 2>/dev/null && ! kill -0 "$holder" 2>&1 | grep -qi 'not permitted'; then
+  if [[ "$holder" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder" 2>/dev/null && ! { kill -0 "$holder" 2>&1 || :; } | grep -qi 'not permitted'; then  # || : so pipefail leaves the verdict to grep
     echo "REFUSED #$PR: $LOCK is held by pid $holder, which is gone: if no merge.sh runs, remove it by hand"
   else echo "REFUSED #$PR: another merge.sh for this PR holds $LOCK (pid ${holder:-unknown})"; fi
   exit 1
