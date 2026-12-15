@@ -2374,6 +2374,82 @@ APM
   absent "^apm"
 }
 
+@test "claude links: ~/.claude/skills behind a symlink is not a root a link can resolve to exactly: refused, nothing moved" {
+  sed -i 's/^targets: \[claude, /targets: [/' "$FIX/apm/apm.yml"; NOCLAUDE="$(commit_fix "no claude target")"
+  seed_lock; mkdir -p "$HOME/real-claude/foo" "$HOME/.claude"; echo "# s" >"$HOME/real-claude/foo/SKILL.md"
+  ln -s "$HOME/real-claude" "$HOME/.claude/skills"
+  claude_link .codex/skills foo "$HOME/.claude/skills/foo"
+  run "$FI" --ref $NOCLAUDE --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"1 other symlink(s)"* ]] && [[ "$output" == *".codex/skills/foo ->"* ]]
+  absent "^apm"
+  [ -L "$HOME/.codex/skills/foo" ]
+  [ -z "$(ls "$SD" 2>/dev/null | grep fleet-install-backup)" ]
+}
+
+@test "claude links: a link that changed after the check pass, just before its own removal, is not removed, and the run is undone" {
+  seed_lock; claude_skill foo; claude_skill bar; claude_link .codex/skills foo; claude_link .codex/skills bar; mkdir -p "$HOME/elsewhere/mine"
+  cat >"$STUBS/rm" <<RM
+#!/usr/bin/env bash
+# removing the first link (bar sorts before foo) is the moment the second one is swapped for another target
+case "\$*" in *"$HOME/.codex/skills/bar") [ -e "$BATS_TEST_TMPDIR/swapped" ] || { : >"$BATS_TEST_TMPDIR/swapped"; ln -sfn "$HOME/elsewhere/mine" "$HOME/.codex/skills/foo"; } ;; esac
+exec $(command -v rm) "\$@"
+RM
+  chmod +x "$STUBS/rm"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -e "$BATS_TEST_TMPDIR/swapped" ]
+  [[ "$output" == *"changed just before it was moved"* ]]
+  absent "^apm"
+  [ "$(readlink "$HOME/.codex/skills/bar")" = "../../.claude/skills/bar" ]   # the rollback gave the removed one back
+}
+
+@test "claude links: a link of an own-package skill goes back in a dir apm does not deploy to; the same name in a dir it does deploy to is a loss" {
+  seed_lock; claude_skill spawn; claude_link .gemini/skills spawn
+  # the lock has the target's deployments under ~/.agents/skills only: apm does not use ~/.gemini/skills
+  APM_DEPLOY="$OWN_SKILLS" APM_LOCK_DEPLOYED=".claude/skills/spawn .agents/skills/spawn .claude/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"LOSS"* ]]
+  [ "$(readlink "$HOME/.gemini/skills/spawn")" = "../../.claude/skills/spawn" ]
+  seed_lock; claude_link .codex/skills spawn
+  APM_DEPLOY="$OWN_SKILLS .codex/skills/export" APM_LOCK_DEPLOYED=".codex/skills/export .agents/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"skill apm should have deployed"* ]]
+}
+
+# a put-back that goes wrong: ln is the real one, except once, after the slot was checked: the argument runs first (takes the slot, or makes the link elsewhere)
+ln_stub() {
+  cat >"$STUBS/ln" <<LN
+#!/usr/bin/env bash
+if [ "\$1" = -s ] && [ "\$4" = "$HOME/.codex/skills/mine" ] && [ ! -e "$BATS_TEST_TMPDIR/ln-once" ]; then
+  : >"$BATS_TEST_TMPDIR/ln-once"
+  $1
+fi
+exec $(command -v ln) "\$@"
+LN
+  chmod +x "$STUBS/ln"
+}
+
+@test "claude links: a put-back whose slot is taken at the last moment fails, and the run is undone" {
+  seed_lock; claude_skill mine; claude_skill export; claude_link .codex/skills mine
+  ln_stub 'mkdir -p "$4"'
+  APM_DEPLOY=".codex/skills/export" APM_LOCK_DEPLOYED=".agents/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -e "$BATS_TEST_TMPDIR/ln-once" ]
+  [[ "$output" == *"could not put the link"*".codex/skills/mine back"* ]]
+  [ "$(readlink "$HOME/.codex/skills/mine")" = "../../.claude/skills/mine" ]
+}
+
+@test "claude links: a put-back link that does not read back as the backup's text fails, and the run is undone" {
+  seed_lock; claude_skill mine; claude_skill export; claude_link .codex/skills mine
+  ln_stub 'exec $(command -v ln) -s -- /nonexistent-elsewhere "$4"'
+  APM_DEPLOY=".codex/skills/export" APM_LOCK_DEPLOYED=".agents/skills/export" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [ -e "$BATS_TEST_TMPDIR/ln-once" ]
+  [[ "$output" == *"could not put the link"*".codex/skills/mine back"* ]]
+  [ "$(readlink "$HOME/.codex/skills/mine")" = "../../.claude/skills/mine" ]
+}
+
 @test "claude links: a --dry-run lists them in the section of the ~/.agents/skills links, with the same wording" {
   seed_lock; agents_skill foo; claude_skill bar; skill_link .claude/skills foo; claude_link .codex/skills bar; claude_link .gemini/skills bar "$HOME/.claude/skills/bar"
   run "$FI" --ref $SHA --dry-run --plugins none
