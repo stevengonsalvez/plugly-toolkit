@@ -1882,3 +1882,42 @@ cm_watch_pid() {
   [ "$src" = ps ] && [[ "$args" =~ ${2%\$} ]] && return 2
   return 1
 }
+
+# cm_trash <path>...: the only way a script here removes anything. A path is moved to ${CM_TRASH_DIR:-$HOME/.trash} as
+# <name>-<UTC time>-<pid>-<n>-<random>, never deleted (this skill's scripts do not use rm). The destination is checked free and the move is no-clobber
+# (mv -n), so two paths with one base name in one second, from one process or two, do not overwrite each other. Residual, accepted:
+# between the free check and the move another process could create that exact random name, and no portable atomic no-replace
+# rename exists (BSD mv -n and GNU mv -n differ in what they report); the random part makes it a 1 in 10^18 event. A name that
+# appears in that window is retried when mv reports a failure; a move that fails while the name is still free is a real error
+# (permission, a cross-filesystem copy that stopped half way): it is reported with mv's own text and NOT retried. A missing path
+# is skipped; 1 when a move fails.
+# CM_TRASH_SEQ is global on purpose: it makes every call in this shell count on, so two calls in one second never repeat a name.
+cm_trash() {
+  local p d ts b t i ok err rc=0
+  d="${CM_TRASH_DIR:-${HOME:-/tmp}/.trash}"; ts="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  mkdir -p -- "$d" 2>/dev/null || return 1
+  for p in "$@"; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    b="$(basename -- "$p")"; ok=0; err=""; CM_TRASH_SEQ=$(( ${CM_TRASH_SEQ:-0} + 1 ))
+    for i in 1 2 3 4 5; do
+      t="$d/$b-$ts-$CM_TRASH_SEQ-$RANDOM$RANDOM"
+      if [ -e "$t" ] || [ -L "$t" ]; then err="no free name"; continue; fi
+      # success = mv exit 0 AND the target now exists (GNU mv -n before coreutils 9.2 exits 0 when it SKIPS an existing target); a
+      # recreated source is not looked at
+      if err="$(mv -n -- "$p" "$t" 2>&1)" && { [ -e "$t" ] || [ -L "$t" ]; }; then ok=1; break; fi
+      if [ -z "$err" ]; then err="no free name"; continue; fi   # exit 0 with no target: the move was skipped, the name was taken
+      if [ -e "$t" ] || [ -L "$t" ]; then err="no free name"; continue; fi   # the name was taken meanwhile: try another
+      break   # the name is still free: the move itself failed, retrying would only repeat it (or leave partial copies)
+    done
+    [ "$ok" = 1 ] || { printf 'cm_trash: cannot move %s into %s: %s\n' "$p" "$d" "${err:-unknown error}" >&2; rc=1; }
+  done
+  return "$rc"
+}
+
+# cm_sha256: stdin to a 64 hex digest (sha256sum, else shasum -a 256, else openssl); 1 when none of them exists. Used so a stored key is a digest, never the text.
+cm_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d' ' -f1
+  elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 | sed 's/^.* //'
+  else return 1; fi
+}
