@@ -39,6 +39,7 @@
   .verdict.red{background:rgba(176,74,63,.14);color:#7E2F27;border-color:var(--red)}
   .verdict.testing{background:rgba(217,119,87,.16);color:#8A3E22;border-color:var(--testing);animation:pulse 1.6s infinite}
   .verdict.pending{background:var(--panel2);color:var(--mut)}
+  .verdict.partial{background:rgba(184,137,47,.18);color:#7A5A16;border-color:var(--amber)}
   .sub{color:var(--mut);font-size:13px;font-family:var(--mono);margin-top:4px}
   .updated{font-family:var(--mono);font-size:12px;color:var(--mut);text-align:right}
   .updated b{color:var(--clay)}
@@ -266,7 +267,8 @@ const EMBEDDED_STATE={
 
 /* ------------------------------ renderer ------------------------------ */
 const ICO={pending:"·",testing:"◌",green:"✓",red:"✕",defect:"✕",blocked:"⚠"};
-const open=new Set(JSON.parse(localStorage.getItem('qa-dashboard-open')||'[]'));
+let openIds=[]; try{const o=JSON.parse(localStorage.getItem('qa-dashboard-open')||'[]'); if(Array.isArray(o))openIds=o;}catch(e){}
+const open=new Set(openIds);
 let STATE={};
 // EVIDENCE GATE: a green only COUNTS as green if it carries an artifact
 // (screenshot or domAssert) + observed, and, for write paths, a dbAssert,
@@ -300,8 +302,9 @@ document.getElementById('tabs').addEventListener('click',e=>{
 document.getElementById('featFilter').addEventListener('input',renderFeatures);
 
 function statusOf(a){
-  if(a.status) return a.status;
-  const f=a.features||[]; if(!f.length)return'pending';
+  const f=a.features||[];
+  // a manual green only stands if every feature passes the same green gate
+  if(a.status&&!(a.status==='green'&&!f.every(isGreen))) return a.status; if(!f.length)return'pending';
   if(f.some(x=>x.status==='defect'||x.status==='red'))return'red';
   if(f.some(x=>x.status==='green'&&!evidenced(x)))return'partial'; // invalid greens block area-green
   if(f.every(x=>isGreen(x)))return'green';
@@ -351,7 +354,7 @@ function renderAreas(){
   });
   wrap.querySelectorAll('.head').forEach(h=>h.addEventListener('click',()=>{
     const id=h.dataset.area; if(open.has(id))open.delete(id);else open.add(id);
-    localStorage.setItem('qa-dashboard-open',JSON.stringify([...open]));
+    try{localStorage.setItem('qa-dashboard-open',JSON.stringify([...open]));}catch(e){}
     h.parentElement.classList.toggle('open');
   }));
 }
@@ -374,10 +377,10 @@ function renderFeatures(){
 }
 function renderTimeline(){
   const tl=document.getElementById('tl'); const ax=document.getElementById('tlaxis');
-  const ev=(STATE.timeline||[]).filter(e=>e.t); tl.innerHTML='';
+  const ev=(STATE.timeline||[]).filter(e=>e&&e.t&&!isNaN(Date.parse(e.t))); tl.innerHTML='';
   if(!ev.length){tl.innerHTML='<div class="empty">no timeline events yet</div>';ax.innerHTML='';return;}
   const ts=ev.map(e=>new Date(e.t).getTime()); const t0=Math.min(...ts); const t1=Math.max(...ts,stateNow()); const span=Math.max(1,t1-t0);
-  const lanes={}; ev.forEach(e=>{const k=e.agent||'system';(lanes[k]=lanes[k]||[]).push(e);});
+  const lanes=Object.create(null); ev.forEach(e=>{const k=e.agent||'system';(lanes[k]=lanes[k]||[]).push(e);});
   Object.keys(lanes).forEach(k=>{
     const lane=document.createElement('div'); lane.className='tllane';
     let track='<div class="tltrack">';
@@ -419,7 +422,7 @@ function renderBeads(){
     const fix=x.commit||(c?c.sha:'');
     const tr=document.createElement('tr');
     tr.innerHTML='<td class="mono">'+esc(x.id)+'</td><td>'+esc(x.title)+'</td><td class="mono">'+esc(x.area||'')+(x.feature?' / '+esc(x.feature):'')+'</td>'+
-      '<td><span class="sev '+esc(x.sev||'low')+'">'+esc((x.sev||'low').toUpperCase())+'</span></td>'+
+      '<td><span class="sev '+esc(x.sev||'low')+'">'+esc(String(x.sev||'low').toUpperCase())+'</span></td>'+
       '<td><span class="badge '+esc(x.status||'open')+'">'+esc(x.status||'open')+'</span></td>'+
       '<td class="mono" title="'+esc(c?c.msg:'')+'">'+esc(fix)+'</td>';
     b.appendChild(tr);
@@ -440,12 +443,13 @@ function counts(){
 }
 // live mode: a state.json served next to this page wins; otherwise the
 // embedded sample (file:// pages and servers without a state.json land here)
+let lastLiveState=null;
 async function loadState(){
   try{
     const r=await fetch('./state.json',{cache:'no-store'});
-    if(r.ok) return await r.json();
+    if(r.ok){lastLiveState=await r.json(); return lastLiveState;}
   }catch(e){}
-  return EMBEDDED_STATE;
+  return lastLiveState||EMBEDDED_STATE;
 }
 async function tick(){
   try{
@@ -454,12 +458,14 @@ async function tick(){
     document.getElementById('phase').textContent=STATE.phase||'';
     document.getElementById('run').textContent=STATE.run_id||'';
     document.getElementById('ago').textContent=ago(STATE.updated_at);
-    const v=STATE.overall_status||'pending'; const vd=document.getElementById('verdict');
-    vd.className='verdict '+v; vd.textContent={green:'ALL GREEN',red:'DEFECTS',testing:'TESTING',pending:'PENDING'}[v]||v.toUpperCase();
+    const c=counts();
+    let v=STATE.overall_status||'pending'; const vd=document.getElementById('verdict');
+    // a claimed ALL GREEN cannot stand while any feature is unevidenced or not green
+    if(v==='green'&&(c.green<c.tot||c.def>0)) v=(c.def-c.inval>0)?'red':'partial';
+    vd.className='verdict '+v; vd.textContent={green:'ALL GREEN',red:'DEFECTS',partial:'PARTIAL',testing:'TESTING',pending:'PENDING'}[v]||String(v).toUpperCase();
     document.getElementById('dot').style.background='var(--'+(v==='red'?'red':v==='green'?'green':v==='testing'?'testing':'dim')+')';
     const cur=STATE.current||{};
     document.getElementById('now').textContent=(cur.area||'')+(cur.feature?' / '+cur.feature:(cur.note?' / '+cur.note:''))||'-';
-    const c=counts();
     const pct=c.tot?Math.round(c.green/c.tot*100):0;
     document.getElementById('pct').textContent=pct+'%'; document.getElementById('bar').style.width=pct+'%';
     document.getElementById('green').textContent=c.green+' / '+c.tot;
