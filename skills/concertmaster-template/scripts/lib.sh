@@ -1843,13 +1843,15 @@ cm_input_live() {
 }
 
 # cm_pid_alive <pid>: true while the pid runs, whoever owns it. kill -0 answers for a pid this user may signal; ps -p lists
-# one it may not (EPERM); where ps cannot see it either (/proc mounted hidepid, a ps without -p such as BusyBox) kill's
-# EPERM, read in the C locale so a translated message cannot hide it, still says it runs. Anything but a positive whole
-# number is not a running pid.
+# one it may not (EPERM); where ps cannot see it either (/proc mounted hidepid, a ps without -p such as BusyBox) kill -0 is
+# asked again in the C locale: a success, or an EPERM message that a translation cannot hide, says it runs. Leading zeros
+# are dropped, as kill itself reads them (01 is pid 1), so a holder written that way is never taken for dead. Anything else
+# that is not a positive whole number is not a running pid. Scripts that call it refuse to run on a lib.sh without it.
 cm_pid_alive() {
-  local e
-  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
-  kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1 || { e="$(LC_ALL=C kill -0 "$1" 2>&1)"; [[ $e == *'not permitted'* ]]; }
+  local p e
+  [[ "${1:-}" =~ ^0*([1-9][0-9]*)$ ]] || return 1
+  p="${BASH_REMATCH[1]}"
+  kill -0 "$p" 2>/dev/null || ps -p "$p" >/dev/null 2>&1 || e="$(LC_ALL=C kill -0 "$p" 2>&1)" || [[ $e == *'not permitted'* ]]
 }
 # cm_watch_pid <pid> <ERE the script argument must match>: 0 a live process running such a script, 1 not one, 2 cannot
 # tell. Shared by scripts/lane-watch.sh and scripts/watch-check.sh. The arguments come NUL-split from /proc (a newline

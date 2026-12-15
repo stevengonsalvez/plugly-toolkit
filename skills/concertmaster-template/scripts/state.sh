@@ -27,6 +27,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'state: %s\n' "$1" >&2; exit "${2:-1}"; }
+declare -F cm_pid_alive >/dev/null || die "lib.sh has no cm_pid_alive: it is older than this script, and a live lock could be read as dead; install the lib.sh that came with it" 1
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 STATE="${CM_STATE_FILE:-$(cm_cfg .state.path "$CM_HOME/state.json")}"
 LOG="${CM_STATE_LOG:-$(cm_cfg .state.log "$CM_HOME/state.log")}"

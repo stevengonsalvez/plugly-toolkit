@@ -31,6 +31,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'review-round: %s\n' "$1" >&2; exit "${2:-1}"; }
+declare -F cm_pid_alive >/dev/null || die "lib.sh has no cm_pid_alive: it is older than this script, and a live lock could be read as dead; install the lib.sh that came with it" 1
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 case "${1:-}" in -h|--help) sed -n '2,30p' "$0"; exit 0 ;; esac
 pos=(); roundn=""; reset=0

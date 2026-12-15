@@ -535,6 +535,21 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 # Both exported, so the script under test uses them
 kill_de() { export KILL_DE_C="${1:-}"; kill() { builtin kill "$@" 2>/dev/null && return 0; [ -n "${KILL_DE_C:-}" ] && [ "${LC_ALL:-}" = C ] && { builtin kill "$@"; return; }; echo "bash: kill: ($2) - Vorgang nicht zulaessig" >&2; return 1; }; export -f kill; }
 ps_fail() { ps() { return 1; }; export -f ps; }
+# kill_late: a kill -0 that fails in the user's locale and succeeds when asked again in the C locale (the pid became one
+# this user may signal between the two asks). Exported like the two above
+kill_late() { kill() { [ "${LC_ALL:-}" = C ]; }; export -f kill; }
+# a gone pid for which the C-locale retry of kill -0 succeeds (ps seeing nothing) is a held lock, never named gone
+DO8="$(sh -c 'echo $$')"; ln -sfn "$DO8" "$LOCKD"
+OUT="$(kill_late; ps_fail; "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid $DO8)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = "$DO8" ] \
+  && pass "a holder whose kill -0 succeeds on the C-locale retry is held, not gone" || fail "lock late kill" "rc=$RC $OUT"
+# merge.sh beside an older lib.sh without cm_pid_alive refuses before the lock, runs nothing, and leaves a live holder's link
+OLDM="$ROOT/oldlib"; mkdir -p "$OLDM"; cp -R "$CP/." "$OLDM/"; awk '/^cm_pid_alive\(\) \{/ {s = 1} !s {print} s && /^\}/ {s = 0}' "$CP/lib.sh" > "$OLDM/lib.sh"
+sleep 60 & LV=$!; ln -sfn "$LV" "$LOCKD"; : > "$L"
+OUT="$("$OLDM/merge.sh" 12 "$H" 2>&1)"; RC=$?
+! grep -q '^cm_pid_alive()' "$OLDM/lib.sh" && [ "$RC" = 1 ] && grep -q "^REFUSED #12: lib.sh has no cm_pid_alive" <<<"$OUT" && ! grep -q 'which is gone' <<<"$OUT" && [ ! -s "$L" ] && [ "$(readlink "$LOCKD")" = "$LV" ] \
+  && pass "beside a lib.sh without cm_pid_alive merge.sh refuses (exit 1), runs nothing and leaves a live holder's link" || fail "old lib.sh" "rc=$RC $OUT"
+kill "$LV" 2>/dev/null; wait "$LV" 2>/dev/null
 # a live holder this user may not signal (kill -0 fails with EPERM, here pid 1) is a held lock, never named as gone
 ln -sfn 1 "$LOCKD"
 if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other-user lock holder case: kill -0 1 does not fail with EPERM here"; else
@@ -543,7 +558,7 @@ if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other
     && pass "a lock held by another user's live pid is held, not gone" || fail "lock other user" "rc=$RC $OUT"
   OUT="$(kill_de; "$M" 12 "$H" 2>&1)"; RC=$?
   [ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid 1)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = 1 ] \
-    && pass "...and so it is when kill speaks another language (the check never reads kill's message)" || fail "lock other user, translated kill" "rc=$RC $OUT"
+    && pass "...and so it is when kill speaks another language (ps -p sees the pid, so kill's message is never read)" || fail "lock other user, translated kill" "rc=$RC $OUT"
   OUT="$(kill_de c; ps_fail; "$M" 12 "$H" 2>&1)"; RC=$?
   [ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid 1)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = 1 ] \
     && pass "...and so it is when ps cannot see it either (kill's EPERM read in the C locale)" || fail "lock other user, ps sees nothing" "rc=$RC $OUT"
