@@ -84,5 +84,11 @@ chmod 700 "$ROOT/ro"
 check "a trash dir that cannot be written: exit 1, the path stays" '[ "$R" = 1 ] && [ -e "$ROOT/a/w" ]'
 fi
 
+echo "--- cm_sha256"
+check "cm_sha256 of 'abc' is the known digest" '[ "$(printf abc | cm_sha256)" = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ]'
+check "cm_sha256 of nothing is the digest of the empty string" '[ "$(printf "" | cm_sha256)" = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]'
+mkdir -p "$ROOT/nohash"
+check "with no hashing tool on the PATH cm_sha256 exits 1 and prints nothing" 'O="$(PATH="$ROOT/nohash" cm_sha256 </dev/null 2>/dev/null)"; [ "$?" = 1 ] && [ -z "$O" ]'
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
