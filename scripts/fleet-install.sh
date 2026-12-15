@@ -44,7 +44,8 @@
 # record is journaled ("record <path>") and put back by a recovery too; a backup that is incomplete or malformed is refused before
 # anything is restored or deleted; every restore step runs in its own session, and the commit (journal removal) is checked.
 # apm refuses to deploy a skill over a symlink. A per-skill link ~/.<harness>/skills/<name> that resolves to exactly
-# ~/.agents/skills/<name> (an earlier skills installer made them) is moved into the backup, so apm deploys its own copy, and put back on
+# ~/.agents/skills/<name>, or to exactly ~/.claude/skills/<name> (an earlier skills installer made them; a link inside ~/.claude/skills or
+# ~/.agents/skills is never one of the second kind) is moved into the backup, so apm deploys its own copy, and put back on
 # rollback, and after a good run for a name our own packages do not ship, in a dir apm does not use or for a name apm does not know; any other
 # symlink in a skill deploy dir, a symlinked config file, an unreadable ~/.claude.json and a name with a tab or newline refuse the run
 # before anything changes. --dry-run lists both kinds of links.
@@ -471,16 +472,28 @@ snapshot() {
   done <"$slots"
   LC_ALL=C sort -u "$tmp" >"$1"
 }
-# link_exact <link path> <name>: the link resolves, physically (cd -P), to exactly ~/.agents/skills/<name>: a real dir there with the same
-# name, so a chain of links or a dangling one is never "exactly".
+# link_exact <link path> <name> [root, default .agents/skills]: the link resolves, physically (cd -P), to exactly ~/<root>/<name>: a real dir
+# there with the same name, so a dangling link or one into a link is never "exactly".
 link_exact() {
-  local agents got
-  [ -d "$HOME/.agents/skills" ] && agents="$(cd -P "$HOME/.agents/skills" 2>/dev/null && pwd -P)" || return 1
+  local root="${3:-.agents/skills}" base got
+  [ -d "$HOME/$root" ] && base="$(cd -P "$HOME/$root" 2>/dev/null && pwd -P)" || return 1
   got="$(cd -P "$1" 2>/dev/null && pwd -P)" || return 1
-  [ ! -L "$HOME/.agents/skills/$2" ] && [ "$got" = "$agents/$2" ]
+  [ ! -L "$HOME/$root/$2" ] && [ "$got" = "$base/$2" ]
+}
+# movable_link <deploy dir under HOME> <link path> <name>: a per-skill link a run moves aside. To ~/.agents/skills/<name> from any dir but
+# that one (as before); to ~/.claude/skills/<name> from any dir but that one and ~/.agents/skills: those two are the targets, not deploy dirs of links.
+movable_link() {
+  # cannot trigger today (a same-name link in the agents dir resolves to itself, a loop); stays so its own entries are never moved
+  [ "$1" != .agents/skills ] && link_exact "$2" "$3" .agents/skills && return 0
+  # does trigger: a link in the agents dir to a claude entry is refused, as it always was
+  [ "$1" != .agents/skills ] || return 1
+  # cannot trigger today either (same loop); stays for the rule that a link inside ~/.claude/skills is never a per-skill link to move
+  [ "$1" != .claude/skills ] || return 1
+  # ~/.claude/skills, or an ancestor of it, being a symlink means the root is not what it names: nothing resolves "exactly" to it
+  safe_rel .claude/skills && link_exact "$2" "$3" .claude/skills
 }
 # scan_links: the symlinks directly in the skill deploy dirs (apm refuses to deploy a skill over one), as "<dir>\t<name>\t<link text>" lines:
-# $work/links.move for a link that is exactly ~/.agents/skills/<name> (an earlier skills installer made them), which a run moves into
+# $work/links.move for a link that is exactly ~/.agents/skills/<name> or ~/.claude/skills/<name> (movable_link), which a run moves into
 # the backup so apm deploys its own copy, and $work/links.other for every other link, which refuses the run. check_inputs has already
 # refused names and link text with a tab or newline.
 scan_links() {
@@ -495,7 +508,7 @@ scan_links() {
     while IFS= read -r l; do
       n="${l##*/}"; txt="$(readlink "$l")"
       case "$txt" in *$'\t'*|*$'\n'*) echo "fleet-install: the link $l has a tab or a newline in its target; remove it first" >&2; return 1 ;; esac
-      if [ "$dir" != .agents/skills ] && link_exact "$l" "$n"; then printf '%s\t%s\t%s\n' "$dir" "$n" "$txt" >>"$work/links.move"
+      if movable_link "$dir" "$l" "$n"; then printf '%s\t%s\t%s\n' "$dir" "$n" "$txt" >>"$work/links.move"
       else printf '%s\t%s\t%s\n' "$dir" "$n" "$txt" >>"$work/links.other"; fi
     done <"$work/links.ls"
   done <"$slots"
@@ -550,6 +563,7 @@ lock_blocks() {
   fi
   lc="$(printf '%s' "$2" | tr 'A-Z' 'a-z')"
   has "$lc" "$work/provided.txt" && return 0
+  has "$lc" "$work/now.skills" && return 0
   has "$lc" "$work/lock.names"
 }
 # print_links <dry|run|block>: the two lists, with counts, for a dry run, a run that moves the links, or a refusal
@@ -557,7 +571,7 @@ print_links() {
   local dir n l pm="" po="" verb="are"
   case "$1" in dry) pm="(dry run) " po="(dry run) " verb="would be" ;; block) po="BLOCKS: " verb="would be" ;; esac
   if [ -s "$work/links.move" ]; then
-    echo "fleet-install: $pm$(wc -l <"$work/links.move" | tr -d ' ') per-skill link(s) to ~/.agents/skills/<name> $verb moved into the backup so apm deploys its own copy (put back on rollback, and for any skill apm does not deploy):" >&2
+    echo "fleet-install: $pm$(wc -l <"$work/links.move" | tr -d ' ') per-skill link(s) to ~/.agents/skills/<name> or ~/.claude/skills/<name> $verb moved into the backup so apm deploys its own copy (put back on rollback, and for any skill apm does not deploy):" >&2
     while IFS=$'\t' read -r dir n l; do echo "  ~/$dir/$n -> $l" >&2; done <"$work/links.move"
   fi
   if [ -s "$work/links.other" ]; then
@@ -1026,14 +1040,19 @@ else
   cp "$src" "$new" || { rm -f "$new"; die "cannot stage the new manifest"; }
   txn=1
   trap '' PIPE   # from here every way out goes through the rollback: a dead stderr must not kill the shell before it
-  # Per-skill links to ~/.agents/skills/<name>: the backup holds them (as links); they leave the deploy dirs so apm deploys its own copy.
-  # Each is verified once more right before it moves: still the link that was scanned, still in the backup as it is, still exactly the
-  # agents dir, and the deploy dir still has no symlink in its path.
+  # Per-skill links to ~/.agents/skills/<name> or ~/.claude/skills/<name>: the backup holds them (as links); they leave the deploy dirs so apm deploys its own copy.
+  # Each is verified once more right before any moves: still the link that was scanned, still in the backup as it is, still exactly the
+  # agents or claude dir, and the deploy dir still has no symlink in its path. All are verified before the first is removed, so a link
+  # that goes through another link of the list (~/.codex/skills/x -> ~/.claude/skills/x -> ~/.agents/skills/x) is not seen broken.
   if [ -s "$work/links.move" ]; then
     print_links run
     while IFS=$'\t' read -r dir n l; do
       { safe_rel "$dir" && [ -L "$HOME/$dir/$n" ] && [ "$(readlink "$HOME/$dir/$n")" = "$l" ] && [ "$(readlink "$bkdir/tree/$dir/$n" 2>/dev/null)" = "$l" ] \
-          && link_exact "$HOME/$dir/$n" "$n" && rm -f -- "$HOME/$dir/$n"; } || die "the link $HOME/$dir/$n changed since it was scanned, or is not in the backup as it is; nothing more was moved"
+          && movable_link "$dir" "$HOME/$dir/$n" "$n"; } || die "the link $HOME/$dir/$n changed since it was scanned, or is not in the backup as it is; nothing was moved"
+    done <"$work/links.move"
+    while IFS=$'\t' read -r dir n l; do
+      { [ -L "$HOME/$dir/$n" ] && [ "$(readlink "$HOME/$dir/$n")" = "$l" ]; } || die "the link $HOME/$dir/$n changed just before it was moved; the run is undone"
+      rm -f -- "$HOME/$dir/$n" || die "could not move the link $HOME/$dir/$n"
     done <"$work/links.move"
   fi
   if [ "$MIGRATE" = 1 ] && [ "$(( ${#hook_dups[@]} + ${#skill_dups[@]} ))" -gt 0 ]; then
@@ -1108,20 +1127,27 @@ else
   # Loss check: a healthy skill or agent before that is gone or broken now is a loss, unless one of our own packages dropped it
   # at the selected ref, or --accept-drop names it. The names are printed and the backup is put back.
   # A moved link whose skill apm did not deploy goes back as it was (from the backup's copy of it): its target is still the real dir in
-  # ~/.agents/skills, so nothing is shadowed, and nothing replaced it, so it is not a loss. A failed deployment must stay a loss and never
-  # be hidden by a link, so it does not go back when it is a name our own packages ship (apm should have deployed it), or lock_blocks says
-  # apm deploys, or may have meant to deploy, that name in that dir. A dir apm does not use (apm 0.29.0 puts the gemini and codex skills in
-  # ~/.agents/skills only) has nothing in the lock while another dir of the same target does, so every link in it goes back.
+  # ~/.agents/skills or ~/.claude/skills, so nothing is shadowed, and nothing replaced it, so it is not a loss. A failed deployment must stay
+  # a loss and never be hidden by a link, so it does not go back when lock_blocks says apm deploys, or may have meant to deploy, that name in
+  # that dir (a name our own packages ship counts, but only in a dir apm deploys to). A dir apm does not use (apm 0.29.0 puts the gemini and
+  # codex skills in ~/.agents/skills only) has nothing in the lock while another dir of the same target does, so every link in it goes back.
+  # The slot must still be empty, and the link that comes out must read back as the backup's text, or the run is undone.
   if [ -s "$work/links.move" ]; then
-    relinked=0
+    relinked=0 relinked_claude=0
     while IFS=$'\t' read -r dir n l; do
       [ -e "$HOME/$dir/$n" ] || [ -L "$HOME/$dir/$n" ] && continue
-      if has "$(printf '%s' "$n" | tr 'A-Z' 'a-z')" "$work/now.skills"; then echo "fleet-install: ~/$dir/$n is a skill apm should have deployed; its link is not put back" >&2; continue; fi
-      if lock_blocks "$dir" "$n"; then echo "fleet-install: apm deploys or may have meant to deploy ~/$dir/$n (its lock or the manifest says so, or the lock cannot be read), and it is not there; the link is not put back" >&2; continue; fi
-      bl="$(readlink "$bkdir/tree/$dir/$n")" && safe_rel "$dir" && ln -s -- "$bl" "$HOME/$dir/$n" || die "could not put the link $HOME/$dir/$n back"
-      relinked=$((relinked+1))
+      if lock_blocks "$dir" "$n"; then
+        if has "$(printf '%s' "$n" | tr 'A-Z' 'a-z')" "$work/now.skills"; then echo "fleet-install: ~/$dir/$n is a skill apm should have deployed; its link is not put back" >&2
+        else echo "fleet-install: apm deploys or may have meant to deploy ~/$dir/$n (its lock or the manifest says so, or the lock cannot be read), and it is not there; the link is not put back" >&2; fi
+        continue
+      fi
+      bl="$(readlink "$bkdir/tree/$dir/$n")" && safe_rel "$dir" && [ ! -e "$HOME/$dir/$n" ] && [ ! -L "$HOME/$dir/$n" ] \
+        && ln -s -- "$bl" "$HOME/$dir/$n" && [ "$(readlink "$HOME/$dir/$n")" = "$bl" ] \
+        || die "could not put the link $HOME/$dir/$n back: the slot is taken, or the link did not come out as the backup's"
+      if link_exact "$HOME/$dir/$n" "$n" .claude/skills; then relinked_claude=$((relinked_claude+1)); else relinked=$((relinked+1)); fi
     done <"$work/links.move"
     [ "$relinked" = 0 ] || echo "fleet-install: $relinked link(s) to ~/.agents/skills put back: apm deploys no skill of that name there" >&2
+    [ "$relinked_claude" = 0 ] || echo "fleet-install: $relinked_claude link(s) to ~/.claude/skills put back: apm deploys no skill of that name there" >&2
   fi
   snapshot "$work/after.txt" || die "cannot inventory the deployed skills and agents after apm ran"
   LC_ALL=C comm -23 "$work/before.txt" "$work/after.txt" >"$work/gone.txt" || die "cannot compare the deployed skills and agents"
