@@ -18,6 +18,8 @@
 # A log line or a stored string that looks like a credential is refused.
 #
 # Writes take a lock (a directory next to the file, its owner's pid inside) and replace the file in one rename; a dead owner's lock is cleared.
+# A lock whose pid still runs is never cleared automatically, even when that pid is another user's or was recycled after
+# its owner died: a person removes it.
 # Exit: 0 done; 1 refused or failed (the reason on stderr, or on stdout for `check`); 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -66,9 +68,9 @@ take() {
   rm -f "$prep/pid" "$LOCKDIR/${prep##*/}/pid" 2>/dev/null; rmdir "$prep" "$LOCKDIR/${prep##*/}" 2>/dev/null
   return 1
 }
-# alive: a pid that kill -0 may signal, or one it may not (EPERM: running, owned by another user). The || : keeps
-# pipefail from failing the pipe on kill's own status, so grep alone decides.
-alive() { kill -0 "$1" 2>/dev/null || { kill -0 "$1" 2>&1 || :; } | grep -qi 'not permitted'; }
+# alive: a pid that kill -0 may signal, or one it may not (EPERM: running, owned by another user), which ps -p still
+# lists. No pipe and no message text, so pipefail and a translated LC_MESSAGES cannot change the answer.
+alive() { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }
 # break_stale: the owner is dead. Rename the lock's pid file ASIDE, inside the lock (only one writer can win that rename), then read
 # the pid again in what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our
 # rename) put it back. The lock folder itself never moves and is never empty meanwhile, so no other writer can take it while a live

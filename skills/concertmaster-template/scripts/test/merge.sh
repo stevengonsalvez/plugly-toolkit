@@ -530,12 +530,17 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q "held by pid $HOLD, which is gone" <<<"$OUT" && [ ! -s "$L" ] && [ -L "$LOCKD" ] && pass "a lock whose pid is gone is named as stale and left for a person" || fail "lock stale" "rc=$RC $OUT"
+# kill_de: kill as under a translated LC_MESSAGES (no "not permitted" in its EPERM message); exported, so the script under test uses it
+kill_de() { kill() { builtin kill "$@" 2>/dev/null && return 0; echo "bash: kill: ($2) - Vorgang nicht zulaessig" >&2; return 1; }; export -f kill; }
 # a live holder this user may not signal (kill -0 fails with EPERM, here pid 1) is a held lock, never named as gone
 ln -sfn 1 "$LOCKD"
-if kill -0 1 2>/dev/null || ! { kill -0 1 2>&1 || :; } | grep -qi 'not permitted'; then echo "SKIP the other-user lock holder case: kill -0 1 does not fail with EPERM here"; else
+if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other-user lock holder case: kill -0 1 does not fail with EPERM here"; else
   OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
   [ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid 1)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = 1 ] \
     && pass "a lock held by another user's live pid is held, not gone" || fail "lock other user" "rc=$RC $OUT"
+  OUT="$(kill_de; "$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid 1)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = 1 ] \
+    && pass "...and so it is when kill speaks another language (the check never reads kill's message)" || fail "lock other user, translated kill" "rc=$RC $OUT"
 fi
 rm -f -- "$LOCKD"
 for how in "good|$GOOD_E|$GOOD_C|$GOOD_M|$GOOD_V|0" "evidence|echo NOT_READY|$GOOD_C|$GOOD_M|$GOOD_V|1" "ci|$GOOD_E|false|$GOOD_M|$GOOD_V|1" \

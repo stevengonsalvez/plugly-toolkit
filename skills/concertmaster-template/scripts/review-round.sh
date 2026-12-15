@@ -19,7 +19,8 @@
 # Reads and writes of the file run under a lock: the directory `<state file>.lock`, built with its `pid` file inside and renamed into
 # place in one step, so it is never empty while held. A lock whose pid is no longer running is broken by renaming its pid file aside
 # inside it and reading that pid again (a live one that took its place is put back); a pid left aside by a breaker that died is put back
-# once that breaker is gone; one held by a live process is waited for and then refused, naming the lock path.
+# once that breaker is gone; one held by a live process is waited for and then refused, naming the lock path. A live pid of
+# another user counts as live, and so does a pid recycled after its owner died: a person removes such a lock.
 #
 # Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
@@ -93,9 +94,9 @@ take() {
   rm -f "$prep/pid" "$LOCKDIR/${prep##*/}/pid" 2>/dev/null; rmdir "$prep" "$LOCKDIR/${prep##*/}" 2>/dev/null
   return 1
 }
-# alive: a pid that kill -0 may signal, or one it may not (EPERM: running, owned by another user). The || : keeps
-# pipefail from failing the pipe on kill's own status, so grep alone decides.
-alive() { kill -0 "$1" 2>/dev/null || { kill -0 "$1" 2>&1 || :; } | grep -qi 'not permitted'; }
+# alive: a pid that kill -0 may signal, or one it may not (EPERM: running, owned by another user), which ps -p still
+# lists. No pipe and no message text, so pipefail and a translated LC_MESSAGES cannot change the answer.
+alive() { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }
 # break_stale: the owner is dead. Rename the lock's pid file ASIDE, inside the lock (only one start can win that rename), then read
 # the pid again in what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our
 # rename) put it back. The lock folder itself never moves and is never empty meanwhile, so no other start can take it while a live
