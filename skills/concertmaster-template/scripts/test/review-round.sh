@@ -269,8 +269,11 @@ if [ -w "$F.lock" ]; then echo "SKIP the unwritable stale lock case: this user c
 fi
 chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
-# kill_de: kill as under a translated LC_MESSAGES (no "not permitted" in its EPERM message); exported, so the script under test uses it
-kill_de() { kill() { builtin kill "$@" 2>/dev/null && return 0; echo "bash: kill: ($2) - Vorgang nicht zulaessig" >&2; return 1; }; export -f kill; }
+# kill_de: kill as under a translated LC_MESSAGES: its EPERM message has no "not permitted" (with `kill_de c`, unless LC_ALL=C;
+# without, not even then). ps_fail: a ps that sees nothing (/proc mounted hidepid, a ps without -p such as BusyBox).
+# Both exported, so the script under test uses them
+kill_de() { export KILL_DE_C="${1:-}"; kill() { builtin kill "$@" 2>/dev/null && return 0; [ -n "${KILL_DE_C:-}" ] && [ "${LC_ALL:-}" = C ] && { builtin kill "$@"; return; }; echo "bash: kill: ($2) - Vorgang nicht zulaessig" >&2; return 1; }; export -f kill; }
+ps_fail() { ps() { return 1; }; export -f ps; }
 # a live pid this user may not signal (kill -0 fails with EPERM; pid 1 here) is running, wherever lock() meets it: as the holder,
 # as the breaker that left an aside file, and as the pid a breaker finds aside after a fresh lock took a stale one's place
 if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other-user pid cases: kill -0 1 does not fail with EPERM here"; else
@@ -291,6 +294,14 @@ if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other
   mkdir "$F.lock"; printf '1\n' > "$F.lock/pid"
   ERR8="$(kill_de; timeout 60 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 956 "$(h 1)" --round 1 2>&1 >/dev/null)"; A=$?
   check "...and so it is when kill speaks another language (the check never reads kill's message)" '[ "$A" = 1 ] && grep -q "pid 1, which is running" <<<"$ERR8" && [ "$(cat "$F.lock/pid" 2>/dev/null)" = 1 ] && [ -z "$(ls -A "$F.lock" | grep -vx pid)" ]'
+  rm -rf "${F:?}.lock"
+  mkdir "$F.lock"; printf '1\n' > "$F.lock/pid"
+  ERR8="$(kill_de c; ps_fail; timeout 60 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 957 "$(h 1)" --round 1 2>&1 >/dev/null)"; A=$?
+  check "...and so it is when ps cannot see it either (kill's EPERM read in the C locale)" '[ "$A" = 1 ] && grep -q "pid 1, which is running" <<<"$ERR8" && [ "$(cat "$F.lock/pid" 2>/dev/null)" = 1 ] && [ -z "$(ls -A "$F.lock" | grep -vx pid)" ]'
+  rm -rf "${F:?}.lock"
+  DO8="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO8" > "$F.lock/pid"
+  ERR8="$(kill_de c; ps_fail; timeout 60 env CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 958 "$(h 1)" --round 1 2>&1 >/dev/null)"; A=$?
+  check "...while a dead pid with ps seeing nothing is still dead: its lock is cleared and the start goes through" '[ "$A" = 0 ] && [ ! -e "$F.lock" ]'
   rm -rf "${F:?}.lock"
 fi
 

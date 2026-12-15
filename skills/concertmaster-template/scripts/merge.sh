@@ -115,7 +115,7 @@ mkdir -p "$CM_HOME" 2>/dev/null
 if ln -s -- "$$" "$LOCK" 2>/dev/null; then trap '[ "$(readlink -- "$LOCK" 2>/dev/null)" != "$$" ] || rm -f -- "$LOCK"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 else
   holder="$(readlink -- "$LOCK" 2>/dev/null)"
-  if [[ "$holder" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder" 2>/dev/null && ! ps -p "$holder" >/dev/null 2>&1; then  # EPERM: ps -p still lists a live pid of another user
+  if [[ "$holder" =~ ^[1-9][0-9]*$ ]] && ! cm_pid_alive "$holder"; then
     echo "REFUSED #$PR: $LOCK is held by pid $holder, which is gone: if no merge.sh runs, remove it by hand"
   else echo "REFUSED #$PR: another merge.sh for this PR holds $LOCK (pid ${holder:-unknown})"; fi
   exit 1

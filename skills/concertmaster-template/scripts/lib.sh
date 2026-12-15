@@ -1842,6 +1842,15 @@ cm_input_live() {
   [ "$(printf '%s' "$out" | jq -r '.complete' 2>/dev/null)" = true ]
 }
 
+# cm_pid_alive <pid>: true while the pid runs, whoever owns it. kill -0 answers for a pid this user may signal; ps -p lists
+# one it may not (EPERM); where ps cannot see it either (/proc mounted hidepid, a ps without -p such as BusyBox) kill's
+# EPERM, read in the C locale so a translated message cannot hide it, still says it runs. Anything but a positive whole
+# number is not a running pid.
+cm_pid_alive() {
+  local e
+  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
+  kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1 || { e="$(LC_ALL=C kill -0 "$1" 2>&1)"; [[ $e == *'not permitted'* ]]; }
+}
 # cm_watch_pid <pid> <ERE the script argument must match>: 0 a live process running such a script, 1 not one, 2 cannot
 # tell. Shared by scripts/lane-watch.sh and scripts/watch-check.sh. The arguments come NUL-split from /proc (a newline
 # inside one stays in it); with no /proc entry, from `ps -o args=`, split on blanks (a line that holds the name but does not

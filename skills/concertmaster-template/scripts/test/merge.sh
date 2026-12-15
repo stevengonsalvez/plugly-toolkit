@@ -530,8 +530,11 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q "held by pid $HOLD, which is gone" <<<"$OUT" && [ ! -s "$L" ] && [ -L "$LOCKD" ] && pass "a lock whose pid is gone is named as stale and left for a person" || fail "lock stale" "rc=$RC $OUT"
-# kill_de: kill as under a translated LC_MESSAGES (no "not permitted" in its EPERM message); exported, so the script under test uses it
-kill_de() { kill() { builtin kill "$@" 2>/dev/null && return 0; echo "bash: kill: ($2) - Vorgang nicht zulaessig" >&2; return 1; }; export -f kill; }
+# kill_de: kill as under a translated LC_MESSAGES: its EPERM message has no "not permitted" (with `kill_de c`, unless LC_ALL=C;
+# without, not even then). ps_fail: a ps that sees nothing (/proc mounted hidepid, a ps without -p such as BusyBox).
+# Both exported, so the script under test uses them
+kill_de() { export KILL_DE_C="${1:-}"; kill() { builtin kill "$@" 2>/dev/null && return 0; [ -n "${KILL_DE_C:-}" ] && [ "${LC_ALL:-}" = C ] && { builtin kill "$@"; return; }; echo "bash: kill: ($2) - Vorgang nicht zulaessig" >&2; return 1; }; export -f kill; }
+ps_fail() { ps() { return 1; }; export -f ps; }
 # a live holder this user may not signal (kill -0 fails with EPERM, here pid 1) is a held lock, never named as gone
 ln -sfn 1 "$LOCKD"
 if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other-user lock holder case: kill -0 1 does not fail with EPERM here"; else
@@ -541,6 +544,13 @@ if kill -0 1 2>/dev/null || ! ps -p 1 >/dev/null 2>&1; then echo "SKIP the other
   OUT="$(kill_de; "$M" 12 "$H" 2>&1)"; RC=$?
   [ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid 1)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = 1 ] \
     && pass "...and so it is when kill speaks another language (the check never reads kill's message)" || fail "lock other user, translated kill" "rc=$RC $OUT"
+  OUT="$(kill_de c; ps_fail; "$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q "^REFUSED #12: another merge.sh for this PR holds .* (pid 1)" <<<"$OUT" && [ "$(readlink "$LOCKD")" = 1 ] \
+    && pass "...and so it is when ps cannot see it either (kill's EPERM read in the C locale)" || fail "lock other user, ps sees nothing" "rc=$RC $OUT"
+  DO8="$(sh -c 'echo $$')"; ln -sfn "$DO8" "$LOCKD"
+  OUT="$(kill_de c; ps_fail; "$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -q "held by pid $DO8, which is gone" <<<"$OUT" && [ "$(readlink "$LOCKD")" = "$DO8" ] \
+    && pass "...while a dead pid with ps seeing nothing is still named gone" || fail "lock dead, ps sees nothing" "rc=$RC $OUT"
 fi
 rm -f -- "$LOCKD"
 for how in "good|$GOOD_E|$GOOD_C|$GOOD_M|$GOOD_V|0" "evidence|echo NOT_READY|$GOOD_C|$GOOD_M|$GOOD_V|1" "ci|$GOOD_E|false|$GOOD_M|$GOOD_V|1" \
