@@ -1,6 +1,6 @@
 # Template catalog
 
-22 HTML templates: 20 from Thariq Shihipar's "Unreasonable Effectiveness of HTML" set + 2 bespoke (`21-adr.html`, `22-options-paper.html`). All use the same Claude brand palette (ivory / slate / clay / oat / olive), so the choice is about shape, not colour.
+23 HTML templates: 20 from Thariq Shihipar's "Unreasonable Effectiveness of HTML" set + 3 bespoke (`21-adr.html`, `22-options-paper.html`, `23-qa-dashboard.html`). All use the same Claude brand palette (ivory / slate / clay / oat / olive), so the choice is about shape, not colour.
 
 ## Selection cheat-sheet
 
@@ -10,6 +10,7 @@
 |---|---|---|
 | "Architecture decision record" / ADR for X | `21-adr.html` | ★ |
 | "Options paper" / "trade-off analysis" / "evaluate N options" | `22-options-paper.html` | ★ |
+| "Live QA run" / "verification dashboard" / "track test progress and defects" | `23-qa-dashboard.html` | ★ |
 | "Plan to ship feature Z" | `16-implementation-plan.html` | ★ |
 | "Diagram a pipeline / flowchart" | `13-flowchart-diagram.html` | ★ |
 | "Map this unfamiliar repo / module" | `04-code-understanding.html` | ★ |
@@ -75,6 +76,23 @@
 
 ### Reports & timelines
 
+- **`23-qa-dashboard.html`** - "Acme Tasks QA: live verification dashboard"
+  - Verdict pill (ALL GREEN / DEFECTS / TESTING / PENDING), optional checkpoint banner, six stat tiles (overall %, features green, defects open, areas done, agents live, now), and six tabs: **Areas** (card grid; click a card to expand it into per-feature rows with role chips, expected result, evidence chips for screenshot / recording / DOM check / DB check / observed / oracle, and a notes line; open cards are remembered in `localStorage`), **Features** (flat list with a text filter over name, role, status and surface), **Timeline** (one lane per agent, dots coloured by event kind, hover for a tooltip), **Agents** (roster cards with kind, area, duration, tokens, status), **Defects** (ledger table: defect -> area / feature -> severity -> status -> fix commit), **Activity** (newest-first log).
+  - Use for a *live or recorded verification run*: a test sweep, UAT pass or release check where the reader needs per-area progress, the evidence behind every green, and the defect ledger. Not for a one-off status summary (use `11-status-report.html`).
+  - Evidence gate: a feature marked `green` only counts as green if it has a `screenshot` or `domAssert`, plus `observed`, plus a `dbAssert` when `isWritePath` is true, and was not verified by the same agent that fixed it (`fixedBy` vs `verifiedBy`). Otherwise it renders as UNEVIDENCED and is left out of every count. An area is green only when every feature is green.
+  - Fill it by replacing the fictional sample in `const EMBEDDED_STATE={...}`; leave the renderer script alone. Everything is optional except `areas`; missing sections render an empty state.
+  - Live mode: the page tries `fetch('./state.json')` every 4 seconds. If a `state.json` with the same shape is served next to the page, it replaces `EMBEDDED_STATE` on every tick. Opened from disk, or served without a `state.json`, it shows `EMBEDDED_STATE`. Durations and the timeline axis use `updated_at` as "now", so keep that field current.
+  - `EMBEDDED_STATE` / `state.json` schema:
+    - Top level: `mission` (title), `run_id`, `updated_at` (ISO time), `phase` (one line), `overall_status` (`green` | `red` | `testing` | `pending`), `current` (`{area, feature, note}`, drives the "Now" tile), `checkpoint` (`{id, watermark, resumable_from, note}`, banner is hidden when absent), `areas[]`, `agents[]`, `timeline[]`, `beads[]`, `commits[]`, `log[]`.
+    - `areas[]`: `id`, `name`, `icon` (one emoji or glyph), `status` (optional override; otherwise derived from its features), `total` (optional, defaults to the feature count), `features[]`.
+    - `features[]`: `id`, `name`, `roles[]` (chips; `admin`, `member`, `guest`, `any` have colours, others render neutral), `surface` (screen or route), `trigger` (optional), `expected`, `status` (`pending` | `testing` | `green` | `red` | `defect` | `blocked`), `oracle` (`{provenance: "design" | "code", source}`, where the expected result came from), `isWritePath` (bool), `notes`. Evidence fields, all optional: `screenshot` and `recording` (http(s) or relative links), `domAssert`, `dbAssert`, `observed`, `bead` (defect id), `fixedBy` / `verifiedBy` (agent names).
+    - `agents[]`: `id`, `name`, `kind` (`orchestrator` | `explore` | `fix`), `area`, `status` (`running` | `done` | `failed`), `started`, `ended` (ISO times), `tokens`.
+    - `timeline[]`: `t` (ISO time), `agent` (lane name; matches `agents[].name`), `kind` (`start` | `capture` | `defect` | `fix` | `commit` | `green` | `checkpoint`), `area`, `feature`, `msg`.
+    - `beads[]` (defects): `id`, `title`, `area`, `feature`, `sev` (`high` | `med` | `low`), `status` (`open` | `fixing` | `closed`), `commit` (optional short sha).
+    - `commits[]`: `sha`, `bead` (the defect id it fixes), `msg`. The ledger's fix column shows the bead's own `commit`, else the sha of the `commits[]` entry with a matching `bead`.
+    - `log[]`: `t` (display time such as `10:42`), `m` (message).
+  - The sample data is fictional ("Acme Tasks", sign-in / profile / billing). Replace every name, id, link and message with the real run; do not leave sample entries in.
+
 - **`16-implementation-plan.html`** — milestones, data-flow diagrams, mockups, risk matrix. Visual-heavy, long-form.
 - **`11-status-report.html`** — shipped/slipped + small chart. Skimmable.
 - **`12-incident-report.html`** — minute-by-minute timeline, log excerpts, follow-up checklist.
@@ -93,7 +111,7 @@
 
 ## Customisation rules
 
-1. **Keep the palette.** All 22 already use Claude's brand tokens. Don't change them unless the user explicitly asks.
+1. **Keep the palette.** All 23 already use Claude's brand tokens. Don't change them unless the user explicitly asks.
 2. **Replace placeholder content, not structure.** Strings like "acme/api", "ADR-0023", "PR #247", "rate limiting", scores, weights — swap for the user's real topic.
 3. **Update `<title>` and the H1 eyebrow/heading** to match the new topic.
 4. **Inject the Claude theme overlay** (`scripts/inject_theme.py`) after rendering.

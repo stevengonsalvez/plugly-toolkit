@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Acme Tasks QA: Live Verification Dashboard</title>
+<!--
+  Live QA / verification dashboard (template 23).
+  One static file: inline style, one inline script, and a
+  `const EMBEDDED_STATE={...}` object holding everything the page shows.
+  It renders: an overall verdict, an area card grid (click a card to expand it
+  into per-feature rows with evidence chips), a flat filterable feature list,
+  an execution timeline with one lane per agent, an agent roster, a
+  defect -> bead -> fix -> commit ledger, and a live log.
+  Live mode: if a `state.json` is served next to this page, it is fetched every
+  4 seconds and replaces EMBEDDED_STATE. Opened from disk, or with no
+  state.json beside it, the page falls back to EMBEDDED_STATE.
+  To fill it, replace the sample data in EMBEDDED_STATE (all fictional) and
+  leave the renderer script alone. Schema: references/template-catalog.md.
+-->
+<style>
+  :root{
+    --ivory:#FAF9F5; --slate:#141413; --clay:#D97757; --oat:#E3DACC; --olive:#788C5D;
+    --rust:#B04A3F; --ochre:#B8892F; --gray-100:#F0EEE6; --gray-300:#D1CFC5; --gray-500:#87867F; --gray-700:#3D3D3A; --white:#FFFFFF;
+    --bg:var(--ivory); --panel:var(--white); --panel2:var(--gray-100); --panel3:var(--oat); --line:var(--gray-300); --line2:#B9B6AA;
+    --txt:var(--slate); --mut:var(--gray-700); --dim:var(--gray-500);
+    --green:var(--olive); --red:var(--rust); --amber:var(--ochre); --testing:var(--clay);
+    --mono:ui-monospace,'SF Mono',Menlo,monospace; --sans:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:var(--txt);font-family:var(--sans);padding:22px 18px 70px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1180px;margin:0 auto}
+  a{color:var(--clay);text-decoration:none} a:hover{text-decoration:underline}
+  /* header */
+  header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:14px}
+  h1{font-size:21px;font-weight:700;letter-spacing:-0.01em;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .verdict{font-family:var(--mono);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;padding:4px 11px;border-radius:7px;border:1px solid var(--line2)}
+  .verdict.green{background:rgba(120,140,93,.16);color:#3F4F2A;border-color:var(--green)}
+  .verdict.red{background:rgba(176,74,63,.14);color:#7E2F27;border-color:var(--red)}
+  .verdict.testing{background:rgba(217,119,87,.16);color:#8A3E22;border-color:var(--testing);animation:pulse 1.6s infinite}
+  .verdict.pending{background:var(--panel2);color:var(--mut)}
+  .sub{color:var(--mut);font-size:13px;font-family:var(--mono);margin-top:4px}
+  .updated{font-family:var(--mono);font-size:12px;color:var(--mut);text-align:right}
+  .updated b{color:var(--clay)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--green);animation:pulse 1.6s infinite;flex-shrink:0}
+  /* checkpoint banner */
+  .ckpt{margin:14px 0 4px;background:linear-gradient(90deg,rgba(227,218,204,.7),transparent);border:1px solid var(--line2);border-left:3px solid var(--slate);border-radius:10px;padding:9px 14px;display:flex;gap:18px;flex-wrap:wrap;align-items:center;font-family:var(--mono);font-size:12px}
+  .ckpt .k{color:var(--mut);text-transform:uppercase;font-size:10px;letter-spacing:.06em;margin-right:6px}
+  .ckpt b{color:var(--slate)}
+  /* stat row */
+  .stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:16px 0}
+  @media(max-width:820px){.stats{grid-template-columns:repeat(3,1fr)}}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+  .stat .k{font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:5px}
+  .stat .v{font-size:19px;font-weight:700} .stat .v.accent{color:var(--clay)} .stat .v.red{color:var(--red)} .stat .v.testing{color:var(--testing)} .stat .v.green{color:var(--green)}
+  .progress{height:7px;background:var(--panel2);border-radius:999px;overflow:hidden;margin-top:7px}
+  .progress .bar{height:100%;background:linear-gradient(90deg,var(--clay),var(--olive));transition:width .6s}
+  /* tabs */
+  .tabs{display:flex;gap:6px;margin:22px 0 14px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:0}
+  .tab{font-family:var(--mono);font-size:12px;padding:8px 14px;border-radius:8px 8px 0 0;cursor:pointer;color:var(--mut);border:1px solid transparent;border-bottom:none;user-select:none}
+  .tab:hover{color:var(--txt)}
+  .tab.active{color:var(--txt);background:var(--panel);border-color:var(--line);position:relative;top:1px}
+  .tab .ct{color:var(--dim);margin-left:6px}
+  .pane{display:none} .pane.active{display:block}
+  /* area cards */
+  .areas{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;align-items:start}
+  .area{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;transition:border-color .2s}
+  .area:hover{border-color:var(--line2)}
+  .area.green{border-left:3px solid var(--green)} .area.red{border-left:3px solid var(--red)} .area.testing{border-left:3px solid var(--testing)} .area.pending{border-left:3px solid var(--dim)} .area.partial{border-left:3px solid var(--amber)}
+  .area .head{display:flex;align-items:center;gap:10px;padding:13px 15px;cursor:pointer;user-select:none}
+  .area .ico{font-size:17px;line-height:1;width:22px;text-align:center}
+  .area .nm{font-weight:600;font-size:14px;flex:1;min-width:0}
+  .area .pill{font-family:var(--mono);font-size:9.5px;font-weight:700;text-transform:uppercase;padding:2px 7px;border-radius:5px;letter-spacing:.04em}
+  .pill.green{background:rgba(120,140,93,.2);color:#3F4F2A} .pill.red{background:rgba(176,74,63,.16);color:#7E2F27} .pill.testing{background:rgba(217,119,87,.18);color:#8A3E22} .pill.pending{background:var(--panel2);color:var(--mut)} .pill.partial{background:rgba(184,137,47,.18);color:#7A5A16} .pill.blocked{background:rgba(184,137,47,.18);color:#7A5A16}
+  .area .chev{color:var(--mut);font-size:12px;transition:transform .2s} .area.open .chev{transform:rotate(90deg)}
+  .area .barwrap{padding:0 15px 12px} .area .cnt{font-family:var(--mono);font-size:10.5px;color:var(--mut);margin-bottom:5px;display:flex;justify-content:space-between}
+  .area .feats{display:none;border-top:1px solid var(--line);background:var(--bg)} .area.open .feats{display:block}
+  /* feature row */
+  .feat{padding:11px 15px;border-bottom:1px solid var(--line);display:flex;gap:11px;align-items:flex-start}
+  .feat:last-child{border-bottom:none}
+  .feat .st{font-size:14px;line-height:1.3;width:16px;text-align:center;flex-shrink:0}
+  .st.green{color:var(--green)} .st.red{color:var(--red)} .st.testing{color:var(--testing)} .st.pending{color:var(--dim)} .st.blocked{color:var(--amber)}
+  .feat .body{flex:1;min-width:0}
+  .feat .fn{font-size:13px;font-weight:500;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .feat .roles{display:flex;gap:4px}
+  .role{font-family:var(--mono);font-size:8.5px;font-weight:700;text-transform:uppercase;padding:1px 5px;border-radius:4px;letter-spacing:.03em;background:var(--panel2);color:var(--mut)}
+  .role.admin{background:rgba(217,119,87,.16);color:#8A3E22} .role.member{background:rgba(120,140,93,.18);color:#3F4F2A} .role.guest{background:rgba(184,137,47,.16);color:#7A5A16} .role.any{background:var(--panel2);color:var(--mut)}
+  .feat .meta{font-family:var(--mono);font-size:10.5px;color:var(--mut);margin-top:3px;word-break:break-word}
+  .feat .exp{font-size:11.5px;color:var(--dim);margin-top:4px;line-height:1.45}
+  .feat .arts{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+  .art{font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:5px;border:1px solid var(--line2);color:var(--mut)}
+  a.art:hover{border-color:var(--clay);color:var(--clay);text-decoration:none}
+  .art.bead{border-color:var(--amber);color:#7A5A16} .art.shot{border-color:var(--slate);color:var(--slate)} .art.rec{border-color:var(--clay);color:#8A3E22}
+  /* timeline */
+  .tl{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto}
+  .tllane{display:flex;align-items:center;gap:0;min-height:30px;border-bottom:1px solid var(--line);position:relative}
+  .tllane:last-child{border-bottom:none}
+  .tllabel{font-family:var(--mono);font-size:10.5px;color:var(--mut);width:130px;flex-shrink:0;position:sticky;left:0;background:var(--panel);padding:5px 8px 5px 2px;z-index:2}
+  .tltrack{flex:1;position:relative;height:30px;min-width:600px}
+  .tlev{position:absolute;top:50%;transform:translate(-50%,-50%);width:13px;height:13px;border-radius:50%;border:2px solid var(--bg);cursor:pointer}
+  .tlev.start{background:var(--gray-700)} .tlev.capture{background:var(--amber)} .tlev.defect{background:var(--red)} .tlev.fix{background:var(--clay)} .tlev.commit{background:#55683F} .tlev.green{background:var(--green)} .tlev.checkpoint{background:var(--slate);width:9px;height:9px}
+  .tlev:hover{outline:2px solid var(--txt);z-index:5}
+  .tltip{position:fixed;background:var(--slate);color:var(--ivory);border:1px solid var(--line2);border-radius:7px;padding:7px 10px;font-family:var(--mono);font-size:11px;max-width:280px;pointer-events:none;z-index:50;display:none;box-shadow:0 6px 24px rgba(20,20,19,.3)}
+  .tlaxis{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9.5px;color:var(--dim);margin-left:130px;padding-top:6px}
+  .tlkey{display:flex;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--mut);margin-top:12px}
+  .tlkey span{display:flex;align-items:center;gap:5px} .tlkey i{width:10px;height:10px;border-radius:50%;display:inline-block}
+  /* agents */
+  .agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+  .ag{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:12px 14px}
+  .ag.running{border-color:var(--clay);box-shadow:0 0 0 1px rgba(217,119,87,.3)}
+  .ag .top{display:flex;align-items:center;gap:8px;justify-content:space-between}
+  .ag .nm{font-family:var(--mono);font-size:12px;font-weight:700}
+  .ag .kind{font-family:var(--mono);font-size:9px;text-transform:uppercase;padding:1px 6px;border-radius:4px}
+  .kind.explore{background:var(--panel2);color:var(--mut)} .kind.fix{background:rgba(217,119,87,.16);color:#8A3E22} .kind.orchestrator{background:rgba(120,140,93,.2);color:#3F4F2A}
+  .ag .det{font-family:var(--mono);font-size:10.5px;color:var(--mut);margin-top:7px;line-height:1.6}
+  .ag .st2{font-family:var(--mono);font-size:9.5px;padding:1px 6px;border-radius:4px}
+  .st2.running{background:rgba(217,119,87,.18);color:#8A3E22} .st2.done{background:rgba(120,140,93,.2);color:#3F4F2A} .st2.failed{background:rgba(176,74,63,.16);color:#7E2F27}
+  /* tables */
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{text-align:left;padding:10px 12px;font-size:12.5px;border-bottom:1px solid var(--line)} tr:last-child td{border-bottom:none}
+  th{font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+  td.mono{font-family:var(--mono);font-size:11.5px}
+  .sev{font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:5px;font-weight:700}
+  .sev.high{background:rgba(176,74,63,.16);color:#7E2F27} .sev.med{background:rgba(184,137,47,.18);color:#7A5A16} .sev.low{background:var(--panel2);color:var(--mut)}
+  .badge{font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:5px}
+  .badge.open{background:rgba(184,137,47,.18);color:#7A5A16} .badge.closed{background:rgba(120,140,93,.2);color:#3F4F2A} .badge.fixing{background:rgba(217,119,87,.18);color:#8A3E22}
+  .log{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 0;max-height:420px;overflow-y:auto}
+  .log .row{display:flex;gap:12px;padding:7px 14px;font-size:12.5px;border-bottom:1px solid var(--line)} .log .row:last-child{border-bottom:none}
+  .log .t{font-family:var(--mono);color:var(--mut);flex-shrink:0} .log .row:first-child .t{color:var(--clay)}
+  .empty{color:var(--mut);font-size:12.5px;font-style:italic;padding:16px;text-align:center}
+  .filter{font-family:var(--mono);font-size:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:7px 11px;margin-bottom:12px;width:260px}
+  .filter::placeholder{color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1><span class="dot" id="dot"></span><span id="mission">QA run</span> <span class="verdict pending" id="verdict">PENDING</span></h1>
+      <div class="sub" id="phase">waiting for first state...</div>
+    </div>
+    <div>
+      <div class="updated">updated <b id="ago">-</b></div>
+      <div class="sub" id="run">-</div>
+    </div>
+  </header>
+
+  <div class="ckpt" id="ckpt" style="display:none">
+    <span><span class="k">checkpoint</span><b id="ckId">-</b></span>
+    <span><span class="k">watermark</span><b id="ckMark">-</b></span>
+    <span><span class="k">resume from</span><b id="ckResume">-</b></span>
+    <span id="ckNote" style="color:var(--mut)"></span>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Overall</div><div class="v accent" id="pct">0%</div><div class="progress"><div class="bar" id="bar" style="width:0%"></div></div></div>
+    <div class="stat"><div class="k">Features green</div><div class="v green" id="green">0 / 0</div></div>
+    <div class="stat"><div class="k">Defects open</div><div class="v red" id="defects">0</div></div>
+    <div class="stat"><div class="k">Areas done</div><div class="v" id="areasDone">0 / 0</div></div>
+    <div class="stat"><div class="k">Agents live</div><div class="v testing" id="agentsLive">0</div></div>
+    <div class="stat"><div class="k">Now</div><div class="v" id="now" style="font-size:12px">-</div></div>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <div class="tab active" data-pane="areas">Areas <span class="ct" id="tabAreas"></span></div>
+    <div class="tab" data-pane="features">Features <span class="ct" id="tabFeats"></span></div>
+    <div class="tab" data-pane="timeline">Timeline <span class="ct" id="tabTl"></span></div>
+    <div class="tab" data-pane="agents">Agents <span class="ct" id="tabAg"></span></div>
+    <div class="tab" data-pane="beads">Defects <span class="ct" id="tabBeads"></span></div>
+    <div class="tab" data-pane="activity">Activity</div>
+  </div>
+
+  <div class="pane active" id="pane-areas"><div class="areas" id="areas"></div></div>
+  <div class="pane" id="pane-features">
+    <input class="filter" id="featFilter" placeholder="filter features / role / status...">
+    <div id="featList"></div>
+  </div>
+  <div class="pane" id="pane-timeline">
+    <div class="tl" id="tl"></div><div class="tlaxis" id="tlaxis"></div>
+    <div class="tlkey">
+      <span><i style="background:var(--gray-700)"></i>start</span><span><i style="background:var(--amber)"></i>capture</span>
+      <span><i style="background:var(--red)"></i>defect</span><span><i style="background:var(--clay)"></i>fix</span>
+      <span><i style="background:#55683F"></i>commit</span><span><i style="background:var(--green)"></i>green</span>
+      <span><i style="background:var(--slate)"></i>checkpoint</span>
+    </div>
+  </div>
+  <div class="pane" id="pane-agents"><div class="agrid" id="agents"></div></div>
+  <div class="pane" id="pane-beads">
+    <table><thead><tr><th>id</th><th>title</th><th>area / feature</th><th>sev</th><th>status</th><th>fix</th></tr></thead><tbody id="beads"></tbody></table>
+  </div>
+  <div class="pane" id="pane-activity"><div class="log" id="log"></div></div>
+</div>
+<div class="tltip" id="tltip"></div>
+
+<script>
+/* ------------------------------------------------------------------
+   EMBEDDED_STATE: fictional sample data. Replace with the real run.
+   If a state.json is served next to this page, it overrides this.
+   ------------------------------------------------------------------ */
+const EMBEDDED_STATE={
+  "mission":"Acme Tasks: release 2.4 verification sweep",
+  "run_id":"qa-run-0001",
+  "updated_at":"2026-01-15T10:42:00Z",
+  "phase":"Phase 2 of 3: exercising write paths",
+  "overall_status":"red",
+  "current":{"area":"billing","feature":"billing-3","note":""},
+  "checkpoint":{"id":"ckpt-04","watermark":"billing-2","resumable_from":"billing-3","note":"safe to resume after the last green feature"},
+  "areas":[
+    {"id":"signin","name":"Sign-in","icon":"🔐","features":[
+      {"id":"signin-1","name":"Sign in with email and password","roles":["member","admin"],"surface":"/login","expected":"Valid credentials land on the home screen","status":"green","isWritePath":false,"oracle":{"provenance":"design","source":"Sign-in spec, section 2"},"screenshot":"https://example.com/evidence/signin-1.png","domAssert":"#home-heading is visible","observed":"Home screen shown after 1.2s","notes":""},
+      {"id":"signin-2","name":"Reject a wrong password","roles":["any"],"surface":"/login","expected":"Inline error, no session created","status":"green","isWritePath":false,"oracle":{"provenance":"code","source":"auth form validation"},"screenshot":"https://example.com/evidence/signin-2.png","domAssert":".form-error contains 'Incorrect password'","observed":"Inline error shown, stayed on /login","notes":""},
+      {"id":"signin-3","name":"Reset password by email","roles":["member"],"surface":"/forgot-password","expected":"Reset email is sent and the link works once","status":"green","isWritePath":true,"oracle":{"provenance":"design","source":"Sign-in spec, section 5"},"screenshot":"https://example.com/evidence/signin-3.png","observed":"Email received, link accepted once","dbAssert":"reset token row consumed","notes":""},
+      {"id":"signin-4","name":"Sign out from every device","roles":["member","admin"],"surface":"/settings/security","expected":"All other sessions end within a minute","status":"green","isWritePath":true,"oracle":{"provenance":"code","source":"session service"},"screenshot":"https://example.com/evidence/signin-4.png","observed":"Second browser was signed out in 8s","dbAssert":"0 active sessions for the test user","notes":""}
+    ]},
+    {"id":"profile","name":"Profile","icon":"👤","features":[
+      {"id":"profile-1","name":"Edit display name","roles":["member"],"surface":"/profile","expected":"New name shows in the header after save","status":"green","isWritePath":true,"oracle":{"provenance":"design","source":"Profile spec, section 1"},"screenshot":"https://example.com/evidence/profile-1.png","observed":"Header updated without reload","dbAssert":"display_name column updated","notes":""},
+      {"id":"profile-2","name":"Upload an avatar","roles":["member"],"surface":"/profile","expected":"Image under 5 MB is stored and shown","status":"red","isWritePath":true,"oracle":{"provenance":"design","source":"Profile spec, section 3"},"screenshot":"https://example.com/evidence/profile-2.png","observed":"Spinner never stops for PNG files","notes":"Open defect B-102"},
+      {"id":"profile-3","name":"Change notification preferences","roles":["member","guest"],"surface":"/profile/notifications","expected":"Toggles persist after reload","status":"testing","isWritePath":true,"oracle":{"provenance":"code","source":"preferences API"},"notes":""},
+      {"id":"profile-4","name":"Delete account","roles":["member"],"surface":"/profile/danger","expected":"Two-step confirm, then the account is removed","status":"pending","isWritePath":true,"oracle":{"provenance":"design","source":"Profile spec, section 6"},"notes":"Needs a throwaway user"}
+    ]},
+    {"id":"billing","name":"Billing","icon":"💳","features":[
+      {"id":"billing-1","name":"View current plan","roles":["admin"],"surface":"/billing","expected":"Plan name and renewal date are shown","status":"green","isWritePath":false,"oracle":{"provenance":"code","source":"billing summary endpoint"},"screenshot":"https://example.com/evidence/billing-1.png","domAssert":"#plan-name equals 'Team'","observed":"Team plan, renews on the 1st","notes":""},
+      {"id":"billing-2","name":"Download an invoice","roles":["admin"],"surface":"/billing/invoices","expected":"PDF downloads and the total matches the list","status":"green","isWritePath":false,"oracle":{"provenance":"design","source":"Billing spec, section 4"},"screenshot":"https://example.com/evidence/billing-2.png","recording":"https://example.com/evidence/billing-2.webm","observed":"PDF total matches the row","notes":""},
+      {"id":"billing-3","name":"Upgrade the plan","roles":["admin"],"surface":"/billing/upgrade","expected":"Test card succeeds and seats unlock","status":"testing","isWritePath":true,"oracle":{"provenance":"design","source":"Billing spec, section 2"},"notes":"Waiting on the sandbox webhook"},
+      {"id":"billing-4","name":"Cancel the subscription","roles":["admin"],"surface":"/billing/cancel","expected":"Access continues until the period ends","status":"pending","isWritePath":true,"oracle":{"provenance":"design","source":"Billing spec, section 7"},"notes":""},
+      {"id":"billing-5","name":"Update the payment card","roles":["admin"],"surface":"/billing/card","expected":"New card replaces the old one","status":"pending","isWritePath":true,"oracle":{"provenance":"code","source":"payment method service"},"notes":""}
+    ]}
+  ],
+  "agents":[
+    {"id":"agent-lead","name":"lead","kind":"orchestrator","area":"all","status":"running","started":"2026-01-15T09:30:00Z","tokens":182000},
+    {"id":"agent-explore-1","name":"explorer-1","kind":"explore","area":"billing","status":"running","started":"2026-01-15T10:20:00Z","tokens":64000},
+    {"id":"agent-fix-1","name":"fixer-1","kind":"fix","area":"profile","status":"done","started":"2026-01-15T10:05:00Z","ended":"2026-01-15T10:31:00Z","tokens":91000}
+  ],
+  "timeline":[
+    {"t":"2026-01-15T09:30:00Z","agent":"lead","kind":"start","area":"signin","msg":"Run started"},
+    {"t":"2026-01-15T09:48:00Z","agent":"lead","kind":"green","area":"signin","feature":"signin-4","msg":"Sign-in area complete"},
+    {"t":"2026-01-15T09:50:00Z","agent":"lead","kind":"checkpoint","area":"signin","msg":"Checkpoint ckpt-02 saved"},
+    {"t":"2026-01-15T10:05:00Z","agent":"fixer-1","kind":"start","area":"profile","msg":"Fixer picked up the avatar defect"},
+    {"t":"2026-01-15T10:12:00Z","agent":"lead","kind":"capture","area":"profile","feature":"profile-2","msg":"Screenshot of the endless spinner"},
+    {"t":"2026-01-15T10:14:00Z","agent":"lead","kind":"defect","area":"profile","feature":"profile-2","msg":"B-102 opened: avatar upload hangs"},
+    {"t":"2026-01-15T10:20:00Z","agent":"explorer-1","kind":"start","area":"billing","msg":"Explorer started on billing"},
+    {"t":"2026-01-15T10:27:00Z","agent":"fixer-1","kind":"fix","area":"profile","feature":"profile-2","msg":"Patch for B-102 ready for review"},
+    {"t":"2026-01-15T10:31:00Z","agent":"fixer-1","kind":"commit","area":"profile","feature":"profile-2","msg":"Commit c0ffee1 pushed"},
+    {"t":"2026-01-15T10:36:00Z","agent":"explorer-1","kind":"green","area":"billing","feature":"billing-2","msg":"Invoice download verified"},
+    {"t":"2026-01-15T10:40:00Z","agent":"lead","kind":"checkpoint","area":"billing","msg":"Checkpoint ckpt-04 saved"}
+  ],
+  "beads":[
+    {"id":"B-101","title":"Reset link can be used twice","area":"signin","feature":"signin-3","sev":"high","status":"closed","commit":"c0ffee0"},
+    {"id":"B-102","title":"Avatar upload hangs on PNG files","area":"profile","feature":"profile-2","sev":"med","status":"fixing"},
+    {"id":"B-103","title":"Invoice list shows the wrong currency symbol","area":"billing","feature":"billing-2","sev":"low","status":"open"}
+  ],
+  "commits":[
+    {"sha":"c0ffee0","bead":"B-101","msg":"fix(auth): consume the reset token on first use"},
+    {"sha":"c0ffee1","bead":"B-102","msg":"fix(profile): stream PNG uploads to storage"}
+  ],
+  "log":[
+    {"t":"09:30","m":"Run started: 3 areas, 13 features"},
+    {"t":"09:48","m":"Sign-in area finished: 4 of 4 green"},
+    {"t":"10:14","m":"B-101 closed; B-102 opened for the avatar upload"},
+    {"t":"10:31","m":"Fixer pushed c0ffee1 for B-102, waiting on re-verification"},
+    {"t":"10:36","m":"Invoice download verified with a recording"},
+    {"t":"10:42","m":"Now exercising the plan upgrade with a test card"}
+  ]
+};
+
+/* ------------------------------ renderer ------------------------------ */
+const ICO={pending:"·",testing:"◌",green:"✓",red:"✕",defect:"✕",blocked:"⚠"};
+const open=new Set(JSON.parse(localStorage.getItem('qa-dashboard-open')||'[]'));
+let STATE={};
+// EVIDENCE GATE: a green only COUNTS as green if it carries an artifact
+// (screenshot or domAssert) + observed, and, for write paths, a dbAssert,
+// and was not self-verified by its fixer. Un-evidenced greens render as
+// UNEVIDENCED and are excluded from every count.
+function evidenced(f){
+  if(f.status!=='green') return true; // gate applies to greens only
+  if(!(f.screenshot||f.domAssert)) return false;
+  if(!f.observed) return false;
+  if(f.isWritePath&&!f.dbAssert) return false;
+  if(f.fixedBy&&(!f.verifiedBy||f.verifiedBy===f.fixedBy)) return false;
+  return true;
+}
+function isGreen(f){return f.status==='green'&&evidenced(f);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// only http(s) and relative links are clickable; anything else renders inert
+function safeUrl(u){u=String(u==null?'':u);return /^(https?:\/\/|\.{0,2}\/|[\w.-]+\/)/i.test(u)&&!/^\s*javascript:/i.test(u)?u:'#';}
+function ago(iso){if(!iso)return'-';const s=Math.max(0,Math.floor((Date.now()-new Date(iso).getTime())/1000));if(s<60)return s+"s ago";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";return Math.floor(s/86400)+"d ago";}
+function hhmm(iso){try{return new Date(iso).toISOString().slice(11,19);}catch(e){return'';}}
+// "now" for durations and the timeline axis: the state's own clock, so a
+// frozen sample renders sensibly; a live state.json keeps updated_at moving.
+function stateNow(){const t=STATE.updated_at?new Date(STATE.updated_at).getTime():NaN;return isNaN(t)?Date.now():t;}
+
+// tabs
+document.getElementById('tabs').addEventListener('click',e=>{
+  const t=e.target.closest('.tab'); if(!t)return;
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.pane').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active'); document.getElementById('pane-'+t.dataset.pane).classList.add('active');
+});
+document.getElementById('featFilter').addEventListener('input',renderFeatures);
+
+function statusOf(a){
+  if(a.status) return a.status;
+  const f=a.features||[]; if(!f.length)return'pending';
+  if(f.some(x=>x.status==='defect'||x.status==='red'))return'red';
+  if(f.some(x=>x.status==='green'&&!evidenced(x)))return'partial'; // invalid greens block area-green
+  if(f.every(x=>isGreen(x)))return'green';
+  if(f.some(x=>x.status==='testing'))return'testing';
+  if(f.some(x=>isGreen(x)))return'partial';
+  return'pending';
+}
+function roleChips(roles){return (roles||[]).map(r=>'<span class="role '+esc(r)+'">'+esc(r)+'</span>').join('');}
+function featArts(f){
+  let h='';
+  if(f.screenshot)h+='<a class="art shot" href="'+esc(safeUrl(f.screenshot))+'" target="_blank" rel="noopener">▢ shot</a>';
+  if(f.recording)h+='<a class="art rec" href="'+esc(safeUrl(f.recording))+'" target="_blank" rel="noopener">▷ rec</a>';
+  if(f.bead)h+='<span class="art bead">⬡ '+esc(f.bead)+'</span>';
+  return h;
+}
+function featRow(f){
+  const inval=f.status==='green'&&!evidenced(f);
+  const st=inval?'blocked':(f.status||'pending');
+  const invalTag=inval?' <span class="pill red" title="green without required evidence, rejected by the gate">UNEVIDENCED</span>':'';
+  const ev=[];
+  if(f.domAssert)ev.push('<span class="art" title="'+esc(f.domAssert)+'">⌖ dom</span>');
+  if(f.dbAssert)ev.push('<span class="art" title="'+esc(f.dbAssert)+'">⛁ db</span>');
+  if(f.observed)ev.push('<span class="art" title="'+esc(f.observed)+'">👁 '+esc(String(f.observed).slice(0,40))+'</span>');
+  if(f.oracle&&f.oracle.provenance)ev.push('<span class="art" title="'+esc(f.oracle.source||'')+'">'+(f.oracle.provenance==='design'?'◆ design-oracle':'○ code-oracle')+'</span>');
+  return '<div class="feat"><div class="st '+esc(st)+'">'+(ICO[st]||'·')+'</div><div class="body">'+
+    '<div class="fn">'+esc(f.name)+'<span class="roles">'+roleChips(f.roles)+'</span>'+invalTag+'</div>'+
+    (f.surface?'<div class="meta">'+esc(f.surface)+(f.trigger?' · '+esc(f.trigger):'')+'</div>':'')+
+    (f.expected?'<div class="exp">expect: '+esc(f.expected)+'</div>':'')+
+    (f.notes?'<div class="exp" style="color:var(--mut)">› '+esc(f.notes)+'</div>':'')+
+    ((featArts(f)||ev.length)?'<div class="arts">'+featArts(f)+ev.join('')+'</div>':'')+
+    '</div></div>';
+}
+function renderAreas(){
+  const wrap=document.getElementById('areas'); wrap.innerHTML='';
+  (STATE.areas||[]).forEach(a=>{
+    const st=statusOf(a); const f=a.features||[];
+    const green=f.filter(x=>isGreen(x)).length; const tot=a.total||f.length;
+    const pct=tot?Math.round(green/tot*100):0;
+    const isOpen=open.has(a.id);
+    const div=document.createElement('div'); div.className='area '+st+(isOpen?' open':'');
+    div.innerHTML='<div class="head" data-area="'+esc(a.id)+'"><div class="ico">'+esc(a.icon||'◆')+'</div>'+
+      '<div class="nm">'+esc(a.name)+'</div><span class="pill '+esc(st)+'">'+esc(st)+'</span><span class="chev">▸</span></div>'+
+      '<div class="barwrap"><div class="cnt"><span>'+green+' / '+tot+' green</span><span>'+pct+'%</span></div>'+
+      '<div class="progress"><div class="bar" style="width:'+pct+'%"></div></div></div>'+
+      '<div class="feats">'+(f.length?f.map(featRow).join(''):'<div class="empty">no features enumerated</div>')+'</div>';
+    wrap.appendChild(div);
+  });
+  wrap.querySelectorAll('.head').forEach(h=>h.addEventListener('click',()=>{
+    const id=h.dataset.area; if(open.has(id))open.delete(id);else open.add(id);
+    localStorage.setItem('qa-dashboard-open',JSON.stringify([...open]));
+    h.parentElement.classList.toggle('open');
+  }));
+}
+function renderFeatures(){
+  const q=(document.getElementById('featFilter').value||'').toLowerCase();
+  const list=document.getElementById('featList'); list.innerHTML='';
+  let n=0;
+  (STATE.areas||[]).forEach(a=>{
+    const rows=(a.features||[]).filter(f=>{
+      const hay=(f.name+' '+(f.roles||[]).join(' ')+' '+(f.status||'')+' '+(f.surface||'')).toLowerCase();
+      return !q||hay.includes(q);
+    });
+    if(!rows.length)return;
+    const sec=document.createElement('div'); sec.style.marginBottom='14px';
+    sec.innerHTML='<div style="font-family:var(--mono);font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;margin:0 0 6px 2px">'+esc(a.icon||'◆')+' '+esc(a.name)+'</div>'+
+      '<div style="background:var(--panel);border:1px solid var(--line);border-radius:11px;overflow:hidden">'+rows.map(featRow).join('')+'</div>';
+    list.appendChild(sec); n+=rows.length;
+  });
+  if(!n)list.innerHTML='<div class="empty">no matching features</div>';
+}
+function renderTimeline(){
+  const tl=document.getElementById('tl'); const ax=document.getElementById('tlaxis');
+  const ev=(STATE.timeline||[]).filter(e=>e.t); tl.innerHTML='';
+  if(!ev.length){tl.innerHTML='<div class="empty">no timeline events yet</div>';ax.innerHTML='';return;}
+  const ts=ev.map(e=>new Date(e.t).getTime()); const t0=Math.min(...ts); const t1=Math.max(...ts,stateNow()); const span=Math.max(1,t1-t0);
+  const lanes={}; ev.forEach(e=>{const k=e.agent||'system';(lanes[k]=lanes[k]||[]).push(e);});
+  Object.keys(lanes).forEach(k=>{
+    const lane=document.createElement('div'); lane.className='tllane';
+    let track='<div class="tltrack">';
+    lanes[k].forEach(e=>{
+      const x=((new Date(e.t).getTime()-t0)/span*100);
+      track+='<div class="tlev '+esc(e.kind||'start')+'" style="left:'+x.toFixed(2)+'%" data-tip="'+esc(hhmm(e.t)+' · '+(e.kind||'')+' · '+(e.area||'')+(e.feature?'/'+e.feature:'')+' : '+(e.msg||''))+'"></div>';
+    });
+    track+='</div>';
+    lane.innerHTML='<div class="tllabel">'+esc(k)+'</div>'+track;
+    tl.appendChild(lane);
+  });
+  ax.innerHTML='<span>'+hhmm(new Date(t0).toISOString())+'</span><span>'+hhmm(new Date(t0+span/2).toISOString())+'</span><span>'+hhmm(new Date(t1).toISOString())+'</span>';
+  const tip=document.getElementById('tltip');
+  tl.querySelectorAll('.tlev').forEach(d=>{
+    d.addEventListener('mousemove',ev2=>{tip.style.display='block';tip.style.left=(ev2.clientX+12)+'px';tip.style.top=(ev2.clientY+12)+'px';tip.textContent=d.dataset.tip;});
+    d.addEventListener('mouseleave',()=>{tip.style.display='none';});
+  });
+}
+function renderAgents(){
+  const wrap=document.getElementById('agents'); wrap.innerHTML='';
+  const ags=STATE.agents||[];
+  if(!ags.length){wrap.innerHTML='<div class="empty">no agents registered yet</div>';return;}
+  ags.forEach(a=>{
+    const dur=a.started?Math.round(((a.ended?new Date(a.ended).getTime():stateNow())-new Date(a.started).getTime())/1000):0;
+    const div=document.createElement('div'); div.className='ag '+esc(a.status||'');
+    div.innerHTML='<div class="top"><span class="nm">'+esc(a.name||a.id)+'</span><span class="kind '+esc(a.kind||'explore')+'">'+esc(a.kind||'explore')+'</span></div>'+
+      '<div class="det">area: '+esc(a.area||'-')+'<br>'+(dur>0?(dur>=60?Math.floor(dur/60)+'m'+(dur%60)+'s':dur+'s'):'-')+(a.tokens?' · '+(a.tokens/1000).toFixed(0)+'k tok':'')+'</div>'+
+      '<div style="margin-top:8px"><span class="st2 '+esc(a.status||'running')+'">'+esc(a.status||'running')+'</span></div>';
+    wrap.appendChild(div);
+  });
+}
+function renderBeads(){
+  const b=document.getElementById('beads'); b.innerHTML='';
+  const bd=STATE.beads||[];
+  if(!bd.length){b.innerHTML='<tr><td colspan="6" class="empty">no defects, clean so far</td></tr>';return;}
+  bd.forEach(x=>{
+    // fix column: the bead's own commit, else the commits[] entry that names this bead
+    const c=(STATE.commits||[]).find(k=>k.bead===x.id);
+    const fix=x.commit||(c?c.sha:'');
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td class="mono">'+esc(x.id)+'</td><td>'+esc(x.title)+'</td><td class="mono">'+esc(x.area||'')+(x.feature?' / '+esc(x.feature):'')+'</td>'+
+      '<td><span class="sev '+esc(x.sev||'low')+'">'+esc((x.sev||'low').toUpperCase())+'</span></td>'+
+      '<td><span class="badge '+esc(x.status||'open')+'">'+esc(x.status||'open')+'</span></td>'+
+      '<td class="mono" title="'+esc(c?c.msg:'')+'">'+esc(fix)+'</td>';
+    b.appendChild(tr);
+  });
+}
+function renderLog(){
+  const lg=document.getElementById('log'); lg.innerHTML='';
+  const l=STATE.log||[]; if(!l.length){lg.innerHTML='<div class="empty">no activity yet</div>';return;}
+  l.slice().reverse().forEach(x=>{const r=document.createElement('div');r.className='row';r.innerHTML='<span class="t">'+esc(x.t)+'</span><span>'+esc(x.m)+'</span>';lg.appendChild(r);});
+}
+function counts(){
+  let green=0,tot=0,def=0,inval=0;
+  (STATE.areas||[]).forEach(a=>{(a.features||[]).forEach(f=>{tot++;if(isGreen(f))green++;if(f.status==='green'&&!evidenced(f))inval++;if(f.status==='defect'||f.status==='red')def++;});});
+  const openBeads=(STATE.beads||[]).filter(b=>b.status!=='closed').length;
+  const areasDone=(STATE.areas||[]).filter(a=>statusOf(a)==='green').length;
+  const live=(STATE.agents||[]).filter(a=>a.status==='running').length;
+  return {green,tot,def:Math.max(def,openBeads)+inval,areasDone,areasTotal:(STATE.areas||[]).length,live,inval};
+}
+// live mode: a state.json served next to this page wins; otherwise the
+// embedded sample (file:// pages and servers without a state.json land here)
+async function loadState(){
+  try{
+    const r=await fetch('./state.json',{cache:'no-store'});
+    if(r.ok) return await r.json();
+  }catch(e){}
+  return EMBEDDED_STATE;
+}
+async function tick(){
+  try{
+    STATE=await loadState();
+    document.getElementById('mission').textContent=STATE.mission||'QA run';
+    document.getElementById('phase').textContent=STATE.phase||'';
+    document.getElementById('run').textContent=STATE.run_id||'';
+    document.getElementById('ago').textContent=ago(STATE.updated_at);
+    const v=STATE.overall_status||'pending'; const vd=document.getElementById('verdict');
+    vd.className='verdict '+v; vd.textContent={green:'ALL GREEN',red:'DEFECTS',testing:'TESTING',pending:'PENDING'}[v]||v.toUpperCase();
+    document.getElementById('dot').style.background='var(--'+(v==='red'?'red':v==='green'?'green':v==='testing'?'testing':'dim')+')';
+    const cur=STATE.current||{};
+    document.getElementById('now').textContent=(cur.area||'')+(cur.feature?' / '+cur.feature:(cur.note?' / '+cur.note:''))||'-';
+    const c=counts();
+    const pct=c.tot?Math.round(c.green/c.tot*100):0;
+    document.getElementById('pct').textContent=pct+'%'; document.getElementById('bar').style.width=pct+'%';
+    document.getElementById('green').textContent=c.green+' / '+c.tot;
+    document.getElementById('defects').textContent=c.def;
+    document.getElementById('areasDone').textContent=c.areasDone+' / '+c.areasTotal;
+    document.getElementById('agentsLive').textContent=c.live;
+    // checkpoint
+    const ck=STATE.checkpoint;
+    if(ck){document.getElementById('ckpt').style.display='flex';
+      document.getElementById('ckId').textContent=ck.id||'-';
+      document.getElementById('ckMark').textContent=ck.watermark||'-';
+      document.getElementById('ckResume').textContent=ck.resumable_from||ck.watermark||'-';
+      document.getElementById('ckNote').textContent=ck.note||'';}
+    // tab counts
+    document.getElementById('tabAreas').textContent=c.areasTotal;
+    document.getElementById('tabFeats').textContent=c.tot;
+    document.getElementById('tabTl').textContent=(STATE.timeline||[]).length;
+    document.getElementById('tabAg').textContent=(STATE.agents||[]).length;
+    document.getElementById('tabBeads').textContent=(STATE.beads||[]).length;
+    renderAreas(); renderFeatures(); renderTimeline(); renderAgents(); renderBeads(); renderLog();
+  }catch(e){ document.getElementById('ago').textContent='(load error, retrying)'; }
+}
+tick(); setInterval(tick,4000);
+</script>
+</body>
+</html>

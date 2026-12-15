@@ -2,7 +2,7 @@
 name: explain-to-me
 description: |
   Produce a self-contained, richly styled HTML explainer for any topic the
-  user asks about. Picks the best-fit template from a bundled set of 22
+  user asks about. Picks the best-fit template from a bundled set of 23
   visual patterns (feature or concept explainer, module map, PR review,
   ADR, options paper, system diagram, flowchart, status report, slide
   deck, prototype, editor), fills it with real content, augments it with
@@ -50,6 +50,7 @@ add interview-style questions that record answers server-side — see
 |---|---|---|
 | Architecture / design decision with options + rationale | `21-adr.html` | ★ |
 | Options paper / trade-off analysis (no decision yet) | `22-options-paper.html` | ★ |
+| Live QA / verification run with areas, per-feature checks, evidence and defect ledger | `23-qa-dashboard.html` | ★ |
 | Implementation plan with milestones + diagrams | `16-implementation-plan.html` | ★ |
 | Pipeline / process flowchart | `13-flowchart-diagram.html` | ★ |
 | Mental model of an unfamiliar repo/module | `04-code-understanding.html` | ★ |
