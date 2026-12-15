@@ -15,8 +15,8 @@
 | "Diagram a pipeline / flowchart" | `13-flowchart-diagram.html` | ★ |
 | "Map this unfamiliar repo / module" | `04-code-understanding.html` | ★ |
 | "Inline SVG figures for a blog post" | `10-svg-illustrations.html` | ★ |
-| "Teach me concept Y" — pure idea, want to play with it | `15-research-concept-explainer.html` | ★ |
-| "Explain how X works" — feature in an existing codebase | `14-research-feature-explainer.html` | |
+| "Teach me concept Y" - pure idea, want to play with it | `15-research-concept-explainer.html` | ★ |
+| "Explain how X works" - feature in an existing codebase | `14-research-feature-explainer.html` | |
 | "Walk me through this PR" | `03-code-review-pr.html` (reviewer) · `17-pr-writeup.html` (author) | |
 | "Compare N code approaches" | `01-exploration-code-approaches.html` | |
 | "N visual directions compared" | `02-exploration-visual-designs.html` | ★ |
@@ -35,44 +35,44 @@
 
 ### Decision templates (bespoke)
 
-- **`21-adr.html`** — "ADR-0023 — Move session state to event-sourced store"
+- **`21-adr.html`** - "ADR-0023 - Move session state to event-sourced store"
   - Status badge (Accepted/Proposed/Superseded), context with forces diagram, 3-column options grid with mini-architecture SVGs + pros/cons + score bars, highlighted decision callout (round seal), large resulting-architecture system diagram, consequences split (positive/negative/neutral), supersession lineage timeline, references.
   - Use for *any decision with options + chosen path + rationale*. Architecture, infra, library choice, design pattern.
   - Augment the resulting-architecture SVG via `/fireworks-tech-graph` when the system is non-trivial.
 
-- **`22-options-paper.html`** — "Real-time delivery for live updates"
+- **`22-options-paper.html`** - "Real-time delivery for live updates"
   - Draft status badge, problem statement, weighted evaluation criteria with visual weight bars, 4-card options grid with per-criterion score bars and weighted totals, heatmap comparison matrix (criteria × options, color-graded cells), trade-off radar chart (SVG hexagon, 4 overlaid polygons), tentative ranking strip, open-questions cards with owners.
   - Use for *trade-off analysis where the decision hasn't been made yet*. Vendor selection, architecture exploration, infrastructure choices.
-  - The radar polygons in the template are illustrative — recompute them from real scores when filling in content. Each axis runs 0–5 from centre to edge.
+  - The radar polygons in the template are illustrative - recompute them from real scores when filling in content. Each axis runs 0–5 from centre to edge.
 
 ### Explainers
 
-- **`14-research-feature-explainer.html`** — "How rate limiting works in acme/api"
+- **`14-research-feature-explainer.html`** - "How rate limiting works in acme/api"
   - Two-column layout: sticky left nav with section links + cited file paths; right column with TL;DR card, collapsible `<details>` steps, tabbed code blocks, FAQ.
   - Use when the topic is a *concrete feature in a codebase* and you want the reader to jump to file paths.
   - Interactive: tab switching for code samples; details/summary toggles.
 
-- **`15-research-concept-explainer.html`** — "Consistent hashing — an interactive explainer"
+- **`15-research-concept-explainer.html`** - "Consistent hashing - an interactive explainer"
   - One-column main + right sidebar glossary. Inline SVG demo with sliders, live-updating readout, hover-linked `<span class="term">` glossary.
   - Use when the topic is *a concept* (algorithm, protocol, idea) where reader benefits from manipulating parameters live.
 
 ### Code & repo
 
-- **`04-code-understanding.html`** — "How authentication flows through acme/web"
+- **`04-code-understanding.html`** - "How authentication flows through acme/web"
   - Box-and-arrow module map; hot path highlighted; click a node to reveal source pointer.
   - Use when reader is *new to a codebase* and needs the mental model first. Augment with `/fireworks-tech-graph` for a richer system map.
 
-- **`03-code-review-pr.html`** — diff with margin notes, severity tags, jump links. Reviewer perspective.
-- **`17-pr-writeup.html`** — motivation, before/after, file-by-file tour. Author perspective.
-- **`01-exploration-code-approaches.html`** — three approaches side-by-side, trade-offs inline. Static.
+- **`03-code-review-pr.html`** - diff with margin notes, severity tags, jump links. Reviewer perspective.
+- **`17-pr-writeup.html`** - motivation, before/after, file-by-file tour. Author perspective.
+- **`01-exploration-code-approaches.html`** - three approaches side-by-side, trade-offs inline. Static.
 
 ### Design
 
-- **`02-exploration-visual-designs.html`** — four visual directions for the same empty state. Toggle to compare.
-- **`05-design-system.html`** — colour swatches, type scale, spacing tokens. Static reference.
-- **`06-component-variants.html`** — every size/state/intent of one component on a single sheet. Toggleable.
-- **`07-prototype-animation.html`** — single transition in isolation with duration/easing sliders.
-- **`08-prototype-interaction.html`** — four linked screens, click through to feel the flow.
+- **`02-exploration-visual-designs.html`** - four visual directions for the same empty state. Toggle to compare.
+- **`05-design-system.html`** - colour swatches, type scale, spacing tokens. Static reference.
+- **`06-component-variants.html`** - every size/state/intent of one component on a single sheet. Toggleable.
+- **`07-prototype-animation.html`** - single transition in isolation with duration/easing sliders.
+- **`08-prototype-interaction.html`** - four linked screens, click through to feel the flow.
 
 ### Reports & timelines
 
@@ -93,26 +93,26 @@
     - `log[]`: `t` (display time such as `10:42`), `m` (message).
   - The sample data is fictional ("Acme Tasks", sign-in / profile / billing). Replace every name, id, link and message with the real run; do not leave sample entries in.
 
-- **`16-implementation-plan.html`** — milestones, data-flow diagrams, mockups, risk matrix. Visual-heavy, long-form.
-- **`11-status-report.html`** — shipped/slipped + small chart. Skimmable.
-- **`12-incident-report.html`** — minute-by-minute timeline, log excerpts, follow-up checklist.
+- **`16-implementation-plan.html`** - milestones, data-flow diagrams, mockups, risk matrix. Visual-heavy, long-form.
+- **`11-status-report.html`** - shipped/slipped + small chart. Skimmable.
+- **`12-incident-report.html`** - minute-by-minute timeline, log excerpts, follow-up checklist.
 
 ### Figures & decks
 
-- **`10-svg-illustrations.html`** — inline SVG diagram sheet ready to drop into a blog post.
-- **`13-flowchart-diagram.html`** — pipeline drawn as a flowchart; click any step to see what runs. Augment with `/fireworks-tech-graph`.
-- **`09-slide-deck.html`** — slides as one HTML file, arrow-key navigation, no build step.
+- **`10-svg-illustrations.html`** - inline SVG diagram sheet ready to drop into a blog post.
+- **`13-flowchart-diagram.html`** - pipeline drawn as a flowchart; click any step to see what runs. Augment with `/fireworks-tech-graph`.
+- **`09-slide-deck.html`** - slides as one HTML file, arrow-key navigation, no build step.
 
 ### Editors (interactive tools)
 
-- **`18-editor-triage-board.html`** — drag-and-drop tickets, markdown export.
-- **`19-editor-feature-flags.html`** — toggles grouped by area, dependency warnings.
-- **`20-editor-prompt-tuner.html`** — editable template + variable slots, samples re-render live.
+- **`18-editor-triage-board.html`** - drag-and-drop tickets, markdown export.
+- **`19-editor-feature-flags.html`** - toggles grouped by area, dependency warnings.
+- **`20-editor-prompt-tuner.html`** - editable template + variable slots, samples re-render live.
 
 ## Customisation rules
 
 1. **Keep the palette.** All 23 already use Claude's brand tokens. Don't change them unless the user explicitly asks.
-2. **Replace placeholder content, not structure.** Strings like "acme/api", "ADR-0023", "PR #247", "rate limiting", scores, weights — swap for the user's real topic.
+2. **Replace placeholder content, not structure.** Strings like "acme/api", "ADR-0023", "PR #247", "rate limiting", scores, weights - swap for the user's real topic.
 3. **Update `<title>` and the H1 eyebrow/heading** to match the new topic.
 4. **Inject the Claude theme overlay** (`scripts/inject_theme.py`) after rendering.
 5. **Strip example file paths and cited fixtures** that don't apply to the new topic. Don't invent fake file paths to fill the nav rail; drop the rail instead.
@@ -122,7 +122,7 @@
 
 ## Anti-patterns
 
-- Don't merge multiple templates into one file — pick one.
+- Don't merge multiple templates into one file - pick one.
 - Don't strip the inline `<style>` to "modernise" with Tailwind. The templates work *because* the CSS is self-contained.
 - Don't add framework dependencies (React, Vue). Single-file HTML is the point.
 - Don't replace inline SVG with `<img>`. The SVGs are tweakable on purpose.
