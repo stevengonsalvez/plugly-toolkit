@@ -177,5 +177,24 @@ if [ -w "$F.lock" ]; then echo "SKIP the unwritable stale lock case: this user c
 fi
 chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
+# a live pid this user may not signal (kill -0 fails with EPERM; pid 1 here) is running, wherever lock() meets it: as the holder,
+# as the breaker that left an aside file, and as the pid a breaker finds aside after a fresh lock took a stale one's place
+if kill -0 1 2>/dev/null || ! { kill -0 1 2>&1 || :; } | grep -qi 'not permitted'; then echo "SKIP the other-user pid cases: kill -0 1 does not fail with EPERM here"; else
+  mkdir "$F.lock"; printf '1\n' > "$F.lock/pid"
+  ERR8="$(timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.other1 1 2>&1 >/dev/null)"; A=$?
+  check "a live holder owned by another user keeps its lock, and the write is refused after the tries as running (exit 1)" '[ "$A" = 1 ] && grep -q "pid 1, which is running" <<<"$ERR8" && [ "$(cat "$F.lock/pid" 2>/dev/null)" = 1 ] && [ -z "$(ls -A "$F.lock" | grep -vx pid)" ]'
+  rm -rf "${F:?}.lock"
+  DO8="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO8" > "$F.lock/pid.stale.1.7"
+  ERR8="$(timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.other2 1 2>&1 >/dev/null)"; A=$?
+  check "...an aside file whose breaker is another user's live pid is left alone, and the write is refused (exit 1)" '[ "$A" = 1 ] && [ -f "$F.lock/pid.stale.1.7" ] && [ ! -e "$F.lock/pid" ]'
+  rm -rf "${F:?}.lock"
+  DO8="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$DO8" > "$F.lock/pid"; G8="$ROOT/g-eperm"
+  CM_TEST=1 CM_STATE_GATE_STALE="$G8" CM_STATE_LOCK_TRIES=3 timeout 60 "$S" set pins.other3 1 >/dev/null 2>&1 & W8=$!
+  waitfor "$G8.ready"; RG=$?
+  rm -f "$F.lock/pid"; printf '1\n' > "$F.lock/pid"; : > "$G8.go"; wait "$W8"; A=$?
+  check "...and a breaker that finds another user's live pid aside puts it back, and its write is refused (exit 1)" '[ "$RG" = 0 ] && [ "$A" = 1 ] && [ "$(cat "$F.lock/pid" 2>/dev/null)" = 1 ] && [ -z "$(ls -A "$F.lock" | grep -vx pid)" ]'
+  rm -rf "${F:?}.lock"
+fi
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
