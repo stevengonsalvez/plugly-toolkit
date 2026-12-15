@@ -49,6 +49,7 @@ PR="${1:-}"; HEAD="${2:-}"; DRY=0
 [ "${3:-}" = --dry-run ] && DRY=1
 [[ "$PR" =~ ^[1-9][0-9]{0,9}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] && { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$DRY" = 1 ]; }; } \
   || { cm_warn "usage: merge.sh <pr> <40-hex head sha> [--dry-run]"; exit 2; }
+declare -F cm_pid_alive >/dev/null || { echo "REFUSED #$PR: lib.sh has no cm_pid_alive: it is older than merge.sh, and a held lock could be named gone; install the lib.sh that came with it"; exit 1; }
 [ "${CM_CFG_BROKEN:-0}" -eq 0 ] || { echo "REFUSED #$PR: config unreadable"; exit 1; }
 [[ "$CM_ORG" =~ ^[A-Za-z0-9._-]+$ && "$CM_REPO" =~ ^[A-Za-z0-9._-]+$ && "$CM_ORG" != *..* && "$CM_REPO" != *..* && "$CM_ORG" != . && "$CM_REPO" != . ]] || { echo "REFUSED #$PR: org or repo is not a plain name"; exit 1; }
 fill() { local c="$1"; c="${c//\{pr\}/$PR}"; c="${c//\{head\}/$HEAD}"; c="${c//\{org\}/$CM_ORG}"; c="${c//\{repo\}/$CM_REPO}"; printf '%s' "$c"; }
@@ -115,7 +116,7 @@ mkdir -p "$CM_HOME" 2>/dev/null
 if ln -s -- "$$" "$LOCK" 2>/dev/null; then trap '[ "$(readlink -- "$LOCK" 2>/dev/null)" != "$$" ] || rm -f -- "$LOCK"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM HUP
 else
   holder="$(readlink -- "$LOCK" 2>/dev/null)"
-  if [[ "$holder" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder" 2>/dev/null && ! { kill -0 "$holder" 2>&1 || :; } | grep -qi 'not permitted'; then  # || : so pipefail leaves the verdict to grep
+  if [[ "$holder" =~ ^[1-9][0-9]*$ ]] && ! cm_pid_alive "$holder"; then
     echo "REFUSED #$PR: $LOCK is held by pid $holder, which is gone: if no merge.sh runs, remove it by hand"
   else echo "REFUSED #$PR: another merge.sh for this PR holds $LOCK (pid ${holder:-unknown})"; fi
   exit 1

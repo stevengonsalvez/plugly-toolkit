@@ -19,7 +19,8 @@
 # Reads and writes of the file run under a lock: the directory `<state file>.lock`, built with its `pid` file inside and renamed into
 # place in one step, so it is never empty while held. A lock whose pid is no longer running is broken by renaming its pid file aside
 # inside it and reading that pid again (a live one that took its place is put back); a pid left aside by a breaker that died is put back
-# once that breaker is gone; one held by a live process is waited for and then refused, naming the lock path.
+# once that breaker is gone; one held by a live process is waited for and then refused, naming the lock path. A live pid of
+# another user counts as live, and so does a pid recycled after its owner died: a person removes such a lock.
 #
 # Exit: 0 a round was recorded or already was, or the count was read; 1 refused: the cap is reached and this head is a new round
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
@@ -30,6 +31,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
 die() { printf 'review-round: %s\n' "$1" >&2; exit "${2:-1}"; }
+declare -F cm_pid_alive >/dev/null || die "lib.sh has no cm_pid_alive: it is older than this script, and a live lock could be read as dead; install the lib.sh that came with it" 1
 command -v jq >/dev/null 2>&1 || die "missing dependency: jq" 1
 case "${1:-}" in -h|--help) sed -n '2,30p' "$0"; exit 0 ;; esac
 pos=(); roundn=""; reset=0
@@ -93,9 +95,6 @@ take() {
   rm -f "$prep/pid" "$LOCKDIR/${prep##*/}/pid" 2>/dev/null; rmdir "$prep" "$LOCKDIR/${prep##*/}" 2>/dev/null
   return 1
 }
-# alive: a pid that kill -0 may signal, or one it may not (EPERM: running, owned by another user). The || : keeps
-# pipefail from failing the pipe on kill's own status, so grep alone decides.
-alive() { kill -0 "$1" 2>/dev/null || { kill -0 "$1" 2>&1 || :; } | grep -qi 'not permitted'; }
 # break_stale: the owner is dead. Rename the lock's pid file ASIDE, inside the lock (only one start can win that rename), then read
 # the pid again in what was renamed: if it is alive after all (a fresh lock took the old one's place between our read and our
 # rename) put it back. The lock folder itself never moves and is never empty meanwhile, so no other start can take it while a live
@@ -107,7 +106,7 @@ break_stale() {
   mv -- "$LOCKDIR/pid" "$aside" 2>/dev/null || return 1   # 1 = nothing moved (a folder that cannot be written, or another breaker won)
   gate "${CM_REVIEW_GATE_BROKEN:-}"
   p2="$(head -n 1 "$aside" 2>/dev/null)"
-  if [[ $p2 =~ ^[0-9]+$ ]] && alive "$p2"; then mv -- "$aside" "$LOCKDIR/pid" 2>/dev/null || true; return 0; fi
+  if [[ $p2 =~ ^[0-9]+$ ]] && cm_pid_alive "$p2"; then mv -- "$aside" "$LOCKDIR/pid" 2>/dev/null || true; return 0; fi
   rm -f "$aside" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null
   return 0
 }
@@ -123,7 +122,7 @@ heal_aside() {
     [ -f "$f" ] || continue
     b="${f##*/pid.stale.}"; b="${b%%.*}"
     [[ $b =~ ^[0-9]+$ ]] || continue
-    ! alive "$b" || continue
+    ! cm_pid_alive "$b" || continue
     [ -e "$LOCKDIR/pid" ] || mv -- "$f" "$LOCKDIR/pid" 2>/dev/null
     [ ! -s "$LOCKDIR/pid" ] || return 0
   done
@@ -136,10 +135,10 @@ lock() {
   while ! take; do
     holder="$(head -n 1 "$LOCKDIR/pid" 2>/dev/null)"
     # a lock whose recorded pid is no longer running was left by a start that died
-    if [[ $holder =~ ^[0-9]+$ ]] && ! alive "$holder"; then gate "${CM_REVIEW_GATE_STALE:-}"; break_stale && continue; fi   # a break that moved nothing counts as a try (#325)
+    if [[ $holder =~ ^[0-9]+$ ]] && ! cm_pid_alive "$holder"; then gate "${CM_REVIEW_GATE_STALE:-}"; break_stale && continue; fi   # a break that moved nothing counts as a try (#325)
     if [ -z "$holder" ] && heal_aside; then continue; fi
     n=$((n + 1))
-    [ "$n" -le "$LOCK_TRIES" ] || die "the review state is locked: $LOCKDIR is held by $([ -n "$holder" ] && { alive "$holder" && echo "pid $holder, which is running" || echo "pid $holder, which is not running and could not be cleared"; } || echo "an unknown start"); if it is a leftover remove that directory" 1
+    [ "$n" -le "$LOCK_TRIES" ] || die "the review state is locked: $LOCKDIR is held by $([ -n "$holder" ] && { cm_pid_alive "$holder" && echo "pid $holder, which is running" || echo "pid $holder, which is not running and could not be cleared"; } || echo "an unknown start"); if it is a leftover remove that directory" 1
     sleep 0.1
   done
   trap release EXIT
