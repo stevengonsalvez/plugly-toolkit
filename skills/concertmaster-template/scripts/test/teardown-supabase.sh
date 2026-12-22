@@ -51,7 +51,8 @@ mkwt() {
 
 cat > "$ROOT/bin/gh" <<G
 #!/usr/bin/env bash
-echo '[{"number":1,"state":"MERGED","headRefOid":"$SHA"}]'
+h="\$(git -C "\${STUB_PATH:-.}" rev-parse HEAD 2>/dev/null)" || h="$SHA"
+echo "[{\"number\":1,\"state\":\"MERGED\",\"headRefOid\":\"\$h\"}]"
 G
 # plugly: one row for the worktree under test, plus STUB_PS_EXTRA (a JSON array of more rows).
 # worktree list answers the lead's comment from STUB_LIST. worktree rm is logged (ordering) and a no-op.

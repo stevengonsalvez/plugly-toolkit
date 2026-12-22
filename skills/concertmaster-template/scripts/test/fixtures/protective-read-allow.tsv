@@ -3,6 +3,13 @@
 #   program   literal text the line contains   reason
 # The scan fails on any other such line, and on a row here that no line matches any more (stale).
 ask-deny.sh	if ((.issue // null) | type) != "number" then "no issue to record a verdict on"	the read is the type test itself: an issue that is not a number is refused as having no issue to record a verdict on
+auto-reap.sh	wn: ($ws | length), anyrow: ($any | length), wid: ($ws[0].key // ""), standing: $ws[0].value.standing,	copies the ledger standing value untouched into the candidate row; lane() refuses anything that is not exactly false
+auto-reap.sh	wstate: ($ws[0].value.state // ""), sid:	copies the ledger state into the candidate row; lane() holds parked, blocked-on-owner and a non-string state
+auto-reap.sh	chost: ($i.host | canon), path: $i.path, cls: $i.class, pr: ($i.pr.state // "" | S)	a PR state of a classify row, not a worker state
+auto-reap.sh	standing="$(jq -r '.standing' <<<"$j")"	reads back the standing value copied into the candidate row; compared with exactly false before anything is done
+auto-reap.sh	select(.value.standing == true and (.value.state // "") != "asleep"	finds standing leads with an epic for the lead-done row: standing is matched with exactly true, an asleep lead is skipped by an exact match only; the script never acts on a lead
+auto-reap.sh	elif ($i.pr.state // "") != "MERGED" then	a PR state, not a worker state
+auto-reap.sh	[.agents[] | (.state // "")	an agent state of a Plugly row matched exactly against the working set to decide busy; anything unknown reads as not matching here but the row must first pass the type check, and an unreadable row is never quiet
 boot-sweep.sh	(.state // "") == "asleep")) | (.path // .worktree // .worktreePath // empty)	builds the exact-asleep exemption list only: a row is skipped from the nudge when its state is exactly asleep; a row of any other state is not exempted here, and the standing rows to nudge come from STANDING (BS_OK: standing exactly true, a known state that is not asleep)
 capacity-check.sh	((.pr.state // "") | ascii_upcase) == "OPEN"	a PR state, not a worker state
 clock-check.sh	state // "unknown" | tostring	prints the worker state as text for the deploy-worker line, display only
@@ -43,6 +50,11 @@ lane-health.sh	($p.pane.state // "unread") == "unread"	a pane state, not a worke
 lane-health.sh	(.state // "" | IN("retired", "done", "teardown"))	reads the normalized row state
 lane-health.sh	select((.value.state // "running") | cm_state_dead | not)	a null, false or garbled state reads as running through the default, and cm_state_dead then says not dead: the row is kept (the protective direction); this read only decides dead or not dead
 lane-health.sh	cm_ledger_write '.workers[$id] |= (. + {state: "asleep", asleepAt: $now, asleepFrom: (if (.state // "running") == "asleep" then (.asleepFrom // "running") else (.state // "running") end)	the sleep write: the row is set to state asleep whatever it was; the previous state is only recorded in asleepFrom, so a garbled previous state cannot lift or add a hold
+lane-sweep.sh	($L.queue.items // [])[]? | select(type == "object" and ((.state // "") | IN("queued", "granted")))	a queue item state matched exactly against queued and granted, read only
+lane-sweep.sh	($wr.value.state // "" | S | lc) as $st	the worker state is lower-cased and matched exactly against parked and blocked-on-owner to decide keep; an unknown state is never a reason to act
+lane-sweep.sh	(($i.pr.state // "" | S) == "OPEN") as $openpr	a PR state, not a worker state
+lane-sweep.sh	($i.pr.state // "" | S) | IN("MERGED", "CLOSED")	a PR state, not a worker state
+lane-sweep.sh	(.issue // "?") | safe)	prints a queue item for the report; display only
 lane-wake-check.sh	((.state // "") | IN("queued", "granted"))	a queue item state, not a worker state: only an exact queued or granted item counts as work waiting (the same set stall.sh uses); the script only reports
 ledger-rebuild.sh	select((.value.state // "") | IN("gone", "repurposed") | not)	the rebuild matches discovered worktrees to ledger rows already held: a row stays matched (keeps its key, so no duplicate is made) unless its state is exactly gone or repurposed; a garbled state keeps the row
 ledger-rebuild.sh	(($W[$o.lead].state // "") | IN("gone", "repurposed")) | not)	the existing lane lead is kept unless its worker row is exactly gone or repurposed; a garbled state keeps the lead (the rebuild does not replace what it cannot read as dead)
@@ -64,3 +76,5 @@ stall.sh	($fz.state // "") == "on"	after the typed check above: state is exactly
 stall.sh	($i.pr.state // "") == "OPEN"	a PR state, not a worker state
 stall.sh	if type == "string" and test("^[0-9]+$") then "ledger: .freeze.ttl	the message text of the typed ttl check
 stall.sh	then "ledger: .freeze is not an object with state on or off"	the message text of the typed ledger freeze check (state is checked on the same line); seam covered
+auto-reap.sh	elif $live[0].value.standing != false then	reads the ledger row again right before a close or removal: anything but exactly false holds the lane (BLOCKED standing)
+auto-reap.sh	elif ((($live[0].value.state // "") | tostring) | IN(	re-read of the ledger state right before a close or removal: parked and blocked-on-owner hold the lane

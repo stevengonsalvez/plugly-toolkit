@@ -572,6 +572,16 @@ backup:
   keep: 7                          # [script] dated generations kept on the peer
   max_age_hours: 50                # [script] scripts/backup-stale.sh alerts when no backup finished for this long (default 50 h: one missed night is quiet, two alert)
 
+# scripts/auto-reap.sh: the tick removes finished lanes. [script]
+reap:
+  apply: false                    # off until you turn it on: the tick runs auto-reap.sh dry (rows only) until this is true
+  budget_s: 480                    # ONE deadline from launch; a lane it did not reach is DEFERRED, an --apply is never started without time to finish
+  slow_s: 120                      # a teardown dry run slower than this marks the host slow: close the session, keep the folder
+  quiet_s: 120                     # a session is closed only after this many seconds without output
+  max_input_age_s: 1800            # classify and discover older than this are never acted on (one tick)
+  apply_min_s: 60                  # an --apply needs at least this long (or twice its dry run) left before the deadline
+  lead_retirement: owner           # owner | concertmaster: who puts a lead whose epic is closed to sleep (the script never retires a lead)
+
 # scripts/cred-check.sh: weekly validity probe of the credentials in a names-only index. [script]
 credentials:
   index_key: CONCERTMASTER-CREDENTIALS-INDEX   # name of the Bitwarden secret holding the index (names only)

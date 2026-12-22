@@ -52,6 +52,8 @@ build-mac (down)
 | z | asleep | put to sleep on purpose; never resumed by the check or a reboot |
 | · | unknown | not in the ledger, or the host did not answer |
 
+Every row ends with `[idle <time> · <verdict>]` from `scripts/auto-reap.sh --verdicts` (it reads the saved sweep files, so a row has no bracket when they are missing): `reap now` (a merged lane, nothing known blocks it; the tick's teardown dry run is the last word) or `keep: <reason>` (a standing lane, a `cm:keep`, the owner, a nudge first, no merged PR, or the one named blocker of the last tick).
+
 ## Rules
 
 - Report the view as printed. Lead the turn-end report with the NEEDS A LOOK rows; each gets a thread row.

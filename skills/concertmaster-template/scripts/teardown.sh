@@ -118,7 +118,16 @@
 #   - the branch has an OPEN PR
 #   - the branch has no MERGED or CLOSED PR (override: --allow-no-pr, only for
 #     items the owner approved on the first-boot kill list)
+#   - LATER COMMITS: the branch has a MERGED PR but HEAD is not contained in that PR's head (headRefOid):
+#     commits made after the merge would be lost. A PR head missing from the local object store gets one
+#     bounded fetch of refs/pull/<N>/head; still missing, or any failed check, is unprovable and refuses.
+#     A CLOSED (unmerged) PR, --allow-no-pr and a detached HEAD keep their own rules
 #   - Plugly shows a live agent (working/waiting/permission) or child worktrees
+#   - (concertmaster mode; lead mode has the same comment check as a gate) PARENT OF LIVE CHILDREN: its live
+#     Plugly comment declares a child (cm:child / WORKERS I OWN), or a live ledger worker names it as `parent`:
+#     its worker id, folder name, Plugly display name or worktreeId (whole string, case-sensitive). A live worker's
+#     parent that names no ledger row, no worktree in this host's Plugly census and not the concertmaster refuses too.
+#     An unreadable comment or Plugly census refuses. Not part of --retire-check, which removes no worktree
 #   - a terminal hosts an agent, or a non-shell process has its cwd in the
 #     worktree, unless every such terminal is named with --close-handle (a leftover
 #     codex process and its children are the exception to the PROCESS check only: --apply
@@ -383,6 +392,19 @@ child_retire_request() {
     RETIRE_ST=none
   fi
   return 0
+}
+# declared_children: the names the worktree's OWN Plugly comment declares as its children (cm:child lines and the
+# WORKERS I OWN: list), ", " joined; empty when none. Fails when the row or its comment cannot be read.
+declared_children() {
+  # shellcheck disable=SC2016  # jq program
+  printf '%s' "$ROW" | jq -r '
+        def segs: (.comment // "") | tostring | gsub("\\\\n"; "\n")
+          | [ split("\n")[] | split(" | ")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | select(length > 0) ];
+        [ segs[]
+          | ( (capture("^cm:child\\s+(?<n>[^\\s,@]+)") | .n),
+              (capture("^workers i own:\\s*(?<l>.*)$"; "i") | .l | split(",")[] | sub("^\\s+"; "")
+                | capture("^(?<n>[^\\s(,@]+)") | .n) )
+          | select(. != "none" and . != "-") ] | unique | join(", ")' 2>/dev/null
 }
 
 # rrun <fixed-script> [args...]: run a FIXED bash script on the target host
@@ -693,6 +715,37 @@ exit 0' "$GITDIR" 2>/dev/null)"; then
 fi
 
 # ---- PR state --------------------------------------------------------------
+# merged_head_check: a merged PR proves only the commits it held. HEAD must be the merged PR's head or an
+# ancestor of it, so a commit made after the merge is never removed with the worktree.
+merged_head_check() {
+  local after="" script
+  case "$MERGED_HEAD" in *[!0-9a-f]*) MERGED_HEAD="" ;; esac
+  if [ -n "$MERGED_HEAD" ] && [ "$HEADSHA" = "$MERGED_HEAD" ]; then
+    check pr-head "HEAD is the merged PR head"; return 0
+  fi
+  if [ -n "$MERGED_HEAD" ] && [ -n "$HEADSHA" ]; then
+    if ! g cat-file -e "$MERGED_HEAD^{commit}" 2>/dev/null; then
+      # shellcheck disable=SC2016
+      script='GIT_TERMINAL_PROMPT=0 exec git -C "$1" fetch -q --no-tags -- origin "$2"'
+      if [ "$HOST" = local ]; then
+        cm_timeout 60 bash -c "$script" cm-fetch "$WT" "refs/pull/$MERGED_PR/head" >/dev/null 2>&1
+      else
+        RRUN_SECS=60 rrun "$script" "$WT" "refs/pull/$MERGED_PR/head" >/dev/null 2>&1
+      fi
+    fi
+    # Fails when the PR head is still not a local object. 0 means HEAD is an ancestor of it.
+    after="$(g rev-list --count "$HEADSHA" --not "$MERGED_HEAD" 2>/dev/null)" || after=""
+  fi
+  case "$after" in
+    0) check pr-head "HEAD is contained in the merged PR head ${MERGED_HEAD:0:12}" ;;
+    ''|*[!0-9]*)
+      check pr-head "UNKNOWN (PR head ${MERGED_HEAD:-not given by GitHub} cannot be compared with HEAD)"
+      refuse "cannot prove HEAD is contained in the merged PR head (PR #$MERGED_PR, head ${MERGED_HEAD:0:12}): state unknown" ;;
+    *)
+      check pr-head "NO: HEAD has $after commit(s) that are not in the merged PR head ${MERGED_HEAD:0:12}"
+      refuse "$after commit(s) made after the PR head ${MERGED_HEAD:0:12} would be lost (PR #$MERGED_PR is merged without them): open a new PR for them or keep the worktree" ;;
+  esac
+}
 MERGED_PR=""
 MERGED_HEAD=""
 CLOSED_PR=""
@@ -709,6 +762,7 @@ if [ "$GITOK" -eq 1 ] && [ -n "${SLUG:-}" ] && [ -n "${BRANCH:-}" ]; then
       refuse "open PR $OPEN: hand it to pr-sweeper instead"
     elif [ -n "$MERGED_PR" ]; then
       check pr "#$MERGED_PR MERGED (head ${MERGED_HEAD:0:12})"
+      merged_head_check
     elif [ -n "$CLOSED_PR" ]; then
       check pr "#$CLOSED_PR CLOSED (unmerged: branch kept)"
     elif [ "$ALLOW_NO_PR" -eq 1 ] && [ "$OWNER_MODE" -eq 1 ]; then
@@ -1404,9 +1458,22 @@ EOF_K
       if [ -z "$LIDS" ]; then
         check ledger "no live worker for this path"
         gate "standing state unknown: no live ledger worker for $HOST:$WT (adopt it with standing true or false first)"
-      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
+      # A child's `parent` is a worker id by contract, but rows also carry a folder or display name: $me is every
+      # name of this worktree, $known every name that resolves. A failed census read leaves $C empty (fewer known).
+      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" --arg wt "$WT" --arg self "$CM_SELF_WORKTREE" \
+              --slurpfile C <(printf '%s' "${PS:-}" | jq -c '.result.worktrees[]? | {path, displayName, worktreeId}' 2>/dev/null) \
+              --slurpfile R <(printf '%s' "$ROW" | jq -c '{displayName, worktreeId}' 2>/dev/null) "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
+              def names: [ .id, .displayName, .worktreeId, ((.path // "") | tostring | sub("/+$"; "") | split("/") | last) ]
+                | map(select(type == "string" and . != ""));
               (. | unique) as $ids | $L[0] as $r
               | [ $ids[] as $k | $r.workers[$k] + {id: $k} ] as $ws
+              | ([ $ws[], $R[], {path: $wt} ] | map(names) | add) as $me
+              | ([ ($r.workers | to_entries[] | select((.value | type) == "object") | .value + {id: .key}), $C[], {id: $self}, {id: "concertmaster"} ]
+                 | map(names) | add) as $known
+              | [ $r.workers | to_entries[] | select((.value | type) == "object")
+                  | select((.value.state | cm_state_dead) | not)
+                  | select(.key as $k | $ids | index($k) | not)
+                  | select(.value.parent != null and .value.parent != "") | {key, parent: .value.parent} ] as $kids
               | [ ($r.lanes // {})[]? | .lead? // empty ] as $leads
               # a lane whose row or lead cannot be read names no worker we can match: standing is then unknown, never "no lead"
               | (($r.lanes != null and ($r.lanes | type) != "object")
@@ -1437,6 +1504,8 @@ EOF_K
                   badEpic: [ $ws[] | select(.beadsEpic != null and ((.beadsEpic | type) != "string" or .beadsEpic == "")) | .id ],
                   epics: ([ $ws[] | .beadsEpic | select(type == "string" and . != "") ] | unique),
                   lanes: [ $ws[] | (.lane // .id) ],
+                  kids: [ $kids[] | select(.parent as $p | any($me[]; . == $p)) | .key ],
+                  lostParents: ([ $kids[] | select(.parent as $p | any(($me + $known)[]; . == $p) | not) | .parent | tostring ] | unique),
                   wids: [ $ws[] | .worktreeId | select(type == "string" and . != "") ],
                   fuBad: (($fu | type) != "array" or any($fu[]; type != "object")),
                   fuOpen: (if (($fu | type) != "array") then [] else
@@ -2098,6 +2167,46 @@ if [ "$NOPR_LEAD" -eq 1 ]; then
   fi
 fi
 
+# ---- parent of live children (concertmaster mode) -------------------------------
+# Plugly's own child list misses a child spawned with --no-parent, so the live comment and the ledger are read too.
+# Lead mode runs the comment check with its follow-up gate below. With no ledger answer (LW empty) the ledger gate
+# has already refused. refuse, not gate: --retire-check removes no worktree, so a parent may pass it.
+if [ "$OWNER_MODE" -eq 0 ] && [ -n "$WT" ]; then
+  KIDS_SEEN=""
+  if [ -n "$ROW" ]; then
+    if ! GK="$(declared_children)"; then
+      KIDS_SEEN=1
+      check descendants "UNKNOWN (the worktree's comment could not be read for its own children)"
+      refuse "the worktree's comment is unreadable: its own children unknown"
+    elif [ -n "$GK" ]; then
+      KIDS_SEEN=1
+      check descendants "the worktree's comment declares children: $GK"
+      refuse "the worktree's comment declares its own children ($GK): tear those down and remove their cm:child lines first"
+    fi
+  elif ! printf '%s' "${PS:-}" | jq -e '(.result.worktrees | type) == "array" and .result.truncated != true
+         and ((.result.totalCount // 0) <= (.result.worktrees | length))' >/dev/null 2>&1; then
+    # No row means "no comment" only when the census was read whole.
+    KIDS_SEEN=1
+    check descendants "UNKNOWN (the Plugly census has no row for this worktree and is unreadable or cut off)"
+    refuse "Plugly census incomplete and this worktree's row is missing: its own children unknown"
+  fi
+  if [ -n "$LW" ]; then
+    LKIDS="$(lw '.kids | join(", ")')" || LKIDS="unknown: ledger view unreadable"
+    if [ -n "$LKIDS" ]; then
+      KIDS_SEEN=1
+      check descendants "live ledger worker(s) name it as parent: $LKIDS"
+      refuse "the worktree is the parent of live child(ren) ($LKIDS): tear those down first"
+    fi
+    LOST="$(lw '.lostParents | join(", ")')" || LOST="ledger view unreadable"
+    if [ -n "$LOST" ]; then
+      KIDS_SEEN=1
+      check descendants "UNKNOWN (live ledger worker(s) name a parent that matches no worker or worktree: $LOST)"
+      refuse "a live worker names a parent that cannot be resolved: $LOST"
+    fi
+  fi
+  [ -n "$KIDS_SEEN" ] || check descendants "no live children (comment and ledger)"
+fi
+
 # ---- follow-up gate -----------------------------------------------------------
 # An open followUps[] row (references/ledger.md) on this worker, or on any worker
 # whose parent chain leads to it, is work that must outlive the worker: not done.
@@ -2116,15 +2225,7 @@ if [ "$OWNER_MODE" -eq 1 ]; then
     fi
     # A child that itself declares children (cm:child / WORKERS I OWN in its comment) owns work this run cannot
     # see: refuse until those are torn down (their lines removed) so the descendant follow-up check stays covered.
-    # shellcheck disable=SC2016  # jq program
-    if ! GK="$(printf '%s' "$ROW" | jq -r '
-        def segs: (.comment // "") | tostring | gsub("\\\\n"; "\n")
-          | [ split("\n")[] | split(" | ")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | select(length > 0) ];
-        [ segs[]
-          | ( (capture("^cm:child\\s+(?<n>[^\\s,@]+)") | .n),
-              (capture("^workers i own:\\s*(?<l>.*)$"; "i") | .l | split(",")[] | sub("^\\s+"; "")
-                | capture("^(?<n>[^\\s(,@]+)") | .n) )
-          | select(. != "none" and . != "-") ] | unique | join(", ")' 2>/dev/null)"; then
+    if ! GK="$(declared_children)"; then
       check descendants "UNKNOWN (the child's comment could not be read for its own children)"
       gate "child comment unreadable: its own children unknown"
     elif [ -n "$GK" ]; then

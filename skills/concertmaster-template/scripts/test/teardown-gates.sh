@@ -87,7 +87,8 @@ skip() { printf 'SKIP %s (running as root)\n' "$1"; }
 cat > "$ROOT/bin/gh" <<G
 #!/usr/bin/env bash
 # STUB_GH=none: the branch has no PR at all; default MERGED
-if [ "\${STUB_GH:-}" = none ]; then echo '[]'; else echo '[{"number":1,"state":"MERGED","headRefOid":"$SHA"}]'; fi
+h="\$(git -C "\${STUB_PATH:-.}" rev-parse HEAD 2>/dev/null)" || h="$SHA"
+if [ "\${STUB_GH:-}" = none ]; then echo "[]"; else echo "[{\"number\":1,\"state\":\"MERGED\",\"headRefOid\":\"\$h\"}]"; fi
 G
 cat > "$ROOT/bin/plugly-stub" <<'O'
 #!/usr/bin/env bash
