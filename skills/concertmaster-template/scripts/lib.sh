@@ -1467,9 +1467,19 @@ CM_FOOTER_RE='⏵⏵|⏸|plan mode on|bypass permissions|accept edits on|auto-ac
 # shellcheck disable=SC2034  # read by spawn-verify.sh
 CM_ANY_MODEL_RE='[[:alpha:]]+[ -]?[0-9]+(\.[0-9]+)?[^[:alnum:]]{1,6}(with )?[a-z]*[ ]?(effort|eff )'
 
+# The vendor token prefixes, once: scan-secrets.sh, cm_text_looks_secret below, secret-shape.sh, roster.sh and programme-rollup.sh all build
+# their pattern from these, so a prefix added here is known to every gate and every redaction. Valid as ERE and as a jq regex.
+CM_SECRET_PFX='sk-ant-|sk-proj-|whsec_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|sbp_|sb_secret_|glpat-|xapp-|sntrys_|sntryu_'
+# these end in a word snake_case text also ends in (task_test_data): only after a character that is not a letter
+CM_SECRET_PFX_STRIPE='sk_live_|sk_test_|rk_live_|rk_test_'
+# short and word-like (npm_config_registry, hf_transfer_enabled): the same left boundary, and an unbroken run of letters and digits after it
+CM_SECRET_PFX_WORD='e2b_|npm_|hf_|cfut_|cfat_'
+# shellcheck disable=SC2034  # read by roster.sh and programme-rollup.sh, as the jq variable $tok
+CM_JQ_TOKEN_RE="($CM_SECRET_PFX|$CM_SECRET_PFX_STRIPE|sb_publishable_|AKIA|AIza|eyJ)[A-Za-z0-9_.-]{8,}|(?<![A-Za-z])($CM_SECRET_PFX_WORD)[A-Za-z0-9]{20,}"
+
 # cm_text_looks_secret: reads text on stdin, exit 0 when it looks like a credential, a brief or a private path.
 # The ONE place a script that publishes free text (followups.sh escalate) asks "may this leave the host?". It is
-# the union of (1) the shape list of scan-secrets.sh (RES there: RE_PK, RE_TP, RE_TPB with its BND left boundary,
+# the union of (1) the shape list of scan-secrets.sh (RES there: RE_PK, RE_TP, RE_TPS, RE_TPW, RE_TPB with its BND left boundary,
 # RE_SK, RE_JWT, RE_AWS, RE_URL, RE_PW, RE_BEARER), copied below with the length minimums lowered where a gate that
 # refuses may be stricter than a counter, (2) the vendor prefixes programme-rollup.sh scrubs (glpat-, ghr_, xapp-,
 # xoxa/xoxe), npm tokens and a plain "the password is ..." sentence, and (3) brief and private-path shapes. The text
@@ -1484,11 +1494,12 @@ _cm_secret_init() {   # lazy: building the case-insensitive names costs forks, a
   # the scan-secrets.sh shapes (case-sensitive; the *_ci ones spell their letters out)
   CM_RE_SECRET_SCAN=(
     '-----BEGIN [A-Z ]*PRIVATE KEY-----'
-    '(sk-ant-|sk-proj-|whsec_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|sbp_|sb_secret_)[A-Za-z0-9_-]{16,}'
+    "($CM_SECRET_PFX)[A-Za-z0-9_-]{16,}"
     # the Stripe-style keys end in a word that snake_case text also ends in (task_test_data): a letter before
     # the prefix means it is the tail of a longer word, not a key. Any other character before it (=, a space, an underscore, a digit)
     # is not, and neither is a JSON or URL escape (a literal \n, \t, %3D: they end in a letter but are not part of a word).
-    '(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])(sk_live_|sk_test_|rk_live_|rk_test_)[A-Za-z0-9_-]{16,}'
+    '(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])('"$CM_SECRET_PFX_STRIPE)[A-Za-z0-9_-]{16,}"
+    '(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])('"$CM_SECRET_PFX_WORD)[A-Za-z0-9]{20,}"
     "${CM_RE_SECRET_BND}(sk-svcacct-|sk-admin-|sk-or-|sk-None-|AIza)[A-Za-z0-9_-]{16,}"
     "${CM_RE_SECRET_BND}sk-[A-Za-z0-9]{48}"
     'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'

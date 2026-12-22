@@ -11,9 +11,13 @@
 # A kebab-case lane of 42 characters is a long run but not a secret, so a lane or host is checked with
 # secret_shaped_prefix on the raw text AND secret_shaped on the text with dashes read as spaces.
 #
-# The prefixes are written split ('gh''p_') so this file holds no literal token-shaped string for a
-# secret scanner to trip on; the shell joins the pieces before grep sees the pattern.
-_SS_PREFIX='sb''p_|sb_sec''ret_|sk_li''ve_|sk_te''st_|rk_li''ve_|rk_te''st_|whs''ec_|gh''p_|gh''o_|gh''s_|gh''u_|gh''r_|github_''pat_|sntr''ys_|sntr''yu_|cf''ut_|cf''at_|AK''IA[0-9A-Z]{12}|AS''IA[0-9A-Z]{12}|gl''pat-|xo''x[abeprs]-|xa''pp-|sk-(an''t|pr''oj|sv''cacct|No''ne)-|[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]+@|ey''J[A-Za-z0-9_-]{10,}|[A-Fa-f0-9]{64}|-----BEGIN [A-Z ]*PRI''VATE KEY-----'
+# The vendor prefixes are the lists of lib.sh (CM_SECRET_PFX*). teardown.sh, salv3.sh and research-salvage.sh stream this file to a
+# host with no lib.sh, so the same lists stand here for when it is not loaded (test: followups-escalate.sh compares them). All are
+# written split ('gh''p_') so this file holds no literal token-shaped string for a secret scanner to trip on.
+_SS_PFX='sk-an''t-|sk-pr''oj-|whs''ec_|gh''p_|gh''o_|gh''s_|gh''u_|gh''r_|github_''pat_|xo''x[abeprs]-|sb''p_|sb_sec''ret_|gl''pat-|xa''pp-|sntr''ys_|sntr''yu_'
+_SS_PFX_STRIPE='sk_li''ve_|sk_te''st_|rk_li''ve_|rk_te''st_'
+_SS_PFX_WORD='e2''b_|np''m_|h''f_|cf''ut_|cf''at_'
+_SS_PREFIX="${CM_SECRET_PFX:-$_SS_PFX}|${CM_SECRET_PFX_STRIPE:-$_SS_PFX_STRIPE}|(${CM_SECRET_PFX_WORD:-$_SS_PFX_WORD})[A-Za-z0-9]{20,}|cf"'ut_|cf''at_|AK''IA[0-9A-Z]{12}|AS''IA[0-9A-Z]{12}|sk-(sv''cacct|No''ne)-|[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]+@|ey''J[A-Za-z0-9_-]{10,}|[A-Fa-f0-9]{64}|-----BEGIN [A-Z ]*PRI''VATE KEY-----'
 _SS_LONG='[A-Za-z0-9_-]{40,}'
 # Phrase shapes, read on the RAW text (before a 40-hex commit id is blanked, so `Bearer <40 hex>` is still seen), and part of
 # both predicates below:
