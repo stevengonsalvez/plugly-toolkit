@@ -460,6 +460,16 @@ has "a lane with a copy of its session: BLOCKED dup-tie, left out" "$(rowof BLOC
 check "and teardown never ran for it (not even a dry run)" "$(tdcalls w-ship)" "0"
 check "and nothing was closed or removed (no terminal close, folder kept)" "$(grep -c 'terminal close' "$FAKE/cli.log" 2>/dev/null | tr -d ' ')$([ -d "$ROOT/w/w-ship" ] && echo kept)" "0kept"
 check "and the copies are reported once, not twice" "$(printf '%s\n' "$OUT" | grep -c 'dup-tie')" "1"
+# #366 item 4: lane-health reports two processes in ONE worktree as a single row with dup: true; that lane is left out too
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a)"
+run --apply --health "$H"
+has "a lane whose ONE health row has dup: true: BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it (not even a dry run)" "$(tdcalls w-ship)" "0"
+check "and the folder was kept" "$([ -d "$ROOT/w/w-ship" ] && echo kept)" "kept"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')"
+run --apply --health "$H"
+check "control: the same single row with dup: false is not left out (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
 reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
 rm -f -- "$CM_HOME/last-health.json"; NOHEALTH=1 run --apply
 check "no health document: --apply exits 3 and nothing runs" "$RC$(tdcalls w-ship)" "30"

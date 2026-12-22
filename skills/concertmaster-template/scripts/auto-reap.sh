@@ -32,7 +32,7 @@
 # Leads: a standing lane whose epic is closed (teardown --retire-check refuses it only with the standing gate) gets ONE LEAD-DONE
 #   row. The script NEVER retires a lead (hard rule 27). Who decides is config reap.lead_retirement: owner (default: the row asks the
 #   owner) or concertmaster (the tick puts the lead to sleep with lane-health.sh sleep). Duplicates (--health): two sessions with one
-#   session id are a BLOCKED row only; nothing is stopped.
+#   session id, or one health row with dup: true (two processes in one worktree), leave that lane out as a BLOCKED row only; nothing is stopped.
 # Repeats: a reap, adopt, nudge or SPAWN row (both forms) that shows in two applied runs with neither an action nor a named blocker (a
 #   row of this script for that host and lane, or a ledger statusAt newer than the previous run) is a BLOCKED row and the run exits 5.
 # Stale input: classify, discover (and health) older than reap.max_input_age_s (1800) or missing a host the lane is on: nothing acted on.
@@ -155,10 +155,14 @@ fi
 if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
   # shellcheck disable=SC2016  # jq program
   jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"'
-    [ .sessions[] | select(.dup == true and (.live.sessionId | type) == "string" and .live.pid != null)
-      | {name: (.name | S), host: (.host | canon), path: (.path | npath), sid: .live.sessionId, pid: .live.pid} ]
-    | unique_by([.host, .pid]) | group_by(.sid)[] | select(length > 1) | . as $g
-    | ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) as $list | $g[] | "\(.host)\t\(.path)\t\(.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
+    [ .sessions[] | select(.dup == true)
+      | {name: (.name | S), host: (.host | canon), path: (.path | npath), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid} ] as $d
+    # copies on separate rows (one session id, two processes), then every other dup row: lane-health reports two processes in one
+    # worktree as ONE row with dup: true, so a lane is left out on its own row too
+    | ([ $d[] | select(.sid != "" and .pid != null) ] | unique_by([.host, .pid]) | group_by(.sid) | map(select(length > 1))
+       | map(. as $g | ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) as $list | $g[] | . + {list: $list})) as $pairs
+    | $pairs[], ($d[] | select(. as $r | ($pairs | any(.[]; .host == $r.host and .path == $r.path and .name == $r.name)) | not) | . + {list: "\(.name)@\(.host): two processes in one worktree"})
+    | "\(.host)\t\(.path)\t\(.name)\t\(.list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
     || { : > "$TMP/duplanes.tsv"; HEALTH_BAD="its session list could not be read"
          [ "$APPLY" != 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the duplicate read failed on the health document ($HEALTH_BAD), so duplicate sessions cannot be ruled out; nothing acted on"; exit 3; }; }
 fi
