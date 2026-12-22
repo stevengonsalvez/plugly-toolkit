@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
 # auto-reap-real.sh (test): auto-reap.sh driving the REAL teardown.sh (no teardown stand-in) against throwaway git repos with a local bare
-# origin and stubs for the Orca CLI, gh, bd. The cases the round 1 review asked for: a merged lane is removed; a lane with commits made after
+# origin and stubs for the Plugly CLI, gh, bd, and real processes this test starts itself (a stand-in named claude on its own pty). The cases the round 1 review asked for: a merged lane is removed; a lane with commits made after
 # the PR head is not; a dirty lane is not; a parent of a live child is not; a main checkout is not; a lane with no ledger row is adopted and
 # then removed. Nothing outside a mktemp dir is touched.
 #
 #   scripts/test/auto-reap-real.sh        # exit 0 when every case passes
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-export CM_CONFIG="$HERE/fixtures/config.test.yaml"
 export CM_TEST=1
 unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_SSH_TARGET CM_LEDGER CM_NOW CM_TEARDOWN
 AR="$(cd "$HERE/.." && pwd)/auto-reap.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-reap-real.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
-trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
-export HOME="$ROOT/home" CM_HOME="$ROOT/cmhome"
+# PROCS: "<pid> <start time>" of each stand-in THIS run started, never read from a file. end_proc forgets the entry first and signals only
+# while that pid still has that start time, so a pid that was ended and given to another process is never signalled.
+PROCS=()
+started() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null; }
+end_proc() { # <pid>
+  local i e
+  for i in ${PROCS[@]+"${!PROCS[@]}"}; do
+    e="${PROCS[$i]}"; [ "${e%% *}" = "$1" ] || continue
+    unset 'PROCS[i]'; [ "$(started "$1")" != "${e#* }" ] || kill -KILL "$1" 2>/dev/null
+  done
+}
+trap 'for e in ${PROCS[@]+"${PROCS[@]}"}; do end_proc "${e%% *}"; done; [ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
+export HOME="$ROOT/home" CM_HOME="$ROOT/cmhome" CM_CONFIG="$ROOT/config.yaml"
 mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
-{ cat "$HERE/fixtures/config.test.yaml"; printf 'reap:\n  apply: true\n'; } > "$ROOT/config.yaml"; export CM_CONFIG="$ROOT/config.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'reap:\n  apply: true\n  salvage_repo: AcmeOrg/acme-reports\n'; } > "$ROOT/config.yaml"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export CM_BD_CMD=cm-no-such-bd MC_TOKEN_FILE="$ROOT/no-mc-token" MC_QUIET=1
 
@@ -32,19 +42,39 @@ mkwt() { git -C "$M" worktree add -q -b "b-$1" "$ROOT/wt/$1" main >/dev/null 2>&
 
 cat > "$ROOT/bin/gh" <<'G'
 #!/usr/bin/env bash
+[ "$1" != repo ] || { echo PRIVATE; exit 0; }
+[ -z "${STUB_NOPR:-}" ] || { echo '[]'; exit 0; }
 printf '[{"number":7,"state":"MERGED","headRefOid":"%s"}]\n' "$STUB_PR_HEAD"
 G
+# STUB_TERM: the lane has one open agent terminal of that handle until it is closed (closing ends the pty's process, as the real one does)
 cat > "$ROOT/bin/orca-stub" <<'O'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+[ -z "${STUB_DOWN:-}" ] || { echo '{"ok":false,"error":{"code":"runtime_unavailable"}}'; exit 1; }
+term=""; [ -z "${STUB_TERM:-}" ] || [ -e "$STUB_LOG.closed" ] || term="$STUB_TERM"
+case "$1 $2" in
+  "terminal list") jq -cn --arg h "$term" '{ok:true,result:{terminals:(if $h == "" then [] else [{handle:$h,agentIdentity:"claude",lastOutputAt:1700000000000}] end)}}'; exit 0 ;;
+  "terminal read") echo '{"ok":true,"result":{"terminal":{"source":"screen","tail":["done","> "]}}}'; exit 0 ;;
+  "terminal close") [ -z "$STUB_START" ] || [ "$(LC_ALL=C ps -o lstart= -p "$STUB_PID" 2>/dev/null)" != "$STUB_START" ] || kill -TERM "$STUB_PID" 2>/dev/null; for _ in 1 2 3 4 5; do kill -0 "$STUB_PID" 2>/dev/null || break; sleep 1; done; : > "$STUB_LOG.closed"; echo '{"ok":true}'; exit 0 ;;
+esac
 case "$1 $2" in
   "worktree ps") jq -cn --arg p "$STUB_PATH" --arg c "${STUB_COMMENT:-}" '{result:{worktrees:[{path:$p,worktreeId:"r::x",displayName:"x",comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]}}' ;;
   "worktree show") jq -cn --arg c "${STUB_COMMENT:-}" '{ok:true,result:{worktree:{comment:$c}}}' ;;
-  "terminal list") echo '{"ok":true,"result":{"terminals":[]}}' ;;
   "worktree rm") exec git -C "$STUB_MAIN" worktree remove "$STUB_PATH" ;;
 esac
 O
 chmod +x "$ROOT/bin/gh" "$ROOT/bin/orca-stub"
-export PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub" PLUGLY_CLI_COMMAND="$ROOT/bin/orca-stub" STUB_MAIN="$M"
+export PATH="$ROOT/bin:$PATH" ORCA_CLI_COMMAND="$ROOT/bin/orca-stub" PLUGLY_CLI_COMMAND="$ROOT/bin/orca-stub" STUB_MAIN="$M" STUB_LOG="$ROOT/cli.log"
+
+# agent <folder> <handle> <session id>: a stand-in claude on its own pty, running in that folder; sets APID
+mkdir -p "$ROOT/ag"; mkfifo "$ROOT/quiet"; printf '#!/bin/bash\nexec 3<>"%s"\nwhile :; do read -r -u 3 _; done\n' "$ROOT/quiet" > "$ROOT/ag/claude"; chmod +x "$ROOT/ag/claude"
+agent() {
+  local _
+  (cd / && PLUGLY_TERMINAL_HANDLE="$2" exec setsid script -qfc "cd '$1' && exec '$ROOT/ag/claude' --resume $3" /dev/null) </dev/null >/dev/null 2>&1 &
+  APID=""; for _ in 1 2 3 4 5 6 7 8 9 10; do APID="$(bash "$HERE/../live-agent.sh" "$1" 2>/dev/null | cut -f1 | head -1)"; [ -z "$APID" ] || break; sleep 0.5; done
+  [ -n "$APID" ] || { echo "cannot start the stand-in agent (util-linux script needed)" >&2; exit 1; }
+  ASTART="$(started "$APID")"; PROCS+=("$APID $ASTART")
+}
 
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
@@ -58,10 +88,10 @@ lane() {
   local n="$1" p="$2" led="$3" cls="${4:-done-merged}" now
   now="$(date +%s)"
   jq -cn --argjson g "$((now - 20))" --arg n "$n" --arg p "$p" --arg c "$cls" \
-    '{generatedAt: ($g | todate), items: [{host: "local", name: $n, path: $p, class: $c, idleMinutes: 200, ownerSource: "none", pr: {number: 7, state: "MERGED"}}]}' > "$ROOT/c.json"
+    '{generatedAt: ($g | todate), items: [{host: "local", name: $n, path: $p, class: $c, idleMinutes: 4000, ownerSource: "none", pr: (if $ENV.STUB_NOPR then null else {number: 7, state: "MERGED"} end)}]}' > "$ROOT/c.json"
   jq -cn --argjson ms "$(( (now - 20) * 1000 ))" --arg p "$p" --arg c "${STUB_COMMENT:-cm:done}" \
-    '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}], worktrees: [{host: "local", path: $p, comment: $c, parentWorktreeId: null}]}' > "$ROOT/d.json"
-  if [ "$led" = yes ]; then jq -cn --arg p "$p" --arg n "w-$n" '{workers: {($n): {path: $p, host: "local", standing: false, state: "done"}}, queue: {items: []}}' > "$CM_HOME/ledger.json"
+    '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}], worktrees: [{host: "local", path: $p, worktreeId: "r::x", comment: $c, parentWorktreeId: null}]}' > "$ROOT/d.json"
+  if [ "$led" = yes ]; then jq -cn --arg p "$p" --arg n "w-$n" --argjson x "${LANE_X:-null}" '{workers: {($n): ({path: $p, host: "local", standing: false, state: "done"} + $x)}, queue: {items: []}}' > "$CM_HOME/ledger.json"
   else echo '{"workers":{},"queue":{"items":[]}}' > "$CM_HOME/ledger.json"; fi
   jq -cn --argjson g "$((now - 20))" '{generatedAt: ($g | todate), sessions: [], hosts: []}' > "$CM_HOME/last-health.json"
   OUT="$(STUB_PATH="$p" bash "$AR" --apply --classify "$ROOT/c.json" --discover "$ROOT/d.json" --ledger "$CM_HOME/ledger.json" 2>&1)"
@@ -99,6 +129,57 @@ lane adopt "$W6" no
 has "no ledger row, clearly a single-task lane: ADOPTED" "$OUT" "ADOPTED adopt local as w-adopt, standing false"
 has "and then REAPED through the real teardown" "$OUT" "REAPED adopt local"
 gone "the adopted worktree is gone" "$W6"
+
+# the lane's own idle session, with a real process in the folder: teardown refuses on the terminal AND on the process, both are that session
+W7="$(mkwt sess)"; STUB_PR_HEAD="$(tip "$W7")"; agent "$W7" term_s sid-s; export STUB_TERM=term_s STUB_PID="$APID" STUB_START="$ASTART"
+lane sess "$W7" yes
+has "an idle session whose process holds the folder: CLOSED-SESSION" "$OUT" "CLOSED-SESSION sess local term_s"
+has "and the lane is REAPED" "$OUT" "REAPED sess local"
+gone "its worktree is gone" "$W7"
+rm -f -- "$STUB_LOG.closed"; W8="$(mkwt other)"; STUB_PR_HEAD="$(tip "$W8")"; agent "$W8" term_o sid-o; export STUB_TERM=term_x STUB_PID="$APID" STUB_START="$ASTART"
+lane other "$W8" yes
+has "a process of ANOTHER terminal holds the folder: BLOCKED session-busy" "$OUT" "BLOCKED other local session-busy: non-shell processes"
+there "the worktree is still there" "$W8"
+if kill -0 "$APID" 2>/dev/null; then ok "and that process still runs"; else bad "that process was ended"; fi
+unset STUB_TERM STUB_PID STUB_START
+
+# on the real teardown: a done lane with no PR, 49 h later. Its reports are git-ignored, so teardown wants --salvage too
+SALV="$ROOT/salvage.git"; git init -q --bare -b main "$SALV"; git -C "$M" push -q "$SALV" main; export CM_REAP_SALVAGE_URL="$SALV" STUB_NOPR=1 STUB_COMMENT='cm:done report written'
+printf '.agents/\n' >> "$M/.git/info/exclude"
+nopr() { # <name> [work]: a lane on a commit of main (with "work": one pushed commit of its own) with one ignored report; its transcript is three days old
+  if [ -n "${2:-}" ]; then WN="$(mkwt "$1")"; else git -C "$M" worktree add -q -b "b-$1" "$ROOT/wt/$1" main >/dev/null 2>&1; WN="$(cd "$ROOT/wt/$1" && pwd -P)"; fi; mkdir -p "$WN/.agents/research" "$HOME/.claude/projects/$(printf '%s' "$WN" | sed 's#[^A-Za-z0-9]#-#g')"; echo findings > "$WN/.agents/research/r.md"
+  touch -d '3 days ago' "$HOME/.claude/projects/$(printf '%s' "$WN" | sed 's#[^A-Za-z0-9]#-#g')/s.jsonl"
+  LANE_X="$(jq -cn --arg t "$(date -u -d '49 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --arg g "$(tip "$WN")" '{doneAt: $t, doneHead: $g}')"; }
+nopr rep; lane rep "$WN" yes done-selfreported
+has "no PR, done 49 h: SALVAGED" "$OUT" "SALVAGED rep local 1 report file(s)"
+has "then REAPED through the real teardown" "$OUT" "REAPED rep local"
+gone "its worktree is gone" "$WN"
+has "the report is on the salvage remote" "$(git -C "$SALV" ls-tree -r --name-only main | tr '\n' ' ')" "/.agents/research/r.md"
+nopr dirtyrep; echo x > "$WN/loose.txt"; lane dirtyrep "$WN" yes done-selfreported
+has "no PR but a dirty tree: teardown's own gate still holds it" "$OUT" "BLOCKED dirtyrep local dirty:"
+there "its worktree is still there" "$WN"
+nopr gonebr work; git -C "$BARE" update-ref -d refs/heads/b-gonebr; lane gonebr "$WN" yes done-selfreported
+has "no PR, its branch was deleted on origin (the tracking ref is still here): held" "$OUT" "BLOCKED gonebr local unpushed: unpushed: HEAD is on no branch"
+there "the worktree with the only copy is still there" "$WN"
+nopr ahead work; lane ahead "$WN" yes done-selfreported
+has "no PR, a pushed commit that was never merged: held for the owner" "$OUT" "BLOCKED ahead local unpushed: 1 commit(s) pushed but never merged"
+nopr unp; commit "$WN" local-only; LANE_X="$(jq -c --arg g "$(tip "$WN")" '.doneHead = $g' <<<"$LANE_X")"; lane unp "$WN" yes done-selfreported
+has "no PR but an unpushed commit: held" "$OUT" "BLOCKED unp local unpushed:"
+there "its worktree is still there too" "$WN"
+unset STUB_NOPR STUB_COMMENT LANE_X
+
+# Plugly does not answer at all, a session runs in the lane: the real teardown refuses, the outage is the reason, nothing is signalled
+W9="$(mkwt down)"; STUB_PR_HEAD="$(tip "$W9")"; agent "$W9" term_d sid-d
+STUB_DOWN=1 lane down "$W9" yes
+has "Plugly down: BLOCKED session-busy" "$OUT" "BLOCKED down local session-busy: Plugly does not answer"
+if [ "$(started "$APID")" = "$ASTART" ]; then ok "and the process still runs"; else bad "the process was ended"; fi
+there "the folder is kept" "$W9"
+# the clean-up helper itself: an entry whose pid now belongs to another process is dropped, not signalled
+PROCS+=("$APID Thu Jan  1 00:00:00 1970"); KEEP=("${PROCS[@]:0:${#PROCS[@]}-1}"); PROCS=("$APID Thu Jan  1 00:00:00 1970"); end_proc "$APID"
+if [ "$(started "$APID")" = "$ASTART" ]; then ok "clean-up: a pid with another start time is not signalled"; else bad "clean-up signalled a reused pid"; fi
+PROCS=(${KEEP[@]+"${KEEP[@]}"}); end_proc "$APID"; for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(started "$APID")" ] || break; sleep 0.2; done
+if [ -z "$(started "$APID")" ]; then ok "clean-up: its own stand-in is ended"; else bad "the stand-in still runs"; fi
+if printf '%s\n' ${PROCS[@]+"${PROCS[@]}"} | grep -q "^$APID "; then bad "clean-up kept the pid"; else ok "clean-up: and forgotten, so it is signalled once"; fi
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
