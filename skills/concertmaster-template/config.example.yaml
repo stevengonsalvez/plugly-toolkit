@@ -577,7 +577,6 @@ reap:
   budget_s: 480                    # ONE deadline from launch; a lane it did not reach is DEFERRED, an --apply is never started without time to finish
   slow_s: 120                      # a teardown dry run slower than this marks the host slow: close the session, keep the folder
   quiet_s: 120                     # a session is closed only after this many seconds without output
-  pid_idle_min: 10                 # Plugly down: a lane's agent is stopped by pid only when its transcript is this many minutes old
   max_input_age_s: 1800            # classify and discover older than this are never acted on (one tick)
   apply_min_s: 60                  # an --apply needs at least this long (or twice its dry run) left before the deadline
   lead_retirement: owner           # owner | concertmaster: who puts a lead whose epic is closed to sleep (the script never retires a lead)
