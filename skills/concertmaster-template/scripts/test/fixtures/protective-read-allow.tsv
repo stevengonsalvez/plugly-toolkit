@@ -9,6 +9,7 @@ auto-reap.sh	chost: ($i.host | canon), path: $i.path, cls: $i.class, pr: ($i.pr.
 auto-reap.sh	standing="$(jq -r '.standing' <<<"$j")"	reads back the standing value copied into the candidate row; compared with exactly false before anything is done
 auto-reap.sh	select(.value.standing == true and (.value.state // "") != "asleep"	finds standing leads with an epic for the lead-done row: standing is matched with exactly true, an asleep lead is skipped by an exact match only; the script never acts on a lead
 auto-reap.sh	elif ($i.pr.state // "") != "MERGED" then	a PR state, not a worker state
+auto-reap.sh	[.agents[] | (.state // "")	an agent state of a Plugly row matched exactly against the working set to decide busy; anything unknown reads as not matching here but the row must first pass the type check, and an unreadable row is never quiet
 boot-sweep.sh	(.state // "") == "asleep")) | (.path // .worktree // .worktreePath // empty)	builds the exact-asleep exemption list only: a row is skipped from the nudge when its state is exactly asleep; a row of any other state is not exempted here, and the standing rows to nudge come from STANDING (BS_OK: standing exactly true, a known state that is not asleep)
 capacity-check.sh	((.pr.state // "") | ascii_upcase) == "OPEN"	a PR state, not a worker state
 clock-check.sh	state // "unknown" | tostring	prints the worker state as text for the deploy-worker line, display only
