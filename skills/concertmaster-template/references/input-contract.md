@@ -86,7 +86,7 @@ A field's ROLE fixes what an invalid value does.
 | `.live`, `.health` and the rest of the type table | see rule 12 | absent: never checked | DISP | the row is UNKNOWN |
 | `asks` | list of objects | `[]` while legacy | PROT+PERM | a non-list holds every teardown; at v2 a MISSING `asks` refuses teardown |
 | `asks[].id` | single-line text, unique | none | ID | `rowBad` (rule 6) |
-| `asks[].state`, `.kind`, `.decision` | exact enums (kind: `code design test scope product release deploy merge credentials migration auth payments prod-data teardown owner secrets remove-standing accept-unmerged-beads merge-gate-override`; decision: `approved declined report-only`) | state absent: unknown, holds | PERM | an unknown value is invalid |
+| `asks[].state`, `.kind`, `.decision` | exact enums (kind: `code design test scope product release deploy merge credentials migration auth payments prod-data teardown owner secrets remove-standing accept-unmerged-beads accept-pushed-unmerged merge-gate-override`; decision: `approved declined report-only`) | state absent: unknown, holds | PERM | an unknown value is invalid |
 | `asks[].host`, `.path`, `.worker`, `.lane`, `.pr`, `.issue`, `.usedAt`, `.askedAt`, `.timeoutAt` | host, path, worker id, lane, positive whole number, ISO UTC time | `usedAt` null is unused | ID/PERM | inside a PERM record an invalid id REFUSES |
 | `followUps` | list of objects | `[]` while legacy | PROT | a non-list holds every teardown; at v2 a MISSING `followUps` refuses teardown |
 | `followUps[].id`, `.worker`, `.lane`, `.owner` | single-line text | none | ID | an unattributable follow-up holds by lane (rule 5) |

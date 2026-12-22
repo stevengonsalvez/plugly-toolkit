@@ -140,7 +140,7 @@ def iv_worker_fields($cfg):
 
 # the enums of an ask, exactly as references/ledger.md writes them (a spelling outside the list is invalid, never a valid state)
 def iv_ask_states: ["open", "answered", "in-progress", "decided", "closed"];
-def iv_ask_kinds: ["code", "design", "test", "scope", "product", "release", "deploy", "merge", "credentials", "migration", "auth", "payments", "prod-data", "teardown", "owner", "secrets", "remove-standing", "accept-unmerged-beads", "merge-gate-override"];
+def iv_ask_kinds: ["code", "design", "test", "scope", "product", "release", "deploy", "merge", "credentials", "migration", "auth", "payments", "prod-data", "teardown", "owner", "secrets", "remove-standing", "accept-unmerged-beads", "accept-pushed-unmerged", "merge-gate-override"];
 def iv_ask_decisions: ["approved", "declined", "report-only"];
 def iv_ask_enum($set): if .status == "valid" then (if (.value | IN($set[])) then . else iv_bad("not one of " + ($set | join("|"))) end) else . end;
 

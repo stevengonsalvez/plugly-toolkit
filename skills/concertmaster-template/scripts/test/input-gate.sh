@@ -92,7 +92,7 @@ v="$(cm_input_view "$L")"
 [ "$(printf '%s' "$v" | jq -r '[.asks[0].fields.state.status, .asks[0].fields.kind.status, .asks[0].fields.decision.status] | join(",")')" = "invalid,invalid,invalid" ] && ok "ask state, kind and decision outside the contract enums are invalid" || no "ask enums" "$(printf '%s' "$v" | jq -c '.asks[0].fields')"
 [ "$(printf '%s' "$v" | jq -r '[.asks[1].fields.state.status, .asks[1].fields.kind.status, .asks[1].fields.decision.status] | join(",")')" = "valid,valid,valid" ] && ok "ask state, kind and decision inside the enums are valid" || no "ask enums valid"
 out="$("$HERE/../input-migrate-manifest.sh" --json "$L")"; [ "$(printf '%s' "$out" | jq -r '.clean')" = false ] && ok "an ask with invalid enums makes the manifest not clean" || no "manifest enums" "$out"
-for k in Code " CODE " merge-gate-override remove-standing; do
+for k in Code " CODE " merge-gate-override remove-standing accept-pushed-unmerged; do
   printf '{"workers":{},"asks":[{"id":"x","state":"open","kind":"%s"}]}' "$k" > "$L"; got="$(cm_input_view "$L" | jq -r '.asks[0].fields.kind.status')"
   case "$k" in Code|" CODE ") w=valid ;; *) w=valid ;; esac
   [ "$got" = "$w" ] && ok "ask kind \"$k\" reads as a contract kind (trimmed, lower case)" || no "kind $k" "$got"

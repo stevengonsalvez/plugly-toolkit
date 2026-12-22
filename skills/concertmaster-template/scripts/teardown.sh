@@ -20,6 +20,8 @@
 #   add --accept-unmerged-beads <ask-id> ONLY when the owner approved leaving
 #     this worktree's unmerged open beads behind (kind "accept-unmerged-beads",
 #     same binding); it never overrides the epic gate
+#   add --accept-pushed-unmerged <ask-id> ONLY with --allow-no-pr, when the owner approved removing a worktree whose
+#     commits are pushed but were never merged and have no PR (kind "accept-pushed-unmerged", same binding)
 #   add --beads-unreadable-ok <reason> ONLY when bd cannot read this worktree's
 #     beads store (for example a store on an older schema than the installed bd,
 #     which prints a pending-schema-migrations error) and a human agreed. The
@@ -118,6 +120,11 @@
 #   - the branch has an OPEN PR
 #   - the branch has no MERGED or CLOSED PR (override: --allow-no-pr, only for
 #     items the owner approved on the first-boot kill list)
+#   - --allow-no-pr on a branch with no PR (concertmaster mode), unless ALL hold: after a fresh bounded fetch HEAD is
+#     contained in a branch `git ls-remote` still lists, at the sha listed there (a tracking ref of a branch deleted on
+#     origin proves nothing); HEAD is zero commits ahead of origin/<default> (override: --accept-pushed-unmerged); and
+#     GitHub, asked by COMMIT, knows no PR that holds HEAD (one under another branch name; for a HEAD that is already in
+#     origin/<default> only an OPEN one counts, the rest are how it got there). A failed read of any of them refuses
 #   - LATER COMMITS: the branch has a MERGED PR but HEAD is not contained in that PR's head (headRefOid):
 #     commits made after the merge would be lost. A PR head missing from the local object store gets one
 #     bounded fetch of refs/pull/<N>/head; still missing, or any failed check, is unprovable and refuses.
@@ -127,6 +134,8 @@
 #     Plugly comment declares a child (cm:child / WORKERS I OWN), or a live ledger worker names it as `parent`:
 #     its worker id, folder name, Plugly display name or worktreeId (whole string, case-sensitive). A live worker's
 #     parent that names no ledger row, no worktree in this host's Plugly census and not the concertmaster refuses too.
+#     A dead (gone, repurposed) ledger row for this SAME folder still gives the worktree its names: a live child that
+#     names it refuses. A dead row for another folder does not (that parent is gone already, it is not this worktree)
 #     An unreadable comment or Plugly census refuses. Not part of --retire-check, which removes no worktree
 #   - a terminal hosts an agent, or a non-shell process has its cwd in the
 #     worktree, unless every such terminal is named with --close-handle (a leftover
@@ -139,7 +148,8 @@
 #   - (concertmaster mode only, never with --owner) LEDGER: $CM_HOME/ledger.json is missing, empty, not an object with a
 #     workers object, or its paths cannot be canonicalised on the host; or no
 #     live ledger worker (state not gone/repurposed) matches this host and path
-#     (canonical path or Plugly worktreeId). No override: adopt it first.
+#     (canonical path or Plugly worktreeId). No override: adopt it first. A worker's row is matched under every name
+#     of the machine (cm_host_map in lib.sh); only the exact host name can say standing is false
 #   - STANDING LANE, from the ledger only: any live worker on the path has
 #     "standing": true or is a lanes.<lane>.lead. A "standing" that is not a
 #     boolean on any live worker refuses as "standing state unknown". Names are
@@ -256,6 +266,7 @@ ALLOW_NO_PR=0
 SALVAGE=0
 FORCE_STANDING=""
 ACCEPT_BEADS=""
+ACCEPT_PUSHED=""
 BEADS_OK_RAW=""
 NO_RESEARCH_RAW=""
 RESEARCH_PUSH_FLAG=0
@@ -270,10 +281,10 @@ while [ $# -gt 0 ]; do
     --apply) MODE=apply ;;
     --allow-no-pr) ALLOW_NO_PR=1 ;;
     --salvage) SALVAGE=1 ;;
-    --force-standing|--accept-unmerged-beads)
+    --force-standing|--accept-unmerged-beads|--accept-pushed-unmerged)
       [ $# -ge 2 ] || usage
       case "$2" in ''|-*|*[!A-Za-z0-9._:-]*) cm_warn "$1 needs an ask id"; usage ;; esac
-      if [ "$1" = --force-standing ]; then FORCE_STANDING="$2"; else ACCEPT_BEADS="$2"; fi
+      case "$1" in --force-standing) FORCE_STANDING="$2" ;; --accept-pushed-unmerged) ACCEPT_PUSHED="$2" ;; *) ACCEPT_BEADS="$2" ;; esac
       shift ;;
     --beads-unreadable-ok)
       [ $# -ge 2 ] || { cm_warn "--beads-unreadable-ok needs a reason"; usage; }
@@ -309,8 +320,8 @@ IN="$WT"
 if [ -n "$OWNER_EPICS" ] && [ -z "$OWNER" ]; then cm_warn "--epic is only for --owner (lead mode)"; usage; fi
 if [ -n "$OWNER" ]; then
   OWNER_MODE=1
-  if [ -n "$FORCE_STANDING" ] || [ -n "$ACCEPT_BEADS" ] || [ "$RETIRE_CHECK" -eq 1 ]; then
-    cm_warn "--owner cannot be combined with --force-standing, --accept-unmerged-beads or --retire-check"; usage
+  if [ -n "$FORCE_STANDING" ] || [ -n "$ACCEPT_BEADS" ] || [ -n "$ACCEPT_PUSHED" ] || [ "$RETIRE_CHECK" -eq 1 ]; then
+    cm_warn "--owner cannot be combined with --force-standing, --accept-unmerged-beads, --accept-pushed-unmerged or --retire-check"; usage
   fi
 fi
 case "$OWNER_HOST" in "this machine") OWNER_HOST=local ;; esac
@@ -749,6 +760,7 @@ merged_head_check() {
 MERGED_PR=""
 MERGED_HEAD=""
 CLOSED_PR=""
+NOPR_CM=0     # 1 when concertmaster mode uses --allow-no-pr because the branch really has no PR
 NOPR_LEAD=0   # 1 when lead mode uses --allow-no-pr because the branch really has no PR
 if [ "$GITOK" -eq 1 ] && [ -n "${SLUG:-}" ] && [ -n "${BRANCH:-}" ]; then
   if PRS="$(cm_timeout 30 gh pr list -R "$SLUG" --head "$BRANCH" --state all --limit 10 \
@@ -770,6 +782,7 @@ if [ "$GITOK" -eq 1 ] && [ -n "${SLUG:-}" ] && [ -n "${BRANCH:-}" ]; then
       NOPR_LEAD=1
     elif [ "$ALLOW_NO_PR" -eq 1 ]; then
       check pr "none (--allow-no-pr: approved kill-list item)"
+      NOPR_CM=1
     else
       check pr "none"
       refuse "no merged/closed PR: needs --allow-no-pr after the owner approves"
@@ -856,6 +869,16 @@ else
   refuse "Plugly host $HOST unreachable: host-offline, no teardown"
 fi
 
+# FETCH_LIVE_SH <worktree>: a plain fetch of origin, then the branches origin lists NOW ("sha<TAB>refs/heads/x"). A fetch keeps the tracking
+# ref of a branch deleted on origin, so only this list says what is really there. Bounded and never prompts (fetch_live).
+# shellcheck disable=SC2016
+FETCH_LIVE_SH='GIT_TERMINAL_PROMPT=0 git -C "$1" fetch -q --no-tags -- origin || exit 1
+GIT_TERMINAL_PROMPT=0 exec git -C "$1" ls-remote --heads origin'
+fetch_live() {
+  if [ "$HOST" = local ]; then cm_timeout 60 bash -c "$FETCH_LIVE_SH" cm-fetch "$WT" 2>/dev/null
+  else RRUN_SECS=60 rrun "$FETCH_LIVE_SH" "$WT" 2>/dev/null; fi
+}
+
 # ---- detached HEAD -----------------------------------------------------------------
 # A review worktree is created detached on purpose (a reviewer checks out a PR head sha), so there is no branch to
 # look a PR up by: that is reported as "no PR (detached)" and never counts as a merged-PR proof. The commit itself
@@ -924,15 +947,10 @@ if [ "$GITOK" -eq 1 ] && [ "$DETACHED" -eq 1 ]; then
   # branch must still exist on origin: a plain fetch keeps the tracking ref of a branch deleted there, so the live
   # branch list (git ls-remote --heads) is read in the same bounded call. Nothing is pruned: a dry run changes no
   # ref other than the ordinary fetch update. The fetch is skipped when an earlier detached check already refuses.
-  # shellcheck disable=SC2016
-  DT_FETCH_SCRIPT='GIT_TERMINAL_PROMPT=0 git -C "$1" fetch -q --no-tags -- origin || exit 1
-GIT_TERMINAL_PROMPT=0 exec git -C "$1" ls-remote --heads origin'
   DT_LIVE=""; DT_FETCH=failed
   if [ "$DT_FAILED" -eq 1 ]; then
     DT_FETCH=skipped
-  elif [ "$HOST" = local ]; then
-    if DT_LIVE="$(cm_timeout 60 bash -c "$DT_FETCH_SCRIPT" cm-fetch "$WT" 2>/dev/null)"; then DT_FETCH=ok; fi
-  elif DT_LIVE="$(RRUN_SECS=60 rrun "$DT_FETCH_SCRIPT" "$WT" 2>/dev/null)"; then
+  elif DT_LIVE="$(fetch_live)"; then
     DT_FETCH=ok
   fi
   if [ "$DT_FETCH" = skipped ]; then
@@ -1425,16 +1443,21 @@ elif [ -n "$WT" ]; then
   elif ! WG_WHY="$(cm_workers_gate "$LEDGER" asks)"; then
     check ledger "UNKNOWN ($WG_WHY)"
     gate "ledger held: $WG_WHY (standing and beads state unknown)"
-  elif ! CANDS="$(jq -r --arg h "$HOST" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"' .workers | to_entries[]
+  # a row counts under every name of this machine (cm_host_map, lib.sh): a standing row kept under the other name is seen. A dead row for this
+  # folder is read too, only for its name: a live child may still name it as its parent
+  elif ! CANDS="$(jq -r --arg h "$HOST" --argjson hmap "$(cm_host_map "$LEDGER" "$HOST" 2>/dev/null)" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"' def canon: $hmap[ascii_downcase] // .;
+          .workers | to_entries[]
           | select(.value | type == "object")
-          | select((.value | cm_host_may_be($h)) or ((.value.host | type == "string") and (.value.host | cm_strip) == $h) or (.value | cm_wild))
-          | select((.value.state | cm_state_dead) | not)
-          | (if (.key | cm_name_ok) and (.value | cm_row_names_ok) and ((.value | cm_wild) | not) then . else error("a live row with a control character in a name, or a host or path that is not text") end)
-          | "\(.value.path // "")\t\(.key)\t\(.value.worktreeId // "")"' "$LEDGER" 2>/dev/null)"; then   # a live row whose path, key or worktree id holds a control character (a tab or newline would forge a column or a row), or whose host or path is not text, is UNKNOWN, never skipped
+          | select((.value | cm_host_may_be($h)) or ((.value.host | type == "string") and (.value.host | cm_strip) == $h) or (.value.host | type == "string" and canon == ($h | canon)) or (.value | cm_wild))
+          | (.value.state | cm_state_dead) as $dead
+          | select(($dead | not) or ([.key, .value.path, .value.worktreeId] | all(. == null or (type == "string" and cm_name_ok))))
+          | (if $dead or ((.key | cm_name_ok) and (.value | cm_row_names_ok) and ((.value | cm_wild) | not)) then . else error("a live row with a control character in a name, or a host or path that is not text") end)
+          | "\(.value.path // "")\t\(.key)\t\(.value.worktreeId // "")\t\(if $dead then "dead" else "live" end)"' "$LEDGER" 2>/dev/null)"; then   # a live row whose path, key or worktree id holds a control character (a tab or newline would forge a column or a row), or whose host or path is not text, is UNKNOWN, never skipped
     check ledger "UNKNOWN (jq could not read $LEDGER)"
     gate "ledger unreadable: standing and beads state unknown"
   else
     LIDS=""
+    DIDS=""   # dead rows for this same folder
     LMATCH_OK=1
     if [ -n "$CANDS" ]; then
       # canon_paths answers one line per input line, in order; a failure or a
@@ -1442,12 +1465,13 @@ elif [ -n "$WT" ]; then
       if CANON="$(printf '%s\n' "$CANDS" | cut -f1 | canon_paths 2>/dev/null)" \
          && [ "$(printf '%s\n' "$CANON" | grep -c '')" = "$(printf '%s\n' "$CANDS" | grep -c '')" ]; then
         LIDS="$(paste "/dev/fd/3" "/dev/fd/4" 3<<EOF_C 4<<EOF_K | CM_WT="$WT" CM_IN="$IN" CM_WID="${WID:-}" awk -F '\t' \
-          '($1 != "" && ($1 == ENVIRON["CM_WT"] || $1 == ENVIRON["CM_IN"] || $5 == ENVIRON["CM_WT"])) || ($3 != "" && $3 == ENVIRON["CM_WID"]) { print $2 }'
+          '($1 != "" && ($1 == ENVIRON["CM_WT"] || $1 == ENVIRON["CM_IN"] || $6 == ENVIRON["CM_WT"])) || ($3 != "" && $3 == ENVIRON["CM_WID"]) { print $4 "\t" $2 }'
 $CANDS
 EOF_C
 $CANON
 EOF_K
 )"
+        DIDS="$(printf '%s\n' "$LIDS" | sed -n 's/^dead\t//p')"; LIDS="$(printf '%s\n' "$LIDS" | sed -n 's/^live\t//p')"
       else
         LMATCH_OK=0
         check ledger "UNKNOWN (could not canonicalise ledger paths on $HOST)"
@@ -1460,14 +1484,14 @@ EOF_K
         gate "standing state unknown: no live ledger worker for $HOST:$WT (adopt it with standing true or false first)"
       # A child's `parent` is a worker id by contract, but rows also carry a folder or display name: $me is every
       # name of this worktree, $known every name that resolves. A failed census read leaves $C empty (fewer known).
-      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" --arg wt "$WT" --arg self "$CM_SELF_WORKTREE" \
+      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" --arg wt "$WT" --arg self "$CM_SELF_WORKTREE" --arg dead "$DIDS" \
               --slurpfile C <(printf '%s' "${PS:-}" | jq -c '.result.worktrees[]? | {path, displayName, worktreeId}' 2>/dev/null) \
               --slurpfile R <(printf '%s' "$ROW" | jq -c '{displayName, worktreeId}' 2>/dev/null) "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
               def names: [ .id, .displayName, .worktreeId, ((.path // "") | tostring | sub("/+$"; "") | split("/") | last) ]
                 | map(select(type == "string" and . != ""));
               (. | unique) as $ids | $L[0] as $r
               | [ $ids[] as $k | $r.workers[$k] + {id: $k} ] as $ws
-              | ([ $ws[], $R[], {path: $wt} ] | map(names) | add) as $me
+              | ([ $ws[], $R[], {path: $wt}, (($dead | split("\n"))[] | select(. != "") as $k | $r.workers[$k] + {id: $k}) ] | map(names) | add) as $me
               | ([ ($r.workers | to_entries[] | select((.value | type) == "object") | .value + {id: .key}), $C[], {id: $self}, {id: "concertmaster"} ]
                  | map(names) | add) as $known
               | [ $r.workers | to_entries[] | select((.value | type) == "object")
@@ -2164,6 +2188,52 @@ if [ "$NOPR_LEAD" -eq 1 ]; then
   else
     check nopr-ahead "UNKNOWN (git rev-list against $DEF failed)"
     refuse "no-PR retirement needs the commits ahead of origin/$DEFB counted, and the count failed"
+  fi
+fi
+
+# ---- no PR (concertmaster mode, --allow-no-pr) ---------------------------------
+# With no PR nothing else proves that the commits live on: `git rev-list --not --remotes` above also trusts the tracking
+# ref of a branch that is long gone from origin.
+if [ "$NOPR_CM" -eq 1 ]; then
+  AHEAD=""
+  if ! NP_LIVE="$(fetch_live)" || [ -z "$NP_LIVE" ]; then
+    check nopr-live "UNKNOWN (git fetch or ls-remote of origin failed or timed out)"
+    refuse "no PR: origin could not be read, so whether HEAD is on a branch there is unknown"
+  elif ! NP_REFS="$(g for-each-ref --contains "$HEADSHA" --format='%(objectname)%09refs/heads/%(refname:lstrip=3)' refs/remotes/origin/ 2>/dev/null)"; then
+    check nopr-live "UNKNOWN (git for-each-ref --contains failed)"
+    refuse "no PR: could not test which branches of origin hold HEAD"
+  else
+    NP_ON="$(printf '%s\n' "$NP_REFS" | grep -Fx -f <(printf '%s\n' "$NP_LIVE") | head -n 1 | cut -f2 | sed 's:^refs/heads/::' || true)"
+    if [ -n "$NP_ON" ]; then check nopr-live "HEAD ${HEADSHA:0:12} is on origin/$NP_ON, listed by origin now"
+    else
+      check nopr-live "HEAD ${HEADSHA:0:12} is on no branch origin lists now"
+      refuse "unpushed: HEAD is on no branch origin still lists (deleted there, or never pushed): its commits would be lost"
+    fi
+  fi
+  if [ "$BFETCH" = ok ] && AHEAD="$(g rev-list --count HEAD --not "$DEF" 2>/dev/null)" && [ -n "$AHEAD" ] && [ -z "${AHEAD//[0-9]/}" ]; then
+    if [ "$AHEAD" = 0 ]; then check nopr-ahead "0 commits ahead of $DEF"
+    elif [ -n "$ACCEPT_PUSHED" ] && ask_ok "$ACCEPT_PUSHED" accept-pushed-unmerged; then
+      check nopr-ahead "$AHEAD pushed commit(s) ahead of $DEF, accepted in ask $ACCEPT_PUSHED"
+      plan "concertmaster: set asks[$ACCEPT_PUSHED].usedAt (single use)"
+    else
+      check nopr-ahead "$AHEAD commit(s) ahead of $DEF"
+      [ -z "$ACCEPT_PUSHED" ] || refuse "--accept-pushed-unmerged $ACCEPT_PUSHED is not an unused, approved accept-pushed-unmerged ask for $HOST:$WT"
+      refuse "$AHEAD commit(s) pushed but never merged, and no PR holds them: open a PR, or ask the owner (accept-pushed-unmerged)"
+    fi
+  else
+    AHEAD=""
+    check nopr-ahead "UNKNOWN (fetch of origin/${DEFB:-?} $BFETCH, or git rev-list failed)"
+    refuse "no PR: the commits ahead of origin/${DEFB:-main} could not be counted"
+  fi
+  # shellcheck disable=SC2016  # jq program
+  if NP_PRS="$(cm_timeout 30 gh api "repos/$SLUG/commits/$HEADSHA/pulls?per_page=100" 2>/dev/null)" \
+     && NP_PR="$(printf '%s' "$NP_PRS" | jq -er --arg ahead "$AHEAD" 'if type != "array" then error("not a list") else . end
+          | [ .[] | select($ahead != "0" or (.state | ascii_downcase) == "open") | "#\(.number) \(.state | ascii_downcase)" ] | join(", ")' 2>/dev/null)"; then
+    if [ -z "$NP_PR" ]; then check nopr-commit "no PR holds HEAD under another branch name"
+    else check nopr-commit "HEAD is in PR $NP_PR"; refuse "HEAD is in a PR under another branch name ($NP_PR): it is not a worktree with no PR"; fi
+  else
+    check nopr-commit "UNKNOWN (gh could not list the PRs of commit ${HEADSHA:0:12})"
+    refuse "could not read from GitHub which PRs hold HEAD"
   fi
 fi
 
