@@ -1,0 +1,536 @@
+#!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
+# shellcheck disable=SC2016,SC2015,SC2034  # check bodies and jq programs are single-quoted on purpose; ok/bad pairs are if-then-else
+# auto-reap.sh (test): the tick removes finished lanes, hermetic. Fakes only, never a live host: a teardown stand-in that
+# logs every call and answers from scenario files, a fleet CLI stub, a kill stub, a live-agent stub, a ps stub, an ssh stub. The lanes
+# are real linked git worktrees. (test/auto-reap-real.sh runs the same script against the REAL teardown.sh.) One block per finding:
+#   merged lanes: dry run by default, teardown dry run then --apply, no override flag; every never-removed refusal is ONE named row
+#   P1-7 only a verified MERGED PR is removed here
+#   P1-3 adopt only with every fact known     P1-4 close a session only when it is the only refusal, one exact terminal
+#   P1-5 an idle check that fails closed      P1-6 stale or partial inputs, the comment re-read before each close and removal
+#   P1-8 closed on purpose is asleep; Plugly down: exact pid over ssh, saved tabs later    P1-9 the lock
+#   P2: one deadline, one worker per machine, repeats (host+lane, both SPAWN forms, unsaved state), blocker in the ledger, --ledger
+#   restart check (#983), lead-done, duplicates as blocked rows only, /cm-status verdicts, main checkouts, mutants
+#
+#   scripts/test/auto-reap.sh     # exit 0 when every case passes
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SKILL="$(cd "$HERE/../.." && pwd)"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-auto-reap-test.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
+trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
+for c in jq git; do command -v "$c" >/dev/null 2>&1 || { echo "missing dependency: $c" >&2; exit 1; }; done
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; [ -z "${OUT:-}" ] || printf '     out: %s\n' "$(printf '%s' "$OUT" | head -3 | tr '\n' '|')"; [ ! -s "$ROOT/err" ] || printf '     err: %s\n' "$(head -2 "$ROOT/err" | tr '\n' '|')"; }
+check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got \"$2\" want \"$3\""; fi; }
+has()   { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "\"$3\" not in: $2" ;; esac; }
+lacks() { case "$2" in *"$3"*) bad "$1" "\"$3\" found in: $2" ;; *) ok "$1" ;; esac; }
+
+export CM_HOME="$ROOT/home" HOME="$ROOT/hm" FAKE="$ROOT/fake"; mkdir -p "$CM_HOME" "$HOME" "$FAKE"/{td,term,screen,h2n,live,ps,quiet,comment} "$ROOT/bin" "$ROOT/w"
+unset CM_LEDGER CM_ORG CM_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_PROJECT_ID
+cfg() { { cat "$HERE/fixtures/config.test.yaml"; printf 'reap:\n%s\n' "${1:-  budget_s: 480}"; } > "$ROOT/config.yaml"; }
+cfg
+export CM_CONFIG="$ROOT/config.yaml" CM_TEST=1 CM_CLI_KIND=plugly PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export NOW=1797940000 CM_NOW=1797940000
+
+# ---- fakes ----------------------------------------------------------------------------------------------------------
+cat > "$ROOT/bin/teardown" <<'E'
+#!/usr/bin/env bash
+n="${2##*/}"; printf '%s %s\n' "$n" "$*" >> "$FAKE/td.log"
+mode=dry; case " $* " in *" --apply "*) mode=apply ;; esac; case " $* " in *" --retire-check "*) mode=retire ;; esac
+printf 'start %s\n' "$n" >> "$FAKE/td.order"
+[ ! -r "$FAKE/td/$n.sleep" ] || sleep "$(cat "$FAKE/td/$n.sleep")"
+f="$FAKE/td/$n.$mode"
+[ ! -e "$FAKE/closed-$n" ] || [ ! -e "$f.closed" ] || f="$f.closed"
+if [ -e "$f.salvage" ]; then case " $* " in *" --salvage "*) f="$f.salvage" ;; esac; fi
+printf 'end %s\n' "$n" >> "$FAKE/td.order"
+if [ -r "$f" ]; then rc="$(head -1 "$f")"; tail -n +2 "$f"; exit "$rc"; fi
+printf '  pr             #7 MERGED (head abc123def456)\nok\n'; exit 0
+E
+cat > "$ROOT/bin/plugly" <<'E'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE/cli.log"
+if [ -e "$FAKE/nolist" ]; then case "$*" in "terminal list"*) echo "no" >&2; exit 1 ;; esac; fi
+if [ -e "$FAKE/plugly-down" ]; then case "$*" in "terminal list"*|"terminal close"*|"terminal read"*|"worktree list"*) echo "plugly does not answer" >&2; exit 1 ;; esac; fi
+case "$*" in
+  "terminal close --worktree path:"*" --dead"*) echo '{"ok":true,"result":{"closedTabIds":["t"]}}' ;;
+  "terminal close --worktree path:"*" --all"*) echo '{"ok":true}' ;;
+  "terminal list --worktree path:"*) a="$*"; p="${a#*path:}"; p="${p%% *}"; n="${p##*/}"
+    if [ -e "$FAKE/closed-$n" ] || [ ! -r "$FAKE/term/$n.json" ]; then echo '{"ok":true,"result":{"terminals":[]}}'; else cat "$FAKE/term/$n.json"; fi ;;
+  "terminal list"*) echo '{"ok":true,"result":{"terminals":[]}}' ;;
+  "worktree list"*) echo '{"ok":true,"result":{"worktrees":[]}}' ;;
+  "worktree show --worktree path:"*) a="$*"; p="${a#*path:}"; p="${p%% *}"; n="${p##*/}"
+    if [ -e "$FAKE/noshow" ]; then echo "no" >&2; exit 1; fi
+    jq -Rs '{ok: true, result: {worktree: {comment: .}}}' < <(cat "$FAKE/comment/$n" 2>/dev/null) ;;
+  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; jq -Rs '{ok: true, result: {text: .}}' < "$FAKE/screen/$4" ;;
+  "terminal close --terminal "*) touch "$FAKE/closed-$(cat "$FAKE/h2n/$4")"; echo '{"ok":true}' ;;
+  *) echo "stub: unexpected: $*" >&2; exit 9 ;;
+esac
+E
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FAKE/kill.log"\n' > "$ROOT/bin/killstub"
+printf '#!/usr/bin/env bash\nn="${1##*/}"; [ -r "$FAKE/live/$n" ] && cat "$FAKE/live/$n" || exit 1\n' > "$ROOT/bin/live"
+printf '#!/usr/bin/env bash\n# the start time changes on the second read when <pid>.flip exists\nf="$FAKE/ps/$1"; [ -r "$f" ] || exit 1\nif [ -e "$f.flip" ]; then c="$(cat "$f.n" 2>/dev/null || echo 0)"; echo $((c+1)) > "$f.n"; if [ "$c" -ge 1 ]; then sed "s/^[^\\t]*/Tue Dec 23 09:00:00 2026/" "$f"; exit 0; fi; fi\ncat "$f"\n' > "$ROOT/bin/psstub"
+printf '#!/usr/bin/env bash\nn="${1##*/}"; [ -r "$FAKE/quiet/$n" ] && cat "$FAKE/quiet/$n" || echo unknown\n' > "$ROOT/bin/quietstub"
+# ssh stub: runs the remote command on this machine (the host names are fictional)
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FAKE/ssh.log"\nshift 5\nbash -c "$*"\n' > "$ROOT/bin/ssh"
+chmod +x "$ROOT/bin/"*
+export PATH="$ROOT/bin:$PATH" CM_TEARDOWN="$ROOT/bin/teardown" CM_REAP_KILL="$ROOT/bin/killstub" CM_LIVE_AGENT="$ROOT/bin/live" CM_REAP_PS="$ROOT/bin/psstub" CM_REAP_QUIET="$ROOT/bin/quietstub"
+REPO="$ROOT/repo"; git init -q -b main "$REPO"; git -C "$REPO" commit -q --allow-empty -m base
+
+# ---- fixtures ---------------------------------------------------------------------------------------------------------
+C="$ROOT/c.json"; D="$ROOT/d.json"; L="$ROOT/l.json"; H="$ROOT/h.json"
+AR="$SKILL/scripts/auto-reap.sh"
+ME="$(hostname -s 2>/dev/null || hostname)"; ME="${ME%%.*}"
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+mkwt() { [ -e "$ROOT/w/$1/.git" ] || git -C "$REPO" worktree add -q --detach "$ROOT/w/$1" >/dev/null 2>&1; }
+item() { # name class pr [host] [idleMin] [ownerSource]
+  mkwt "$1"
+  jq -cn --arg n "$1" --arg c "$2" --arg pr "${3:-}" --arg h "${4:-local}" --argjson idle "${5:-180}" --arg os "${6:-}" --arg p "$ROOT/w/$1" \
+    '{host: $h, name: $n, path: $p, class: $c, idleMinutes: $idle} + (if $pr != "" then {pr: {number: 7, state: $pr}} else {} end) + (if $os != "" then {ownerSource: $os} else {} end)'; }
+classify() { jq -cn --arg g "$(iso "${GEN:-$((CM_NOW - 30))}")" '{generatedAt: $g, items: ($ARGS.positional | map(fromjson))}' --args "$@" > "$C"; }
+comments() { jq -cn --argjson ms "$(( ${GEN:-$((CM_NOW - 30))} * 1000 ))" --arg me "$ME" '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}, {name: "box-b", reachable: true, truncated: false}, {name: $me, reachable: true, truncated: false}], worktrees: ($ARGS.positional | map(fromjson))}' --args "$@" > "$D"; }
+cmt() { jq -cn --arg n "$1" --arg t "$2" --arg h "${3:-local}" --arg p "$ROOT/w/$1" --argjson par "${4:-null}" '{host: $h, path: $p, comment: $t, parentWorktreeId: $par}'; }
+worker() { # id name [json extras]
+  jq -cn --arg id "$1" --arg p "$ROOT/w/$2" --argjson x "${3:-{\}}" '{key: $id, value: ({path: $p, host: "local", state: "running", standing: false} + $x)}'; }
+ledger() { jq -cn '{workers: ($ARGS.positional | map(fromjson) | from_entries), queue: {items: []}}' --args "$@" > "$L"; }
+td_set() { printf '%s\n%s\n' "$3" "$4" > "$FAKE/td/$1.$2"; }
+reset() { rm -f -- "$FAKE"/td/* "$FAKE"/term/* "$FAKE"/screen/* "$FAKE"/h2n/* "$FAKE"/live/* "$FAKE"/ps/* "$FAKE"/quiet/* "$FAKE"/comment/* "$FAKE"/closed-* "$FAKE"/*.log "$FAKE/td.order" "$FAKE/plugly-down" "$FAKE/noshow" "$FAKE/noread" "$FAKE/nolist" "$CM_HOME/auto-reap-seen.json" "$CM_HOME/auto-reap-last.json"; rm -rf -- "${CM_HOME:?}/auto-reap.lock"; : > "$FAKE/td.log"; : > "$FAKE/cli.log"; : > "$FAKE/td.order"; export CM_NOW=$NOW; unset GEN; classify; comments; ledger; }
+run() { OUT="$(bash "${AR_RUN:-$AR}" --classify "$C" --discover "$D" --ledger "$L" "$@" 2>"$ROOT/err")"; RC=$?; }
+rowof() { printf '%s\n' "$OUT" | grep -E "^$1 $2 " | head -1; }
+tdcalls() { grep -c "^$1 " "$FAKE/td.log" | tr -d ' '; }
+state_of() { jq -r --arg id "$1" '.workers[$id].state' "$L"; }
+sess() { # name handle screen-text [lastOutputAt-ms|null]
+  jq -cn --arg h "$2" --argjson t "${4:-$(( (NOW - 3000) * 1000 ))}" '{ok: true, result: {terminals: [{handle: $h, agentIdentity: "claude"} + (if $t == null then {} else {lastOutputAt: $t} end)]}}' > "$FAKE/term/$1.json"
+  printf '%s\n' "$3" > "$FAKE/screen/$2"; printf '%s' "$1" > "$FAKE/h2n/$2"
+  td_set "$1" dry 3 "REFUSED:
+  - terminal $2 runs agent 'claude': pass --close-handle $2 to close it"
+  printf '0\n  pr             #7 MERGED (head abc)\nok\n' > "$FAKE/td/$1.dry.closed"; }
+EMPTY_PROMPT=$'│ >  │'
+
+# =====================================================================================================================
+# merged lanes: dry run by default, then teardown dry run + --apply, no override flag
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+run
+has "dry run by default: WOULD-REAP" "$(rowof WOULD-REAP w-ship)" "WOULD-REAP w-ship local merged"
+check "dry run: teardown ran once, no --apply" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+check "dry run exits 0" "$RC" "0"
+: > "$FAKE/td.log"; run --apply
+has "--apply: REAPED" "$(rowof REAPED w-ship)" "removed through teardown.sh"
+check "--apply: a teardown dry run first, then --apply" "$(awk '{ print ($0 ~ /--apply/) ? "apply" : "dry" }' "$FAKE/td.log" | tr '\n' ' ')" "dry apply "
+check "no override flag is ever passed to teardown" "$(grep -cE -- '--(force-standing|accept-unmerged-beads|beads-unreadable-ok|owner|allow-no-pr)' "$FAKE/td.log" | tr -d ' ')" "0"
+for pair in "dirty|dirty tree (3 paths): save with git diff before anything|dirty" "unpushed|unpushed commits (2)|unpushed" \
+            "later|2 commit(s) made after the PR head abc123def456 would be lost|unpushed" \
+            "beads|beadsEpic x-1 not found in any beads source (ledger): cannot prove done|beads" "beads2|2 open bead(s) under epic x-1: work not done|beads" \
+            "followups|open follow-up(s) (a b): finish them|followups" "children|has child worktrees: tear those down first|children" \
+            "kids|the worktree is the parent of live child(ren) (c1): tear those down first|children" "openpr|open PR 7: hand it to pr-sweeper instead|open-pr"; do
+  IFS='|' read -r nm msg cat <<< "$pair"
+  reset; classify "$(item w-$nm done-merged MERGED)"; ledger "$(worker w-$nm w-$nm)"; td_set "w-$nm" dry 3 "REFUSED:
+  - $msg"
+  run --apply
+  has "never removed ($nm): one BLOCKED row named $cat" "$(rowof BLOCKED "w-$nm")" "$cat:"
+  check "never removed ($nm): teardown --apply was not called" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+  check "never removed ($nm): exactly one row for the lane" "$(printf '%s\n' "$OUT" | grep -c " w-$nm ")" "1"
+  check "never removed ($nm): the blocker is on the ledger row" "$(jq -r --arg id "w-$nm" '.workers[$id].reapBlocker.category' "$L")" "$cat"
+done
+reset; classify "$(item w-odd done-merged MERGED)" "$(item w-lead idle MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')" "$(worker w-lead w-lead '{"standing":true}')"
+run --apply
+has "a standing flag that is not false: BLOCKED standing" "$(rowof BLOCKED w-odd)" "standing"
+check "a standing lane is held by the sweep and never sent to teardown" "$(tdcalls w-lead)$(tdcalls w-odd)" "00"
+reset; classify "$(item w-keep done-merged MERGED)"; ledger "$(worker w-keep w-keep)"; comments "$(cmt w-keep 'cm:keep until Friday')"
+run --apply
+check "cm:keep: the sweep says keep, teardown is never called" "$(tdcalls w-keep)" "0"
+# P1-7: only a verified MERGED PR is removed
+reset; classify "$(item w-closed done-selfreported CLOSED)" "$(item w-nopr done-selfreported)" "$(item w-unk done-selfreported UNKNOWN)"; ledger "$(worker w-closed w-closed)" "$(worker w-nopr w-nopr)" "$(worker w-unk w-unk)"
+comments "$(cmt w-nopr 'cm:done reports written')"
+run --apply
+for n in w-closed w-nopr w-unk; do has "no merged PR ($n): a BLOCKED row, not removed" "$(rowof BLOCKED $n)" "no merged PR"; done
+check "closed, no and unknown PR: teardown never called" "$(tdcalls w-closed)$(tdcalls w-nopr)$(tdcalls w-unk)" "000"
+reset; classify "$(item w-liar done-merged MERGED)"; ledger "$(worker w-liar w-liar)"; td_set w-liar dry 0 "  pr             #7 CLOSED (unmerged: branch kept)
+ok"
+run --apply
+has "classify says MERGED but the teardown dry run does not: BLOCKED, not removed" "$(rowof BLOCKED w-liar)" "does not report a merged PR"
+check "and --apply never ran" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+
+# main checkouts and plain folders are never removable
+reset; mkdir -p "$ROOT/plain"
+classify "$(jq -cn --arg p "$REPO" '{host: "local", name: "repo-main", path: $p, class: "done-merged", idleMinutes: 100, pr: {number: 1, state: "MERGED"}}')" \
+  "$(jq -cn --arg p "$ROOT/plain" '{host: "local", name: "plain-dir", path: $p, class: "done-merged", idleMinutes: 100, pr: {number: 1, state: "MERGED"}}')"
+ledger "$(jq -cn --arg p "$REPO" '{key: "w-main", value: {path: $p, standing: false, state: "done"}}')"
+run --apply
+has "a main checkout, even with a ledger row and a merged PR: BLOCKED main-checkout" "$(rowof BLOCKED repo-main)" "main-checkout"
+has "a folder that is not a git worktree: BLOCKED main-checkout" "$(rowof BLOCKED plain-dir)" "main-checkout"
+check "neither is sent to teardown" "$(wc -l < "$FAKE/td.log" | tr -d ' ')" "0"
+check "neither is adopted: no new ledger row" "$(jq -r '.workers | length' "$L")" "1"
+
+# =====================================================================================================================
+# P1-3: adoption only with every fact known
+reset; classify "$(item w-new done-merged MERGED)" "$(item lead-sweeper done-merged MERGED)" "$(item w-idle idle MERGED)"
+comments "$(cmt w-new 'cm:done x')"
+run
+has "dry run: no ledger row, every fact known: WOULD-ADOPT" "$(rowof WOULD-ADOPT w-new)" "standing false"
+check "dry run: the ledger is not written" "$(jq -r '.workers | length' "$L")" "0"
+run --apply
+has "--apply: ADOPTED" "$(rowof ADOPTED w-new)" "as w-w-new, standing false"
+check "the adopted row is standing false and adopted true" "$(jq -r '.workers["w-w-new"] | "\(.standing) \(.adopted)"' "$L")" "false true"
+has "after adoption the same run reaps it" "$(rowof REAPED w-new)" "removed"
+has "a lane-shaped name: BLOCKED not-single-task" "$(rowof BLOCKED lead-sweeper)" "not-single-task"
+reset; classify "$(item w-dead done-merged MERGED)" "$(item w-two done-merged MERGED)" "$(item w-kid done-merged MERGED)" "$(item w-epic done-merged MERGED)" "$(item w-alias done-merged MERGED "$ME")"
+ledger "$(worker w-dead-old w-dead '{"state":"gone"}')" "$(worker w-alias-old w-alias "{\"host\":\"local\"}")"
+comments "$(cmt w-dead 'cm:done x')" "$(cmt w-two 'cm:done x')" "$(cmt w-two 'cm:done x')" "$(cmt w-kid 'cm:done x' local '"par-1"')" "$(cmt w-epic 'cm:done x epic=x-9')" "$(cmt w-alias 'cm:done x' "$ME")"
+run --apply
+has "a dead ledger row for the path: BLOCKED, not adopted over" "$(rowof BLOCKED w-dead)" "holds a row for this path"
+has "two discovery rows: BLOCKED" "$(rowof BLOCKED w-two)" "exactly one fresh discovery row"
+has "a known parent: BLOCKED (its lead adopts it)" "$(rowof BLOCKED w-kid)" "parent"
+has "a comment naming an epic: BLOCKED" "$(rowof BLOCKED w-epic)" "names an epic"
+check "the same path under the machine's other name is the same row: nothing adopted" "$(printf '%s\n' "$OUT" | grep -c '^ADOPTED')" "0"
+check "none of the unadoptable lanes went to teardown" "$(tdcalls w-dead)$(tdcalls w-two)$(tdcalls w-kid)$(tdcalls w-epic)" "0000"
+reset; classify "$(item lead-x done-merged MERGED)"; ledger "$(jq -cn '{key: "w-lead-x", value: {path: "/elsewhere/lead-x", standing: true, state: "running"}}')"
+comments "$(cmt lead-x 'cm:done x')"; BEFORE="$(jq -cS . "$L")"; run --apply
+has "a lane-shaped name whose id is taken: BLOCKED, never overwritten" "$OUT" "BLOCKED lead-x"
+check "the existing standing row is untouched" "$(jq -cS 'del(.workers[].reapBlocker)' "$L")" "$BEFORE"
+reset; classify "$(item w-taken done-merged MERGED)"; ledger "$(jq -cn '{key: "w-w-taken", value: {path: "/elsewhere/other", standing: true, state: "running"}}')"
+comments "$(cmt w-taken 'cm:done x')"; BEFORE="$(jq -cS . "$L")"; run --apply
+has "an id already in the ledger for another path: BLOCKED, never overwritten" "$(rowof BLOCKED w-taken)" "never overwritten"
+check "the other row is untouched" "$(jq -cS . "$L")" "$BEFORE"
+
+# =====================================================================================================================
+# P1-4 and P1-5: a session is closed only when it is the only refusal, one exact terminal, and only with positive proof of idle
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"
+sess w-open term_1 $'working on it\n╭────╮\n│ >  │\n╰────╯'
+run
+has "dry run: WOULD-CLOSE-SESSION with the exact handle and its saved tab" "$(rowof WOULD-CLOSE-SESSION w-open)" "term_1 with its saved tab"
+check "dry run: no terminal close was sent" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+run --apply
+check "the session is closed by exact handle with --tab" "$(grep 'terminal close' "$FAKE/cli.log")" "terminal close --terminal term_1 --tab --json"
+check "never terminal close --all for a lane" "$(grep -c -- '--all' "$FAKE/cli.log" | tr -d ' ')" "0"
+has "CLOSED-SESSION row" "$(rowof CLOSED-SESSION w-open)" "term_1"
+has "then the lane is REAPED" "$(rowof REAPED w-open)" "removed"
+check "a lane closed on purpose is recorded asleep" "$(state_of w-open)" "asleep"
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"
+td_set w-open dry 3 "REFUSED:
+  - terminal term_1 runs agent 'claude': pass --close-handle term_1 to close it
+  - dirty tree (3 paths): save with git diff before anything"
+run --apply
+has "session AND dirty tree: BLOCKED dirty, the session is left alone" "$(rowof BLOCKED w-open)" "dirty:"
+check "session AND dirty tree: no terminal close" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"
+jq -c '.result.terminals += [{handle: "term_2", agentIdentity: "codex", lastOutputAt: 1}]' "$FAKE/term/w-open.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/term/w-open.json"
+run --apply
+has "two agent terminals: BLOCKED, only one is ever closed" "$(rowof BLOCKED w-open)" "2 agent terminals"
+check "two agent terminals: nothing closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+idle_case() { # name screen lastOutputAt-mode(ok|none) [noread]
+  reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"
+  if [ "$3" = none ]; then sess w-open term_1 "$2" null; else sess w-open term_1 "$2"; fi
+  [ "${4:-}" != noread ] || touch "$FAKE/noread"
+  run --apply
+  has "idle check ($1): BLOCKED session-busy" "$(rowof BLOCKED w-open)" "session-busy"
+  check "idle check ($1): no terminal close" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+}
+idle_case "working" $'✻ Thinking… (12s · esc to interrupt)\n│ >  │' ok
+idle_case "text in the prompt" "│ > half a message │" ok
+idle_case "no lastOutputAt" "$EMPTY_PROMPT" none
+idle_case "pane unreadable" "$EMPTY_PROMPT" ok noread
+idle_case "background task" $'1 background task running\n│ >  │' ok
+idle_case "owner question" $'Which option do you want?\n Enter to select · Esc to cancel\n│ >  │' ok
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT" "$(( (NOW - 5) * 1000 ))"
+run --apply
+has "output a few seconds ago: BLOCKED session-busy, not closed" "$(rowof BLOCKED w-open)" "session-busy"
+reset; classify "$(item w-ign done-merged MERGED)"; ledger "$(worker w-ign w-ign)"
+td_set w-ign dry 3 "REFUSED:
+  - ignored files would be deleted (2: .env.local .keys/): re-run with --salvage"
+printf '0\n  pr             #7 MERGED (head abc)\nok\n' > "$FAKE/td/w-ign.dry.salvage"
+run --apply
+check "ignored files: the dry run is repeated with --salvage" "$(grep -c -- '--salvage' "$FAKE/td.log" | tr -d ' ')" "2"
+has "ignored files: REAPED" "$(rowof REAPED w-ign)" "removed"
+reset; classify "$(item w-slow done-merged MERGED)"; ledger "$(worker w-slow w-slow)"; sess w-slow term_9 "$EMPTY_PROMPT"; echo 2 > "$FAKE/td/w-slow.sleep"
+run --apply --slow-s 1
+has "slow host: the session is closed" "$(rowof CLOSED-SESSION w-slow)" "term_9"
+has "slow host: the folder is kept (WAIT slow host)" "$(rowof WAIT w-slow)" "slow host"
+check "slow host: the lane is recorded asleep" "$(state_of w-slow)" "asleep"
+check "slow host: teardown --apply was never called" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+rm -f -- "$FAKE/td/w-slow.sleep"; run --apply --slow-s 60
+has "a later run on a fast host removes the folder" "$(rowof REAPED w-slow)" "removed"
+
+# =====================================================================================================================
+# P1-6: stale or partial input, and the comment is re-read right before each close and removal
+reset; ledger "$(worker w-ship w-ship)"
+GEN=$((NOW - 3600)); classify "$(item w-ship done-merged MERGED)"; run --apply; unset GEN
+check "classify older than one tick: exit 3, nothing acted" "$RC$(tdcalls w-ship)" "30"
+has "and it says why" "$OUT" "CHECK INCOMPLETE: classify or discover is"
+classify "$(item w-ship done-merged MERGED)"; GEN=$((NOW - 3600)); comments; run --apply; unset GEN; check "discover older than one tick: exit 3" "$RC" "3"
+comments; jq 'del(.generatedAtMs)' "$D" > "$FAKE/x" && mv "$FAKE/x" "$D"; run --apply; check "discover with no generation time: exit 3" "$RC" "3"
+comments; jq '.hosts |= map(if .name == "local" then .reachable = false else . end)' "$D" > "$FAKE/x" && mv "$FAKE/x" "$D"; run --apply
+has "a host whose discovery was incomplete: its lanes are WAIT, not judged" "$(rowof WAIT w-ship)" "incomplete"
+check "and teardown is not called for it" "$(tdcalls w-ship)" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; printf 'cm:waiting-owner asked about the PR\n' > "$FAKE/comment/w-ship"
+run --apply
+has "the live comment now says waiting-owner: not removed" "$(rowof WAIT w-ship)" "cm:waiting-owner"
+check "so --apply never ran" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; touch "$FAKE/noshow"; run --apply
+has "the live comment cannot be re-read: BLOCKED, not removed" "$(rowof BLOCKED w-ship)" "re-read"
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"; printf 'cm:ask which one?\n' > "$FAKE/comment/w-open"
+run --apply
+has "the live comment says ask before a close: WAIT, the session is not closed" "$(rowof WAIT w-open)" "cm:ask"
+check "no terminal close" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+
+# =====================================================================================================================
+# P1-8: Plugly does not answer: exact pid over ssh, folder / start time / session id checked, saved tabs closed later
+lanepid() { # name pid lstart args cwd
+  printf '%s\t%s\t%s\n' "$3" "$4" "$5" > "$FAKE/ps/$2"; printf '%s\t%s\tclaude\n' "$2" "term_d" > "$FAKE/live/$1"; }
+down_lane() { reset; classify "$(item "$1" done-merged MERGED local 90)"; ledger "$(worker "$1" "$1" '{"sessionId":"sid-9"}')"; touch "$FAKE/plugly-down"
+  td_set "$1" dry 3 "REFUSED:
+  - could not list terminals: state unknown"; lanepid "$1" 4000010 "Mon Dec 22 10:00:00 2026" "claude --resume sid-9" "$ROOT/w/$1"; echo 7200 > "$FAKE/quiet/$1"; }
+down_lane w-down
+run
+has "Plugly down, dry run: WOULD-STOP-PIDS by exact pid" "$(rowof WOULD-STOP-PIDS w-down)" "4000010"
+check "dry run: nothing signalled" "$(test -e "$FAKE/kill.log" && echo sent || echo none)" "none"
+run --apply
+has "Plugly down: the agent process is stopped by exact pid" "$(rowof STOPPED-PIDS w-down)" "4000010"
+check "the signal went to that pid only" "$(cat "$FAKE/kill.log")" "-TERM 4000010"
+check "the lane is recorded asleep with its saved tabs pending" "$(jq -r '.workers["w-down"] | "\(.state) \(.pendingTabClose)"' "$L")" "asleep true"
+check "teardown --apply was not called while Plugly was down" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+rm -f -- "$FAKE/plugly-down" "$FAKE/td/w-down.dry"; run --apply
+has "Plugly answers again: the saved tabs are closed (dead tabs only)" "$(rowof CLOSED-TABS w-down)" "saved tabs"
+check "through terminal close --worktree --dead" "$(grep -c 'terminal close --worktree path:.*w-down --dead' "$FAKE/cli.log" | tr -d ' ')" "1"
+check "the pending mark is cleared" "$(jq -r '.workers["w-down"].pendingTabClose // "none"' "$L")" "none"
+down_lane w-pid; touch "$FAKE/ps/4000010.flip"; run --apply
+has "a process whose start time changed since it was listed: BLOCKED, not signalled" "$(rowof BLOCKED w-pid)" "start time"
+down_lane w-sid; lanepid w-sid 4000010 "Mon Dec 22 10:00:00 2026" "claude --resume sid-OTHER" "$ROOT/w/w-sid"; run --apply
+has "a process on another session id: BLOCKED, not signalled" "$(rowof BLOCKED w-sid)" "runs session sid-OTHER"
+down_lane w-nest; mkwt w-nest-child; lanepid w-nest 4000010 "Mon Dec 22 10:00:00 2026" "claude" "$ROOT/w/w-nest-child"; run --apply
+has "a process whose folder is another worktree: BLOCKED, not signalled" "$(rowof BLOCKED w-nest)" "not this lane's folder"
+down_lane w-recent; echo 30 > "$FAKE/quiet/w-recent"; run --apply
+has "the lane wrote 30s ago: BLOCKED session-busy" "$(rowof BLOCKED w-recent)" "wrote 30s ago"
+down_lane w-unk; rm -f -- "$FAKE/quiet/w-unk"; run --apply
+has "activity cannot be read: BLOCKED, never read as idle" "$(rowof BLOCKED w-unk)" "cannot be read"
+down_lane w-nosid; jq 'del(.workers["w-nosid"].sessionId)' "$L" > "$FAKE/x" && mv "$FAKE/x" "$L"; run --apply
+has "the ledger has no session id for the lane: BLOCKED, not signalled" "$(rowof BLOCKED w-nosid)" "no session id"
+down_lane w-noarg; lanepid w-noarg 4000010 "Mon Dec 22 10:00:00 2026" "claude" "$ROOT/w/w-noarg"; run --apply
+has "the process carries no session id: BLOCKED, not signalled" "$(rowof BLOCKED w-noarg)" "carries no session id"
+down_lane w-codex; printf '4000010\tterm_d\tcodex\n' > "$FAKE/live/w-codex"; run --apply
+has "an agent of another kind has no readable activity: BLOCKED, not signalled" "$(rowof BLOCKED w-codex)" "cannot be read"
+down_lane w-nocm; touch "$FAKE/noshow"; run --apply
+has "the live comment cannot be read before the signal: BLOCKED, not signalled" "$(rowof BLOCKED w-nocm)" "cannot be verified"
+check "none of those signalled anything" "$(test -e "$FAKE/kill.log" && echo sent || echo none)" "none"
+down_lane w-dirty; td_set w-dirty dry 3 "REFUSED:
+  - could not list terminals: state unknown
+  - dirty tree (3 paths): save with git diff before anything"; run --apply
+has "Plugly down AND dirty: BLOCKED dirty, no process stopped" "$(rowof BLOCKED w-dirty)" "dirty:"
+check "Plugly down AND dirty: nothing signalled" "$(test -e "$FAKE/kill.log" && echo sent || echo none)" "none"
+reset; classify "$(item w-up done-merged MERGED local 90)"; ledger "$(worker w-up w-up)"; sess w-up term_1 "$EMPTY_PROMPT"; touch "$FAKE/noread"; echo 7200 > "$FAKE/quiet/w-up"; lanepid w-up 4000010 "Mon Dec 22 10:00:00 2026" "claude" "$ROOT/w/w-up"
+run --apply
+check "one failed read while Plugly answers another: not down, no process stopped" "$(test -e "$FAKE/kill.log" && echo sent || echo none)" "none"
+down_lane w-nolive; rm -f -- "$FAKE/live/w-nolive"; run --apply
+has "no agent process in the folder: WAIT, folder kept" "$(rowof WAIT w-nolive)" "no agent process"
+
+# restart check (#983): Plugly started since the last run: close again every tab of every asleep lane, and count them
+reset; classify; ledger "$(worker w-z1 w-z1 '{"state":"asleep"}')" "$(worker w-z2 w-z2 '{"state":"asleep"}')" "$(worker w-run w-run)"
+printf '{"ranAt": %s, "keys": []}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+jq -cn --arg t "$(iso $((NOW - 300)))" '{sessions: [], hosts: [{host: "local", ok: true, daemonAt: $t}]}' > "$H"
+run --apply --health "$H"
+has "Plugly started since the last run: RESTART-CHECK reports how many" "$(rowof RESTART-CHECK local)" "re-closed 2 of 2 asleep lane(s)"
+check "each asleep lane's tabs are closed again with --worktree --all, the running lane's are not" "$(grep -c 'terminal close --worktree path:.*w-z[12] --all' "$FAKE/cli.log" | tr -d ' ')$(grep -c 'w-run' "$FAKE/cli.log" | tr -d ' ')" "20"
+sess w-z2 term_z "$EMPTY_PROMPT"; : > "$FAKE/cli.log"; printf '{"ranAt": %s, "keys": []}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"; run --apply --health "$H"
+has "an asleep lane that has a live agent again is left alone" "$(rowof WAIT w-z2)" "left alone"
+check "and only the quiet one is closed" "$(grep -c 'terminal close --worktree path:.*w-z1 --all' "$FAKE/cli.log" | tr -d ' ')$(grep -c 'terminal close --worktree path:.*w-z2 --all' "$FAKE/cli.log" | tr -d ' ')" "10"
+touch "$FAKE/nolist"; : > "$FAKE/cli.log"; printf '{"ranAt": %s, "keys": []}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"; run --apply --health "$H"
+has "the terminal list cannot be read while the comment can: the tabs are left alone" "$(rowof WAIT w-z1)" "could not be read"
+check "and nothing is closed" "$(grep -c -- '--all' "$FAKE/cli.log" | tr -d ' ')" "0"
+rm -f -- "$FAKE/nolist"; printf '{"ranAt": %s, "keys": []}\n' "$((NOW - 100))" > "$CM_HOME/auto-reap-seen.json"; : > "$FAKE/cli.log"; run --apply --health "$H"
+check "Plugly did not start since the last run: no restart check" "$(printf '%s\n' "$OUT" | grep -c '^RESTART-CHECK')$(grep -c -- '--all' "$FAKE/cli.log" | tr -d ' ')" "00"
+rm -f -- "$CM_HOME/auto-reap-seen.json"; run --apply --health "$H"
+check "the first run ever has nothing to compare with: no restart check" "$(printf '%s\n' "$OUT" | grep -c '^RESTART-CHECK')" "0"
+
+# =====================================================================================================================
+# a lead: ONE LEAD-DONE row when its whole epic is closed, never a retire
+reset; classify; ledger "$(worker w-lead-a lead-a '{"standing":true,"beadsEpic":"x-1"}')" "$(worker w-lead-b lead-b '{"standing":true,"beadsEpic":"x-2"}')" "$(worker w-lead-c lead-c '{"standing":true,"beadsEpic":null}')"
+td_set lead-a retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+td_set lead-b retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down.
+  - 1 open bead(s) under epic x-2: work not done, nudge the lane to continue"
+td_set lead-c retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done"
+run --apply
+check "a lead with every epic item closed: exactly one LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE w-lead-a')" "1"
+check "a lead with one open epic item: no LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE w-lead-b')" "0"
+check "a lead with no recorded epic: no LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE w-lead-c')" "0"
+has "the row says the script never retires a lead" "$OUT" "this script never retires a lead"
+check "a lead only ever gets --retire-check, never --apply" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+
+# duplicates are a blocked row only: nothing is stopped by this change
+reset; classify; ledger
+sessrow() { jq -cn --arg n "$1" --arg h "$2" --arg sid "$3" --argjson pid "$4" --arg at "$5" --arg hd "$6" \
+  '{name: $n, host: $h, path: ("/w/" + $n), key: $n, dup: true, word: "waiting on you", live: {sessionId: $sid, pid: $pid, handle: $hd, lastTranscriptAt: $at}}'; }
+mkhealth() { jq -cn '{sessions: ($ARGS.positional | map(fromjson)), hosts: []}' --args "$@" > "$H"; }
+mkhealth "$(sessrow lane-a local sid-1 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow lane-a-copy box-b sid-1 4000002 2026-12-22T11:00:00Z term_b)"
+run --apply --health "$H"
+has "two copies of one session: a BLOCKED dup-tie row for the owner" "$OUT" "dup-tie: copies of one session"
+check "nothing is signalled and no tab is closed" "$(test -e "$FAKE/kill.log" && echo sent || echo none)$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "none0"
+mkhealth "$(sessrow lane-g local sid-1 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow lane-g-alias "$ME" sid-1 4000001 2026-12-22T11:00:00Z term_a)"
+run --apply --health "$H"
+check "one process read as local AND under this machine's own name is one session: no row" "$(printf '%s\n' "$OUT" | grep -cE '^BLOCKED')" "0"
+
+# =====================================================================================================================
+# repeated rows: host + lane, both SPAWN forms, and an unsaved state fails the run
+reset; classify "$(item w-pr idle OPEN)"; ledger "$(worker w-pr w-pr)"
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+run --apply
+check "a nudge row repeated with no action: exit 5" "$RC" "5"
+has "and a BLOCKED repeat row names it" "$(rowof BLOCKED w-pr)" "repeat:"
+ledger "$(worker w-pr w-pr "{\"statusAt\":\"$(iso $((NOW - 60)))\"}")"
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+run --apply
+check "the same row after the tick touched the lane (statusAt newer): exit 0" "$RC" "0"
+ledger "$(worker w-pr w-pr "{\"host\":\"box-b\",\"statusAt\":\"$(iso $((NOW - 60)))\"}")"
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+run --apply
+check "a lane of the same name on ANOTHER host does not count as the action: exit 5" "$RC" "5"
+reset; classify "$(item w-pr idle OPEN)"; ledger "$(worker w-pr w-pr)"; run --apply
+check "the first run that sees a row never fails" "$RC" "0"
+check "an applied run records the keys" "$(jq -r '.keys | join(",")' "$CM_HOME/auto-reap-seen.json")" "nudge|local|w-pr"
+run --apply; check "the second applied run with no action: exit 5" "$RC" "5"
+rm -f -- "$CM_HOME/auto-reap-seen.json"; run; run
+check "dry runs never write the state and never fail" "$(test -e "$CM_HOME/auto-reap-seen.json" && echo wrote || echo none)$RC" "none0"
+reset; classify; ledger; jq '.queue.items = [{"id":"q-1","lane":"x","state":"granted","issue":3}]' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"
+run --apply; run --apply
+check "a SPAWN row (queue item) repeated with no action: exit 5" "$RC" "5"
+jq '.queue.items[0].statusAt = "'"$(iso $((NOW + 5)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 10)) run --apply
+check "a SPAWN row whose queue item was touched since: exit 0" "$RC" "0"
+reset; classify; ledger; jq '.lanes = {"lead-z": {"queue": ["a","b"]}}' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"
+run --apply; run --apply
+check "a SPAWN row of the lanes.<lane>.queue form repeated with no action: exit 5" "$RC" "5"
+rm -f -- "$CM_HOME/auto-reap-seen.json"; mkdir "$CM_HOME/auto-reap-seen.json.new"
+run --apply
+check "the repeat state cannot be saved: the run fails" "$([ "$RC" != 0 ] && echo failed)" "failed"
+has "and says so" "$OUT" "repeat state could not be saved"
+rmdir "$CM_HOME/auto-reap-seen.json.new"
+
+# =====================================================================================================================
+# /cm-status shows idle time and a reap verdict
+reset; classify "$(item w-ship done-merged MERGED local 195)" "$(item lead-a standing-idle "" local 20)" "$(item w-hold done-merged MERGED local 30)" "$(item w-nopr done-selfreported "" local 600)"
+ledger "$(worker w-ship w-ship)" "$(worker w-hold w-hold)" "$(worker w-lead-a lead-a '{"standing":true}')" "$(worker w-nopr w-nopr)"
+cat > "$FAKE/h.json" <<E
+{"sessions": [
+ {"key":"w-ship","name":"w-ship","host":"local","mark":"○","word":"idle","isLead":false,"parent":null,"meaning":null,"task":"done","live":{"lastTranscriptAt":"2026-12-22T00:00:00Z"}},
+ {"key":"w-hold","name":"w-hold","host":"local","mark":"○","word":"idle","isLead":false,"parent":null,"meaning":null,"task":"done","live":{}},
+ {"key":"lead-a","name":"lead-a","host":"local","mark":"○","word":"idle","isLead":true,"parent":null,"meaning":null,"task":"waiting","live":{}}],
+ "hosts": [{"host":"local","ok":true}], "hostEvents": []}
+E
+td_set w-hold dry 3 "REFUSED:
+  - 2 open bead(s) under epic x-9: work not done"
+comments "$(cmt w-nopr 'cm:done x')"
+run --apply >/dev/null
+V="$(bash "$AR" --verdicts --classify "$C" --discover "$D" --ledger "$L")"
+has "verdicts: a merged idle lane is reap now with its idle time" "$V" "w-ship	idle 3h15m · reap now"
+has "verdicts: a standing lane is keep with the reason" "$V" "lead-a	idle 20m · keep: standing lane"
+has "verdicts: a lane the last run blocked is keep with the named blocker" "$V" "w-hold	idle 30m · keep: blocked: beads:"
+has "verdicts: a lane with no merged PR is keep" "$V" "w-nopr	idle 10h0m · keep:"
+cp "$C" "$CM_HOME/last-classify.json"; cp "$D" "$CM_HOME/last-discover.json"; cp "$L" "$CM_HOME/ledger.json"
+S="$(bash "$SKILL/scripts/cm-status.sh" --from "$FAKE/h.json" 2>&1)"
+rm -f -- "$CM_HOME/last-classify.json" "$CM_HOME/last-discover.json" "$CM_HOME/ledger.json"
+has "cm-status shows the idle time and reap now" "$S" "idle 3h15m · reap now"
+has "cm-status shows keep: standing lane" "$S" "keep: standing lane"
+has "cm-status shows the blocker for a held lane" "$S" "keep: blocked: beads:"
+
+# =====================================================================================================================
+# one worker per PHYSICAL machine, machines in parallel, one deadline, an --apply never started without time to finish
+reset; classify "$(item a1 done-merged MERGED local)" "$(item a2 done-merged MERGED "$ME")" "$(item b1 done-merged MERGED box-b)" "$(item b2 done-merged MERGED box-b)"
+ledger "$(worker w-a1 a1)" "$(worker w-a2 a2 "{\"host\":\"$ME\"}")" "$(worker w-b1 b1 '{"host":"box-b"}')" "$(worker w-b2 b2 '{"host":"box-b"}')"
+for n in a1 a2 b1 b2; do echo 1 > "$FAKE/td/$n.sleep"; done
+T0=$SECONDS; run --apply --slow-s 60; EL=$((SECONDS - T0))
+check "all four lanes reaped" "$(printf '%s\n' "$OUT" | grep -c '^REAPED ')" "4"
+check "one machine read under two names (local and its own name) is ONE worker: a1 then a2, never overlapping" "$(grep -E ' (a1|a2)$' "$FAKE/td.order" | tr '\n' ' ' | sed 's/ $//')" "start a1 end a1 start a1 end a1 start a2 end a2 start a2 end a2"
+check "machines run in parallel: both machines started before the first dry run ended" "$(awk '/^start (a1|b1)$/ { s++ } /^end / && s < 2 { e++ } END { print (s >= 2 && e == 0 ? "parallel" : "serial") }' "$FAKE/td.order")" "parallel"
+check "four lanes with 1s each on two machines: well under the 8s a serial run needs" "$([ "$EL" -le 6 ] && echo fast || echo "slow:$EL")" "fast"
+reset; classify "$(item a1 done-merged MERGED)" "$(item a2 done-merged MERGED)"; ledger "$(worker w-a1 a1)" "$(worker w-a2 a2)"
+run --apply --budget 0
+check "a spent deadline defers every lane" "$(printf '%s\n' "$OUT" | grep -c '^DEFERRED ')" "2"
+check "a spent deadline calls teardown for nothing" "$(wc -l < "$FAKE/td.log" | tr -d ' ')" "0"
+reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
+run --apply --budget 20
+has "an --apply that cannot finish in the time left is DEFERRED, not started" "$(rowof DEFERRED a1)" "not enough to finish a removal"
+check "its dry run ran, its --apply did not" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+run --apply --host box-z
+check "--host limits the run to that machine" "$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')" "0"
+echo '{"items": 5}' > "$ROOT/bad.json"; OUT="$(bash "$AR" --classify "$ROOT/bad.json" --discover "$D" --ledger "$L" --apply 2>/dev/null)"; RC=$?
+check "an unreadable classify file: exit 3, CHECK INCOMPLETE, nothing acted" "$RC" "3"
+bash "$AR" --nope >/dev/null 2>&1; check "usage: an unknown flag exits 2" "$?" "2"
+bash "$AR" --budget x >/dev/null 2>&1; check "usage: --budget needs a number" "$?" "2"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; : > "$FAKE/td.log"
+CM_LEDGER="$ROOT/elsewhere.json" run --apply
+check "--ledger wins over a CM_LEDGER in the environment, and is what teardown.sh is given (exported)" "$(printf '%s' "$OUT" | grep -c '^REAPED w-ship')" "1"
+
+# P1-9: the lock is taken atomically and a live holder is never robbed
+reset; classify; ledger
+( flock -x 9; sleep 4 ) 9>>"$CM_HOME/auto-reap.flock" & HOLDER=$!; sleep 1
+run --apply
+check "a second --apply while another holds the flock: exit 4" "$RC" "4"
+check "and the lock file is still there (a live holder is never robbed)" "$(test -e "$CM_HOME/auto-reap.flock" && echo there)" "there"
+wait "$HOLDER" 2>/dev/null; run --apply; check "after the holder ends the lock is free" "$RC" "0"
+mkdir -p "$CM_HOME/auto-reap.lock"; sleep 30 & LIVEPID=$!; echo "$LIVEPID" > "$CM_HOME/auto-reap.lock/pid"
+CM_REAP_NOFLOCK=1 run --apply
+check "no flock: a lock owned by a live process: exit 4" "$RC" "4"
+check "no flock: the live holder's lock is never removed" "$(test -r "$CM_HOME/auto-reap.lock/pid" && echo there)" "there"
+kill "$LIVEPID" 2>/dev/null; wait "$LIVEPID" 2>/dev/null
+CM_REAP_NOFLOCK=1 run --apply; check "no flock: a dead owner's lock is taken over" "$RC" "0"
+check "no flock: and released at the end" "$(test -e "$CM_HOME/auto-reap.lock" && echo left || echo gone)" "gone"
+
+# =====================================================================================================================
+# the config choices and their safe defaults: lead retirement is the owner's
+cfg ""
+reset; classify; ledger "$(worker w-lead-a lead-a '{"standing":true,"beadsEpic":"x-1"}')"
+td_set lead-a retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+run --apply
+has "default reap.lead_retirement is owner: the row asks the owner" "$OUT" "ask the owner whether to put the lead to sleep"
+cfg "  lead_retirement: concertmaster"; run --apply
+has "lead_retirement concertmaster: the row says the concertmaster decides" "$OUT" "the concertmaster puts the lead to sleep"
+check "either way the lead gets only --retire-check" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+cfg "  lead_retirement: whoever"; run --apply; check "an unknown reap.lead_retirement value: exit 2" "$RC" "2"
+cfg "  budget_s: soon"; run --apply; check "a reap number that is not a number: exit 2" "$RC" "2"
+cfg
+
+# =====================================================================================================================
+# mutants on a scratch copy: each broken rule must fail a case
+mkdir -p "$ROOT/mut/scripts"; cp "$SKILL"/scripts/*.sh "$SKILL"/scripts/*.jq "$SKILL"/scripts/jsanitize "$SKILL"/scripts/jstrings "$ROOT/mut/scripts/" 2>/dev/null
+M="$ROOT/mut/scripts/auto-reap.sh"
+mutant() { # <label> <perl substitution> <setup fn> <shell test the GOOD script passes>
+  cp "$AR" "$M"; perl -0pi -e "$2" "$M"
+  if cmp -s "$AR" "$M"; then bad "mutant $1" "the edit changed nothing"; return; fi
+  MUT_ARGS=(); reset; "$3"; AR_RUN="$M" run --apply ${MUT_ARGS[@]+"${MUT_ARGS[@]}"}
+  if eval "$4"; then bad "mutant $1" "the mutated script still gave the right answer"; else ok "mutant $1 is caught"; fi
+  unset AR_RUN
+}
+m_main() { classify "$(jq -cn --arg p "$REPO" '{host: "local", name: "repo-main", path: $p, class: "done-merged", idleMinutes: 100, pr: {number: 1, state: "MERGED"}}')"; ledger "$(jq -cn --arg p "$REPO" '{key: "w-main", value: {path: $p, standing: false, state: "done"}}')"; }
+mutant "a main checkout is sent to teardown" 's/case "\$\(worktree_kind "\$host" "\$path"\)" in/case linked in/' m_main '[ "$(tdcalls repo)" = 0 ]'
+m_stand() { classify "$(item w-odd done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')"; }
+mutant "a standing ledger row is sent to teardown" 's/\[ "\$standing" != false \] && \{ blk/[ "\$standing" = never ] \&\& { blk/' m_stand '[ "$(tdcalls w-odd)" = 0 ]'
+m_closed() { classify "$(item w-closed done-selfreported CLOSED)"; ledger "$(worker w-closed w-closed)"; }
+mutant "a closed PR is removed" 's/\[ "\$pr" = MERGED \] \|\| \{ blk/[ "\$pr" = never ] \&\& { blk/' m_closed '[ "$(tdcalls w-closed)" = 0 ]'
+m_order() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"; td_set w-open dry 3 "REFUSED:
+  - terminal term_1 runs agent 'claude': pass --close-handle term_1 to close it
+  - dirty tree (3 paths): save with git diff before anything"; }
+mutant "a session is closed before the other refusals are read" 's/if \[ -n "\$others" \]; then reason=/if false; then reason=/' m_order '[ "$(grep -c "terminal close" "$FAKE/cli.log")" = 0 ]'
+m_idle() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT" null; }
+mutant "a missing lastOutputAt counts as idle" "s/case \"\\\$last\" in ''\\|\\*\\[!0-9\\]\\*\\|0\\) printf '%s\\\\tbusy\\\\n' \"\\\$hnd\"; continue ;; esac/last=1/" m_idle '[ "$(grep -c "terminal close" "$FAKE/cli.log")" = 0 ]'
+m_bg() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 $'1 background task running\n│ >  │'; }
+mutant "a background task does not make a session busy" 's/background \(task\|shell\|command\)\|//' m_bg '[ "$(grep -c "terminal close" "$FAKE/cli.log")" = 0 ]'
+m_stale() { GEN=$((NOW - 3600)); classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; comments; unset GEN; }
+mutant "a stale classification is acted on" 's/\[ "\$a" -le "\$MAX_AGE" \] \|\| \{/[ "\$a" -le 99999999 ] || {/' m_stale '[ "$(tdcalls w-ship)" = 0 ]'
+m_cm() { classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; printf 'cm:waiting-owner x\n' > "$FAKE/comment/w-ship"; }
+mutant "the comment is not re-read before the removal" 's/\*\) row "WAIT \$name \$host the lane comment now says \$lc; not removed"; return ;; esac/*) : ;; esac/' m_cm '[ "$(grep -c -- "--apply" "$FAKE/td.log")" = 0 ]'
+m_pid() { down_lane w-pid; touch "$FAKE/ps/4000010.flip"; }
+mutant "a changed process start time does not stop the signal" 's/\[ -n "\$cur" \] && \[ -n "\$sig0" \] && \[ "\$\{cur%%\$.\\t.\*\}" = "\$sig0" \]/true/' m_pid '[ ! -e "$FAKE/kill.log" ]'
+m_asl() { classify "$(item w-slow done-merged MERGED)"; ledger "$(worker w-slow w-slow)"; sess w-slow term_9 "$EMPTY_PROMPT"; echo 2 > "$FAKE/td/w-slow.sleep"; }
+mutant "a lane closed on purpose is not recorded asleep" 's/\[ "\$APPLY" = 1 \] && \[ -n "\$1" \] \|\| return 0/return 0/' m_asl '[ "$(state_of w-slow)" = asleep ]'
+m_rs() { classify; ledger "$(worker w-z1 w-z1 '{"state":"asleep"}')"; printf '{"ranAt": %s, "keys": []}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"; jq -cn --arg t "$(iso $((NOW - 300)))" '{sessions: [], hosts: [{host: "local", ok: true, daemonAt: $t}]}' > "$H"; MUT_ARGS=(--health "$H"); }
+mutant "the restart check does nothing" 's/cli "\$h" terminal close --worktree "path:\$p" --all >\/dev\/null && n=\$\(\(n \+ 1\)\)/true/' m_rs '[ "$(grep -c -- "--all" "$FAKE/cli.log")" != 0 ]'
+m_lk() { ( flock -x 9; sleep 3 ) 9>>"$CM_HOME/auto-reap.flock" & sleep 1; }
+mutant "the flock is never taken" 's/flock -n 9 \|\| \{/true || {/' m_lk '[ "$RC" = 4 ]'
+rm -f -- "${M:?}"
+
+echo "passed=$PASS failed=$FAIL"
+[ "$FAIL" = 0 ]
