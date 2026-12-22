@@ -52,7 +52,7 @@ fi
 if [ -e "$f.salvage" ]; then case " $* " in *" --salvage "*) f="$f.salvage" ;; esac; fi
 printf 'end %s\n' "$n" >> "$FAKE/td.order"
 if [ -r "$f" ]; then rc="$(head -1 "$f")"; tail -n +2 "$f"; exit "$rc"; fi
-printf '  pr             #7 MERGED (head abc123def456)\nok\n'; exit 0
+printf '  path           %s\n  repo           AcmeOrg/acme-app\n  pr             #7 MERGED (head abc123def456)\nok\n' "$2"; exit 0
 E
 cat > "$ROOT/bin/plugly" <<'E'
 #!/usr/bin/env bash
@@ -75,7 +75,7 @@ case "$*" in
     if [ -e "$FAKE/badshow" ]; then echo "{not json"; exit 0; fi
     st="idle"; [ ! -r "$FAKE/status/$n" ] || st="$(cat "$FAKE/status/$n")"
     jq -Rs --arg st "$st" '{ok: true, result: {worktree: {comment: ., status: $st, agents: []}}}' < <(cat "$FAKE/comment/$n" 2>/dev/null) ;;
-  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; jq -Rs '{ok: true, result: {text: .}}' < "$FAKE/screen/$4" ;;
+  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
   "terminal close --terminal "*) touch "$FAKE/closed-$(cat "$FAKE/h2n/$4")"; echo '{"ok":true}' ;;
   *) echo "stub: unexpected: $*" >&2; exit 9 ;;
 esac
@@ -95,7 +95,7 @@ mkwt() { [ -e "$ROOT/w/$1/.git" ] || git -C "$REPO" worktree add -q --detach "$R
 item() { # name class pr [host] [idleMin] [ownerSource]
   mkwt "$1"
   jq -cn --arg n "$1" --arg c "$2" --arg pr "${3:-}" --arg h "${4:-local}" --argjson idle "${5:-180}" --arg os "${6:-}" --arg p "$ROOT/w/$1" \
-    '{host: $h, name: $n, path: $p, class: $c, idleMinutes: $idle} + (if $pr != "" then {pr: {number: 7, state: $pr}} else {} end) + (if $os != "" then {ownerSource: $os} else {} end)'; }
+    '{host: $h, name: $n, path: $p, class: $c, idleMinutes: $idle} + (if $pr != "" then {pr: {number: 7, state: $pr}} else {} end) + {ownerSource: (if $os != "" then $os else "none" end)}'; }
 classify() { jq -cn --arg g "$(iso "${GEN:-$((CM_NOW - 30))}")" '{generatedAt: $g, items: ($ARGS.positional | map(fromjson))}' --args "$@" > "$C"; }
 comments() { jq -cn --argjson ms "$(( ${GEN:-$((CM_NOW - 30))} * 1000 ))" --arg me "$ME" '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}, {name: "box-b", reachable: true, truncated: false}, {name: "box-b-alias", reachable: true, truncated: false}, {name: $me, reachable: true, truncated: false}], worktrees: ($ARGS.positional | map(fromjson))}' --args "$@" > "$D"; }
 cmt() { jq -cn --arg n "$1" --arg t "$2" --arg h "${3:-local}" --arg p "$ROOT/w/$1" --argjson par "${4:-null}" '{host: $h, path: $p, comment: $t, parentWorktreeId: $par}'; }
@@ -113,7 +113,7 @@ sess() { # name handle screen-text [lastOutputAt-ms|null]
   printf '%s\n' "$3" > "$FAKE/screen/$2"; printf '%s' "$1" > "$FAKE/h2n/$2"
   td_set "$1" dry 3 "REFUSED:
   - terminal $2 runs agent 'claude': pass --close-handle $2 to close it"
-  printf '0\n  pr             #7 MERGED (head abc)\nok\n' > "$FAKE/td/$1.dry.closed"; }
+  printf '0\n'"  path           x\n  repo           AcmeOrg/acme-app\n"'  pr             #7 MERGED (head abc)\nok\n' > "$FAKE/td/$1.dry.closed"; }
 EMPTY_PROMPT=$'│ >  │'
 mkhealth() { jq -cn --arg g "$(iso "${HGEN:-$((CM_NOW - 30))}")" '{generatedAt: $g, sessions: ($ARGS.positional | map(fromjson)), hosts: []}' --args "$@" > "$H"; }
 
@@ -187,7 +187,7 @@ run --apply
 has "--apply: ADOPTED" "$(rowof ADOPTED w-new)" "as w-w-new, standing false"
 check "the adopted row is standing false and adopted true" "$(jq -r '.workers["w-w-new"] | "\(.standing) \(.adopted)"' "$L")" "false true"
 has "after adoption the same run reaps it" "$(rowof REAPED w-new)" "removed"
-has "a lane-shaped name: BLOCKED not-single-task" "$(rowof BLOCKED lead-sweeper)" "not-single-task"
+has "a lane-shaped name with no ledger row: BLOCKED, never adopted" "$(rowof BLOCKED lead-sweeper)" "marks a lead"
 reset; classify "$(item w-dead done-merged MERGED)" "$(item w-two done-merged MERGED)" "$(item w-kid done-merged MERGED)" "$(item w-epic done-merged MERGED)" "$(item w-alias done-merged MERGED "$ME")"
 ledger "$(worker w-dead-old w-dead '{"state":"gone"}')" "$(worker w-alias-old w-alias "{\"host\":\"local\"}")"
 comments "$(cmt w-dead 'cm:done x')" "$(cmt w-two 'cm:done x')" "$(cmt w-two 'cm:done x')" "$(cmt w-kid 'cm:done x' local '"par-1"')" "$(cmt w-epic 'cm:done x epic=x-9')" "$(cmt w-alias 'cm:done x' "$ME")"
@@ -255,6 +255,33 @@ reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-o
 run --apply
 has "Plugly says the lane is working: BLOCKED session-busy, not closed" "$(rowof BLOCKED w-open)" "working, waiting, permission or blocked"
 check "Plugly says working: no terminal close" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+idle_case "a question inside the answer, not on its last line" $'Should I delete the branch? Reply yes or no.\nI will wait here.\n│ >  │' ok
+# G5: the dry run must name a repo and a path
+reset; classify "$(item w-norepo done-merged MERGED)"; ledger "$(worker w-norepo w-norepo)"
+printf '0\n  path           \n  repo           \n  pr             #7 MERGED (head abc123def456)\nok\n' > "$FAKE/td/w-norepo.dry"
+run --apply
+has "an empty repo and path in the dry run: BLOCKED before --apply" "$(rowof BLOCKED w-norepo)" "names no repo or no path"
+check "an empty repo and path: --apply never ran" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+# G6: a lead is never closed or removed here, whatever its state
+reset; classify "$(item docs-sweeper done-merged MERGED)"; ledger "$(worker w-docs-sw docs-sweeper)"
+run --apply
+has "G6 a lead by name (lane-shaped): BLOCKED standing, not removed" "$(rowof BLOCKED docs-sweeper)" "marks a lead"
+check "G6 a lead by name: teardown never called" "$(tdcalls docs-sweeper)" "0"
+reset; classify "$(item w-ko done-merged MERGED)"; ledger "$(worker w-ko w-ko)"; comments "$(cmt w-ko 'cm:done x | KEEP OPEN: the owner reads this')"
+run --apply
+has "G6 KEEP OPEN in the lane comment: BLOCKED standing, not removed" "$(rowof BLOCKED w-ko)" "KEEP OPEN"
+check "G6 KEEP OPEN in the comment: teardown never called" "$(tdcalls w-ko)" "0"
+reset; classify "$(item w-kn done-merged MERGED)"; ledger "$(worker w-kn w-kn '{"note":"keep open until Friday"}')"
+run --apply
+has "G6 KEEP OPEN in the ledger note: BLOCKED standing, not removed" "$(rowof BLOCKED w-kn)" "KEEP OPEN"
+check "G6 KEEP OPEN in the ledger note: teardown never called" "$(tdcalls w-kn)" "0"
+reset; classify "$(item w-kl done-merged MERGED)"; ledger "$(worker w-kl w-kl)"; printf 'cm:done x | KEEP OPEN\n' > "$FAKE/comment/w-kl"
+run --apply
+has "G6 KEEP OPEN appears only in the live comment: not removed" "$(rowof WAIT w-kl)" "KEEP OPEN"
+check "G6 KEEP OPEN in the live comment: --apply never ran" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+reset; classify "$(item w-st done-merged MERGED)"; ledger "$(worker w-st w-st '{"standing":true}')"
+run --apply
+check "G6 a ledger row with standing true: never sent to teardown" "$(tdcalls w-st)" "0"
 for flag in nops pstrunc psbad; do
   reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"; touch "$FAKE/$flag"; run --apply
   has "Plugly status unreadable or truncated ($flag): BLOCKED, never read as quiet" "$(rowof BLOCKED w-open)" "could not be read"
@@ -278,7 +305,7 @@ has "output a few seconds ago: BLOCKED session-busy, not closed" "$(rowof BLOCKE
 reset; classify "$(item w-ign done-merged MERGED)"; ledger "$(worker w-ign w-ign)"
 td_set w-ign dry 3 "REFUSED:
   - ignored files would be deleted (2: .env.local .keys/): re-run with --salvage"
-printf '0\n  pr             #7 MERGED (head abc)\nok\n' > "$FAKE/td/w-ign.dry.salvage"
+printf '0\n'"  path           x\n  repo           AcmeOrg/acme-app\n"'  pr             #7 MERGED (head abc)\nok\n' > "$FAKE/td/w-ign.dry.salvage"
 run --apply
 check "ignored files: the dry runs are repeated with --salvage" "$(grep -c -- '--salvage' "$FAKE/td.log" | tr -d ' ')" "3"
 has "ignored files: REAPED" "$(rowof REAPED w-ign)" "removed"
@@ -312,7 +339,7 @@ check "adoption is one locked write that refuses a taken folder (the filter name
 # =====================================================================================================================
 # P1-D: the removal re-checks the repo, PR, path and HEAD of the dry run
 reset; classify "$(item w-chg done-merged MERGED)"; ledger "$(worker w-chg w-chg)"
-printf '0\n  pr             #8 MERGED (head 999999999999)\nok\n' > "$FAKE/td/w-chg.dry.second"; printf '0\n  pr             #7 MERGED (head abc123def456)\nok\n' > "$FAKE/td/w-chg.dry"
+printf '0\n'"  path           x\n  repo           AcmeOrg/acme-app\n"'  pr             #8 MERGED (head 999999999999)\nok\n' > "$FAKE/td/w-chg.dry.second"; printf '0\n'"  path           x\n  repo           AcmeOrg/acme-app\n"'  pr             #7 MERGED (head abc123def456)\nok\n' > "$FAKE/td/w-chg.dry"
 run --apply
 has "the PR changed between the dry run and the removal: BLOCKED, not removed" "$(rowof BLOCKED w-chg)" "changed between the dry run and the removal"
 check "so --apply never ran" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
@@ -559,7 +586,7 @@ mutant "the open terminal need not be the one teardown refused on" 's/= "\$told"
 m_d() { classify "$(item w-hd done-merged MERGED)"; ledger "$(worker w-hd w-hd)"; touch "$FAKE/td/w-hd.commit"; }
 mutant "the removal does not compare HEAD with the dry run" 's/\[ "\$seen1" = "\$want" \] && \[ "\$head1" = "\$head0" \]/[ "\$seen1" = "\$want" ]/' m_d '[ "$(grep -c -- "--apply" "$FAKE/td.log")" = 0 ]'
 m_o() { classify "$(item w-claim done-merged MERGED local 180 "comment:lead-x")"; ledger; comments "$(cmt w-claim 'cm:done x')"; }
-mutant "a claimed lane is adopted" 's/\[ -z "\$own" \] \|\| \{ blk not-single-task/[ 1 = 1 ] || { blk not-single-task/' m_o '[ "$(jq -r ".workers | length" "$L")" = 0 ]'
+mutant "a claimed lane is adopted" 's/case "\$own" in ..\|none\) ;; \*\) blk/case "\$own" in *) ;; x) blk/' m_o '[ "$(jq -r ".workers | length" "$L")" = 0 ]'
 m_f() { ledger "$(worker w-ship w-ship)"; GEN=$((NOW + 3600)); classify "$(item w-ship done-merged MERGED)"; comments; unset GEN; }
 mutant "a future-dated classification counts as fresh" 's/\[ "\$a" -ge -60 \] \|\| \{/true || {/' m_f '[ "$(tdcalls w-ship)" = 0 ]'
 m_lk() { ( flock -x 9; sleep 3 ) 9>>"$CM_HOME/auto-reap.flock" & sleep 1; }

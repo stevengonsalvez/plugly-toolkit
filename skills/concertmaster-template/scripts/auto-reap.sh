@@ -166,7 +166,8 @@ jq -n -c -L "$HERE" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --slurpfile 
        outcome: $r.o, idleMin: ($i.idleMinutes // null), wn: ($ws | length), anyrow: ($any | length), wid: ($ws[0].key // ""), standing: $ws[0].value.standing,
        wstate: ($ws[0].value.state // ""), sid: ($ws[0].value.sessionId // $ws[0].value.live.sessionId // ""), nd: ($dr | length),
        parent: (if ($d0 | has("parentWorktreeId")) then (($d0.parentWorktreeId // "") | tostring) else "?" end),
-       epictag: ($cm | test("epic=")), kind: ($ws[0].value.lane // "")} end' > "$TMP/cands.ndjson" \
+       epictag: ($cm | test("epic=")), kind: ($ws[0].value.lane // ""),
+       keepopen: (([ $cm, ($ws[0].value | if type == "object" then [.note, .lastComment, .task, .comment, .status] | map(select(type == "string")) | join(" ") else "" end) ] | join(" ")) | test("KEEP OPEN"; "i"))} end' > "$TMP/cands.ndjson" \
   || { echo "auto-reap: CHECK INCOMPLETE: the candidate list could not be computed"; exit 3; }
 
 # ---- helpers ------------------------------------------------------------------------------------------------------
@@ -203,7 +204,7 @@ agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when t
   while IFS=$'\t' read -r hnd last; do
     [ -n "$hnd" ] || continue
     out="$(cli "$h" terminal read --terminal "$hnd" --screen)" || { printf '%s\tbusy\n' "$hnd"; continue; }
-    scr="$(printf '%s' "$out" | jq -r '[.. | strings] | join("\n")' 2>/dev/null | grep -v '^[[:space:]]*$' | tail -12)"
+    scr="$(printf '%s' "$out" | jq -r '.result.terminal.tail | if type == "array" then map(tostring) | join("\n") elif type == "string" then . else empty end' 2>/dev/null | grep -v '^[[:space:]]*$' | tail -12)"
     case "$last" in ''|*[!0-9]*|0) printf '%s\tbusy\n' "$hnd"; continue ;; esac
     age=$(( $(now) - last / 1000 ))
     body="$(printf '%s\n' "$scr" | grep -vE '^[[:space:]│|╭╰─╮╯>❯]*$')"
@@ -211,7 +212,7 @@ agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when t
        && ! printf '%s\n' "$scr" | grep -qiE "$CM_MENU_RE" \
        && ! printf '%s\n' "$scr" | tail -n 6 | grep -qiE "$BG_RE" && ! printf '%s\n' "$scr" | grep -qE '^[[:space:]]*◯' \
        && ! printf '%s\n' "$scr" | grep -Eqi 'esc to interrupt|ctrl\+c to interrupt|press esc to cancel|[0-9]s · .*tokens|waiting for|\(y/n\)|\[y/n\]' \
-       && ! printf '%s\n' "$body" | tail -n 3 | grep -Eq '\?[[:space:]│|]*$'; then
+       && ! printf '%s\n' "$body" | grep -vE '\? for shortcuts' | grep -q '?'; then
       printf '%s\tidle\n' "$hnd"; else printf '%s\tbusy\n' "$hnd"; fi
   done < <(printf '%s' "$tl" | jq -r '.result.terminals[] | select((.agentIdentity // "") != "") | "\(.handle)\t\(.lastOutputAt // "")"')
 }
@@ -232,7 +233,7 @@ live_comment_ok() { # <host> <path>
   local out m
   out="$(cli "$1" worktree show --worktree "path:$2")" || return 1
   printf '%s' "$out" | jq -e '.result.worktree | type == "object"' >/dev/null 2>&1 || return 1
-  m="$(printf '%s' "$out" | jq -e -r -L "$HERE" 'include "comment-segs"; [ (.result.worktree.comment | comment_segs)[] | capture("^(?<m>cm:(keep|ask|blocked|needs|waiting-owner))(\\s|:|$)").m ] | first // ""')" || return 1
+  m="$(printf '%s' "$out" | jq -e -r -L "$HERE" 'include "comment-segs"; [ (.result.worktree.comment | comment_segs)[] | capture("^(?<m>cm:(keep|ask|blocked|needs|waiting-owner))(\\s|:|$)").m ] as $mm | (if ((.result.worktree.comment // "") | tostring | test("KEEP OPEN"; "i")) then ["KEEP OPEN"] + $mm else $mm end) | first // ""')" || return 1
   [ -z "$m" ] || { printf '%s' "$m"; return 2; }
   return 0
 }
@@ -281,6 +282,10 @@ lane() { # <json>
   if [ "$(now)" -ge "$DEADLINE" ]; then row "DEFERRED $name $host the ${BUDGET}s deadline is used up; next run"; return; fi
   if [ "$(jq -r '.wn' <<<"$j")" -gt 1 ]; then blk no-ledger-row "more than one live ledger row answers to this path"; return; fi
   case "$(jq -r '.wstate | if type == "string" then . else "?" end' <<<"$j")" in parked|blocked-on-owner|"?") blk standing "the ledger state holds this lane (parked, blocked on the owner or not a state); it is not reaped"; return ;; esac
+  # an owner rule: a lead is never closed or removed by this script, whatever its state. Standing, a lead by name (configured lane, ownership
+  # lead, lane-shaped name) and a KEEP OPEN note all hold it
+  if [ "$(jq -r .keepopen <<<"$j")" = true ]; then blk standing "KEEP OPEN is written on this lane (its comment or ledger note); never closed or removed here"; return; fi
+  if cm_lane_shaped "$name" || { [ -n "$wid" ] && cm_lane_shaped "$wid"; }; then blk standing "the name marks a lead (configured lane, ownership lead or lane-shaped); never closed or removed here (hard rule 27)"; return; fi
   [ -n "$wid" ] && [ "$standing" != false ] && { blk standing "ledger standing is $standing, never reaped (hard rule 27)"; return; }
   kind="$(worktree_kind "$host" "$path")"; rpath="${kind#* }"
   case "${kind%% *}" in
@@ -295,7 +300,7 @@ lane() { # <json>
     if [ "$own" = self ] || cm_lane_shaped "$name" || ! { [ "$cls" = done-merged ] || [ "$cls" = done-selfreported ]; }; then
       blk not-single-task "no ledger row and the lane is not clearly a single-task worker; adopt it by hand"; return
     fi
-    [ -z "$own" ] || { blk not-single-task "the lane is claimed ($own); only an unowned lane of a known kind is adopted, its owner adopts the rest"; return; }
+    case "$own" in ''|none) ;; *) blk not-single-task "the lane is claimed ($own); only an unowned lane of a known kind is adopted, its owner adopts the rest"; return ;; esac
     [ "$(jq -r .anyrow <<<"$j")" = 0 ] || { blk no-ledger-row "the ledger holds a row for this path (any state, any name of this machine); reconcile it, nothing is adopted over it"; return; }
     [ "$(jq -r .nd <<<"$j")" = 1 ] || { blk no-ledger-row "adoption needs exactly one fresh discovery row for the lane, found $(jq -r .nd <<<"$j")"; return; }
     [ "$(jq -r .parent <<<"$j")" = "" ] || { blk no-ledger-row "the lane's parent is not known to be none ($(jq -r .parent <<<"$j")): its lead adopts it from its cm:child line"; return; }
@@ -366,6 +371,8 @@ lane() { # <json>
   printf '%s\n' "$out" | grep -Eq '^[[:space:]]+pr[[:space:]]+#[0-9]+ MERGED' || { blk teardown "the teardown dry run does not report a merged PR; not removed"; return; }
   if [ "$slow" = 1 ]; then row "WAIT $name $host slow host (${el}s): checks pass, folder kept for a later run"; return; fi
   want="$(printf '%s\n' "$out" | grep -E '^[[:space:]]+(repo|path|pr)[[:space:]]' | sed 's/[[:space:]]\+/ /g' | sort)"
+  # the dry run must name a repo, a path and a merged PR: an empty one is a refusal before anything is applied
+  printf '%s\n' "$want" | grep -Eq '^ repo [^ ]' && printf '%s\n' "$want" | grep -Eq '^ path [^ ]' || { blk teardown "the teardown dry run names no repo or no path; not removed"; return; }
   head0="$(hrun "$host" 'cd -- "$1" 2>/dev/null && git rev-parse HEAD' "$path" 2>/dev/null)"
   [ -n "$head0" ] || { blk other "HEAD of the lane could not be read; not removed"; return; }
   if [ "$APPLY" != 1 ]; then row "WOULD-REAP $name $host merged, teardown dry run clean${flags[*]:+ ($(printf '%s ' "${flags[@]}"))}"; return; fi

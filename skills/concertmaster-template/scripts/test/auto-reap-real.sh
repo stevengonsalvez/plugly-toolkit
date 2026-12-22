@@ -81,9 +81,9 @@ lane dirty "$W3" yes
 has "a dirty tree: BLOCKED dirty, not removed" "$OUT" "BLOCKED dirty local dirty:"
 there "the dirty worktree is still there" "$W3"
 
-W4="$(mkwt lead)"; STUB_PR_HEAD="$(tip "$W4")"
-STUB_COMMENT=$'cm:done\ncm:child kid-1 epic=t-1' lane lead "$W4" yes
-has "a parent of a live child: BLOCKED children, not removed" "$OUT" "BLOCKED lead local children:"
+W4="$(mkwt parent)"; STUB_PR_HEAD="$(tip "$W4")"
+STUB_COMMENT=$'cm:done\ncm:child kid-1 epic=t-1' lane parent "$W4" yes
+has "a parent of a live child: BLOCKED children, not removed" "$OUT" "BLOCKED parent local children:"
 there "the parent worktree is still there" "$W4"
 unset STUB_COMMENT
 
