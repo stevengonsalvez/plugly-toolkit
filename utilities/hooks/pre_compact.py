@@ -6,7 +6,6 @@
 # ]
 # ///
 
-import argparse
 import json
 import os
 import sys
@@ -20,6 +19,12 @@ try:
     load_dotenv()
 except ImportError:
     pass  # dotenv is optional
+
+
+HANDOVER_INSTRUCTIONS = (
+    "When writing the compaction summary, preserve handover context: "
+    "the current task, decisions made and why, open items, and the next step."
+)
 
 
 def log_pre_compact(input_data):
@@ -59,16 +64,14 @@ def backup_transcript(transcript_path, trigger):
 
 def main():
     try:
-        # Parse command line arguments
-        parser = argparse.ArgumentParser()
-        parser.add_argument('--backup', action='store_true',
-                          help='Create backup of transcript before compaction')
-        parser.add_argument('--verbose', action='store_true',
-                          help='Print verbose output')
-        parser.add_argument('--handover', action='store_true',
-                          help='Trigger /handover command before compaction')
-        args = parser.parse_args()
-        
+        # Exact flag checks, no argparse: argparse accepts abbreviations (--back
+        # enables backups) and exits 2 on bad input, which blocks compaction.
+        # Anything unrecognised is ignored, so no argument can fail the hook.
+        argv = sys.argv[1:]
+        do_backup = "--backup" in argv
+        verbose = "--verbose" in argv
+        handover = "--handover" in argv
+
         # Read JSON input from stdin
         input_data = json.loads(sys.stdin.read())
         
@@ -78,40 +81,38 @@ def main():
         trigger = input_data.get('trigger', 'unknown')  # "manual" or "auto"
         custom_instructions = input_data.get('custom_instructions', '')
         
-        # Log the pre-compact event
-        log_pre_compact(input_data)
+        # Log the pre-compact event; a logging failure must not drop the instructions
+        try:
+            log_pre_compact(input_data)
+        except Exception:
+            pass
         
-        # Trigger handover command if requested
-        if args.handover:
-            # Output JSON to add context that will trigger handover
-            output = {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreCompact",
-                    "additionalContext": "Please execute the /handover command to create a handover document before compaction proceeds."
-                }
-            }
-            print(json.dumps(output))
-            sys.exit(0)
-        
-        # Create backup if requested
+        # Create backup if requested (works with or without --handover)
         backup_path = None
-        if args.backup and transcript_path:
+        if do_backup and transcript_path:
             backup_path = backup_transcript(transcript_path, trigger)
-        
-        # Provide feedback based on trigger type
-        if args.verbose:
+
+        # --verbose status goes to stderr: PreCompact stdout on exit 0 is fed to
+        # the compaction summary as instructions, so it must stay instructions only.
+        if verbose:
             if trigger == "manual":
                 message = f"Preparing for manual compaction (session: {session_id[:8]}...)"
                 if custom_instructions:
                     message += f"\nCustom instructions: {custom_instructions[:100]}..."
             else:  # auto
                 message = f"Auto-compaction triggered due to full context window (session: {session_id[:8]}...)"
-            
+
             if backup_path:
                 message += f"\nTranscript backed up to: {backup_path}"
-            
-            print(message)
-        
+
+            print(message, file=sys.stderr)
+
+        # Plain-text stdout on exit 0 is used as instructions for the compaction
+        # summary (https://code.claude.com/docs/en/hooks, PreCompact output).
+        # PreCompact has no hookSpecificOutput/additionalContext, so no JSON envelope.
+        if handover:
+            print(HANDOVER_INSTRUCTIONS)
+
         # Success - compaction will proceed
         sys.exit(0)
         

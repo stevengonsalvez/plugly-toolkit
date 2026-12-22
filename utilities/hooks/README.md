@@ -15,9 +15,25 @@ These files live canonically here in `utilities/hooks/` and are synced to `~/.cl
 | `pre_tool_use.py` | PreToolUse | Pre-tool gates / logging |
 | `post_tool_use.py` | PostToolUse | Post-tool logging |
 | `user_prompt_submit.py` | UserPromptSubmit | Log user prompts |
-| `pre_compact.py` | PreCompact | Handover + reflection before context compaction |
+| `pre_compact.py` | PreCompact | Summary instructions (`--handover`), optional transcript backup (`--backup`) |
 | `dev_server_tmux.py` | PreToolUse (Bash) | Auto-route long-running servers into tmux |
 | `cost_tracker.py` | Stop | Async cost accounting |
+
+### `pre_compact.py` output contract
+
+PreCompact has no `hookSpecificOutput` or `additionalContext`. On exit 0, plain stdout is used as instructions for the compaction summary ([hooks docs](https://code.claude.com/docs/en/hooks.md)); a JSON envelope fails with `Hook JSON output validation failed`.
+
+| Flag | Effect |
+|---|---|
+| `--handover` | Prints short plain-text summary instructions (task, decisions, open items, next step) to stdout |
+| `--backup` | Copies the transcript to `logs/transcript_backups/` in the working directory. Opt-in, not in the shipped baseline. Works alone or with `--handover` |
+| `--verbose` | Status text goes to stderr, never stdout |
+
+Flags match exactly (`--backup`, `--verbose`, `--handover`). Abbreviations such as `--back`, `--h` or `--handover=1` and unknown flags are ignored, and no argument can make the hook exit non-zero, because a failing PreCompact hook can block compaction.
+
+Shipped baseline wires `--handover` only.
+
+**Required upgrade step.** If your `~/.claude/settings.json` still runs `pre_compact.py --handover --backup --verbose`, change the PreCompact command to `pre_compact.py --handover` **before** you update the hook file. The old hook exited before the backup code, so `--backup` never ran; the new hook honours it and would start copying full transcripts into `logs/transcript_backups/` in every project. `scripts/install-home-config` keeps existing settings, so it will not make this edit for you. Keep `--backup` only if you want those copies.
 
 Shared helpers under `utils/`:
 - `hook_context.py` — session label, todo extraction, todo summary (used by TTS messages)
