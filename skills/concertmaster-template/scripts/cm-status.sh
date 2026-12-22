@@ -49,16 +49,20 @@ elif [ -n "$LEAD" ]; then DOC="$("$HERE/lane-health.sh" --lead "$LEAD" --no-writ
 else DOC="$("$HERE/lane-health.sh" --all --no-write --json)"; fi
 printf '%s' "$DOC" | jq -e '.sessions | type == "array"' >/dev/null 2>&1 || { cm_warn "cm-status.sh: lane-health.sh gave no status document"; exit 1; }
 
-printf '%s' "$DOC" | TZ="$CM_TZ" jq -r --argjson detail "$DETAIL" --arg tzl "$CM_TZ_LABEL" '
+# idle time and the reap verdict per lane (auto-reap.sh --verdicts reads the saved sweep files; none readable: no verdicts shown)
+VERD="$("$HERE/auto-reap.sh" --verdicts 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t")) | map(select(length == 3) | {key: (.[0] + "|" + .[1]), value: .[2]}) | from_entries' 2>/dev/null)" || VERD='{}'
+[ -n "$VERD" ] || VERD='{}'
+printf '%s' "$DOC" | TZ="$CM_TZ" jq -r --argjson detail "$DETAIL" --argjson V "$VERD" --arg tzl "$CM_TZ_LABEL" '
   def ep: if . == null then null elif type == "number" then . else (tostring | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) end;
   def hhmm: ep | if . == null then "?" else (localtime | strflocaltime("%H:%M")) end;
   def ago: ep | if . == null then "?" else ((now - .) / 60 | floor) as $m | if $m >= 1440 then "\($m / 1440 | floor)d ago" elif $m >= 60 then "\($m / 60 | floor)h\($m % 60)m ago" else "\($m)m ago" end end;
   def pad($n): tostring | if length >= $n then . + " " else . + (" " * ($n - length)) end;
   def say: if .word | IN("running") then (.task // "") else (.meaning // .task // "") end | tostring | gsub("[[:cntrl:]]+"; " ") | .[0:110];
+  def vs: ($V["\(.host)|\(.name | sub("@.*$"; ""))"] // null) | if . == null then "" else "  [" + . + "]" end;
   def det($ind): if $detail == 1 then
       "\($ind)pid \(.live.pid // "-") · session \(.live.sessionId // "-") · handle \(.live.handle // "-") · \(.live.runtime // "runtime ?") · model \(.live.model // "-") · effort \(.live.effort // "-") · last write \(.live.lastTranscriptAt | ago)"
     else empty end;
-  def line($ind; $w): "\($ind)\(.name | pad($w)) \(.mark) \(.word | pad(15))\(say)", det(($ind | gsub("├"; "│") | gsub("└"; " ")) + "    ");
+  def line($ind; $w): "\($ind)\(.name | pad($w)) \(.mark) \(.word | pad(15))\(say)\(vs)", det(($ind | gsub("├"; "│") | gsub("└"; " ")) + "    ");
   # a done or retired worker with no process is not expected to run: never shown (a saved document from before
   # lane-health skipped them may still hold them)
   . as $d0
