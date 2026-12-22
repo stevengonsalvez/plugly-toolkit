@@ -634,7 +634,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      folder kept. (5) A lane closed on purpose is recorded `asleep` in the ledger. When Plugly does not answer on a host, nothing is stopped or
      closed: a blocked row and the folder stays. (6) Dirty or unpushed work, a commit made after the PR head, open or unknown beads, open
      follow-ups, child worktrees and standing lanes are never removed: each gets ONE `BLOCKED <lane> <host> <category>: <reason>` row, put in the
-     tick table, in the lane's `cm:blocked` and on its ledger row (`reapBlocker`). (7) `LEAD-DONE` row: the lead's whole epic is closed; `reap.lead_retirement` says who puts it to sleep
+     tick table, in the lane's `cm:blocked` and on its ledger row (`reapBlocker`). (7) A lead is never closed or removed by this script, whatever its state: a ledger row with `standing: true`, a name that marks a lead (configured lane, ownership lead, lane-shaped) and a `KEEP OPEN` note (lane comment, live comment or ledger note) all hold the lane. `LEAD-DONE` row: the lead's whole epic is closed; `reap.lead_retirement` says who puts it to sleep
      (`scripts/lane-health.sh sleep <id> --apply`), never retired (hard rule 27). (8) Two copies of one session are a blocked row only.
      (9) Exit 5: a reap, adopt, nudge or SPAWN row showed in two runs with neither an action nor a named blocker, or the repeat state could not
      be saved: the tick fails; act on it or name why it waits (a `statusAt` on the ledger row counts). Exit 3: an input could not be read or is
