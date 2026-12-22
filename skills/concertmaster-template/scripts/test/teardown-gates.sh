@@ -218,6 +218,20 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"truncated":true}' run "re
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"totalCount":3}' run "remote list shorter than its totalCount: refused" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":["e2"]}}' run "remote list omits a host: refused" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' STUB_XSTORE_UNRELATED=1 run "remote list complete and empty: clear" 0 'no cross-store children' "$W1"
+# a remote lists the control planes it paired with as runtime:<env id of ITS store>. Those are not gaps (this scan reads
+# every fleet host itself); an ssh: target id, an empty runtime: key or any other shape still refuses (#366 item 1)
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:714030d9-b1a4-4fbf-b290-0b9f58298714"]}}' run "omitted runtime id only: clear" 0 'no cross-store children' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:714030d9-b1a4-4fbf-b290-0b9f58298714","runtime:be02f7e3-8738-4922-b837-a600668178d9"],"omittedHostSelectors":[{"hostId":"runtime:714030d9-b1a4-4fbf-b290-0b9f58298714","selector":null}]}}' run "several omitted runtime ids: clear" 0 'no cross-store children' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["ssh:ssh%3Abox-1"]}}' run "omitted ssh target id: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:714030d9-b1a4-4fbf-b290-0b9f58298714","ssh:ssh%3Abox-1"]}}' run "runtime id plus an ssh id: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:"]}}' run "empty runtime key: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:714030d9-b1a4-4fbf-b290-0b9f58298714",7]}}' run "non-string omitted id: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":"runtime:x"}}' run "omittedHostIds not a list: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":false}}' run "omittedHostIds false: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":null}}' run "omittedHostIds null: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":{"a":"runtime:x"}}}' run "omittedHostIds an object: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":false}' run "hostScope false: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":"runtime:x"}' run "hostScope a string: refused" 3 'could not read every other host' "$W1"
 echo "== standing: ledger only"
 one "$W1" '"standing":false'
 run "standing:false single-task worker: clean"            0 'single-task worker' "$W1"

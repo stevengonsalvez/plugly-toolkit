@@ -483,6 +483,10 @@ plugly_cmd() {
 # `worktree show` names this one as its cross-store parent. Status 2 when any host, list or show cannot be read (the
 # caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
 # Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
+# A remote's hostScope.omittedHostIds do not refuse when every id is `runtime:<id>`: that is a control plane the remote has
+# paired with, named by an env id from the remote's OWN pairing store (it cannot be mapped to a name here), and this function
+# already scans every fleet host itself. An `ssh:<target>` id, an empty `runtime:` key, a non-string, a present-but-not-array
+# omittedHostIds (false, null, string, object), a hostScope that is not an object, or any other shape still returns 2.
 xstore_children() {
   local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign
   local -a hs
@@ -492,10 +496,15 @@ xstore_children() {
     [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
     cm_cli_host_into hs "$h" || return 2
     ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
-    # a partial list must never clear the gate: no rows, a truncated list or an omitted host leaves a child unseen
-    printf '%s' "$ps" | jq -e '(.result.worktrees | type == "array") and (.result.truncated != true)
+    # a partial list must never clear the gate: no rows, a truncated list or an omitted non-runtime host leaves a child unseen
+    printf '%s' "$ps" | jq -e '
+      (.result.worktrees | type == "array") and (.result.truncated != true)
       and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
-      and ((.result.hostScope.omittedHostIds // []) | length == 0)' >/dev/null 2>&1 || return 2
+      and (if (.result | has("hostScope")) then
+             (.result.hostScope | type == "object" and (if has("omittedHostIds")
+               then (.omittedHostIds | type == "array" and all(type == "string" and test("^runtime:.")))
+               else true end))
+           else true end)' >/dev/null 2>&1 || return 2
     while IFS= read -r wid; do
       [ -n "$wid" ] || continue
       n=$((n + 1)); [ "$n" -le "${XSTORE_MAX:-300}" ] || return 2
