@@ -31,6 +31,8 @@ PreCompact has no `hookSpecificOutput` or `additionalContext`. On exit 0, plain 
 
 Shipped baseline wires `--handover` only.
 
+**Required upgrade step.** If your `~/.claude/settings.json` still runs `pre_compact.py --handover --backup --verbose`, change the PreCompact command to `pre_compact.py --handover` **before** you update the hook file. The old hook exited before the backup code, so `--backup` never ran; the new hook honours it and would start copying full transcripts into `logs/transcript_backups/` in every project. `scripts/install-home-config` keeps existing settings, so it will not make this edit for you. Keep `--backup` only if you want those copies.
+
 Shared helpers under `utils/`:
 - `hook_context.py` — session label, todo extraction, todo summary (used by TTS messages)
 - `tts/` — TTS providers (ElevenLabs / OpenAI / cross-platform / pyttsx3 fallback chain)
