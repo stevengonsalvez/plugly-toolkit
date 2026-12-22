@@ -440,6 +440,14 @@ check "nothing is signalled and no tab is closed" "$(test -e "$FAKE/kill.log" &&
 mkhealth "$(sessrow lane-g local sid-1 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow lane-g-alias "$ME" sid-1 4000001 2026-12-22T11:00:00Z term_a)"
 run --apply --health "$H"
 check "one process read as local AND under this machine's own name is one session: no row" "$(printf '%s\n' "$OUT" | grep -cE '^BLOCKED')" "0"
+# the live ledger lists hosts with no hostname and no ssh target: they must not be grouped into one machine (local read as another host)
+jq --arg me "$ME" '.hosts = {"local": {"kind": "local"}, "box-a": {}, "box-b": {}, ($me): {}}' "$L" > "$FAKE/x" && mv "$FAKE/x" "$L"
+mkhealth "$(sessrow lane-h local sid-1 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow lane-h-alias "$ME" sid-1 4000001 2026-12-22T11:00:00Z term_a)"
+run --apply --health "$H"
+check "ledger hosts with no hostname are not one machine: local and this machine's name stay ONE session, no row" "$(printf '%s\n' "$OUT" | grep -cE '^BLOCKED')" "0"
+mkhealth "$(sessrow lane-i box-a sid-2 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow lane-i-copy box-b sid-2 4000001 2026-12-22T11:00:00Z term_b)"
+run --apply --health "$H"
+has "same pid number on two different named machines is still two copies (a pid is only unique per machine)" "$OUT" "dup-tie: copies of one session"
 
 # =====================================================================================================================
 # repeated rows: host + lane, both SPAWN forms, and an unsaved state fails the run
