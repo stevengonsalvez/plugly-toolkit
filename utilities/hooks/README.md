@@ -15,9 +15,21 @@ These files live canonically here in `utilities/hooks/` and are synced to `~/.cl
 | `pre_tool_use.py` | PreToolUse | Pre-tool gates / logging |
 | `post_tool_use.py` | PostToolUse | Post-tool logging |
 | `user_prompt_submit.py` | UserPromptSubmit | Log user prompts |
-| `pre_compact.py` | PreCompact | Handover + reflection before context compaction |
+| `pre_compact.py` | PreCompact | Summary instructions (`--handover`), optional transcript backup (`--backup`) |
 | `dev_server_tmux.py` | PreToolUse (Bash) | Auto-route long-running servers into tmux |
 | `cost_tracker.py` | Stop | Async cost accounting |
+
+### `pre_compact.py` output contract
+
+PreCompact has no `hookSpecificOutput` or `additionalContext`. On exit 0, plain stdout is used as instructions for the compaction summary ([hooks docs](https://code.claude.com/docs/en/hooks.md)); a JSON envelope fails with `Hook JSON output validation failed`.
+
+| Flag | Effect |
+|---|---|
+| `--handover` | Prints short plain-text summary instructions (task, decisions, open items, next step) to stdout |
+| `--backup` | Copies the transcript to `logs/transcript_backups/` in the working directory. Opt-in, not in the shipped baseline. Works alone or with `--handover` |
+| `--verbose` | Status text goes to stderr, never stdout |
+
+Shipped baseline wires `--handover` only.
 
 Shared helpers under `utils/`:
 - `hook_context.py` — session label, todo extraction, todo summary (used by TTS messages)
