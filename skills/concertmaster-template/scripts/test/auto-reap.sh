@@ -686,6 +686,9 @@ kept() { # <label> <category> <words>: BLOCKED, nothing on the remote, nothing r
 SEC="ghp_$(printf 'Ab3%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
 nolane n6 49; printf 'token %s\n' "$SEC" > "$ROOT/w/n6/.agents/research/s.md"; kept "a secret in a report" secret "token_prefix"
 lacks "the secret itself is never printed" "$OUT" "$SEC"; rm -f -- "$ROOT/w/n6/.agents/research/s.md"
+SHY="$(printf 'ghp_Ab3Ab3Ab3Ab3\302\255Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3')"   # a token split by a soft hyphen (U+00AD): only the publish gate sees it
+nolane n6 49; printf 'token %s\n' "$SHY" > "$ROOT/w/n6/.agents/research/s.md"; kept "a token split by a soft hyphen (the publish gate)" secret "publish_gate"; rm -f -- "$ROOT/w/n6/.agents/research/s.md"
+nolane n6 49; printf 'the password is hunter2hunter2\n' > "$ROOT/w/n6/.agents/research/s.md"; kept "a plain password sentence (the publish gate)" secret "publish_gate"; rm -f -- "$ROOT/w/n6/.agents/research/s.md"
 nolane n6 49; : > "$ROOT/w/n6/.agents/research/$SEC"; kept "a secret in a file NAME" secret "token_prefix"; lacks "the name is never printed" "$OUT" "$SEC"; rm -f -- "$ROOT/w/n6/.agents/research/$SEC"
 nolane n6 49; printf 'token %s\n' "$SEC" | gzip > "$ROOT/w/n6/.agents/research/log.gz"; kept "a token inside a gzip" salvage "not plain UTF-8 text"; rm -f -- "$ROOT/w/n6/.agents/research/log.gz"
 nolane n6 49; printf 'token %s\n' "$SEC" | iconv -t UTF-16LE > "$ROOT/w/n6/.agents/research/u16.md"; kept "a token in UTF-16" salvage "not plain UTF-8 text"; rm -f -- "$ROOT/w/n6/.agents/research/u16.md"
@@ -879,6 +882,8 @@ m_n() { nolane n7 49; }
 m_sec() { nolane n7 49; printf 'token %s\n' "$SEC" > "$ROOT/w/n7/.agents/research/s.md"; }
 mutant "a secret does not stop the push" 's/1\) blk secret .*?return ;;/1) ;;/' m_sec '[ "$(onremote n7)$(applied)" = 00 ]'
 rm -f -- "$ROOT/w/n7/.agents/research/s.md"
+m_shy() { nolane n7d 49; printf 'token %s\n' "$SHY" > "$ROOT/w/n7d/.agents/research/s.md"; }
+mutant "the publish gate is not asked" 's/! cm_text_looks_secret < "\$f" \|\|/true ||/' m_shy '[ "$(onremote n7d)$(applied)" = 00 ]'
 printf '#!/bin/sh\nexit 0\n' > "$ROOT/mut/scripts/scan-secrets.sh"   # a scan whose output was lost
 mutant "a lost scan reads as clean" 's/elif \[ "\$rc" != 0 \] \|\| .*? then return 2; fi/fi/' m_n 'printf "%s" "$(rowof BLOCKED n7)" | grep -q "did not read every"'
 cp "$SKILL/scripts/scan-secrets.sh" "$ROOT/mut/scripts/"

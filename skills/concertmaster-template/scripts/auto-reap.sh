@@ -420,6 +420,8 @@ salvage_scan() { # <dir>
   cut -f2- "$1/list" > "$1/names.txt"
   while IFS= read -r f || [ -n "$f" ]; do
     LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" && iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1 || return 3
+    # the repo's own publish gate too (it also reads the text with every non-ASCII byte removed, so a key split by a soft hyphen is still seen)
+    case " $bad " in *" publish_gate "*) ;; *) ! cm_text_looks_secret < "$f" || bad="${bad}publish_gate " ;; esac
     batch+=("$f"); n=$((n + 1))
     [ "${#batch[@]}" -lt 100 ] && [ "$n" -lt "$all" ] && continue
     o="$("$HERE/scan-secrets.sh" --strict -- "${batch[@]}" 2>/dev/null)"; rc=$?

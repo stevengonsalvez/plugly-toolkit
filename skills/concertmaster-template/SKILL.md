@@ -648,7 +648,8 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      `reap.salvage_repo` and read back (`SALVAGED`); as the last step before teardown removes it, the remote copy, HEAD and the reports are compared
      once more. Held for the owner: no report file, a report that is not plain UTF-8 text, commits on no branch
      origin lists now or pushed but never merged (removed by hand with `--accept-pushed-unmerged <ask-id>`), a PR that holds HEAD under another
-     branch name. `BLOCKED ... secret`: nothing left the host and nothing was removed; clean the report by hand. `BLOCKED ... salvage`: the row says
+     branch name. `BLOCKED ... secret`: nothing left the host and nothing was removed; clean the report by hand (kind `publish_gate`: `cm_text_looks_secret` in `lib.sh` refused it, which
+     also refuses a password sentence and a private home path). `BLOCKED ... salvage`: the row says
      what is unproven; nothing was removed. (11) `RESTART-CHECK <host> ... N of M`: Plugly on that host started since the
      last run, so the saved tabs of the lanes recorded asleep there were closed again; a `WAIT` row names each one left alone (a close that is
      still owed and could not be recorded keeps the restart mark, so the next run checks again).
