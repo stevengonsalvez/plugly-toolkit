@@ -76,3 +76,5 @@ stall.sh	($fz.state // "") == "on"	after the typed check above: state is exactly
 stall.sh	($i.pr.state // "") == "OPEN"	a PR state, not a worker state
 stall.sh	if type == "string" and test("^[0-9]+$") then "ledger: .freeze.ttl	the message text of the typed ttl check
 stall.sh	then "ledger: .freeze is not an object with state on or off"	the message text of the typed ledger freeze check (state is checked on the same line); seam covered
+auto-reap.sh	elif $live[0].value.standing != false then	reads the ledger row again right before a close or removal: anything but exactly false holds the lane (BLOCKED standing)
+auto-reap.sh	elif ((($live[0].value.state // "") | tostring) | IN(	re-read of the ledger state right before a close or removal: parked and blocked-on-owner hold the lane

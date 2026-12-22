@@ -29,7 +29,7 @@ lacks() { case "$2" in *"$3"*) bad "$1" "\"$3\" found in: $2" ;; *) ok "$1" ;; e
 
 export CM_HOME="$ROOT/home" HOME="$ROOT/hm" FAKE="$ROOT/fake"; mkdir -p "$CM_HOME" "$HOME" "$FAKE"/{td,term,screen,h2n,comment,status} "$ROOT/bin" "$ROOT/w"
 unset CM_LEDGER CM_ORG CM_REPO CM_PATH_MATCH CM_SELF_WORKTREE CM_PROJECT_ID
-cfg() { { cat "$HERE/fixtures/config.test.yaml"; printf 'reap:\n%s\n' "${1:-  budget_s: 480}"; } > "$ROOT/config.yaml"; }
+cfg() { { cat "$HERE/fixtures/config.test.yaml"; printf 'reap:\n  apply: %s\n%s\n' "${APPLY_CFG:-true}" "${1:-  budget_s: 480}"; } > "$ROOT/config.yaml"; }
 cfg
 export CM_CONFIG="$ROOT/config.yaml" CM_TEST=1 CM_CLI_KIND=plugly PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -469,6 +469,15 @@ printf '{not json' > "$H"; run --apply --health "$H"
 check "an invalid health document: --apply exits 3" "$RC" "3"
 NOHEALTH=1 run
 check "a dry run without a health document still answers (exit 0)" "$RC" "0"
+
+# review (template): a new fleet turns removal on itself
+APPLY_CFG=false; cfg; unset APPLY_CFG
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+run --apply
+has "reap.apply false: --apply from the tick is a dry run" "$OUT" "reap.apply is not true in config"
+check "and nothing is removed (no --apply reaches teardown)" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+has "and the lane is only listed" "$(rowof WOULD-REAP w-ship)" "WOULD-REAP w-ship"
+cfg
 
 # review: the pane's LAST prompt line must be empty with only the status bar under it
 idle_case "text typed under an empty-looking prompt line" $'│ >  │

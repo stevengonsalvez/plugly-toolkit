@@ -17,6 +17,7 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-reap-real.XXXXXX")" || { echo "cannot crea
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 export HOME="$ROOT/home" CM_HOME="$ROOT/cmhome"
 mkdir -p "$HOME" "$CM_HOME" "$ROOT/bin"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'reap:\n  apply: true\n'; } > "$ROOT/config.yaml"; export CM_CONFIG="$ROOT/config.yaml"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export CM_BD_CMD=cm-no-such-bd MC_TOKEN_FILE="$ROOT/no-mc-token" MC_QUIET=1
 
