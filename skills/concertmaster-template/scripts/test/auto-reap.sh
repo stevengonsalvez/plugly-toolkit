@@ -41,6 +41,7 @@ cat > "$ROOT/bin/teardown" <<'E'
 n="${2##*/}"; printf '%s %s\n' "$n" "$*" >> "$FAKE/td.log"
 mode=dry; case " $* " in *" --apply "*) mode=apply ;; esac; case " $* " in *" --retire-check "*) mode=retire ;; esac
 printf 'start %s\n' "$n" >> "$FAKE/td.order"
+[ ! -r "$FAKE/td/$n.hook" ] || [ "$mode" != dry ] || bash "$FAKE/td/$n.hook"
 [ ! -r "$FAKE/td/$n.sleep" ] || sleep "$(cat "$FAKE/td/$n.sleep")"
 f="$FAKE/td/$n.$mode"
 c=$(( $(cat "$FAKE/td/$n.$mode.cnt" 2>/dev/null || echo 0) + 1 )); echo $c > "$FAKE/td/$n.$mode.cnt"
@@ -104,7 +105,9 @@ worker() { # id name [json extras]
 ledger() { jq -cn '{workers: ($ARGS.positional | map(fromjson) | from_entries), queue: {items: []}}' --args "$@" > "$L"; }
 td_set() { printf '%s\n%s\n' "$3" "$4" > "$FAKE/td/$1.$2"; }
 reset() { rm -f -- "$FAKE"/td/* "$FAKE"/term/* "$FAKE"/screen/* "$FAKE"/h2n/* "$FAKE"/status/* "$FAKE"/comment/* "$FAKE"/closed-* "$FAKE"/*.log "$FAKE/td.order" "$FAKE/plugly-down" "$FAKE/noshow" "$FAKE/badshow" "$FAKE/nops" "$FAKE/pstrunc" "$FAKE/psbad" "$FAKE/noread" "$FAKE/nolist" "$CM_HOME/auto-reap-seen.json" "$CM_HOME/auto-reap-last.json"; rm -rf -- "${CM_HOME:?}/auto-reap.lock"; : > "$FAKE/td.log"; : > "$FAKE/cli.log"; : > "$FAKE/td.order"; export CM_NOW=$NOW; unset GEN; classify; comments; ledger; }
-run() { OUT="$(bash "${AR_RUN:-$AR}" --classify "$C" --discover "$D" --ledger "$L" "$@" 2>"$ROOT/err")"; RC=$?; }
+run() { # --apply needs a fresh health document: write an empty one as the default unless the case names its own or sets NOHEALTH
+  case " $* " in *" --apply "*) case " $* " in *" --health "*) ;; *) [ -n "${NOHEALTH:-}" ] || jq -cn --arg g "$(iso "$((CM_NOW - 30))")" '{generatedAt: $g, sessions: [], hosts: []}' > "$CM_HOME/last-health.json" ;; esac ;; esac
+  OUT="$(bash "${AR_RUN:-$AR}" --classify "$C" --discover "$D" --ledger "$L" "$@" 2>"$ROOT/err")"; RC=$?; }
 rowof() { printf '%s\n' "$OUT" | grep -E "^$1 $2 " | head -1; }
 tdcalls() { grep -c "^$1 " "$FAKE/td.log" | tr -d ' '; }
 state_of() { jq -r --arg id "$1" '.workers[$id].state' "$L"; }
@@ -448,6 +451,50 @@ check "ledger hosts with no hostname are not one machine: local and this machine
 mkhealth "$(sessrow lane-i box-a sid-2 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow lane-i-copy box-b sid-2 4000001 2026-12-22T11:00:00Z term_b)"
 run --apply --health "$H"
 has "same pid number on two different named machines is still two copies (a pid is only unique per machine)" "$OUT" "dup-tie: copies of one session"
+
+# review: the duplicate check comes FIRST. A lane with a second copy of its session is left out whole; missing or old health blocks --apply
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a)" "$(sessrow w-ship-copy box-b sid-9 4000002 2026-12-22T11:00:00Z term_b)"
+run --apply --health "$H"
+has "a lane with a copy of its session: BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie: copies of one session"
+check "and teardown never ran for it (not even a dry run)" "$(tdcalls w-ship)" "0"
+check "and the copies are reported once, not twice" "$(printf '%s\n' "$OUT" | grep -c 'dup-tie')" "1"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+rm -f -- "$CM_HOME/last-health.json"; NOHEALTH=1 run --apply
+check "no health document: --apply exits 3 and nothing runs" "$RC$(tdcalls w-ship)" "30"
+has "and it says duplicates cannot be ruled out" "$OUT" "duplicate sessions cannot be ruled out"
+HGEN=$((NOW - 7200)); mkhealth; unset HGEN; run --apply --health "$H"
+check "an old health document: --apply exits 3 and nothing runs" "$RC$(tdcalls w-ship)" "30"
+printf '{not json' > "$H"; run --apply --health "$H"
+check "an invalid health document: --apply exits 3" "$RC" "3"
+NOHEALTH=1 run
+check "a dry run without a health document still answers (exit 0)" "$RC" "0"
+
+# review: the pane's LAST prompt line must be empty with only the status bar under it
+idle_case "text typed under an empty-looking prompt line" $'│ >  │
+please also delete the branch' ok
+idle_case "words in the prompt, status bar under it" $'│ > half a message │
+  ? for shortcuts' ok
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 $'│ >  │
+  ? for shortcuts'
+run --apply
+has "an empty prompt with only the status bar under it is idle: the session is closed" "$(rowof CLOSED-SESSION w-open)" "CLOSED-SESSION w-open"
+
+# review: the ledger row is read again right before the close and the removal
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+printf '%s\n' "jq '.workers[\"w-ship\"].standing = true' \"$L\" > \"$FAKE/x\" && mv \"$FAKE/x\" \"$L\"" > "$FAKE/td/w-ship.hook"
+run --apply
+has "the ledger row turned standing during the run: BLOCKED, not removed" "$(rowof BLOCKED w-ship)" "read right before the removal"
+check "so --apply never ran" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+printf '%s\n' "jq '.workers[\"w-ship\"].note = \"KEEP OPEN, the owner reads it\"' \"$L\" > \"$FAKE/x\" && mv \"$FAKE/x\" \"$L\"" > "$FAKE/td/w-ship.hook"
+run --apply
+has "KEEP OPEN written on the ledger row during the run: not removed" "$(rowof BLOCKED w-ship)" "KEEP OPEN is written on the ledger row"
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"
+printf '%s\n' "jq '.workers[\"w-open\"].standing = true' \"$L\" > \"$FAKE/x\" && mv \"$FAKE/x\" \"$L\"" > "$FAKE/td/w-open.hook"
+run --apply
+has "the ledger row turned standing before the session close: BLOCKED" "$(rowof BLOCKED w-open)" "read right before the close"
+check "and no terminal is closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
 
 # =====================================================================================================================
 # repeated rows: host + lane, both SPAWN forms, and an unsaved state fails the run

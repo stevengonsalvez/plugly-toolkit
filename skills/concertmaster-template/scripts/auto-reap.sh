@@ -52,7 +52,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APPLY=0; VERDICTS=0; HOSTS_ONLY=""
 CLS="$CM_HOME/last-classify.json"; DISC="$CM_HOME/last-discover.json"; LEDGER="${CM_LEDGER:-$CM_HOME/ledger.json}"; WAKE=""; HEALTH=""; HEALTH_GIVEN=0
 BUDGET="$(cm_cfg .reap.budget_s 480)"; SLOW_S="$(cm_cfg .reap.slow_s 120)"; QUIET_S="$(cm_cfg .reap.quiet_s 120)"
-MAX_AGE="$(cm_cfg .reap.max_input_age_s 1800)"; APPLY_MIN_S="$(cm_cfg .reap.apply_min_s 60)"; LEAD_BY="$(cm_cfg .reap.lead_retirement owner)"
+MAX_AGE="$(cm_cfg .reap.max_input_age_s 1800)"; APPLY_MIN_S="$(cm_cfg .reap.apply_min_s 60)"; LEAD_BY="$(cm_cfg .reap.lead_retirement owner)"; APPLY_OK="$(cm_cfg .reap.apply false)"
 usage() { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 2; }
 num() { case "$2" in ''|*[!0-9]*) cm_warn "auto-reap.sh: $1 needs a whole number"; exit 2 ;; esac; }
 while [ $# -gt 0 ]; do
@@ -73,6 +73,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 for v in BUDGET SLOW_S QUIET_S MAX_AGE APPLY_MIN_S; do num "reap config $v" "${!v}"; done
+# a new fleet turns removal on itself: until config reap.apply is true, an --apply from the tick is a dry run
+if [ "$APPLY" = 1 ] && [ "$APPLY_OK" != true ]; then APPLY=0; echo "auto-reap: reap.apply is not true in config, so this run is a dry run (set reap.apply: true to let the tick remove lanes)"; fi
 case "$LEAD_BY" in owner|concertmaster) ;; *) cm_warn "auto-reap.sh: reap.lead_retirement is owner or concertmaster, not '$LEAD_BY'"; exit 2 ;; esac
 command -v jq >/dev/null 2>&1 || { cm_warn "auto-reap.sh: jq is needed"; exit 2; }
 [ -n "$HEALTH" ] || HEALTH="$CM_HOME/last-health.json"
@@ -142,7 +144,22 @@ jq -e '.hosts | type == "array"' "$DISC" >/dev/null 2>&1 || { echo "auto-reap: C
 if [ -r "$HEALTH" ] && jq -e '.sessions | type == "array"' "$HEALTH" >/dev/null 2>&1; then
   HA="$(jq -r --argjson now "$NOW_S" '(.generatedAt // .checkedAt // .at // null) as $g | (if ($g | type) == "string" and ($g | test("^[0-9]{4}-")) then (try ($g | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) elif ($g | type) == "number" then (if $g > 100000000000 then ($g / 1000 | floor) else $g end) else null end) as $t | if $t == null then "unknown" else ($now - $t | tostring) end' "$HEALTH" 2>/dev/null)"
   case "$HA" in unknown|''|*[!0-9-]*) HEALTH_BAD="it carries no generation time" ;; *) if [ "$HA" -lt -60 ] || [ "$HA" -gt "$MAX_AGE" ]; then HEALTH_BAD="it is ${HA}s old"; else HEALTH_BAD=""; fi ;; esac
-else HEALTH_BAD=""; fi
+else HEALTH_BAD=""; HEALTH_UNREADABLE=1; fi
+# duplicate sessions are read BEFORE any lane is touched: a lane with a copy is left out, and without a fresh readable health document
+# nothing is applied (a dry run only says so)
+if [ "$APPLY" = 1 ] && [ "$VERDICTS" = 0 ]; then
+  [ -z "${HEALTH_UNREADABLE:-}" ] || { echo "auto-reap: CHECK INCOMPLETE: the health document $HEALTH is missing or not a session list, so duplicate sessions cannot be ruled out; nothing acted on"; exit 3; }
+  [ -z "$HEALTH_BAD" ] || { echo "auto-reap: CHECK INCOMPLETE: the health document is not used ($HEALTH_BAD), so duplicate sessions cannot be ruled out; nothing acted on"; exit 3; }
+fi
+: > "$TMP/duplanes.tsv"
+if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
+  # shellcheck disable=SC2016  # jq program
+  jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"'
+    [ .sessions[] | select(.dup == true and (.live.sessionId | type) == "string" and .live.pid != null)
+      | {name: (.name | S), host: (.host | canon), path: (.path | npath), sid: .live.sessionId, pid: .live.pid} ]
+    | unique_by([.host, .pid]) | group_by(.sid)[] | select(length > 1) | . as $g
+    | ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) as $list | $g[] | "\(.host)\t\(.path)\t\(.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null || : > "$TMP/duplanes.tsv"
+fi
 # hosts whose discovery was not whole: their lanes are not judged
 jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | select(.reachable != true or .truncated == true) | .name | canon' "$DISC" | sort -u > "$TMP/badhosts.txt"
 jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | select(.reachable == true and .truncated != true) | .name | canon' "$DISC" | sort -u > "$TMP/goodhosts.txt"
@@ -197,6 +214,16 @@ BG_RE='[0-9]+ (local |background |remote )?(shell|task|agent|monitor|subagent|ba
 # the lane's agent terminals: handle, idle|busy. Idle needs POSITIVE evidence: a readable pane that ends on an empty prompt, no menu, no
 # interrupt hint, no background shell, task or agent (a "N shell", "N local agent", "Waiting for N background agent", a task row), no question
 # to the owner, and a numeric lastOutputAt older than QUIET_S. Anything else is busy.
+# the LAST prompt line of the pane is empty and nothing sits under it but the status bar (a footer line, a border): text typed under an
+# empty-looking prompt line, or a prompt with words in it, is a session someone is using
+prompt_empty() { # <screen text>
+  local n rest
+  n="$(printf '%s\n' "$1" | grep -nE '^[[:space:]│|]*[>❯]' | tail -1 | cut -d: -f1)"; [ -n "$n" ] || return 1
+  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]│|]*[>❯][[:space:]│|]*$' || return 1
+  rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]│|╭╰─╮╯┌└┐┘]*$')"
+  [ -z "$rest" ] && return 0
+  [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! printf '%s\n' "$rest" | grep -qvE "$CM_FOOTER_RE"
+}
 agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when the list could not be read
   local h="$1" p="$2" tl hnd scr last age out body
   [ -n "$BG_RE" ] || return 1
@@ -209,7 +236,7 @@ agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when t
     case "$last" in ''|*[!0-9]*|0) printf '%s\tbusy\n' "$hnd"; continue ;; esac
     age=$(( $(now) - last / 1000 ))
     body="$(printf '%s\n' "$scr" | grep -vE '^[[:space:]│|╭╰─╮╯>❯]*$')"
-    if [ -n "$scr" ] && [ "$age" -ge "$QUIET_S" ] && printf '%s\n' "$scr" | tail -3 | grep -Eq '^[[:space:]│|]*[>❯][[:space:]│|]*$' \
+    if [ -n "$scr" ] && [ "$age" -ge "$QUIET_S" ] && prompt_empty "$scr" \
        && ! printf '%s\n' "$scr" | grep -qiE "$CM_MENU_RE" \
        && ! printf '%s\n' "$scr" | tail -n 6 | grep -qiE "$BG_RE" && ! printf '%s\n' "$scr" | grep -qE '^[[:space:]]*◯' \
        && ! printf '%s\n' "$scr" | grep -Eqi 'esc to interrupt|ctrl\+c to interrupt|press esc to cancel|[0-9]s · .*tokens|waiting for|\(y/n\)|\[y/n\]' \
@@ -237,6 +264,24 @@ live_comment_ok() { # <host> <path>
   m="$(printf '%s' "$out" | jq -e -r -L "$HERE" 'include "comment-segs"; [ (.result.worktree.comment | comment_segs)[] | capture("^(?<m>cm:(keep|ask|blocked|needs|waiting-owner))(\\s|:|$)").m ] as $mm | (if ((.result.worktree.comment // "") | tostring | test("KEEP OPEN"; "i")) then ["KEEP OPEN"] + $mm else $mm end) | first // ""')" || return 1
   [ -z "$m" ] || { printf '%s' "$m"; return 2; }
   return 0
+}
+
+# the ledger row of the lane, read again from the file: 0 as planned, 1 unreadable, 2 it now holds the lane (the reason is on stdout):
+# standing, parked or blocked on the owner, KEEP OPEN written on it, or the set of rows for this path is no longer what was planned
+ledger_hold() { # <host> <path> <worker id or empty>
+  local r
+  # shellcheck disable=SC2016  # jq program
+  r="$(jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --arg h "$(canon_host "$1")" --arg p "$2" --arg wid "$3" "$CANON $CM_JQ_STATE_DEFS"'
+    [ (.workers // {}) | to_entries[] | select(.value | type == "object")
+      | select((.value.host | canon) == $h and ((.value.path // .value.worktree // .value.worktreePath // "") | npath) == ($p | npath)) ] as $any
+    | [ $any[] | select((.value.state | cm_state_dead) | not) ] as $live
+    | if $wid == "" then (if ($any | length) > 0 then "a ledger row for this path appeared" else "ok" end)
+      elif ($live | length) != 1 or $live[0].key != $wid then "the ledger rows for this path changed"
+      elif $live[0].value.standing != false then "ledger standing is no longer false"
+      elif ((($live[0].value.state // "") | tostring) | IN("parked", "blocked-on-owner")) then "the ledger state is now \($live[0].value.state)"
+      elif ($live[0].value | [.note, .lastComment, .task, .comment, .status] | map(select(type == "string")) | join(" ") | test("KEEP OPEN"; "i")) then "KEEP OPEN is written on the ledger row"
+      else "ok" end' "$LEDGER" 2>/dev/null)" || return 1
+  case "$r" in ok) return 0 ;; '') return 1 ;; *) printf '%s' "$r"; return 2 ;; esac
 }
 
 # "linked <real path>" | "main <real path>" | none | unknown: only a linked worktree ROOT is ever removable (a main checkout or a plain folder never is)
@@ -273,11 +318,14 @@ category() {
 
 # ---- one lane -------------------------------------------------------------------------------------------------------
 lane() { # <json>
-  local j="$1" dname newid down host name path cls pr wid standing own amb t0 el out rc flags=() reason others sess handles h busy slow=0 closed=0 n1 lc need kind rpath told head0 head1 seen1 out2 want
+  local j="$1" lh dups dname newid down host name path cls pr wid standing own amb t0 el out rc flags=() reason others sess handles h busy slow=0 closed=0 n1 lc need kind rpath told head0 head1 seen1 out2 want
   host="$(jq -r .host <<<"$j")"; name="$(jq -r .name <<<"$j")"
   amb="$(jq -r '.amb // empty' <<<"$j")"
   [ -z "$amb" ] || { row "BLOCKED $name $host other: $amb classify rows answer to this name, so the lane cannot be told apart"; return; }
   path="$(jq -r .path <<<"$j")"; cls="$(jq -r .cls <<<"$j")"; pr="$(jq -r .pr <<<"$j")"; wid="$(jq -r .wid <<<"$j")"; own="$(jq -r .own <<<"$j")"
+  # a lane with a second copy of its session is left out whole: nothing is closed or removed for it, the owner picks which copy lives
+  dups="$(awk -F '\t' -v h="$(jq -r .chost <<<"$j")" -v p="$(jq -r '.path | sub("/+$"; "")' <<<"$j")" -v n="$name" '$1 == h && ($2 == p || $3 == n) { print $4; exit }' "$TMP/duplanes.tsv")"
+  [ -z "$dups" ] || { blk dup-tie "copies of one session ($dups); the lane is left out, stopping a copy is not done here, the owner picks"; return; }
   standing="$(jq -r '.standing' <<<"$j")"
   if grep -qx "$(jq -r .chost <<<"$j")" "$TMP/badhosts.txt" 2>/dev/null || ! grep -qx "$(jq -r .chost <<<"$j")" "$TMP/goodhosts.txt" 2>/dev/null; then row "WAIT $name $host this host is not in the discovery, or its discovery was incomplete or it did not answer; nothing done"; return; fi
   if [ "$(now)" -ge "$DEADLINE" ]; then row "DEFERRED $name $host the ${BUDGET}s deadline is used up; next run"; return; fi
@@ -361,6 +409,8 @@ lane() { # <json>
     if [ "$APPLY" != 1 ]; then row "WOULD-CLOSE-SESSION $name $host $(printf '%s\n' "$handles" | cut -f1) with its saved tab, then re-check"; return; fi
     lc="$(live_comment_ok "$host" "$path")"; need=$?
     case "$need" in 0) ;; 1) blk other "the lane comment could not be re-read right before the close; not closed"; return ;; *) row "WAIT $name $host the lane comment now says $lc; not closed"; return ;; esac
+    lh="$(ledger_hold "$host" "$path" "$wid")"; need=$?
+    case "$need" in 0) ;; 1) blk other "the ledger row could not be re-read right before the close; not closed"; return ;; *) blk standing "$lh (read right before the close); not closed"; return ;; esac
     # one more look right before the close: the same single terminal, still idle, and Plugly still says not working
     handles="$(agent_terms "$host" "$path")" || { blk session-busy "the lane's terminals could not be read right before the close; not closed"; return; }
     [ "$(printf '%s\n' "$handles" | cut -f1)" = "$told" ] && [ "$(printf '%s\n' "$handles" | cut -f2)" = idle ] || { blk session-busy "the terminal changed or is no longer idle right before the close; not closed"; return; }
@@ -385,6 +435,8 @@ lane() { # <json>
   [ "$(left)" -ge "$n1" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left, not enough to finish a removal (needs ${n1}s)"; return; }
   lc="$(live_comment_ok "$host" "$path")"; need=$?
   case "$need" in 0) ;; 1) blk other "the lane comment could not be re-read right before the removal; not removed"; return ;; *) row "WAIT $name $host the lane comment now says $lc; not removed"; return ;; esac
+  lh="$(ledger_hold "$host" "$path" "$wid")"; need=$?
+  case "$need" in 0) ;; 1) blk other "the ledger row could not be re-read right before the removal; not removed"; return ;; *) blk standing "$lh (read right before the removal); not removed"; return ;; esac
   # the same repo, PR, path and HEAD as the dry run that decided: read them again right before the removal
   out2="$(td "$(left)" "$host" "$path" ${flags[@]+"${flags[@]}"})"; rc=$?
   [ "$rc" = 0 ] || { blk other "the teardown re-check right before the removal did not pass (exit $rc); not removed"; return; }
@@ -447,7 +499,7 @@ if [ "$VERDICTS" = 0 ]; then
       [ .sessions[] | select(.dup == true and (.live.sessionId | type) == "string" and .live.pid != null)
         | {name, host: (.host | canon), sid: .live.sessionId, pid: .live.pid, handle: (.live.handle // "")} ]
       | unique_by([.host, .pid]) | group_by(.sid)[] | select(length > 1) | "\(.[0].name)\t\(.[0].host)\t\(map("\(.name)@\(.host):\(.pid)") | join(", "))"' "$HEALTH" 2>/dev/null \
-    | while IFS=$'\t' read -r dn dh dl; do row "BLOCKED $dn $dh dup-tie: copies of one session ($dl); stopping a copy is not done here, the owner picks"; done >> "$TMP/rows.txt"
+    | while IFS=$'\t' read -r dn dh dl; do grep -qF "dup-tie: copies of one session ($dl);" "$TMP/rows.txt" 2>/dev/null || row "BLOCKED $dn $dh dup-tie: copies of one session ($dl); stopping a copy is not done here, the owner picks"; done >> "$TMP/rows.txt"
   elif [ "$HEALTH_GIVEN" = 1 ]; then
     echo "auto-reap: CHECK INCOMPLETE: the health document $HEALTH could not be read; duplicate sessions not checked" >> "$TMP/rows.txt"
   fi

@@ -62,6 +62,7 @@ lane() {
     '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}], worktrees: [{host: "local", path: $p, comment: $c, parentWorktreeId: null}]}' > "$ROOT/d.json"
   if [ "$led" = yes ]; then jq -cn --arg p "$p" --arg n "w-$n" '{workers: {($n): {path: $p, host: "local", standing: false, state: "done"}}, queue: {items: []}}' > "$CM_HOME/ledger.json"
   else echo '{"workers":{},"queue":{"items":[]}}' > "$CM_HOME/ledger.json"; fi
+  jq -cn --arg g "$(date -u -d "@$((now - 20))" +%Y-%m-%dT%H:%M:%SZ)" '{generatedAt: $g, sessions: [], hosts: []}' > "$CM_HOME/last-health.json"
   OUT="$(STUB_PATH="$p" bash "$AR" --apply --classify "$ROOT/c.json" --discover "$ROOT/d.json" --ledger "$CM_HOME/ledger.json" 2>&1)"
 }
 
