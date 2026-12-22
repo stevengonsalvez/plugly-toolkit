@@ -167,6 +167,7 @@ jq -n -c -L "$HERE" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --slurpfile 
        wstate: ($ws[0].value.state // ""), sid: ($ws[0].value.sessionId // $ws[0].value.live.sessionId // ""), nd: ($dr | length),
        parent: (if ($d0 | has("parentWorktreeId")) then (($d0.parentWorktreeId // "") | tostring) else "?" end),
        epictag: ($cm | test("epic=")), kind: ($ws[0].value.lane // ""),
+       dname: ($d0.displayName // $d0.name // ""),
        keepopen: (([ $cm, ($ws[0].value | if type == "object" then [.note, .lastComment, .task, .comment, .status] | map(select(type == "string")) | join(" ") else "" end) ] | join(" ")) | test("KEEP OPEN"; "i"))} end' > "$TMP/cands.ndjson" \
   || { echo "auto-reap: CHECK INCOMPLETE: the candidate list could not be computed"; exit 3; }
 
@@ -272,7 +273,7 @@ category() {
 
 # ---- one lane -------------------------------------------------------------------------------------------------------
 lane() { # <json>
-  local j="$1" newid down host name path cls pr wid standing own amb t0 el out rc flags=() reason others sess handles h busy slow=0 closed=0 n1 lc need kind rpath told head0 head1 seen1 out2 want
+  local j="$1" dname newid down host name path cls pr wid standing own amb t0 el out rc flags=() reason others sess handles h busy slow=0 closed=0 n1 lc need kind rpath told head0 head1 seen1 out2 want
   host="$(jq -r .host <<<"$j")"; name="$(jq -r .name <<<"$j")"
   amb="$(jq -r '.amb // empty' <<<"$j")"
   [ -z "$amb" ] || { row "BLOCKED $name $host other: $amb classify rows answer to this name, so the lane cannot be told apart"; return; }
@@ -285,7 +286,8 @@ lane() { # <json>
   # an owner rule: a lead is never closed or removed by this script, whatever its state. Standing, a lead by name (configured lane, ownership
   # lead, lane-shaped name) and a KEEP OPEN note all hold it
   if [ "$(jq -r .keepopen <<<"$j")" = true ]; then blk standing "KEEP OPEN is written on this lane (its comment or ledger note); never closed or removed here"; return; fi
-  if cm_lane_shaped "$name" || { [ -n "$wid" ] && cm_lane_shaped "$wid"; }; then blk standing "the name marks a lead (configured lane, ownership lead or lane-shaped); never closed or removed here (hard rule 27)"; return; fi
+  dname="$(jq -r '.dname | if type == "string" then . else "" end' <<<"$j")"
+  if cm_lane_shaped "$name" || { [ -n "$wid" ] && cm_lane_shaped "$wid"; } || { [ -n "$dname" ] && cm_lane_shaped "$dname"; }; then blk standing "the name marks a lead (configured lane, ownership lead or lane-shaped); never closed or removed here (hard rule 27)"; return; fi
   [ -n "$wid" ] && [ "$standing" != false ] && { blk standing "ledger standing is $standing, never reaped (hard rule 27)"; return; }
   kind="$(worktree_kind "$host" "$path")"; rpath="${kind#* }"
   case "${kind%% *}" in
@@ -300,7 +302,10 @@ lane() { # <json>
     if [ "$own" = self ] || cm_lane_shaped "$name" || ! { [ "$cls" = done-merged ] || [ "$cls" = done-selfreported ]; }; then
       blk not-single-task "no ledger row and the lane is not clearly a single-task worker; adopt it by hand"; return
     fi
-    case "$own" in ''|none) ;; *) blk not-single-task "the lane is claimed ($own); only an unowned lane of a known kind is adopted, its owner adopts the rest"; return ;; esac
+    # "none" is proof of no owner only when every host's discovery was whole (a lead's comment on an unread host could claim this lane);
+    # an empty value means ownership was not computed at all
+    [ ! -s "$TMP/badhosts.txt" ] || { blk no-ledger-row "ownership cannot be proven: a host's discovery was incomplete or a host did not answer; nothing is adopted"; return; }
+    case "$own" in none) ;; *) blk not-single-task "the lane is claimed ($own); only an unowned lane of a known kind is adopted, its owner adopts the rest"; return ;; esac
     [ "$(jq -r .anyrow <<<"$j")" = 0 ] || { blk no-ledger-row "the ledger holds a row for this path (any state, any name of this machine); reconcile it, nothing is adopted over it"; return; }
     [ "$(jq -r .nd <<<"$j")" = 1 ] || { blk no-ledger-row "adoption needs exactly one fresh discovery row for the lane, found $(jq -r .nd <<<"$j")"; return; }
     [ "$(jq -r .parent <<<"$j")" = "" ] || { blk no-ledger-row "the lane's parent is not known to be none ($(jq -r .parent <<<"$j")): its lead adopts it from its cm:child line"; return; }

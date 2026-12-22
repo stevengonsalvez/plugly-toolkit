@@ -318,6 +318,19 @@ check "slow host: teardown --apply was never called" "$(grep -c -- '--apply' "$F
 rm -f -- "$FAKE/td/w-slow.sleep"; run --apply --slow-s 60
 has "a later run on a fast host removes the folder" "$(rowof REAPED w-slow)" "removed"
 
+# review: a display name that marks a lead holds the lane, with or without a ledger row; an unproven census blocks adoption
+reset; classify "$(item w-dn1 done-merged MERGED)" "$(item w-dn2 done-merged MERGED)"; ledger "$(worker w-dn1 w-dn1)"
+comments "$(jq -cn --arg p "$ROOT/w/w-dn1" '{host: "local", path: $p, comment: "cm:done x", displayName: "docs-sweeper", parentWorktreeId: null}')" "$(jq -cn --arg p "$ROOT/w/w-dn2" '{host: "local", path: $p, comment: "cm:done x", displayName: "docs-sweeper", parentWorktreeId: null}')"
+run --apply
+has "a lead-shaped display name, with a ledger row: BLOCKED standing, not removed" "$(rowof BLOCKED w-dn1)" "marks a lead"
+has "a lead-shaped display name, no ledger row: BLOCKED standing, not adopted" "$(rowof BLOCKED w-dn2)" "marks a lead"
+check "neither went to teardown nor was adopted" "$(tdcalls w-dn1)$(tdcalls w-dn2)$(jq -r '.workers | length' "$L")" "001"
+reset; classify "$(item w-cen done-merged MERGED)" "$(item w-far done-merged MERGED box-b)"; comments "$(cmt w-cen 'cm:done x')" "$(cmt w-far 'cm:done x' box-b)"; ledger
+jq '.hosts |= map(if .name == "box-b" then .reachable = false else . end)' "$D" > "$FAKE/x" && mv "$FAKE/x" "$D"; run --apply
+has "one host's discovery incomplete: an unowned lane on another host is BLOCKED, not adopted" "$(rowof BLOCKED w-cen)" "ownership cannot be proven"
+check "nothing adopted while the census is incomplete" "$(jq -r '.workers | length' "$L")" "0"
+reset; classify "$(item w-emp done-merged MERGED local 180 "x")"; sed -i 's/"ownerSource":"x"/"ownerSource":""/' "$C"; comments "$(cmt w-emp 'cm:done x')"; ledger; run --apply
+has "an empty ownerSource (ownership not computed): BLOCKED, not adopted" "$(rowof BLOCKED w-emp)" "is claimed"
 # =====================================================================================================================
 # P1-B: adopt only an UNOWNED lane, and the real path counts (a symlink must not hide a standing row)
 reset; classify "$(item w-claim done-merged MERGED local 180 "comment:lead-x")" "$(item w-pre done-merged MERGED local 180 "prefix")"; comments "$(cmt w-claim 'cm:done x')" "$(cmt w-pre 'cm:done x')"; ledger
@@ -326,7 +339,7 @@ has "a lane claimed by a lead (comment:lead-x): BLOCKED, not adopted" "$(rowof B
 has "a lane claimed by a prefix: BLOCKED, not adopted" "$(rowof BLOCKED w-pre)" "is claimed"
 check "neither was adopted or sent to teardown" "$(jq -r '.workers | length' "$L")$(tdcalls w-claim)$(tdcalls w-pre)" "000"
 reset; mkwt w-real; ln -s "$ROOT/w/w-real" "$ROOT/w/w-link"
-classify "$(jq -cn --arg p "$ROOT/w/w-link" '{host: "local", name: "w-link", path: $p, class: "done-merged", idleMinutes: 180, pr: {number: 7, state: "MERGED"}}')"
+classify "$(jq -cn --arg p "$ROOT/w/w-link" '{host: "local", name: "w-link", path: $p, class: "done-merged", idleMinutes: 180, ownerSource: "none", pr: {number: 7, state: "MERGED"}}')"
 comments "$(jq -cn --arg p "$ROOT/w/w-link" '{host: "local", path: $p, comment: "cm:done x", parentWorktreeId: null}')"
 ledger "$(jq -cn --arg p "$ROOT/w/w-real" '{key: "w-lead-real", value: {path: $p, standing: true, state: "running"}}')"
 BEFORE="$(jq -cS . "$L")"; run --apply
@@ -586,7 +599,7 @@ mutant "the open terminal need not be the one teardown refused on" 's/= "\$told"
 m_d() { classify "$(item w-hd done-merged MERGED)"; ledger "$(worker w-hd w-hd)"; touch "$FAKE/td/w-hd.commit"; }
 mutant "the removal does not compare HEAD with the dry run" 's/\[ "\$seen1" = "\$want" \] && \[ "\$head1" = "\$head0" \]/[ "\$seen1" = "\$want" ]/' m_d '[ "$(grep -c -- "--apply" "$FAKE/td.log")" = 0 ]'
 m_o() { classify "$(item w-claim done-merged MERGED local 180 "comment:lead-x")"; ledger; comments "$(cmt w-claim 'cm:done x')"; }
-mutant "a claimed lane is adopted" 's/case "\$own" in ..\|none\) ;; \*\) blk/case "\$own" in *) ;; x) blk/' m_o '[ "$(jq -r ".workers | length" "$L")" = 0 ]'
+mutant "a claimed lane is adopted" 's/case "\$own" in none\) ;; \*\) blk/case "\$own" in *) ;; x) blk/' m_o '[ "$(jq -r ".workers | length" "$L")" = 0 ]'
 m_f() { ledger "$(worker w-ship w-ship)"; GEN=$((NOW + 3600)); classify "$(item w-ship done-merged MERGED)"; comments; unset GEN; }
 mutant "a future-dated classification counts as fresh" 's/\[ "\$a" -ge -60 \] \|\| \{/true || {/' m_f '[ "$(tdcalls w-ship)" = 0 ]'
 m_lk() { ( flock -x 9; sleep 3 ) 9>>"$CM_HOME/auto-reap.flock" & sleep 1; }
