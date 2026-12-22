@@ -120,12 +120,12 @@ SELFS="$(printf '%s\n' "$SELF_NAMES" | jq -R -s -c --argjson l "$(jq -c '[ (.hos
 # one remote host that two inputs name differently (a ledger name and a discovery name) is ONE machine: the names that share a ledger
 # hostname or ssh target map to the first of them in sorted order
 HMAP="$(jq -c '[ (.hosts // {} | to_entries[] | select((.value | type) == "object")
-      | {k: (.key | ascii_downcase), g: (((.value.sshTarget // .value.hostname // "") | tostring | ascii_downcase | split(".")[0]))}) | select(.g != "") ]
+      | {k: (.key | ascii_downcase), g: (((.value.sshTarget // .value.hostname // "") | tostring | ascii_downcase | split(".")[0]))}) | select((.g // "") != "") ]
     | group_by(.g) | map(sort_by(.k) | . as $m | .[] | {key: .k, value: $m[0].k}) | from_entries' "$LEDGER" 2>/dev/null)" || HMAP='{}'
 [ -n "$HMAP" ] || HMAP='{}'
 # shellcheck disable=SC2016  # jq program
 CANON='def S: if type == "string" then . else "" end; def npath: S | sub("/+$"; "");
-  def canon: (if . == null then "local" else S end) | if (ascii_downcase | IN($selfs[])) then "local" else ($hmap[ascii_downcase] // .) end;'
+  def canon: (if . == null then "local" else S end) | if (. == "local" or (ascii_downcase | IN($selfs[]))) then "local" else ($hmap[ascii_downcase] // .) end;'
 canon_host() { printf '%s' "$1" | jq -R -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' canon'; }
 
 # fresh: the classification and the discovery are younger than one tick (reap.max_input_age_s), else nothing is acted on
