@@ -33,6 +33,8 @@ HOOKS_DIR = Path(__file__).parent
 UTILS_DIR = HOOKS_DIR / "utils"
 sys.path.insert(0, str(HOOKS_DIR))
 
+from pre_compact import HANDOVER_INSTRUCTIONS  # noqa: E402
+
 
 class TestPreCompactHook:
     """Test pre_compact.py hook triggers /handover command."""
@@ -57,10 +59,11 @@ class TestPreCompactHook:
         capture_output=True
         )
         
-        # Assert - Should trigger handover command via JSON output
+        # Assert - PreCompact stdout is plain-text summary instructions, no JSON envelope
         assert result.returncode == 0
-        assert "hookSpecificOutput" in result.stdout
-        assert "handover" in result.stdout.lower()
+        assert "hookSpecificOutput" not in result.stdout
+        assert not result.stdout.lstrip().startswith("{")
+        assert "next step" in result.stdout.lower()
     
     def test_pre_compact_without_handover_flag_works_normally(self):
         """Test that pre_compact hook works normally without --handover flag."""
@@ -83,7 +86,7 @@ class TestPreCompactHook:
         
         # Assert - Should work normally without handover
         assert result.returncode == 0
-        assert "/handover" not in result.stdout
+        assert result.stdout == ""
 
 
 class TestSessionStartHook:
@@ -652,16 +655,33 @@ class TestHookLoggingBehaviour:
         assert read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl") == [payload]
         backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
         assert [b.read_text() for b in backups] == [transcript.read_text()]
-        assert "backed up" in result.stdout
+        # --verbose status goes to stderr; stdout would be fed to the summary as instructions
+        assert "backed up" in result.stderr
+        assert result.stdout == ""
 
-    def test_pre_compact_appends_across_runs_and_handover_still_emits_context(self, tmp_path):
+    def test_pre_compact_handover_and_backup_work_together(self, tmp_path):
+        transcript = tmp_path / "sess.jsonl"
+        transcript.write_text('{"a":1}\n')
+        payload = {"session_id": "s1", "transcript_path": str(transcript), "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover", "--backup", "--verbose")
+
+        assert result.returncode == 0
+        backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
+        assert [b.read_text() for b in backups] == [transcript.read_text()]
+        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
+        assert "backed up" in result.stderr
+        assert "backed up" not in result.stdout
+
+    def test_pre_compact_appends_across_runs_and_handover_prints_plain_instructions(self, tmp_path):
         payload = {"session_id": "s1", "transcript_path": "", "trigger": "manual"}
 
         first = run_hook("pre_compact.py", tmp_path, payload, "--handover")
         second = run_hook("pre_compact.py", tmp_path, payload)
 
         assert first.returncode == second.returncode == 0
-        assert json.loads(first.stdout)["hookSpecificOutput"]["hookEventName"] == "PreCompact"
+        assert first.stdout.strip() == HANDOVER_INSTRUCTIONS
+        assert second.stdout == ""
         assert len(read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl")) == 2
 
     def test_session_start_logs_event_and_reports_git_status(self, tmp_path):
