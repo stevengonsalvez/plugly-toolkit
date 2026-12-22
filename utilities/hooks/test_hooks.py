@@ -673,12 +673,24 @@ class TestHookLoggingBehaviour:
         assert "backed up" in result.stderr
         assert "backed up" not in result.stdout
 
-    def test_pre_compact_unknown_flag_does_not_block_compaction(self, tmp_path):
+    @pytest.mark.parametrize("flag", ["--back", "--h", "--handover=1", "--bogus"])
+    def test_pre_compact_inexact_flag_exits_zero_and_does_nothing(self, tmp_path, flag):
+        transcript = tmp_path / "sess.jsonl"
+        transcript.write_text('{"a":1}\n')
+        payload = {"session_id": "s1", "transcript_path": str(transcript), "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, flag)
+
+        assert result.returncode == 0  # a non-zero exit would block compaction
+        assert result.stdout == ""
+        assert not (tmp_path / "work" / "logs" / "transcript_backups").exists()
+
+    def test_pre_compact_unknown_flag_next_to_exact_flag_still_works(self, tmp_path):
         payload = {"session_id": "s1", "transcript_path": "", "trigger": "auto"}
 
-        result = run_hook("pre_compact.py", tmp_path, payload, "--handover", "--not-a-real-flag")
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover", "--bogus")
 
-        assert result.returncode == 0  # exit 2 would block compaction
+        assert result.returncode == 0
         assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
 
     def test_pre_compact_logging_failure_still_prints_instructions(self, tmp_path):

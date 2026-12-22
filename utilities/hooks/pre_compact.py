@@ -6,7 +6,6 @@
 # ]
 # ///
 
-import argparse
 import json
 import os
 import sys
@@ -65,17 +64,14 @@ def backup_transcript(transcript_path, trigger):
 
 def main():
     try:
-        # Parse command line arguments
-        parser = argparse.ArgumentParser()
-        parser.add_argument('--backup', action='store_true',
-                          help='Create backup of transcript before compaction')
-        parser.add_argument('--verbose', action='store_true',
-                          help='Print verbose output')
-        parser.add_argument('--handover', action='store_true',
-                          help='Print summary instructions so the compaction summary keeps handover context')
-        # parse_known_args: an unknown flag must not exit 2, which blocks compaction
-        args, _ = parser.parse_known_args()
-        
+        # Exact flag checks, no argparse: argparse accepts abbreviations (--back
+        # enables backups) and exits 2 on bad input, which blocks compaction.
+        # Anything unrecognised is ignored, so no argument can fail the hook.
+        argv = sys.argv[1:]
+        do_backup = "--backup" in argv
+        verbose = "--verbose" in argv
+        handover = "--handover" in argv
+
         # Read JSON input from stdin
         input_data = json.loads(sys.stdin.read())
         
@@ -93,12 +89,12 @@ def main():
         
         # Create backup if requested (works with or without --handover)
         backup_path = None
-        if args.backup and transcript_path:
+        if do_backup and transcript_path:
             backup_path = backup_transcript(transcript_path, trigger)
 
         # --verbose status goes to stderr: PreCompact stdout on exit 0 is fed to
         # the compaction summary as instructions, so it must stay instructions only.
-        if args.verbose:
+        if verbose:
             if trigger == "manual":
                 message = f"Preparing for manual compaction (session: {session_id[:8]}...)"
                 if custom_instructions:
@@ -114,7 +110,7 @@ def main():
         # Plain-text stdout on exit 0 is used as instructions for the compaction
         # summary (https://code.claude.com/docs/en/hooks, PreCompact output).
         # PreCompact has no hookSpecificOutput/additionalContext, so no JSON envelope.
-        if args.handover:
+        if handover:
             print(HANDOVER_INSTRUCTIONS)
 
         # Success - compaction will proceed
