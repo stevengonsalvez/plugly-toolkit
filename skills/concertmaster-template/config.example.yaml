@@ -574,6 +574,7 @@ backup:
 
 # scripts/auto-reap.sh: the tick removes finished lanes. [script]
 reap:
+  apply: false                    # off until you turn it on: the tick runs auto-reap.sh dry (rows only) until this is true
   budget_s: 480                    # ONE deadline from launch; a lane it did not reach is DEFERRED, an --apply is never started without time to finish
   slow_s: 120                      # a teardown dry run slower than this marks the host slow: close the session, keep the folder
   quiet_s: 120                     # a session is closed only after this many seconds without output
