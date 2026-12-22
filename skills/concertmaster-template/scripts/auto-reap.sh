@@ -158,7 +158,9 @@ if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
     [ .sessions[] | select(.dup == true and (.live.sessionId | type) == "string" and .live.pid != null)
       | {name: (.name | S), host: (.host | canon), path: (.path | npath), sid: .live.sessionId, pid: .live.pid} ]
     | unique_by([.host, .pid]) | group_by(.sid)[] | select(length > 1) | . as $g
-    | ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) as $list | $g[] | "\(.host)\t\(.path)\t\(.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null || : > "$TMP/duplanes.tsv"
+    | ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) as $list | $g[] | "\(.host)\t\(.path)\t\(.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
+    || { : > "$TMP/duplanes.tsv"; HEALTH_BAD="its session list could not be read"
+         [ "$APPLY" != 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the duplicate read failed on the health document ($HEALTH_BAD), so duplicate sessions cannot be ruled out; nothing acted on"; exit 3; }; }
 fi
 # hosts whose discovery was not whole: their lanes are not judged
 jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | select(.reachable != true or .truncated == true) | .name | canon' "$DISC" | sort -u > "$TMP/badhosts.txt"
@@ -219,8 +221,8 @@ BG_RE='[0-9]+ (local |background |remote )?(shell|task|agent|monitor|subagent|ba
 prompt_empty() { # <screen text>
   local n rest
   n="$(printf '%s\n' "$1" | grep -nE '^[[:space:]│|]*[>❯]' | tail -1 | cut -d: -f1)"; [ -n "$n" ] || return 1
-  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]│|]*[>❯][[:space:]│|]*$' || return 1
-  rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]│|╭╰─╮╯┌└┐┘]*$')"
+  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$' || return 1
+  rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]╭╰─╮╯┌└┐┘│]*$')"
   [ -z "$rest" ] && return 0
   [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! printf '%s\n' "$rest" | grep -qvE "$CM_FOOTER_RE"
 }
