@@ -218,12 +218,14 @@ agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when t
 # what Plugly itself says of the lane, from `worktree ps` (the same record teardown.sh reads): 0 not working, 1 unreadable or not exactly
 # one row with a string status and an agents list, 2 working, waiting, permission or blocked (never closed then)
 lane_status_ok() { # <host> <path>
-  local out
+  local out v
   out="$(cli "$1" worktree ps --limit 500)" || return 1
-  printf '%s' "$out" | jq -e --arg p "$2" '(.result.truncated != true) and ([.result.worktrees[]? | select((.path // "" | sub("/+$"; "")) == ($p | sub("/+$"; "")))] | length == 1)
-    and ([.result.worktrees[]? | select((.path // "" | sub("/+$"; "")) == ($p | sub("/+$"; ""))) | select((.status | type) == "string" and (.agents | type) == "array")] | length == 1)' >/dev/null 2>&1 || return 1
-  printf '%s' "$out" | jq -e --arg p "$2" '[.result.worktrees[] | select((.path | sub("/+$"; "")) == ($p | sub("/+$"; "")))][0] | .status as $s | ((["working","waiting","permission","blocked"] | index($s)) != null) or ([.agents[]? | .state // empty | select(. as $x | ["working","waiting","permission","blocked","running"] | index($x))] | length > 0)' >/dev/null 2>&1 && return 2
-  return 0
+  printf '%s' "$out" | jq -e --arg p "$2" '(.result.truncated != true) and ([.result.worktrees[]? | select(((.path // "") | tostring | sub("/+$"; "")) == ($p | sub("/+$"; "")))] | length == 1)
+    and ([.result.worktrees[]? | select(((.path // "") | tostring | sub("/+$"; "")) == ($p | sub("/+$"; ""))) | select((.status | type) == "string" and (.agents | type) == "array" and all(.agents[]; type == "object"))] | length == 1)' >/dev/null 2>&1 || return 1
+  # an explicit token: only "quiet" is quiet, "busy" is busy, and anything else (a jq error included) is unreadable
+  v="$(printf '%s' "$out" | jq -r --arg p "$2" '[.result.worktrees[] | select(((.path // "") | tostring | sub("/+$"; "")) == ($p | sub("/+$"; "")))][0] | .status as $s
+    | if ((["working","waiting","permission","blocked"] | index($s)) != null) or ([.agents[] | (.state // "") | select(. as $x | ["working","waiting","permission","blocked","running"] | index($x))] | length > 0) then "busy" else "quiet" end' 2>/dev/null)"
+  case "$v" in quiet) return 0 ;; busy) return 2 ;; *) return 1 ;; esac
 }
 # the lane's comment, read live: 0 fine, 1 unreadable, 2 it now says keep, ask, blocked, needs or waiting-owner (the marker is on stdout)
 live_comment_ok() { # <host> <path>

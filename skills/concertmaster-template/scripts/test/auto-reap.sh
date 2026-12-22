@@ -67,6 +67,7 @@ case "$*" in
   "terminal list"*) echo '{"ok":true,"result":{"terminals":[]}}' ;;
   "worktree list"*) echo '{"ok":true,"result":{"worktrees":[]}}' ;;
   "worktree ps"*) if [ -e "$FAKE/nops" ]; then echo "no" >&2; exit 1; fi
+    if [ -e "$FAKE/psbad" ]; then echo '{"ok":true,"result":{"truncated":false,"worktrees":[{"path":"'"$(cd "$FAKE/../w/w-open" && pwd -P)"'","status":"idle","agents":["x"]}]}}'; exit 0; fi
     for d in "$FAKE"/../w/*; do n="${d##*/}"; st=idle; [ ! -r "$FAKE/status/$n" ] || st="$(cat "$FAKE/status/$n")"; jq -cn --arg p "$(cd "$d" && pwd -P)" --arg s "$st" '{path: $p, status: $s, agents: []}'; done \
       | jq -s --argjson tr "$([ -e "$FAKE/pstrunc" ] && echo true || echo false)" '{ok: true, result: {truncated: $tr, worktrees: .}}' ;;
   "worktree show --worktree path:"*) a="$*"; p="${a#*path:}"; p="${p%% *}"; n="${p##*/}"
@@ -102,7 +103,7 @@ worker() { # id name [json extras]
   jq -cn --arg id "$1" --arg p "$ROOT/w/$2" --argjson x "${3:-{\}}" '{key: $id, value: ({path: $p, host: "local", state: "running", standing: false} + $x)}'; }
 ledger() { jq -cn '{workers: ($ARGS.positional | map(fromjson) | from_entries), queue: {items: []}}' --args "$@" > "$L"; }
 td_set() { printf '%s\n%s\n' "$3" "$4" > "$FAKE/td/$1.$2"; }
-reset() { rm -f -- "$FAKE"/td/* "$FAKE"/term/* "$FAKE"/screen/* "$FAKE"/h2n/* "$FAKE"/status/* "$FAKE"/comment/* "$FAKE"/closed-* "$FAKE"/*.log "$FAKE/td.order" "$FAKE/plugly-down" "$FAKE/noshow" "$FAKE/badshow" "$FAKE/nops" "$FAKE/pstrunc" "$FAKE/noread" "$FAKE/nolist" "$CM_HOME/auto-reap-seen.json" "$CM_HOME/auto-reap-last.json"; rm -rf -- "${CM_HOME:?}/auto-reap.lock"; : > "$FAKE/td.log"; : > "$FAKE/cli.log"; : > "$FAKE/td.order"; export CM_NOW=$NOW; unset GEN; classify; comments; ledger; }
+reset() { rm -f -- "$FAKE"/td/* "$FAKE"/term/* "$FAKE"/screen/* "$FAKE"/h2n/* "$FAKE"/status/* "$FAKE"/comment/* "$FAKE"/closed-* "$FAKE"/*.log "$FAKE/td.order" "$FAKE/plugly-down" "$FAKE/noshow" "$FAKE/badshow" "$FAKE/nops" "$FAKE/pstrunc" "$FAKE/psbad" "$FAKE/noread" "$FAKE/nolist" "$CM_HOME/auto-reap-seen.json" "$CM_HOME/auto-reap-last.json"; rm -rf -- "${CM_HOME:?}/auto-reap.lock"; : > "$FAKE/td.log"; : > "$FAKE/cli.log"; : > "$FAKE/td.order"; export CM_NOW=$NOW; unset GEN; classify; comments; ledger; }
 run() { OUT="$(bash "${AR_RUN:-$AR}" --classify "$C" --discover "$D" --ledger "$L" "$@" 2>"$ROOT/err")"; RC=$?; }
 rowof() { printf '%s\n' "$OUT" | grep -E "^$1 $2 " | head -1; }
 tdcalls() { grep -c "^$1 " "$FAKE/td.log" | tr -d ' '; }
@@ -254,7 +255,7 @@ reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-o
 run --apply
 has "Plugly says the lane is working: BLOCKED session-busy, not closed" "$(rowof BLOCKED w-open)" "working, waiting, permission or blocked"
 check "Plugly says working: no terminal close" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
-for flag in nops pstrunc; do
+for flag in nops pstrunc psbad; do
   reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"; touch "$FAKE/$flag"; run --apply
   has "Plugly status unreadable or truncated ($flag): BLOCKED, never read as quiet" "$(rowof BLOCKED w-open)" "could not be read"
   check "Plugly status $flag: no terminal close" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
