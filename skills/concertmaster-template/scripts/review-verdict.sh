@@ -22,8 +22,10 @@
 # and the journaled machine line `in-session review: compare-read APPROVED at <the 40 hex head>`, both journaled like any review.
 # It passes only when: the word is CLEAN; there is exactly one `reviewer:` line (compare-read) and exactly one `compared:` line,
 # both outside code fences (scripts/fence-lines.jq, the scanner review-plan.sh uses too); the right side is this head; and the left
-# side is another head with an exact journal entry of its own whose findings comment is a real review of it (a verdict line with at
-# least 12 hex of it, not itself a compare read) and whose machine line is a /codex:review or /review receipt of it. Anything else
+# side is another head whose NEWEST exact journal entry passes the normal rules: its findings comment is a real review of it (a
+# verdict line with at least 12 hex of it and the whole word CLEAN or MINOR, not itself a compare read) and its machine line is an
+# APPROVED /codex:review receipt at that full head, or an APPROVED /review receipt beside the unavailable note the entry names. A
+# base with a MAJOR verdict or a CHANGES_REQUESTED receipt never carries a follow-up to CLEAN. Anything else
 # is the word COMPARE-INVALID (a failure, with a "hint: " line). A valid compare read gives codex=DEGRADED (the contract callers
 # pin; a distinct word is a follow-up). A `compare-read` machine line never counts beside a findings comment that is not one.
 # Prints "<severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
@@ -88,9 +90,9 @@ else
   TS='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
   canon="^$TS review #$PRN $H12 findings=([1-9][0-9]*) line=([1-9][0-9]*)( unavailable=([1-9][0-9]*))?\$"
   ENTRY="$(LC_ALL=C grep -E -- "$canon" <<<"$JRAW" | tail -n 1 || true)"
-  # every exact entry of this PR (any head): [{s: sha12, f: findings id}], the reviewed heads a compare read may name
+  # every exact entry of this PR (any head), oldest first: [{s: sha12, f: findings id, l: line id, u: unavailable id or ""}], the reviewed heads a compare read may name
   BASES="$({ LC_ALL=C grep -E -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" <<<"$JRAW" || true; } \
-    | sed -E 's/^[^ ]+ review #[0-9]+ ([0-9a-f]{12}) findings=([1-9][0-9]*) line=([1-9][0-9]*).*/\1 \2 \3/' | jq -Rn '[inputs | split(" ") | {s: .[0], f: .[1], l: .[2]}]' 2>/dev/null)" || BASES='[]'
+    | sed -E 's/^[^ ]+ review #[0-9]+ ([0-9a-f]{12}) findings=([1-9][0-9]*) line=([1-9][0-9]*)( unavailable=([1-9][0-9]*))?$/\1 \2 \3 \5/' | jq -Rn '[inputs | split(" ") | {s: .[0], f: .[1], l: .[2], u: (.[3] // "")}]' 2>/dev/null)" || BASES='[]'
   [ -n "$BASES" ] || BASES='[]'
   # rows that mention this PR (#<n>, any leading zeros) and the head's first 7 hex but are not exact: never an entry, never
   # a decision, but reported, so a damaged real entry is seen by the merging lane
@@ -150,14 +152,21 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
      elif (($ov.v | ascii_upcase) != "CLEAN") or $cr == null or $cr.v != "APPROVED" then false
      else ($cl[0].a | ascii_downcase) as $ca | ($cl[0].b | ascii_downcase) as $cb
        | ($head | startswith($cb)) and (($head | startswith($ca)) | not)
-         and any($bases[] | select(.s == $ca[0:12]); . as $e
-              | any($all[]; .cid == $e.f
-                  and (first1(.body | split("\n") | .[0] | sub("\r$"; "") | capture($vre)?) as $bv
-                       | $bv != null and ($bv.s | length) >= 12 and ($ca | startswith($bv.s | ascii_downcase)))
+         and (([$bases[] | select(.s == $ca[0:12])] | last) as $e
+              | $e != null
+              # the NEWEST entry for the reviewed head must pass the normal rules: its verdict word CLEAN or MINOR (a whole word,
+              # at least 12 hex of that head), its receipt APPROVED at the full head, and a /review receipt only beside the
+              # unavailable note that entry names
+              and any($all[]; .cid == $e.f
+                  and (first1(.body | split("\n") | .[0] | sub("\r$"; "") | capture($vre + " *(?<v>[^ (:]+)")?) as $bv
+                       | $bv != null and ($bv.s | length) >= 12 and ($ca | startswith($bv.s | ascii_downcase))
+                         and ($bv.v | test("^[A-Za-z]+$")) and (($bv.v | ascii_upcase) | IN("CLEAN", "MINOR")))
                   and ((.body | ulines | any(test("^reviewer: compare-read[ \t]*$"; "i"))) | not))
               and any($all[]; .cid == $e.l
                   and (first1(.body | capture("\\Ain-session review: (?<t>/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?) as $bl
-                       | $bl != null and (if $bl.v == "APPROVED" then $bl.s == $ca else ($ca | startswith($bl.s)) end))))
+                       | $bl != null and $bl.v == "APPROVED" and $bl.s == $ca
+                         and ($bl.t == "/codex:review"
+                              or any($all[]; .cid == $e.u and (.body | test("^Codex review unavailable @" + $ca[0:12] + ":")))))))
      end) as $cmpok
   | (if $ov == null then "NONE"
      elif ($ov.v | test("^[A-Za-z]+$") | not) or (($ov.r // "") == "\r" and ($ov.x // "") != "") then "MALFORMED"

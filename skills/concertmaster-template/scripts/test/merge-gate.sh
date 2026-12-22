@@ -1481,6 +1481,29 @@ compared: $BASE40..$H12
 \`\`\`")" "$CMP_LINE"
 expect "compare read: the marker inside a code fence makes no compare read" 1 "CLEAN codex=NONE" "$RV" 1 "$H"
 cmpview "$CMP_OK" "$CMP_LINE"
+# the reviewed head must itself pass the normal rules, newest journal entry (#366 item 3): a base with a MAJOR verdict or a
+# CHANGES_REQUESTED receipt can not carry a follow-up to CLEAN
+BASEC="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: MAJOR
+reviewer: sonnet
+a blocker"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read (#366): a reviewed head whose verdict is MAJOR is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: /codex:review CHANGES_REQUESTED at $BASE40")" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read (#366): a reviewed head whose receipt is CHANGES_REQUESTED is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: MINOR-but-BLOCK
+reviewer: sonnet"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read (#366): a reviewed head whose verdict word is run on (MALFORMED) is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# the NEWEST entry for the reviewed head decides, not any entry: an older passing pair does not save a newer MAJOR
+BASEC="$BASE_RV,$BASE_RCPT,$(cu 8010 OWNER acme-fleet-bot "Review verdict @$BASE12: MAJOR
+reviewer: sonnet
+a blocker"),$(cu 8011 OWNER acme-fleet-bot "in-session review: /codex:review CHANGES_REQUESTED at $BASE40")" cmpview "$CMP_OK" "$CMP_LINE"
+jappend pr-sweeper "review #1 $BASE12 findings=8010 line=8011"
+expect "compare read (#366): an older passing entry does not save a newer failing one for the reviewed head" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# a /review receipt passes only beside the unavailable note the entry names, like a review of this head
+BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: /review APPROVED at $BASE40")" cmpview "$CMP_OK" "$CMP_LINE"
+expect "compare read (#366): a reviewed head with a /review receipt and no unavailable note is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: /review APPROVED at $BASE40"),$(cu 8002 OWNER acme-fleet-bot "Codex review unavailable @$BASE12: quota")" NOJ=1 cmpview "$CMP_OK" "$CMP_LINE"
+jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001 unavailable=8002"
+expect "compare read (#366): a reviewed head with a /review receipt beside its journaled unavailable note passes" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
