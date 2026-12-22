@@ -518,8 +518,9 @@ if [ "$VERDICTS" = 0 ]; then
     case "$kind" in
       reap|adopt) grep -Eq "^(REAPED|ADOPTED|CLOSED-SESSION|STOPPED-PIDS|WAIT|BLOCKED|WOULD-[A-Z-]+) $n $h " "$TMP/rows.txt" && ev=1 ;;
       nudge) jq -e --arg n "$n" --arg h "$h" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson since "$PREV_RAN" "$CANON"'(.workers // {}) | to_entries | any(.[]; (.value | type) == "object" and (.value.host | canon) == ($h | canon) and (.key == $n or ((.value.path // "") | split("/") | last) == $n) and ((.value.statusAt // "") | type == "string") and ((.value.statusAt | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
-      spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" '((.queue.items // []) | any(.[]; .id == $n and ((.statusAt // "") | type == "string") and ((.statusAt | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since)))
-        or ($n | startswith("lanes.") and endswith(".queue") and ((. | ltrimstr("lanes.") | rtrimstr(".queue")) as $ln | (.lanes[$ln].statusAt // "") | type == "string"))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
+      spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" 'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since);
+        ((.queue.items // []) | any(.[]; .id == $n and ((.statusAt // "") | fresh)))
+        or (. as $r | ($n | startswith("lanes.") and endswith(".queue")) and (($n | ltrimstr("lanes.") | rtrimstr(".queue")) as $ln | ($r.lanes[$ln].statusAt // "") | fresh))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
     esac
     printf '%s\t%s\t%s\n' "$k" "$ev" "$n" >> "$TMP/keys.tsv"
     if [ "$ev" = 0 ] && jq -e --arg k "$k" '.keys | index($k)' <<<"$PREV" >/dev/null 2>&1; then

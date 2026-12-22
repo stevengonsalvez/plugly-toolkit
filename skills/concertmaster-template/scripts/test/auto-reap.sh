@@ -553,6 +553,11 @@ check "a SPAWN row whose queue item was touched since: exit 0" "$RC" "0"
 reset; classify; ledger; jq '.lanes = {"lead-z": {"queue": ["a","b"]}}' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"
 run --apply; run --apply
 check "a SPAWN row of the lanes.<lane>.queue form repeated with no action: exit 5" "$RC" "5"
+# #366 item 6: a statusAt on lanes.<lane> counts as progress only when it is newer than the previous run, like the queue-item branch
+jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW - 600)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 10)) run --apply
+check "a SPAWN row of the lanes.<lane>.queue form whose lane statusAt is OLDER than the previous run: exit 5 (no progress)" "$RC" "5"
+jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW + 15)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 20)) run --apply
+check "a SPAWN row of the lanes.<lane>.queue form whose lane statusAt is newer than the previous run: exit 0" "$RC" "0"
 rm -f -- "$CM_HOME/auto-reap-seen.json"; mkdir "$CM_HOME/auto-reap-seen.json.new"
 run --apply
 check "the repeat state cannot be saved: the run fails" "$([ "$RC" != 0 ] && echo failed)" "failed"
