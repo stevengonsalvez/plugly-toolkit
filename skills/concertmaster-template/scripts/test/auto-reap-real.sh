@@ -57,7 +57,7 @@ lane() {
   local n="$1" p="$2" led="$3" cls="${4:-done-merged}" now
   now="$(date +%s)"
   jq -cn --arg g "$(date -u -d "@$((now - 20))" +%Y-%m-%dT%H:%M:%SZ)" --arg n "$n" --arg p "$p" --arg c "$cls" \
-    '{generatedAt: $g, items: [{host: "local", name: $n, path: $p, class: $c, idleMinutes: 200, pr: {number: 7, state: "MERGED"}}]}' > "$ROOT/c.json"
+    '{generatedAt: $g, items: [{host: "local", name: $n, path: $p, class: $c, idleMinutes: 200, ownerSource: "none", pr: {number: 7, state: "MERGED"}}]}' > "$ROOT/c.json"
   jq -cn --argjson ms "$(( (now - 20) * 1000 ))" --arg p "$p" --arg c "${STUB_COMMENT:-cm:done}" \
     '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}], worktrees: [{host: "local", path: $p, comment: $c, parentWorktreeId: null}]}' > "$ROOT/d.json"
   if [ "$led" = yes ]; then jq -cn --arg p "$p" --arg n "w-$n" '{workers: {($n): {path: $p, host: "local", standing: false, state: "done"}}, queue: {items: []}}' > "$CM_HOME/ledger.json"
