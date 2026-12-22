@@ -124,7 +124,9 @@
 #     A CLOSED (unmerged) PR, --allow-no-pr and a detached HEAD keep their own rules
 #   - Plugly shows a live agent (working/waiting/permission) or child worktrees
 #   - (concertmaster mode; lead mode has the same comment check as a gate) PARENT OF LIVE CHILDREN: its live
-#     Plugly comment declares a child (cm:child / WORKERS I OWN), or a live ledger worker names it as `parent`.
+#     Plugly comment declares a child (cm:child / WORKERS I OWN), or a live ledger worker names it as `parent`:
+#     its worker id, folder name, Plugly display name or worktreeId (whole string, case-sensitive). A live worker's
+#     parent that names no ledger row, no worktree in this host's Plugly census and not the concertmaster refuses too.
 #     An unreadable comment or Plugly census refuses. Not part of --retire-check, which removes no worktree
 #   - a terminal hosts an agent, or a non-shell process has its cwd in the
 #     worktree, unless every such terminal is named with --close-handle (a leftover
@@ -1456,9 +1458,22 @@ EOF_K
       if [ -z "$LIDS" ]; then
         check ledger "no live worker for this path"
         gate "standing state unknown: no live ledger worker for $HOST:$WT (adopt it with standing true or false first)"
-      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
+      # A child's `parent` is a worker id by contract, but rows also carry a folder or display name: $me is every
+      # name of this worktree, $known every name that resolves. A failed census read leaves $C empty (fewer known).
+      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" --arg wt "$WT" --arg self "$CM_SELF_WORKTREE" \
+              --slurpfile C <(printf '%s' "${PS:-}" | jq -c '.result.worktrees[]? | {path, displayName, worktreeId}' 2>/dev/null) \
+              --slurpfile R <(printf '%s' "$ROW" | jq -c '{displayName, worktreeId}' 2>/dev/null) "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
+              def names: [ .id, .displayName, .worktreeId, ((.path // "") | tostring | sub("/+$"; "") | split("/") | last) ]
+                | map(select(type == "string" and . != ""));
               (. | unique) as $ids | $L[0] as $r
               | [ $ids[] as $k | $r.workers[$k] + {id: $k} ] as $ws
+              | ([ $ws[], $R[], {path: $wt} ] | map(names) | add) as $me
+              | ([ ($r.workers | to_entries[] | select((.value | type) == "object") | .value + {id: .key}), $C[], {id: $self} ]
+                 | map(names) | add) as $known
+              | [ $r.workers | to_entries[] | select((.value | type) == "object")
+                  | select((.value.state | cm_state_dead) | not)
+                  | select(.key as $k | $ids | index($k) | not)
+                  | select(.value.parent != null and .value.parent != "") | {key, parent: .value.parent} ] as $kids
               | [ ($r.lanes // {})[]? | .lead? // empty ] as $leads
               # a lane whose row or lead cannot be read names no worker we can match: standing is then unknown, never "no lead"
               | (($r.lanes != null and ($r.lanes | type) != "object")
@@ -1489,10 +1504,8 @@ EOF_K
                   badEpic: [ $ws[] | select(.beadsEpic != null and ((.beadsEpic | type) != "string" or .beadsEpic == "")) | .id ],
                   epics: ([ $ws[] | .beadsEpic | select(type == "string" and . != "") ] | unique),
                   lanes: [ $ws[] | (.lane // .id) ],
-                  kids: [ $r.workers | to_entries[] | select((.value | type) == "object")
-                          | select((.value.state | cm_state_dead) | not)
-                          | select(.value.parent as $p | $p != null and ($ids | index($p)) != null)
-                          | .key | select(. as $k | $ids | index($k) | not) ],
+                  kids: [ $kids[] | select(.parent as $p | any($me[]; . == $p)) | .key ],
+                  lostParents: ([ $kids[] | select(.parent as $p | any(($me + $known)[]; . == $p) | not) | .parent | tostring ] | unique),
                   wids: [ $ws[] | .worktreeId | select(type == "string" and . != "") ],
                   fuBad: (($fu | type) != "array" or any($fu[]; type != "object")),
                   fuOpen: (if (($fu | type) != "array") then [] else
@@ -2183,6 +2196,12 @@ if [ "$OWNER_MODE" -eq 0 ] && [ -n "$WT" ]; then
       KIDS_SEEN=1
       check descendants "live ledger worker(s) name it as parent: $LKIDS"
       refuse "the worktree is the parent of live child(ren) ($LKIDS): tear those down first"
+    fi
+    LOST="$(lw '.lostParents | join(", ")')" || LOST="ledger view unreadable"
+    if [ -n "$LOST" ]; then
+      KIDS_SEEN=1
+      check descendants "UNKNOWN (live ledger worker(s) name a parent that matches no worker or worktree: $LOST)"
+      refuse "a live worker names a parent that cannot be resolved: $LOST"
     fi
   fi
   [ -n "$KIDS_SEEN" ] || check descendants "no live children (comment and ledger)"

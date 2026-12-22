@@ -54,7 +54,7 @@ case "$1 $2" in
   "worktree ps")
     jq -cn --arg p "$STUB_PATH" --arg c "${STUB_COMMENT:-}" --argjson cut "${STUB_PS_CUT:-0}" \
       'if $cut == 1 then {result:{worktrees:[],truncated:true,totalCount:900}}
-       else {result:{worktrees:[{path:$p,worktreeId:"r::x",displayName:"x",comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]}} end' ;;
+       else {result:{worktrees:[{path:$p,worktreeId:"r::x",displayName:($ENV.STUB_DISPLAY // "x"),comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]}} end' ;;
   "terminal list") echo '{"result":{"terminals":[]}}' ;;
   "worktree rm") exec git -C "$STUB_MAIN" worktree remove "$STUB_PATH" ;;
 esac
@@ -146,7 +146,7 @@ run "6 the same with --apply: refused" 3 "$PARENT" "$W5" --apply
 kid w-a ''
 run "6 a child with no state counts as live: refused" 3 "$PARENT" "$W5"
 there "6 nothing removed" "$W5"
-kid w-other ',"state":"running"'
+ledger "{\"workers\":{\"w-a\":$(w "$W5"),\"w-other\":$(w /other),\"w-kid\":$(w /elsewhere '"parent":"w-other","state":"running"')}}"
 run "6 a child of another worker does not count" 0 'no live children' "$W5"
 for st in gone repurposed torn-down; do
   kid w-a ",\"state\":\"$st\""
@@ -155,6 +155,39 @@ for st in gone repurposed torn-down; do
 done
 ledger '{not json'
 run "7 unreadable ledger: refused" 3 'ledger unreadable or malformed' "$W5"
+
+echo "== every name of the parent"
+W7="$(mkwt lead2)"; STUB_PR_HEAD="$(tip "$W7")"
+# kid2 <parent> [state]: candidate row w-lead2 at .../lead2 and one child row naming <parent>.
+kid2() { ledger "{\"workers\":{\"w-lead2\":$(w "$W7"),\"w-kid\":$(w /elsewhere "\"host\":\"remote-1\",\"parent\":\"$1\",\"state\":\"${2:-running}\"")}}"; }
+LOST='a live worker names a parent that cannot be resolved'
+kid2 lead2
+run "10a parent is the bare name of w-lead2: refused" 3 "$PARENT" "$W7"
+run "10a the same with --apply: refused" 3 "$PARENT" "$W7" --apply
+lacks "10a a matched parent is not also unresolved" "$LOST"
+kid2 w-lead2
+run "10b parent is the worker id: refused" 3 "$PARENT" "$W7"
+kid2 "Lead Two"
+STUB_DISPLAY="Lead Two" run "10c parent is the Plugly display name: refused" 3 "$PARENT" "$W7"
+# the row id shares nothing with the folder name, so only the path can match
+ledger "{\"workers\":{\"row-9\":$(w "$W7"),\"w-kid\":$(w /elsewhere '"parent":"lead2","state":"running"')}}"
+run "10d parent is the path basename only: refused" 3 "$PARENT" "$W7"
+kid2 r::x
+run "10d parent is the worktreeId: refused" 3 "$PARENT" "$W7"
+kid2 nobody
+run "10e parent resolves to nothing: refused" 3 "$LOST: nobody" "$W7"
+run "10e the same with --apply: refused" 3 "$LOST: nobody" "$W7" --apply
+there "10 nothing removed" "$W7"
+kid2 nobody gone
+run "10f the same child when gone: passes" 0 'no live children' "$W7"
+lacks "10f no unresolved refusal" "$LOST"
+for p in lead LEAD2; do
+  kid2 "$p"
+  run "10g parent $p is not lead2: refused as unresolved" 3 "$LOST: $p" "$W7"
+  lacks "10g parent $p does not match" 'parent of live child'
+done
+kid2 concertmaster
+run "10h the concertmaster as parent resolves: passes" 0 'no live children' "$W7"
 
 echo "== still refused"
 one "$M"
@@ -190,8 +223,15 @@ mutant "comment children ignored" 's/refuse "the worktree.s comment declares/: "
 unset STUB_COMMENT
 kid w-a ',"state":"running"'
 mutant "ledger children ignored" 's/refuse "the worktree is the parent of/: "/' 3 "$PARENT" "$W5"
+STUB_PR_HEAD="$(tip "$W7")"; kid2 lead2
+mutant "parent matched by worker id only" 's/any\(\$me\[\]; \. == \$p\)/any(\$ids[]; . == \$p)/' 3 "$PARENT" "$W7"
+kid2 lead
+mutant "parent matched as a substring" 's/any\(\$me\[\]; \. == \$p\)/any(\$me[]; contains(\$p))/; s/(lostParents: .*?); \. == \$p/$1; contains(\$p)/' 3 "$LOST: lead" "$W7"
+kid2 nobody
+mutant "unresolved parent ignored" 's/refuse "a live worker names a parent/: "/' 3 "$LOST: nobody" "$W7"
+STUB_PR_HEAD="$(tip "$W5")"
 kid w-a ',"state":"gone"'
-mutant "dead children counted" 's/(kids: .*?)\| select\(\(\.value\.state \| cm_state_dead\) \| not\)/$1/s' 0 'no live children' "$W5"
+mutant "dead children counted" 's/(\| \[ \$r\.workers \| to_entries.*?)\| select\(\(\.value\.state \| cm_state_dead\) \| not\)/$1/s' 0 'no live children' "$W5"
 
 printf '\npassed=%s failed=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
