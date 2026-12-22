@@ -73,7 +73,8 @@ def main():
                           help='Print verbose output')
         parser.add_argument('--handover', action='store_true',
                           help='Print summary instructions so the compaction summary keeps handover context')
-        args = parser.parse_args()
+        # parse_known_args: an unknown flag must not exit 2, which blocks compaction
+        args, _ = parser.parse_known_args()
         
         # Read JSON input from stdin
         input_data = json.loads(sys.stdin.read())
@@ -84,8 +85,11 @@ def main():
         trigger = input_data.get('trigger', 'unknown')  # "manual" or "auto"
         custom_instructions = input_data.get('custom_instructions', '')
         
-        # Log the pre-compact event
-        log_pre_compact(input_data)
+        # Log the pre-compact event; a logging failure must not drop the instructions
+        try:
+            log_pre_compact(input_data)
+        except Exception:
+            pass
         
         # Create backup if requested (works with or without --handover)
         backup_path = None

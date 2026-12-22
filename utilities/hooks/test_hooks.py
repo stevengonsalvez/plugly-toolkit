@@ -37,10 +37,10 @@ from pre_compact import HANDOVER_INSTRUCTIONS  # noqa: E402
 
 
 class TestPreCompactHook:
-    """Test pre_compact.py hook triggers /handover command."""
+    """Test pre_compact.py hook prints plain-text handover instructions."""
     
-    def test_pre_compact_triggers_handover_command(self):
-        """Test that pre_compact hook triggers /handover command when --handover flag is used."""
+    def test_pre_compact_handover_prints_plain_text_instructions(self):
+        """Test that pre_compact hook prints summary instructions when --handover flag is used."""
         # Arrange
         hook_path = Path(__file__).parent / "pre_compact.py"
         test_input = {
@@ -672,6 +672,25 @@ class TestHookLoggingBehaviour:
         assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
         assert "backed up" in result.stderr
         assert "backed up" not in result.stdout
+
+    def test_pre_compact_unknown_flag_does_not_block_compaction(self, tmp_path):
+        payload = {"session_id": "s1", "transcript_path": "", "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover", "--not-a-real-flag")
+
+        assert result.returncode == 0  # exit 2 would block compaction
+        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
+
+    def test_pre_compact_logging_failure_still_prints_instructions(self, tmp_path):
+        work = tmp_path / "work"
+        work.mkdir()
+        (work / "logs").write_text("a file where the log directory should be")
+        payload = {"session_id": "s1", "transcript_path": "", "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover")
+
+        assert result.returncode == 0
+        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
 
     def test_pre_compact_appends_across_runs_and_handover_prints_plain_instructions(self, tmp_path):
         payload = {"session_id": "s1", "transcript_path": "", "trigger": "manual"}
