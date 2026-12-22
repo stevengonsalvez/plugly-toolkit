@@ -1468,7 +1468,7 @@ EOF_K
               (. | unique) as $ids | $L[0] as $r
               | [ $ids[] as $k | $r.workers[$k] + {id: $k} ] as $ws
               | ([ $ws[], $R[], {path: $wt} ] | map(names) | add) as $me
-              | ([ ($r.workers | to_entries[] | select((.value | type) == "object") | .value + {id: .key}), $C[], {id: $self} ]
+              | ([ ($r.workers | to_entries[] | select((.value | type) == "object") | .value + {id: .key}), $C[], {id: $self}, {id: "concertmaster"} ]
                  | map(names) | add) as $known
               | [ $r.workers | to_entries[] | select((.value | type) == "object")
                   | select((.value.state | cm_state_dead) | not)

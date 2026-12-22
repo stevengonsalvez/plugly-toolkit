@@ -188,6 +188,7 @@ for p in lead LEAD2; do
 done
 kid2 concertmaster
 run "10h the concertmaster as parent resolves: passes" 0 'no live children' "$W7"
+CM_SELF_WORKTREE=acme-concertmaster-3 run "10h2 parent \"concertmaster\" resolves even when this concertmaster's own name is another one: passes" 0 'no live children' "$W7"
 
 echo "== still refused"
 one "$M"
