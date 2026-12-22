@@ -29,6 +29,8 @@ PreCompact has no `hookSpecificOutput` or `additionalContext`. On exit 0, plain 
 | `--backup` | Copies the transcript to `logs/transcript_backups/` in the working directory. Opt-in, not in the shipped baseline. Works alone or with `--handover` |
 | `--verbose` | Status text goes to stderr, never stdout |
 
+Flags match exactly (`--backup`, `--verbose`, `--handover`). Abbreviations such as `--back`, `--h` or `--handover=1` and unknown flags are ignored, and no argument can make the hook exit non-zero, because a failing PreCompact hook can block compaction.
+
 Shipped baseline wires `--handover` only.
 
 **Required upgrade step.** If your `~/.claude/settings.json` still runs `pre_compact.py --handover --backup --verbose`, change the PreCompact command to `pre_compact.py --handover` **before** you update the hook file. The old hook exited before the backup code, so `--backup` never ran; the new hook honours it and would start copying full transcripts into `logs/transcript_backups/` in every project. `scripts/install-home-config` keeps existing settings, so it will not make this edit for you. Keep `--backup` only if you want those copies.
