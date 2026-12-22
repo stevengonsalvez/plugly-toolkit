@@ -18,6 +18,8 @@
 # worktrees.path_match and none is named like the project, (c) an UNSCOPED `plugly worktree list` on that host is ok, not truncated, and no
 # worktree path in it matches path_match (a list of exactly the row limit, CM_FLEET_LIMIT default 500, counts as cut off). Any match, any failed or garbled call, any other error code, a
 # timeout, or an unset path_match: the host is listed unreachable, with the reason (fail closed).
+# A host named in config health.ignore_hosts (not a fleet host, or gone for good) is skipped, case-insensitive: never read,
+# never listed unreachable. The local host is never skipped.
 # Env: CM_HOST_TIMEOUT (default 30 s per call), CM_FLEET_LIMIT (rows per list, default 500), CM_PLUGLY_REPO (else worktrees.plugly_repo).
 # Runs with pipefail on (restored on return), whatever the caller set.
 # Returns 0 whenever it ran.
@@ -87,7 +89,9 @@ cm_fleet_repo_absent() {
 cm_fleet_worktrees() {
   local out="$1" plugly san repo timeout hl i kind name hname wl rc why restore_pf
   local -a sel args
+  local ign
   plugly="$(cm_cli)" || return 2
+  ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   # shellcheck disable=SC2154  # _cm_lib_dir is set by lib.sh, which every caller sources first
   san="$_cm_lib_dir/jsanitize"
   repo="$(cm_plugly_repo)"
@@ -109,6 +113,7 @@ cm_fleet_worktrees() {
     i=$((i + 1))
     [ -n "$name" ] || continue
     if [ "$kind" = local ]; then hname=local; else hname="$name"; fi
+    if [ "$hname" != local ] && jq -e --arg h "$hname" 'type == "array" and any(.[]; type == "string" and ascii_downcase == ($h | ascii_downcase))' <<<"$ign" >/dev/null 2>&1; then continue; fi
     cm_cli_host_into sel "$hname"
     args=(worktree list --json --limit "${CM_FLEET_LIMIT:-500}")
     [ -z "$repo" ] || args+=(--repo "name:$repo")
