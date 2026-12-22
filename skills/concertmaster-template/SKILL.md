@@ -619,7 +619,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      `scripts/auto-reap.sh --apply` (call timeout 600000 ms; without `--apply` it is a dry run that sends nothing; while config `reap.apply` is false, which is the shipped value, `--apply` is a dry run too: a new fleet turns removal on itself). It runs
      `scripts/lane-sweep.sh` (read only: every idle lane gets one outcome, nudge, reap, adopt, keep or ask) and acts on
      `reap` and `adopt` rows, one lane at a time per physical machine (one remote under two names is one machine), machines in parallel,
-     inside ONE deadline from launch (`reap.budget_s`, 480; an apply never starts without time to finish). It refuses to act on a
+     inside ONE deadline from launch (`reap.budget_s`, 480; an apply never starts without time to finish, every read is cut at the time left, and no terminal is closed once none is left). It refuses to act on a
      classification, discovery or health document older than one tick (`reap.max_input_age_s`) or dated in the future, and on a host that is
      not in the discovery or whose discovery was incomplete. `--apply` needs flock(1); without it nothing runs. Removal goes ONLY through
      `scripts/teardown.sh` (dry run, a re-check of repo, PR, path and HEAD, then `--apply`; no gate is loosened, no override flag is passed):

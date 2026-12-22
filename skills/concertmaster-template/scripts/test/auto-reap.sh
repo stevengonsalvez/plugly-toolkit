@@ -76,7 +76,7 @@ case "$*" in
     if [ -e "$FAKE/badshow" ]; then echo "{not json"; exit 0; fi
     st="idle"; [ ! -r "$FAKE/status/$n" ] || st="$(cat "$FAKE/status/$n")"
     jq -Rs --arg st "$st" '{ok: true, result: {worktree: {comment: ., status: $st, agents: []}}}' < <(cat "$FAKE/comment/$n" 2>/dev/null) ;;
-  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
+  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; [ ! -r "$FAKE/readsleep" ] || exec sleep "$(cat "$FAKE/readsleep")"; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
   "terminal close --terminal "*) touch "$FAKE/closed-$(cat "$FAKE/h2n/$4")"; echo '{"ok":true}' ;;
   *) echo "stub: unexpected: $*" >&2; exit 9 ;;
 esac
@@ -614,6 +614,20 @@ reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --budget 20
 has "an --apply that cannot finish in the time left is DEFERRED, not started" "$(rowof DEFERRED a1)" "not enough to finish a removal"
 check "its dry run ran, its --apply did not" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+# #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
+printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
+RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 3 > "$FAKE/td/w-open.sleep"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 2 --health "$H"
+has "a lane whose dry run used up the deadline: the close is DEFERRED" "$(rowof DEFERRED w-open)" "before the session close"
+check "and no terminal was closed after the deadline" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 8 > "$FAKE/readsleep"
+T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 3 --health "$H"; EL=$((SECONDS - T0)); rm -f -- "$FAKE/readsleep"
+check "a pane read is cut at the time left in the deadline (a read that takes 8s ends the run in 5s or less)" "$([ "$EL" -le 5 ] && echo cut || echo "took ${EL}s")" "cut"
+check "and the lane's terminal was not closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+unset GEN HGEN SESS_T RN AR_REAL
 run --apply --host box-z
 check "--host limits the run to that machine" "$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')" "0"
 echo '{"items": 5}' > "$ROOT/bad.json"; OUT="$(bash "$AR" --classify "$ROOT/bad.json" --discover "$D" --ledger "$L" --apply 2>/dev/null)"; RC=$?

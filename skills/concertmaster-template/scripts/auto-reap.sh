@@ -9,7 +9,8 @@
 #
 # It runs scripts/lane-sweep.sh, takes the `reap` and `adopt` rows, and acts on each one, one lane at a time per PHYSICAL machine (a
 # host read under two names is one machine), machines in parallel, inside ONE deadline counted from launch (reap.budget_s, default
-# 480; a lane it did not reach is DEFERRED, an --apply is never started without time to finish it, then it is left to finish):
+# 480; a lane it did not reach is DEFERRED, an --apply is never started without time to finish it, then it is left to finish; every
+# read is cut at the time left, and no terminal is closed once none is left: that lane is DEFERRED):
 #   1. Only a lane whose PR is MERGED (classify, and the teardown dry run must say so) is removed. The teardown dry run decides; its
 #      gates include HEAD being the merged PR head or an ancestor of it, no live child, a clean and fully pushed tree, no open or
 #      unknown beads, no open follow-up. No PR, a closed one or an unknown one is a BLOCKED row (reports of a lane with no PR are not
@@ -196,15 +197,18 @@ jq -n -c -L "$HERE" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --slurpfile 
 
 # ---- helpers ------------------------------------------------------------------------------------------------------
 ORCA="$(cm_cli)" || exit 2
+left() { echo $(( DEADLINE - $(now) )); }
+# read_cap: the timeout of one read, 60 s at most and never past the run's deadline; non-zero when no time is left
+read_cap() { local l; l=$(left); [ "$l" -gt 0 ] || return 1; [ "$l" -le 60 ] && echo "$l" || echo 60; }
 hrun() { # <host> <script> [args]: run a bash script on a host (local, or over ssh to cm_ssh_target, under a timeout)
-  local h="$1" s="$2" t; shift 2
+  local h="$1" s="$2" t cap; shift 2
   if [ "$h" = local ]; then bash -c "$s" _ "$@"; return; fi
   t="$(cm_ssh_target "$h")"
   case "$t" in -*|*[[:space:]]*|'') return 255 ;; esac
-  cm_timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
+  cap=$(read_cap) || return 124
+  cm_timeout "$cap" ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
 }
-cli() { local h="$1" hs=(); shift; cm_cli_host_into hs "$h" || return 2; cm_timeout 60 "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
-left() { echo $(( DEADLINE - $(now) )); }
+cli() { local h="$1" hs=() cap; shift; cm_cli_host_into hs "$h" || return 2; cap=$(read_cap) || return 124; cm_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
 td() { cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1; }
 row() { printf '%s\n' "$(clean "$*")"; }
 # a named blocker: the row, and the same words on the lane's ledger row (apply only)
@@ -401,6 +405,7 @@ lane() { # <json>
       blk teardown "the teardown dry run refused with no reason it could name"; return
     fi
     [ "$closed" = 0 ] || { blk session-busy "a session is still open after it was closed"; return; }
+    [ "$(left)" -gt 0 ] || { row "DEFERRED $name $host the ${BUDGET}s deadline is used up before the session close; next run"; return; }
     # the handle teardown refused on is the only one that may be closed: no handle named (a bare "live agent" refusal) means Plugly says working
     told="$(printf '%s\n' "$sess" | sed -n "s/.*terminal \([^ ]*\) runs agent.*/\1/p" | sort -u)"
     if printf '%s\n' "$sess" | grep -q 'live agent in worktree'; then blk session-busy "Plugly says a live agent is working in this lane (working, waiting, permission or blocked); not closed"; return; fi
@@ -422,6 +427,7 @@ lane() { # <json>
     [ "$(printf '%s\n' "$handles" | cut -f1)" = "$told" ] && [ "$(printf '%s\n' "$handles" | cut -f2)" = idle ] || { blk session-busy "the terminal changed or is no longer idle right before the close; not closed"; return; }
     lane_status_ok "$host" "$path" || { blk session-busy "Plugly no longer says the lane is quiet; not closed"; return; }
     h="$told"
+    [ "$(left)" -gt 0 ] || { row "DEFERRED $name $host the ${BUDGET}s deadline is used up before the close, so no terminal is closed; next run"; return; }
     cli "$host" terminal close --terminal "$h" --tab >/dev/null || { blk session-busy "terminal close $h --tab was not accepted"; return; }
     row "CLOSED-SESSION $name $host $h with its saved tab"; closed=1; mark_asleep "$wid"
     if [ "$slow" = 1 ]; then row "WAIT $name $host slow host (${el}s): session closed, folder kept for a later run"; return; fi
