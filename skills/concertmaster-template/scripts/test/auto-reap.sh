@@ -91,7 +91,7 @@ REPO="$ROOT/repo"; git init -q -b main "$REPO"; git -C "$REPO" commit -q --allow
 C="$ROOT/c.json"; D="$ROOT/d.json"; L="$ROOT/l.json"; H="$ROOT/h.json"
 AR="$SKILL/scripts/auto-reap.sh"
 ME="$(hostname -s 2>/dev/null || hostname)"; ME="${ME%%.*}"
-iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+iso() { jq -nr --argjson t "$1" '$t | todate'; }
 mkwt() { [ -e "$ROOT/w/$1/.git" ] || git -C "$REPO" worktree add -q --detach "$ROOT/w/$1" >/dev/null 2>&1; }
 item() { # name class pr [host] [idleMin] [ownerSource]
   mkwt "$1"
@@ -458,6 +458,7 @@ mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a)" "$(
 run --apply --health "$H"
 has "a lane with a copy of its session: BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie: copies of one session"
 check "and teardown never ran for it (not even a dry run)" "$(tdcalls w-ship)" "0"
+check "and nothing was closed or removed (no terminal close, folder kept)" "$(grep -c 'terminal close' "$FAKE/cli.log" 2>/dev/null | tr -d ' ')$([ -d "$ROOT/w/w-ship" ] && echo kept)" "0kept"
 check "and the copies are reported once, not twice" "$(printf '%s\n' "$OUT" | grep -c 'dup-tie')" "1"
 reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
 rm -f -- "$CM_HOME/last-health.json"; NOHEALTH=1 run --apply
@@ -467,6 +468,10 @@ HGEN=$((NOW - 7200)); mkhealth; unset HGEN; run --apply --health "$H"
 check "an old health document: --apply exits 3 and nothing runs" "$RC$(tdcalls w-ship)" "30"
 printf '{not json' > "$H"; run --apply --health "$H"
 check "an invalid health document: --apply exits 3" "$RC" "3"
+check "an invalid health document: nothing ran, nothing closed" "$(tdcalls w-ship)$(grep -c 'terminal close' "$FAKE/cli.log" 2>/dev/null | tr -d ' ')" "00"
+printf '{"generatedAt": "%s", "sessions": [1, "x"], "hosts": []}' "$(iso "$((CM_NOW - 30))")" > "$H"; run --apply --health "$H"
+check "a session list the duplicate read cannot parse: --apply exits 3, teardown never ran" "$RC$(tdcalls w-ship)" "30"
+has "and it says the duplicate read failed" "$OUT" "duplicate read failed"
 NOHEALTH=1 run
 check "a dry run without a health document still answers (exit 0)" "$RC" "0"
 
@@ -482,6 +487,9 @@ cfg
 # review: the pane's LAST prompt line must be empty with only the status bar under it
 idle_case "text typed under an empty-looking prompt line" $'│ >  │
 please also delete the branch' ok
+idle_case "a typed pipe inside the prompt" "│ > a | b │" ok
+idle_case "a lone typed pipe after the prompt" "> |" ok
+idle_case "a typed pipe line under the prompt" $'│ >  │\n|' ok
 idle_case "words in the prompt, status bar under it" $'│ > half a message │
   ? for shortcuts' ok
 reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 $'│ >  │
@@ -499,6 +507,7 @@ reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-s
 printf '%s\n' "jq '.workers[\"w-ship\"].note = \"KEEP OPEN, the owner reads it\"' \"$L\" > \"$FAKE/x\" && mv \"$FAKE/x\" \"$L\"" > "$FAKE/td/w-ship.hook"
 run --apply
 has "KEEP OPEN written on the ledger row during the run: not removed" "$(rowof BLOCKED w-ship)" "KEEP OPEN is written on the ledger row"
+check "and --apply never ran, the folder is still there" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')$([ -d "$ROOT/w/w-ship" ] && echo kept)" "0kept"
 reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"
 printf '%s\n' "jq '.workers[\"w-open\"].standing = true' \"$L\" > \"$FAKE/x\" && mv \"$FAKE/x\" \"$L\"" > "$FAKE/td/w-open.hook"
 run --apply

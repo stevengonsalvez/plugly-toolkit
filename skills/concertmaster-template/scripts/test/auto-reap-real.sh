@@ -57,13 +57,13 @@ gone() { if [ -e "$2" ]; then bad "$1" "still there: $2"; else ok "$1"; fi; }
 lane() {
   local n="$1" p="$2" led="$3" cls="${4:-done-merged}" now
   now="$(date +%s)"
-  jq -cn --arg g "$(date -u -d "@$((now - 20))" +%Y-%m-%dT%H:%M:%SZ)" --arg n "$n" --arg p "$p" --arg c "$cls" \
-    '{generatedAt: $g, items: [{host: "local", name: $n, path: $p, class: $c, idleMinutes: 200, ownerSource: "none", pr: {number: 7, state: "MERGED"}}]}' > "$ROOT/c.json"
+  jq -cn --argjson g "$((now - 20))" --arg n "$n" --arg p "$p" --arg c "$cls" \
+    '{generatedAt: ($g | todate), items: [{host: "local", name: $n, path: $p, class: $c, idleMinutes: 200, ownerSource: "none", pr: {number: 7, state: "MERGED"}}]}' > "$ROOT/c.json"
   jq -cn --argjson ms "$(( (now - 20) * 1000 ))" --arg p "$p" --arg c "${STUB_COMMENT:-cm:done}" \
     '{generatedAtMs: $ms, hosts: [{name: "local", reachable: true, truncated: false}], worktrees: [{host: "local", path: $p, comment: $c, parentWorktreeId: null}]}' > "$ROOT/d.json"
   if [ "$led" = yes ]; then jq -cn --arg p "$p" --arg n "w-$n" '{workers: {($n): {path: $p, host: "local", standing: false, state: "done"}}, queue: {items: []}}' > "$CM_HOME/ledger.json"
   else echo '{"workers":{},"queue":{"items":[]}}' > "$CM_HOME/ledger.json"; fi
-  jq -cn --arg g "$(date -u -d "@$((now - 20))" +%Y-%m-%dT%H:%M:%SZ)" '{generatedAt: $g, sessions: [], hosts: []}' > "$CM_HOME/last-health.json"
+  jq -cn --argjson g "$((now - 20))" '{generatedAt: ($g | todate), sessions: [], hosts: []}' > "$CM_HOME/last-health.json"
   OUT="$(STUB_PATH="$p" bash "$AR" --apply --classify "$ROOT/c.json" --discover "$ROOT/d.json" --ledger "$CM_HOME/ledger.json" 2>&1)"
 }
 
