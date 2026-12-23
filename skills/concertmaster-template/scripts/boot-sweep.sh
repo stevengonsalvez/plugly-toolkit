@@ -148,7 +148,7 @@ if [ "$TICK" = 0 ]; then
     cc_out="$(cm_timeout 90 "$CC_SH" --no-candidates </dev/null 2>&1)"; cc_rc=$?
     cc_line="$(printf '%s\n' "$cc_out" | grep -m1 '^capacity: ' | tr '\t\n|' '   ')"
     cc_over="$(printf '%s\n' "$cc_out" | grep '^  HOST .* OVER by ' | sed 's/^  HOST //' | tr '\t\n|' '   ;' | head -c 300)"
-    if [ "$cc_rc" -gt 1 ] || [ -z "$cc_line" ] || [ "$cc_rc" = 1 ] || printf '%s' "$cc_line" | grep -q 'CHECK INCOMPLETE'; then
+    if [ "$cc_rc" -gt 1 ] || [ -z "$cc_line" ] || [ "$cc_rc" = 1 ] || printf '%s' "$cc_line" | grep 'CHECK INCOMPLETE' >/dev/null; then
       [ -n "$cc_line" ] || cc_line="capacity-check: exited $cc_rc: $(printf '%s' "$cc_out" | head -c 160 | tr '\t\n|' '   ')"
       add "(capacity)" - report "$cc_line${cc_over:+: $cc_over}; teardown candidates are listed by the tick (step 2), never removed here"
     fi
@@ -197,7 +197,7 @@ STANDING="$(jq -r "$BS_DEFS"' .workers // {} | to_entries[] | .value | select('"
 STANDING_BAD="$(jq -r "$BS_DEFS"' .workers // {} | to_entries[] | .value | select(type == "object") | select(((cm_row_fields_ok | not) or (.standing == true and (.state | cm_state_unknown))) and ((.state | cm_state_asleep) | not) and (((.host // "local") == "local") or ((.host | type) == "string" and (.host | cm_strip) == "local"))) | (.path // .worktree // .worktreePath // empty) | select(type == "string" and cm_name_ok)' "$LEDGER" 2>/dev/null | sed -E 's#/\.(/|$)#/#g; s#//+#/#g; s#(.)/+$#\1#' )"
 # a row whose host or path is not text, or that is not an object, and that is, or may be, a standing row: it could be the row of ANY lane, so a lane the ledger does not list as standing is reported against it
 STANDING_WILD="$(jq -r "$BS_DEFS"' [.workers // {} | to_entries[] | .value | select((type != "object") or (cm_bs_wild and (.standing | cm_standing_any) and ((.state | cm_state_asleep) | not)))] | length' "$LEDGER" 2>/dev/null)"; STANDING_WILD="${STANDING_WILD:-0}"
-if [ -z "$LEDGER_HOLD" ] && [ -z "$STANDING" ] && ! awk -F'|' '{print $2}' <<<"$terms" | grep -qE "$CM_PATH_RE"; then
+if [ -z "$LEDGER_HOLD" ] && [ -z "$STANDING" ] && ! awk -F'|' '{print $2}' <<<"$terms" | grep -E "$CM_PATH_RE" >/dev/null; then
   early_note "No standing local lanes found in $LEDGER (missing or unreadable ledger): nothing was nudged."
   echo "boot-sweep: no standing local lanes in the ledger, nothing to do"; exit 0
 fi
@@ -232,13 +232,13 @@ while IFS='|' read -r handle wt; do
   bottom="$(printf '%s\n' "$screen" | grep -v '^[[:space:]]*$' | tail -n 12)"
   if [ -z "$bottom" ]; then add "$name" "$handle" unreadable "screen unreadable"; kept=$((kept+1)); continue; fi
   if grep -qiE "$CM_MENU_RE" <<<"$bottom"; then add "$name" "$handle" menu "question menu showing, not typed into"; kept=$((kept+1)); continue; fi
-  if tail -n 1 <<<"$bottom" | grep -qE '^[^[:space:]]*[$#%] *$'; then add "$name" "$handle" report "shell prompt, agent gone: resume.sh respawns it"; kept=$((kept+1)); continue; fi
+  if tail -n 1 <<<"$bottom" | grep -E '^[^[:space:]]*[$#%] *$' >/dev/null; then add "$name" "$handle" report "shell prompt, agent gone: resume.sh respawns it"; kept=$((kept+1)); continue; fi
   if ! grep -qiE "$CM_CLAUDE_RE" <<<"$bottom"; then add "$name" "$handle" unreadable "no sign of Claude at the prompt"; kept=$((kept+1)); continue; fi
   if grep -qE 'esc to interrupt' <<<"$bottom"; then add "$name" "$handle" busy "mid-turn"; kept=$((kept+1)); continue; fi
   if [ "$TICK" = 1 ]; then
     # tick mode runs every few minutes against lanes that may be dead: type only into a pane whose LAST line
     # is a Claude footer (a zsh prompt under Claude scrollback passes the looser checks above)
-    if ! tail -n 1 <<<"$bottom" | grep -qiE "$CM_FOOTER_RE"; then add "$name" "$handle" report "last screen line is not a Claude footer (shell prompt or exited): resume.sh respawns it"; kept=$((kept+1)); continue; fi
+    if ! tail -n 1 <<<"$bottom" | grep -iE "$CM_FOOTER_RE" >/dev/null; then add "$name" "$handle" report "last screen line is not a Claude footer (shell prompt or exited): resume.sh respawns it"; kept=$((kept+1)); continue; fi
     # a lane that takes a turn after each nudge but never re-arms its loop is capped across episodes
     if [ "$(awk -F'\t' -v h="$handle" -v s="$(( $(now_s) - 21600 ))" '$1==h && $2>=s' "$HIST" 2>/dev/null | wc -l | tr -d ' ')" -ge 3 ]; then
       add "$name" "$handle" gave-up "nudged 3 times in 6 h and still not re-arming: left to the concertmaster tick (resume.sh, handover)"; kept=$((kept+1)); continue

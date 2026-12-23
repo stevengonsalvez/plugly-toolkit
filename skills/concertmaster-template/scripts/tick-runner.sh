@@ -80,7 +80,7 @@ main() {
   elif command -v perl >/dev/null 2>&1; then sess=(perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' --)
   else echo "TICK FAILED: neither setsid nor perl: a step cannot be run in a session of its own, nothing run"; return 2; fi
   # the sweep finds a step's leftovers by session id: a ps that cannot print one (macOS) would let them run on
-  ps -o sid= -p $$ 2>/dev/null | grep -qE '^ *[0-9]+ *$' \
+  ps -o sid= -p $$ 2>/dev/null | grep -E '^ *[0-9]+ *$' >/dev/null \
     || { echo "TICK FAILED: ps cannot print a session id (ps -o sid= -p PID), so a step's leftovers could not be swept: nothing run (procps ps, Linux)"; return 2; }
   for tmo in timeout gtimeout; do command -v "$tmo" >/dev/null 2>&1 && break; tmo=""; done
   [ -n "$tmo" ] || { echo "TICK FAILED: no timeout(1) or gtimeout (coreutils): step timeouts cannot be enforced, nothing run"; return 2; }

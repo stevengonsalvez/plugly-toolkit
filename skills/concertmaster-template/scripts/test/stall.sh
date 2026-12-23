@@ -399,11 +399,11 @@ check "config rungs [10, 20, 40]: 30 min is age rung 2" "$(field b30 ageRung)" "
 reset; W="$ROOT/f1"
 LED="$(jq -nc --arg f "$(ago 95)" '{workers: {}, asks: (([
     "credentials", "payments", "prod-data", "migration", "auth", "teardown", "merge", "owner",
-    "merge-gate-override", "remove-standing", "accept-unmerged-beads", "no-such-kind",
+    "merge-gate-override", "remove-standing", "accept-unmerged-beads", "accept-pushed-unmerged", "no-such-kind",
     "release", "deploy", "secrets", "code"] | map({id: ("k-" + .), kind: ., issue: 5, lane: "dev-1", askedAt: $f, question: "q", noCode: true, state: "open"}))
   + [{id: "k-none", askedAt: $f, question: "q", state: "open"}, {id: "k-scope", scope: "merge", askedAt: $f, question: "q", state: "open"}])}')"
 gen "$W"; runj "$W"
-for k in credentials payments prod-data migration auth teardown merge owner merge-gate-override remove-standing accept-unmerged-beads no-such-kind none; do
+for k in credentials payments prod-data migration auth teardown merge owner merge-gate-override remove-standing accept-unmerged-beads accept-pushed-unmerged no-such-kind none; do
   check "F1 ledger ask kind $k: exempt owner, not laddered" "$(exr "k-$k")$(field "k-$k" rung)" "ownerabsent"
 done
 check "F1 ledger ask with the kind in .scope (merge): exempt owner" "$(exr k-scope)" "owner"

@@ -68,7 +68,7 @@ TS_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 usage() { sed -n '2,/^set -uo/{/^#/p;}' "$0" >&2; exit 2; }
 die() { cm_warn "fleet-state.sh: $1"; exit "${2:-1}"; }  # $1 only: $2 is the exit code
 epoch() { jq -nr --arg t "$1" '$t | fromdateiso8601' 2>/dev/null; }
-printf '%s' "$NOW" | grep -Eq "$TS_RE" || die "bad CM_NOW: $NOW" 2
+printf '%s' "$NOW" | grep -E "$TS_RE" >/dev/null || die "bad CM_NOW: $NOW" 2
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-fstate.XXXXXX")" || die "cannot create a temp dir"
 trap 'rm -rf -- "${TMP:?}"' EXIT
@@ -182,7 +182,7 @@ cmd_write() {
     # with state on or off)
     # a freeze key written twice: jq keeps only the last, which may be the off one; any repeat at or under freeze, or a scan that fails, is a freeze that cannot be read
     if ! dk="$(cm_input_dupkeys "$led" 2>/dev/null)"; then fzbad=2
-    elif printf '%s\n' "$dk" | grep -q '^\["freeze"'; then fzbad=1; fi
+    elif printf '%s\n' "$dk" | grep '^\["freeze"' >/dev/null; then fzbad=1; fi
     fz="$(jq -r 'if .freeze == null then "absent" elif (.freeze | type) == "object" and (.freeze.state == "on" or .freeze.state == "off") then .freeze.state else "bad" end' "$led")"
     case "$fz" in on|off) lf="$fz" ;; bad) if [ "$fzbad" = 0 ]; then fzbad=1; fi ;; esac
     v="$(jq -r '.freeze.window // empty' "$led" | tr -d ' ')"; [ -z "$v" ] || lw="$v"
@@ -208,7 +208,7 @@ cmd_write() {
   set_comment "$wsel" "$new"
   # read back: the line we wrote must be the newest valid one
   local back; back="$(own_comment "$wsel")" || exit 1
-  printf '%s' "$back" | jq -Rs -L "$HERE" --arg at "$NOW" --arg f "$freeze" "$STATE_JQ"' states | any(.[]; .valid and .at == $at and .freeze == $f)' | grep -q true \
+  printf '%s' "$back" | jq -Rs -L "$HERE" --arg at "$NOW" --arg f "$freeze" "$STATE_JQ"' states | any(.[]; .valid and .at == $at and .freeze == $f)' | grep true >/dev/null \
     || die "read back after the write: the cm:state line is not in the comment"
   release_write_lock
   echo "fleet-state: wrote freeze=$freeze window=$window prod=$prod at=$NOW"
@@ -350,7 +350,7 @@ cmd_check() {
       new="$(drop_segments "$new" '^cm:blocked cm:state stale')"
       [ -z "$ovu" ] || new="$(drop_segments "$new" '^cm:override continue until=')"
     else
-      if ! printf '%s' "$new" | jq -Rs -L "$HERE" 'include "comment-segs"; comment_segs | any(.[]; test("^cm:blocked cm:state stale"))' | grep -q true; then
+      if ! printf '%s' "$new" | jq -Rs -L "$HERE" 'include "comment-segs"; comment_segs | any(.[]; test("^cm:blocked cm:state stale"))' | grep true >/dev/null; then
         new="${new:+$new$'\n'}cm:blocked cm:state stale"
       fi
       case "$ovstate" in expired-time|invalid-until) new="$(drop_segments "$new" '^cm:override continue until=')" ;; esac

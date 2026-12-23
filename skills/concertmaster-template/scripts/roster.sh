@@ -53,9 +53,9 @@ fi
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 render() {
-  jq -r --arg now "$NOW" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
+  jq -r --arg tok "$CM_JQ_TOKEN_RE" --arg now "$NOW" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
     def scrub: if type == "string"
-      then gsub("(sbp_|sk_live_|sk_test_|ghp_|gho_|github_pat_|sb_secret_|sb_publishable_|whsec_|rk_live_|rk_test_|ghs_|ghu_|ghr_|glpat-|xapp-|xoxa-|xoxe-|AKIA|AIza|eyJ)[A-Za-z0-9_.-]{8,}|\\bBearer +[A-Za-z0-9_.=-]{12,}|\\bsk-[A-Za-z0-9_-]{16,}|\\bxox[bp]-[A-Za-z0-9-]{8,}"; "[redacted]")
+      then gsub(($tok + "|\\bBearer +[A-Za-z0-9_.=-]{12,}|\\bsk-[A-Za-z0-9_-]{16,}|\\bxox[bp]-[A-Za-z0-9-]{8,}"); "[redacted]")
            | gsub("[\r\n\t]+"; " ") | .[0:200]
       else . end;
     . as $L

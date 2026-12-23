@@ -142,7 +142,7 @@ CM_ASK_DENY_DEFS='def ask_norm: gsub("[\u2018\u2019\u201a\u2032]"; "'"'"'") | gs
       def ask_kind: ((if .kind != null then .kind else .scope end) | if type == "string" then ascii_downcase | gsub("^\\s+|\\s+$"; "") else "" end);
       def ask_known_kinds: ["release", "deploy", "secrets", "code", "design", "test", "scope", "product", "merge", "credentials",
                             "migration", "auth", "payments", "prod-data", "teardown", "owner", "remove-standing",
-                            "accept-unmerged-beads"];
+                            "accept-unmerged-beads", "accept-pushed-unmerged"];
       def ask_bad($k):
           (if ($k | IN(ask_known_kinds[])) then $k else "unknown kind" end) as $ks
           | if ([.question, .topic] | any(. != null and type != "string")) then "of kind \($ks) with a non-text question or topic"

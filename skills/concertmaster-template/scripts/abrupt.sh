@@ -212,7 +212,7 @@ dup_log() {
         *" age="*) key="${line%% age=*} age=" ;;   # pid and ppid identify the sighting, not its age
         *)         key="$line" ;;                  # a gone pid has no age: the whole line is the key
       esac
-      if [ -f "$f" ] && grep -F -- "$key" "$f" | grep -qF -- "wt=[$wt]"; then continue; fi
+      if [ -f "$f" ] && grep -F -- "$key" "$f" | grep -F -- "wt=[$wt]" >/dev/null; then continue; fi
       new+=("$line")
     done
     [ "${#new[@]}" -gt 0 ] || return 0

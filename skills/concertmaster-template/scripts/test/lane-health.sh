@@ -1530,5 +1530,12 @@ jq '.health.checkedAt = "2026-01-01T00:00:00Z"' "$CM_HOME/ledger.json" > "$ROOT/
 D="$(CM_DIGEST_GH_TIMEOUT=1 "$SCRIPTS/digest.sh" 2>/dev/null)"
 check "digest: an old check says the concertmaster check is missing" 'printf "%s\n" "$D" | grep -q "concertmaster check missing"' "$D"
 
+# a yes/no grep that exits early on a pipe can lose its match under pipefail (the writer gets SIGPIPE): a lost "esc to interrupt"
+# would read a working pane as idle. Every early-exit grep reads a here-string or a file; none sits behind a pipe.
+piped_q() { grep -v '^[[:space:]]*#' "$1" | grep -cE '(^|[^|])\| *grep +(-[A-Za-z-]+ +)*-[A-Za-z]*q'; }
+check "lane-health.sh has no early-exit grep behind a pipe" '[ "$(piped_q "$LH")" = 0 ]'
+sed 's/grep -qE .esc to interrupt. <<<"\$b"/printf "%s\\n" "$b" | grep -qE "esc to interrupt"/' "$LH" > "$ROOT/lh-mutant.sh"
+check "mutant: a pipe put back before the busy check is caught" '[ "$(piped_q "$ROOT/lh-mutant.sh")" -ge 1 ]'
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

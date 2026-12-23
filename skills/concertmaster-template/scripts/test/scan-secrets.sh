@@ -118,6 +118,28 @@ check "output holds no secret fragment" "$(leaks "$OUT" "$ERR")" "0"
 nc="$(leaks "$ROOT/leaky")"; [ "$nc" -gt 0 ] && nc=detected
 check "negative control detects an injected secret" "$nc" "detected"
 
+# vendor prefixes a report can hold: each one alone is a strict hit, with a boundary before it, and none is printed
+mkdir -p "$ROOT/pfx" "$ROOT/pfxneg"
+B40="$(rep 4 8)$(rep c 32)"
+for t in "e2""b_$B40" "np""m_$(rep A 36)" "gl""pat-$(rep G 20)" "h""f_$(rep H 34)" "xa""pp-1-$(rep J 24)" "sn""trys_$(rep K 40)" "cf""ut_$(rep U 40)"; do
+  printf 'token %s here\nX_%s\n' "$t" "$t" > "$ROOT/pfx/p.log"
+  check "prefix ${t%%[_-]*}: strict, exit 1" "$(run "$ROOT/pfx")" "1"
+  check "prefix ${t%%[_-]*}: both lines count" "$(row token_prefix)" "2/1/strict"
+  check "prefix ${t%%[_-]*}: not printed" "$(grep -cF -- "$t" "$OUT" "$ERR" | awk -F: '{ s += $NF } END { print s }')" "0"
+done
+printf '%s\n' 'npm_config_registry_and_some_other_long_name=x' 'hf_transfer_enabled_for_every_download_here' "shel""f_$(rep q 40)" 'e2b_sandbox_template_name_for_tests_only' > "$ROOT/pfxneg/n.log"
+check "names that only start like a prefix do not count" "$(run --strict "$ROOT/pfxneg") $(row token_prefix)" "0 0/0/strict"
+
+# each token shape one character short of its length limit, and at it; the publish gate (lib.sh) has the same limit for the word prefixes
+mkdir -p "$ROOT/pfxlen"
+for spec in "gh""p_ 16" "sk_""live_ 16" "h""f_ 20" "np""m_ 20"; do
+  p="${spec% *}"; n="${spec#* }"
+  printf 'token %s%s here\n' "$p" "$(rep K $((n - 1)))" > "$ROOT/pfxlen/n.log"; check "prefix $p with $((n - 1)) characters: no token" "$(run --strict "$ROOT/pfxlen") $(row token_prefix)" "0 0/0/strict"
+  printf 'token %s%s here\n' "$p" "$(rep K "$n")" > "$ROOT/pfxlen/n.log"; check "prefix $p with $n characters: strict, exit 1" "$(run --strict "$ROOT/pfxlen") $(row token_prefix)" "1 1/1/strict"
+done
+gate() { (. "${SCRIPT%/*}/lib.sh" >/dev/null 2>&1; printf 'token h''f_%s here\n' "$(printf 'K%.0s' $(seq "$1"))" | cm_text_looks_secret && echo secret || echo clean); }
+check "the publish gate has the same limit" "$(gate 19) $(gate 20)" "clean secret"
+
 # advisory-only input: exit 0, exit 1 with --strict
 mkdir -p "$ROOT/adv"; printf '{"c":"%s=%s"}\n' "$PWKEY" "$PWV" > "$ROOT/adv/x.jsonl"
 check "advisory-only exits 0" "$(run "$ROOT/adv")" "0"
@@ -254,7 +276,7 @@ REALGREP="$(command -v grep)"; REALAWK="$(command -v awk)"
 mkdir -p "$ROOT/stub"
 printf '#!/bin/sh\ncase "$*" in *-aoE*) exit 2 ;; esac\nexec %s "$@"\n' "$REALGREP" > "$ROOT/stub/grep"
 # shellcheck disable=SC2016
-printf '#!/bin/sh\ncase "$1" in *shape*) exit 2 ;; esac\nexec %s "$@"\n' "$REALAWK" > "$ROOT/stub/awk"
+printf '#!/bin/sh\ncase "$*" in *shape*) exit 2 ;; esac\nexec %s "$@"\n' "$REALAWK" > "$ROOT/stub/awk"
 chmod +x "$ROOT/stub/grep" "$ROOT/stub/awk"
 mkdir -p "$ROOT/okdir"; cp "$D/b/clean.jsonl" "$ROOT/okdir/"
 check "grep failing mid-scan exits 2" "$(PATH="$ROOT/stub:$PATH" run "$ROOT/okdir")" "2"
@@ -291,6 +313,14 @@ check "newline path counted" "$(grep '^SUMMARY' "$OUT")" "SUMMARY files=1 hits=0
 
 # an unreadable CM_CONFIG fails closed (no PATH args); with PATH args it is not consulted
 check "unreadable CM_CONFIG exits 2" "$(CM_CONFIG="$ROOT/no-such.yaml" run)" "2"
+# named but unreadable (missing, or no read permission) with a config.yaml next to the skill: exit 2, never that file in its place
+mkdir -p "$ROOT/inst/scripts" "$ROOT/instlogs"; cp "${SCRIPT%/*}"/*.sh "$ROOT/inst/scripts/"; printf 'credentials:\n  transcript_dirs: ["%s"]\n' "$ROOT/instlogs" > "$ROOT/inst/config.yaml"
+inst() { "$ROOT/inst/scripts/scan-secrets.sh" > "$OUT" 2> "$ERR"; echo $?; }
+if command -v yq >/dev/null 2>&1; then check "control: with no CM_CONFIG the config next to the skill is used" "$(unset CM_CONFIG; inst)" "0"; fi
+check "a missing CM_CONFIG never falls back to that config" "$(CM_CONFIG="$ROOT/no-such.yaml" inst)" "2"
+printf 'credentials: {}\n' > "$ROOT/locked.yaml"; chmod 000 "$ROOT/locked.yaml"
+[ -r "$ROOT/locked.yaml" ] || check "nor does one without read permission" "$(CM_CONFIG="$ROOT/locked.yaml" inst)" "2"
+chmod 600 "$ROOT/locked.yaml"
 check "unreadable CM_CONFIG does not block explicit paths" "$(CM_CONFIG="$ROOT/no-such.yaml" run "$ROOT/clean")" "0"
 
 # config shapes that must fail closed

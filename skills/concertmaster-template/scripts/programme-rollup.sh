@@ -117,11 +117,11 @@ fi
 # shellcheck disable=SC2016  # jq program text, not shell
 STATE_DEFS='def cm_state_norm: .; def cm_state_dead: cm_state_norm as $s | ($s | type) == "string" and ($s | IN("gone", "repurposed")); '
 
-ROWS="$(jq -c --argjson doff "$DOFF" --argjson cfail "$CFAIL" --slurpfile items <(printf '%s' "$ITEMS") "$STATE_DEFS"'
+ROWS="$(jq -c --arg tok "$CM_JQ_TOKEN_RE" --argjson doff "$DOFF" --argjson cfail "$CFAIL" --slurpfile items <(printf '%s' "$ITEMS") "$STATE_DEFS"'
   def obj: if type == "object" then . else {} end;
   def str: if type == "string" then . else "" end;
   def scrub: if type == "string"
-    then gsub("(sbp_|sk_live_|sk_test_|ghp_|gho_|github_pat_|sb_secret_|sb_publishable_|whsec_|rk_live_|rk_test_|ghs_|ghu_|ghr_|glpat-|xapp-|xoxa-|xoxe-|AKIA|AIza|eyJ)[A-Za-z0-9_.-]{8,}|\\bBearer +[A-Za-z0-9_.=-]{12,}|\\bsk-[A-Za-z0-9_-]{16,}|\\bxox[bp]-[A-Za-z0-9-]{8,}"; "[redacted]")
+    then gsub(($tok + "|\\bBearer +[A-Za-z0-9_.=-]{12,}|\\bsk-[A-Za-z0-9_-]{16,}|\\bxox[bp]-[A-Za-z0-9-]{8,}"); "[redacted]")
     else . end;
   # one table cell: no pipe, no control character, no line break, trimmed, cut to n
   def cell($n): if type == "string"

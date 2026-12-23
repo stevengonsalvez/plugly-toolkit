@@ -95,7 +95,7 @@ else
       [[ $slug =~ ^[A-Za-z0-9._-]+$ ]] || { could=unknown; unread="a required team has an unreadable name"; why="$unread"; continue; }
       if tout="$(cm_timeout "$T" gh api "orgs/$CM_ORG/teams/$slug/memberships/$login" 2>&1)"; then could=yes; why="the token's login is a member of the required team $slug"; break; fi
       # only a clean 404 means not a member; a 403, a timeout or a network error says nothing, so it stays unknown
-      printf '%s' "$tout" | grep -Eqi '404|Not Found' || { could=unknown; unread="the membership of team $slug could not be read"; why="$unread"; }
+      printf '%s' "$tout" | grep -Ei '404|Not Found' >/dev/null || { could=unknown; unread="the membership of team $slug could not be read"; why="$unread"; }
     done
   fi
 fi

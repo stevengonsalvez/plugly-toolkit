@@ -161,7 +161,7 @@ if [ -s "$FILE" ] && ! jq -e . "$FILE" >/dev/null 2>&1; then die "$FILE is not a
 heads="$(heads_of)" || die "$FILE is not a JSON lines file" 1
 n=0; [ -n "$heads" ] && n="$(printf '%s\n' "$heads" | wc -l | tr -d ' ')"
 # the same head is the same round
-if [ -n "$heads" ] && printf '%s\n' "$heads" | grep -qxF -- "$head"; then
+if [ -n "$heads" ] && printf '%s\n' "$heads" | grep -xF -- "$head" >/dev/null; then
   printf 'round already recorded for %s: %s of %s for %s\n' "$head" "$n" "$max" "$KEY"
   exit 0
 fi

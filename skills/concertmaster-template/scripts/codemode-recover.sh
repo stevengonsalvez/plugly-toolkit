@@ -64,7 +64,7 @@ fi
 if ! declare -F cm_menu_on_screen >/dev/null; then
   cm_menu_on_screen() {
     local n
-    printf '%s\n' "$1" | grep -qiE "$CM_MENU_RE" && return 0
+    printf '%s\n' "$1" | grep -iE "$CM_MENU_RE" >/dev/null && return 0
     n="$(printf '%s\n' "$1" | awk -v num='^[[:space:]│|]*(>|❯|›|▸)?[[:space:]]*[0-9]+[.)][[:space:]]' -v emp='^[[:space:]│|]*(>|❯)[[:space:]│|]*$' '$0 ~ emp { n = 0; next } $0 ~ num { n++ } END { print n + 0 }')" || true
     [[ "${n:-0}" =~ ^[0-9]+$ ]] && [ "${n:-0}" -ge 2 ]
   }
@@ -145,8 +145,8 @@ pane_state() {
   bottom="$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 12)"
   if cm_menu_on_screen "$bottom"; then echo menu; return; fi
   if grep -qE 'esc to interrupt' <<<"$bottom"; then echo busy; return; fi
-  if tail -n 1 <<<"$bottom" | grep -qE '^[^[:space:]]*[$#%] *$'; then echo shell; return; fi
-  if ! cm_pane_last "$bottom" | grep -qiE "$CM_FOOTER_RE"; then echo nofooter; return; fi
+  if tail -n 1 <<<"$bottom" | grep -E '^[^[:space:]]*[$#%] *$' >/dev/null; then echo shell; return; fi
+  if ! cm_pane_last "$bottom" | grep -iE "$CM_FOOTER_RE" >/dev/null; then echo nofooter; return; fi
   echo ready
 }
 

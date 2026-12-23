@@ -135,6 +135,30 @@ cm_resolve_self_host() {
   fi
 }
 
+# cm_host_map <ledger-file> [name...]: JSON object, every known host name (lower case) -> ONE name per physical machine: "local" for this
+# machine, else the first of that machine's names in sort order. Two names are one machine when they share a hostname (ledger
+# hosts.<h>.hostname, config hosts.per_host.<h>.hostname or a health.host_aliases name; a name with no hostname IS its hostname) or an
+# ssh target. Names are compared WHOLE: a.example.com and a.other.net are two machines until one of those keys says otherwise. For this
+# machine both its short and its full hostname count. A caller looks a name up as ($map[ascii_downcase] // .).
+# Used only to tell machines apart: a CLI or ssh call still gets the name its own row carries.
+cm_host_map() {
+  local me full L="$1"; shift
+  full="$(cm_lower "$(hostname 2>/dev/null || true)")"; me="$(cm_lower "$(hostname -s 2>/dev/null || true)")"; me="${me:-$full}"; me="${me%%.*}"
+  jq -c --arg me "$me" --arg full "${full:-$me}" --argjson cfg "$CM_CFG_JSON" '
+    def obj: if type == "object" then . else {} end;
+    def str: select(type == "string" and length > 0);
+    (.hosts | obj) as $lh | ($cfg.hosts | obj | .per_host | obj) as $ch | ($cfg.health | obj | .host_aliases | obj) as $al
+    | [ "local", (($lh, $ch, $al) | keys[]), ((.workers | obj)[] | obj | .host | str), ($ARGS.positional[] | str) ] | unique
+    | map(. as $n | { n: ascii_downcase, ids: (if ascii_downcase == "local" then ["h:" + $me, "h:" + $full] else
+          ([ ($lh[$n], $ch[$n]) | obj | .hostname | str ]) as $hn
+          | [ (if ($hn | length) == 0 or ($n | ascii_downcase | . == $me or . == $full) then $n else empty end), $hn[], ($al[$n] | arrays | .[] | str) | "h:" + ascii_downcase ]
+            + [ $lh[$n] | obj | .sshTarget | str | "s:" + (ascii_downcase | sub("^.*@"; "")) ] end | map(select(. != "h:"))) })
+    | reduce .[] as $x ([]; [ .[] | select((.names | index($x.n)) or any(.ids[]; . as $i | $x.ids | index($i))) ] as $hit
+        | (. - $hit) + [ {names: ([ $hit[].names[] ] + [$x.n] | unique), ids: ([ $hit[].ids[] ] + $x.ids | unique)} ])
+    | [ .[] | .names as $m | $m[] | {key: ., value: (if ($m | index("local")) != null then "local" else $m[0] end)} ] | from_entries' \
+    --args "$@" < "$L"
+}
+
 # cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo).
 cm_plugly_repo() {
   local v="${CM_PLUGLY_REPO:-}"
@@ -382,7 +406,7 @@ cm_resume_lock_held() {
   rp="$(cat "$rl/pid" 2>/dev/null || true)"
   if [ -z "$rp" ]; then [ -n "$(find "$rl" -maxdepth 0 -mmin -1 2>/dev/null)" ]; return; fi
   kill -0 "$rp" 2>/dev/null || return 1
-  if ps -p "$rp" -o args= >/dev/null 2>&1; then ps -p "$rp" -o args= 2>/dev/null | grep -qE 'resume[.-]|lane-health'; return; fi
+  if ps -p "$rp" -o args= >/dev/null 2>&1; then ps -p "$rp" -o args= 2>/dev/null | grep -E 'resume[.-]|lane-health' >/dev/null; return; fi
   return 0   # ps cannot answer: assume held
 }
 
@@ -507,13 +531,13 @@ cm_lane_reason() {
   local l
   l="$(cm_lower "$1")"
   [ -n "$l" ] || return 1
-  if cm_cfg '.lanes[].name' 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr ' ' '\n' | grep -Fxq -- "$l"; then
+  if cm_cfg '.lanes[].name' 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr ' ' '\n' | grep -Fx -- "$l" >/dev/null; then
     echo "configured lane"; return 0
   fi
-  if printf '%s' "$CM_CFG_JSON" | jq -r '(.ownership.leads // {}) | keys[]' 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -Fxq -- "$l"; then
+  if printf '%s' "$CM_CFG_JSON" | jq -r '(.ownership.leads // {}) | keys[]' 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -Fx -- "$l" >/dev/null; then
     echo "ownership lead"; return 0
   fi
-  if printf '%s\n' "$l" | grep -Eq -- "$CM_LANE_SHAPE_RE"; then echo "lane-shaped name"; return 0; fi
+  if printf '%s\n' "$l" | grep -E -- "$CM_LANE_SHAPE_RE" >/dev/null; then echo "lane-shaped name"; return 0; fi
   return 1
 }
 
@@ -1102,7 +1126,7 @@ CM_JQ_STATE_DEFS="$CM_JQ_STATE_DEFS"'def cm_standing_bad: . != null and type != 
 #   cm_wild           true for a worker row with a host, path, worktree, worktreePath or worktreeId that is present and not text: it could be the row at ANY host and path
 #   cm_wild_rows      the keys of the non-dead rows that are wild: a program that acts on a process or a path it cannot match to a row holds while there is one
 # shellcheck disable=SC2016  # a jq program
-CM_JQ_NAME_DEFS='def cm_row_types: {host: "string", path: "string", worktree: "string", worktreePath: "string", worktreeId: "string", lane: "string", terminal: "string", parent: "string", state: "string", sessionId: "string", agent: "string", model: "string", effort: "string", beadsEpic: "string", kind: "string", asleepAt: "string", asleepFrom: "string", lastStopCause: "string", lastStopAt: "string", terminalRefreshedAt: "string", terminalChurnAt: "string", standing: "boolean", adopted: "boolean", shouldRun: "boolean", resumeAttempts: "count", nudges: "count", loopIntervalMin: "count", health: "object", stopHistory: "array", lastNudgeAt: "string", updatedAt: "string", displayName: "string", lastComment: "text", blockedQuestion: "text", task: "text", current: "text"}; def cm_live_types: {sessionId: "string", agent: "string", runtime: "string", model: "string", effort: "string", handle: "string", host: "string", sessionSource: "string", pid: "count", bypass: "boolean", lastTranscriptAt: "time", checkedAt: "time"}; def cm_health_types: {word: "string", paneState: "string", stopFromHealthy: "boolean", healthySince: "time", lastResumeAt: "time", paneSince: "time", checkedAt: "time", meaning: "text"}; def cm_type_is($t): if $t == "count" then (type == "number" and . >= 0 and . == floor) elif $t == "time" then (type == "string" or type == "number") elif $t == "text" then type == "string" else type == $t end; def cm_typed_in($t): . as $o | ($t | to_entries | all(. as $e | ($o[$e.key] == null) or ($o[$e.key] | cm_type_is($e.value)))); def cm_row_typed_ok: . as $r | ($r | type) == "object" and cm_typed_in(cm_row_types) and ($r.live == null or (($r.live | type) == "object" and ($r.live | cm_typed_in(cm_live_types)))) and ($r.health == null or (($r.health | type) == "object" and ($r.health | cm_typed_in(cm_health_types)))); def cm_name_ok: type == "string" and (test("\\p{Cc}|\\p{Zl}|\\p{Zp}") | not);'
+CM_JQ_NAME_DEFS='def cm_row_types: {host: "string", path: "string", worktree: "string", worktreePath: "string", worktreeId: "string", lane: "string", terminal: "string", parent: "string", state: "string", sessionId: "string", agent: "string", model: "string", effort: "string", beadsEpic: "string", kind: "string", asleepAt: "string", asleepFrom: "string", asleepBy: "string", doneAt: "string", doneHead: "string", lastStopCause: "string", lastStopAt: "string", terminalRefreshedAt: "string", terminalChurnAt: "string", standing: "boolean", pendingTabClose: "boolean", adopted: "boolean", shouldRun: "boolean", resumeAttempts: "count", nudges: "count", loopIntervalMin: "count", health: "object", stopHistory: "array", lastNudgeAt: "string", updatedAt: "string", displayName: "string", lastComment: "text", blockedQuestion: "text", task: "text", current: "text"}; def cm_live_types: {sessionId: "string", agent: "string", runtime: "string", model: "string", effort: "string", handle: "string", host: "string", sessionSource: "string", pid: "count", bypass: "boolean", lastTranscriptAt: "time", checkedAt: "time"}; def cm_health_types: {word: "string", paneState: "string", stopFromHealthy: "boolean", healthySince: "time", lastResumeAt: "time", paneSince: "time", checkedAt: "time", meaning: "text"}; def cm_type_is($t): if $t == "count" then (type == "number" and . >= 0 and . == floor) elif $t == "time" then (type == "string" or type == "number") elif $t == "text" then type == "string" else type == $t end; def cm_typed_in($t): . as $o | ($t | to_entries | all(. as $e | ($o[$e.key] == null) or ($o[$e.key] | cm_type_is($e.value)))); def cm_row_typed_ok: . as $r | ($r | type) == "object" and cm_typed_in(cm_row_types) and ($r.live == null or (($r.live | type) == "object" and ($r.live | cm_typed_in(cm_live_types)))) and ($r.health == null or (($r.health | type) == "object" and ($r.health | cm_typed_in(cm_health_types)))); def cm_name_ok: type == "string" and (test("\\p{Cc}|\\p{Zl}|\\p{Zp}") | not);'
 CM_JQ_NAME_DEFS="$CM_JQ_NAME_DEFS"' def cm_strip: gsub("\\p{Cc}|\\p{Zl}|\\p{Zp}"; ""); def cm_val_ok: (type != "string") or cm_name_ok;'
 CM_JQ_NAME_DEFS="$CM_JQ_NAME_DEFS"' def cm_row_names_ok: type == "object" and (. as $r | ([ cm_row_types | to_entries[] | select(.value == "string") | $r[.key] ] + [ ($r.live | objects) as $l | cm_live_types | to_entries[] | select(.value == "string") | $l[.key] ] + [ ($r.health | objects) as $hh | cm_health_types | to_entries[] | select(.value == "string") | $hh[.key] ]) | all(cm_val_ok)); def cm_row_fields_ok: cm_row_names_ok and cm_row_typed_ok;'
 CM_JQ_NAME_DEFS="$CM_JQ_NAME_DEFS"' def cm_wild: type == "object" and ([.host, .path, .worktree, .worktreePath, .worktreeId] | any(. != null and type != "string")); def cm_wild_rows: [ (.workers // {}) | if type == "object" then to_entries[] else empty end | select(.value | type == "object") | select((.value.state // "running") | cm_state_dead | not) | select(.value | cm_wild) | .key ];'
@@ -1472,9 +1496,23 @@ CM_FOOTER_RE='⏵⏵|⏸|plan mode on|bypass permissions|accept edits on|auto-ac
 # shellcheck disable=SC2034  # read by spawn-verify.sh
 CM_ANY_MODEL_RE='[[:alpha:]]+[ -]?[0-9]+(\.[0-9]+)?[^[:alnum:]]{1,6}(with )?[a-z]*[ ]?(effort|eff )'
 
+# The vendor token prefixes, once: scan-secrets.sh, cm_text_looks_secret below, secret-shape.sh, roster.sh and programme-rollup.sh all build
+# their pattern from these, so a prefix added here is known to every gate and every redaction. Valid as ERE and as a jq regex.
+CM_SECRET_PFX='sk-ant-|sk-proj-|whsec_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|sbp_|sb_secret_|glpat-|xapp-|sntrys_|sntryu_'
+# these end in a word snake_case text also ends in (task_test_data): only after a character that is not a letter
+CM_SECRET_PFX_STRIPE='sk_live_|sk_test_|rk_live_|rk_test_'
+# short and word-like (npm_config_registry, hf_transfer_enabled): the same left boundary, and an unbroken run of letters and digits after it
+CM_SECRET_PFX_WORD='e2b_|npm_|hf_|cfut_|cfat_'
+# The three as whole tokens, boundary and minimum length included: scan-secrets.sh and cm_text_looks_secret use these very strings
+CM_RE_TOK="($CM_SECRET_PFX)[A-Za-z0-9_-]{16,}"
+CM_RE_TOK_STRIPE='(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])('"$CM_SECRET_PFX_STRIPE)[A-Za-z0-9_-]{16,}"
+CM_RE_TOK_WORD='(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])('"$CM_SECRET_PFX_WORD)[A-Za-z0-9]{20,}"
+# shellcheck disable=SC2034  # read by roster.sh and programme-rollup.sh, as the jq variable $tok
+CM_JQ_TOKEN_RE="($CM_SECRET_PFX|$CM_SECRET_PFX_STRIPE|sb_publishable_|AKIA|AIza|eyJ)[A-Za-z0-9_.-]{8,}|(?<![A-Za-z])($CM_SECRET_PFX_WORD)[A-Za-z0-9]{20,}"
+
 # cm_text_looks_secret: reads text on stdin, exit 0 when it looks like a credential, a brief or a private path.
 # The ONE place a script that publishes free text (followups.sh escalate) asks "may this leave the host?". It is
-# the union of (1) the shape list of scan-secrets.sh (RES there: RE_PK, RE_TP, RE_TPB with its BND left boundary,
+# the union of (1) the shape list of scan-secrets.sh (RES there: RE_PK, RE_TP, RE_TPS, RE_TPW, RE_TPB with its BND left boundary,
 # RE_SK, RE_JWT, RE_AWS, RE_URL, RE_PW, RE_BEARER), copied below with the length minimums lowered where a gate that
 # refuses may be stricter than a counter, (2) the vendor prefixes programme-rollup.sh scrubs (glpat-, ghr_, xapp-,
 # xoxa/xoxe), npm tokens and a plain "the password is ..." sentence, and (3) brief and private-path shapes. The text
@@ -1489,11 +1527,12 @@ _cm_secret_init() {   # lazy: building the case-insensitive names costs forks, a
   # the scan-secrets.sh shapes (case-sensitive; the *_ci ones spell their letters out)
   CM_RE_SECRET_SCAN=(
     '-----BEGIN [A-Z ]*PRIVATE KEY-----'
-    '(sk-ant-|sk-proj-|whsec_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|sbp_|sb_secret_)[A-Za-z0-9_-]{16,}'
+    "$CM_RE_TOK"
     # the Stripe-style keys end in a word that snake_case text also ends in (task_test_data): a letter before
     # the prefix means it is the tail of a longer word, not a key. Any other character before it (=, a space, an underscore, a digit)
     # is not, and neither is a JSON or URL escape (a literal \n, \t, %3D: they end in a letter but are not part of a word).
-    '(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])(sk_live_|sk_test_|rk_live_|rk_test_)[A-Za-z0-9_-]{16,}'
+    "$CM_RE_TOK_STRIPE"
+    "$CM_RE_TOK_WORD"
     "${CM_RE_SECRET_BND}(sk-svcacct-|sk-admin-|sk-or-|sk-None-|AIza)[A-Za-z0-9_-]{16,}"
     "${CM_RE_SECRET_BND}sk-[A-Za-z0-9]{48}"
     'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
@@ -1505,12 +1544,31 @@ _cm_secret_init() {   # lazy: building the case-insensitive names costs forks, a
   CM_RE_SECRET_READY=1
 }
 CM_RE_SECRET_CS='(AKIA|ASIA)[A-Z0-9]{12,}|npm_[A-Za-z0-9]{20,}'
-CM_RE_SECRET_CI='(ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|xapp-[A-Za-z0-9-]{8,}|xox[abeprs]-[A-Za-z0-9-]{8,}|(^|[^A-Za-z0-9-])sk-[A-Za-z0-9_-]{16,}|(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])[sr]k_(live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|sb_(secret|publishable)_[A-Za-z0-9_-]{8,}|sbp_[A-Za-z0-9]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|AIza[0-9A-Za-z_-]{20,}|-----BEGIN|_authToken[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|(password|passwd|passphrase|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*([A-Za-z0-9+/_.-]{3,}[0-9]|[A-Za-z0-9+/_.-]*[0-9][A-Za-z0-9+/_.-]{3,})|(password|passwd|passphrase|secret|api[_-]?key)[[:space:]]+(is|was|are|=)[[:space:]]+[^[:space:]]*[0-9][^[:space:]]*|(password|passwd|passphrase)[[:space:]]+(is|was)[[:space:]]+[^[:space:]]{8,}|\.secrets|(^|[^[:alnum:]_.])\.env([^[:alnum:]_]|$)|briefs?/|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/root/|~/|bearer [A-Za-z0-9._-]{12,}'
+CM_RE_SECRET_CI='(ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|xapp-[A-Za-z0-9-]{8,}|xox[abeprs]-[A-Za-z0-9-]{8,}|(^|[^A-Za-z0-9-])sk-[A-Za-z0-9_-]{16,}|(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])[sr]k_(live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|sb_(secret|publishable)_[A-Za-z0-9_-]{8,}|sbp_[A-Za-z0-9]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|AIza[0-9A-Za-z_-]{20,}|-----BEGIN|_authToken[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|(password|passwd|passphrase|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*([A-Za-z0-9+/_.-]{3,}[0-9]|[A-Za-z0-9+/_.-]*[0-9][A-Za-z0-9+/_.-]{3,})|(password|passwd|passphrase|secret|api[_-]?key)[[:space:]]+(is|was|are|=)[[:space:]]+[^[:space:]]*[0-9][^[:space:]]*|(password|passwd|passphrase)[[:space:]]+(is|was)[[:space:]]+[^[:space:]]{8,}|bearer [A-Za-z0-9._-]{12,}'
+CM_RE_SECRET_PATHS='\.secrets|(^|[^[:alnum:]_.])\.env([^[:alnum:]_]|$)|briefs?/|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/root/|~/'
+# file NAMES that hold secrets (the set backup-offhost.sh excludes): a report folder holding one is never saved, whatever it says inside
+# shellcheck disable=SC2034  # read by auto-reap.sh
+CM_SECRET_FILE_NAME_RE='(^|/)(mc\.env|[^/]*\.env|\.env[^/]*|\.?secrets|[^/]*\.(pem|key))(/|$)'
 _cm_secret_hit() { # $1 = text; 0 when any shape matches (a newline is a line break for grep, so a key after one still counts)
   local re; _cm_secret_init
   for re in "${CM_RE_SECRET_SCAN[@]}"; do grep -Eq -e "$re" <<<"$1" && return 0; done
   grep -Eq -e "$CM_RE_SECRET_CS" <<<"$1" && return 0
+  grep -Eqi -e "$CM_RE_SECRET_CI" <<<"$1" && return 0
+  grep -Eqi -e "$CM_RE_SECRET_PATHS" <<<"$1"
+}
+# the same shapes WITHOUT the private-path and brief ones: a research report may name a home folder, a credential may not be in it
+_cm_credential_hit() {
+  local re; _cm_secret_init
+  for re in "${CM_RE_SECRET_SCAN[@]}"; do grep -Eq -e "$re" <<<"$1" && return 0; done
+  grep -Eq -e "$CM_RE_SECRET_CS" <<<"$1" && return 0
   grep -Eqi -e "$CM_RE_SECRET_CI" <<<"$1"
+}
+cm_text_has_credential() {
+  local t a; t="$(cat)"
+  _cm_credential_hit "$t" && return 0
+  a="$(printf '%s' "$t" | LC_ALL=C tr -d '\200-\377')"
+  [ "$a" = "$t" ] && return 1
+  _cm_credential_hit "$a"
 }
 cm_text_looks_secret() {
   local t a; t="$(cat)"

@@ -155,7 +155,7 @@ while [ $# -gt 0 ]; do
 done
 [ -r "$LEDGER" ] || { cm_warn "no ledger at $LEDGER"; exit 1; }
 jq -e 'type == "object"' "$LEDGER" >/dev/null 2>&1 || { cm_warn "digest: ledger $LEDGER is not a JSON object: no digest built"; exit 1; }
-if [ -n "$SINCE_H" ] && ! printf '%s' "$SINCE_H" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+if [ -n "$SINCE_H" ] && ! printf '%s' "$SINCE_H" | grep -E '^[0-9]+(\.[0-9]+)?$' >/dev/null; then
   cm_warn "--since-hours needs a number"; exit 2
 fi
 

@@ -9,7 +9,7 @@ SLUG="$CM_ORG/$CM_REPO"
 SHA="$(gh pr view "$PR" -R "$SLUG" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid')"
 [ -n "$SHA" ] || { echo "NOT_MERGED #$PR"; exit 1; }
 BR="$(gh repo view "$SLUG" --json defaultBranchRef --jq .defaultBranchRef.name)"
-if gh api "repos/$SLUG/compare/$SHA...$BR" --jq '.status' | grep -qE '^(identical|ahead)$'; then
+if gh api "repos/$SLUG/compare/$SHA...$BR" --jq '.status' | grep -E '^(identical|ahead)$' >/dev/null; then
   echo "MERGED #$PR ${SHA:0:12} on $BR"
 else
   echo "NOT_ON_$BR #$PR ${SHA:0:12}"; exit 1

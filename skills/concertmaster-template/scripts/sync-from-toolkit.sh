@@ -175,11 +175,11 @@ overlay_report() { # hook points with no section, sections with no hook point
   missing=""; orphan=""
   for h in $hooks; do
     in_list "$h" "$QUALIFIED_HOOKS" && continue
-    printf '%s\n' "$secs" | grep -qxF -- "$h" || missing="$missing $h"
+    printf '%s\n' "$secs" | grep -xF -- "$h" >/dev/null || missing="$missing $h"
   done
   for h in $secs; do
     in_list "$h" "$RESERVED_SECTIONS" && continue
-    printf '%s\n' "$hooks" | grep -qxF -- "$h" || orphan="$orphan $h"
+    printf '%s\n' "$hooks" | grep -xF -- "$h" >/dev/null || orphan="$orphan $h"
   done
   if [ -n "$missing" ]; then
     printf '%s has no section for these hook points (nothing is added there until you write one):\n' "$OVERLAY"

@@ -127,7 +127,7 @@ else
         out="$(printf '%s' "$out" | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//')"
         if [ "$rc" != 0 ]; then echo "red: $name (the command exited $rc)"
         elif [ "$has_exp" = 1 ] && [ "$out" != "$exp" ]; then echo "red: $name (the output is not the expected one)"
-        elif [ -n "$exp_re" ] && ! printf '%s' "$out" | grep -Eq -- "$exp_re"; then echo "red: $name (the output does not match expect_re)"
+        elif [ -n "$exp_re" ] && ! printf '%s' "$out" | grep -E -- "$exp_re" >/dev/null; then echo "red: $name (the output does not match expect_re)"
         else ok=1; echo "ok:  $name"; fi
       fi
       [ "$ok" = 1 ] || clean=0
