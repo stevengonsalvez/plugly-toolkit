@@ -395,8 +395,8 @@ cm_timeout() {
   elif command -v gtimeout >/dev/null 2>&1; then
     gtimeout ${CM_TIMEOUT_KILL_S:+-k "$CM_TIMEOUT_KILL_S"} "$secs" "$@"
   else
-    # no timeout command: the alarm kills the command (exec'd, so it cannot outlive the limit) and the shell sees 142, 128 + SIGALRM;
-    # answer 124 like timeout(1). `|| rc=$?` keeps a non-zero status from tripping set -e in the caller.
+    # no timeout command: the alarm signals the exec'd command, which ends at the limit and the shell sees 142 (128 + SIGALRM), unless it
+    # ignores or handles SIGALRM: then it runs on, this path cannot stop it. Answer 124 like timeout(1). `|| rc=$?` keeps a non-zero status from tripping set -e in the caller.
     local rc=0
     perl -e 'alarm shift; exec @ARGV or exit 127' "$secs" "$@" || rc=$?
     [ "$rc" -ne 142 ] || rc=124
