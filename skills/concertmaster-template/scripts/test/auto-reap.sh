@@ -155,6 +155,16 @@ reset; classify "$(item w-odd done-merged MERGED)" "$(item w-lead idle MERGED)";
 run --apply
 has "a standing flag that is not false: BLOCKED standing" "$(rowof BLOCKED w-odd)" "standing"
 check "a standing lane is held by the sweep and never sent to teardown" "$(tdcalls w-lead)$(tdcalls w-odd)" "00"
+# the saved wake check says UNREAD (one ledger row it cannot judge, or a host it could not read): that lane is its own BLOCKED standing row and
+# the other lane is still reaped, whether the lines come from the saved file or from --wake
+for src in saved flag; do
+  reset; classify "$(item w-odd done-merged MERGED)" "$(item w-ok done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')" "$(worker w-ok w-ok)"
+  printf 'UNREAD w-odd: standing not boolean\nUNREAD other-host: terminals not read\n' > "$ROOT/wake-unread.txt"
+  if [ "$src" = saved ]; then cp "$ROOT/wake-unread.txt" "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"; else run --apply --wake "$ROOT/wake-unread.txt"; fi
+  has "wake check UNREAD ($src): the odd row is BLOCKED standing" "$(rowof BLOCKED w-odd)" "standing"
+  has "wake check UNREAD ($src): the other lane is still REAPED" "$(rowof REAPED w-ok)" "removed"
+  check "wake check UNREAD ($src): only the other lane went to teardown, exit 0" "$(tdcalls w-odd)$(tdcalls w-ok)$RC" "030"
+done
 reset; classify "$(item w-keep done-merged MERGED)"; ledger "$(worker w-keep w-keep)"; comments "$(cmt w-keep 'cm:keep until Friday')"
 run --apply
 check "cm:keep: the sweep says keep, teardown is never called" "$(tdcalls w-keep)" "0"
@@ -841,6 +851,9 @@ mutant "a main checkout is sent to teardown" 's/case "\$\{kind%% \*\}" in/case l
 m_stand() { classify "$(item w-odd done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')"; }
 mutant "a standing ledger row is sent to teardown" 's/\[ "\$standing" != false \] && \{ blk/[ "\$standing" = never ] \&\& { blk/' m_stand '[ "$(tdcalls w-odd)" = 0 ]'
 m_closed() { classify "$(item w-closed done-selfreported CLOSED)"; ledger "$(worker w-closed w-closed)"; }
+m_wake() { printf 'UNREAD w-odd: standing not boolean\n' > "$CM_HOME/last-wake.txt"; classify "$(item w-odd done-merged MERGED)" "$(item w-ok done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')" "$(worker w-ok w-ok)"; }
+mutant "an UNREAD wake line stops every lane" 's/ --ledger "\$LEDGER" --wake "\$WAKE_IN"\)/ --ledger "\$LEDGER" --wake "\$WAKE")/' m_wake '[ "$(tdcalls w-ok)" = 3 ]'
+: > "$CM_HOME/last-wake.txt"
 mutant "a closed PR is removed" 's/\[ "\$pr" = MERGED \] \|\| \{ blk/[ "\$pr" = never ] \&\& { blk/' m_closed '[ "$(tdcalls w-closed)" = 0 ]'
 m_order() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"; td_set w-open dry 3 "REFUSED:
   - terminal term_1 runs agent 'claude': pass --close-handle term_1 to close it
