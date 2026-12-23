@@ -14,7 +14,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-from utils.bounded_event_log import append_event, stream_jsonl_to_array
+from utils.bounded_event_log import append_event
 
 try:
     from dotenv import load_dotenv
@@ -74,6 +74,11 @@ def get_tts_script_path():
     return None
 
 
+def speech_enabled():
+    """TTS opt-in: speech is on only when ~/.claude/.tts-on exists."""
+    return (Path.home() / ".claude" / ".tts-on").exists()
+
+
 def build_completion_message(input_data):
     """Build a deterministic completion message with context."""
     label = build_session_label(input_data.get("cwd", os.getcwd()))
@@ -91,7 +96,7 @@ def build_completion_message(input_data):
 def announce_completion(completion_message):
     """Announce completion using the best available TTS service."""
     # TTS opt-in: stay silent unless ~/.claude/.tts-on exists.
-    if not (Path.home() / ".claude" / ".tts-on").exists():
+    if not speech_enabled():
         return
     try:
         tts_script = get_tts_script_path()
@@ -118,7 +123,7 @@ def main():
     try:
         # Parse command line arguments
         parser = argparse.ArgumentParser()
-        parser.add_argument('--chat', action='store_true', help='Convert transcript to logs/chat.json')
+        parser.add_argument('--chat', action='store_true', help='Accepted and ignored: the transcript is no longer copied (it is already on disk as jsonl)')
         args = parser.parse_args()
         
         # Read JSON input from stdin
@@ -134,23 +139,15 @@ def main():
         log_path = os.path.join(log_dir, "stop.jsonl")
 
         append_event(log_path, input_data)
-        
-        # --chat: stream the transcript into a chat.json array, one record in memory at a time
-        if args.chat and 'transcript_path' in input_data:
-            transcript_path = input_data['transcript_path']
-            if os.path.exists(transcript_path):
-                try:
-                    stream_jsonl_to_array(transcript_path, os.path.join(log_dir, 'chat.json'))
-                except Exception:
-                    pass  # Fail silently
 
         # End Langfuse session trace (no-op if not configured)
         tracer = get_tracer()
         if tracer:
             tracer.end_session_trace(session_id)
 
-        # Announce completion via TTS
-        announce_completion(build_completion_message(input_data))
+        # Announce completion via TTS. The message reads the transcript for the todo summary, so it is built only with speech on.
+        if speech_enabled():
+            announce_completion(build_completion_message(input_data))
 
         sys.exit(0)
 

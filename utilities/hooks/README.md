@@ -9,7 +9,7 @@ These files live canonically here in `utilities/hooks/` and are synced to `~/.cl
 | Hook | Event | Purpose |
 |---|---|---|
 | `notification.py` | Notification | Log notification, optionally announce via TTS |
-| `stop.py` | Stop | Save chat, cost-track, optional Langfuse close, optional TTS completion |
+| `stop.py` | Stop | Cost-track, optional Langfuse close, optional TTS completion |
 | `subagent_stop.py` | SubagentStop | Same as stop, scoped to a subagent |
 | `session_start.py` | SessionStart | Load session context, optional Langfuse trace start |
 | `pre_tool_use.py` | PreToolUse | Pre-tool gates / logging |
@@ -63,7 +63,7 @@ if not (Path.home() / ".claude" / ".tts-on").exists():
     return
 ```
 
-Granularity is all-or-nothing — one sentinel silences (or enables) every TTS site. Non-TTS side effects (chat saving, Langfuse traces, todo summaries, cost tracking) run regardless.
+Granularity is all-or-nothing — one sentinel silences (or enables) every TTS site. Non-TTS side effects (Langfuse traces, cost tracking) run regardless. The spoken message is the only reader of the transcript (for the todo summary), so with speech off the stop hooks never open it. The `--chat` flag is still accepted and does nothing: the transcript is no longer copied.
 
 The TTS messages themselves are context-aware: they include the session label (derived from cwd), an optional `ENGINEER_NAME` env var prefix, and a short todo summary. So if enabled, you'll hear something like *"Stevie, agents-in-a-box is waiting for input. 3 todos complete, 2 remaining"* rather than a generic "your agent needs input".
 
