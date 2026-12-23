@@ -1054,7 +1054,7 @@ echo END'
 codex_targets() {
   local snap
   CODEX_LINES=""; CODEX_PIDS=""; CODEX_OK=1
-  if ! snap="$(RRUN_SECS=60 rrun "$CODEX_SNAP_SH" "$WT" 2>/dev/null)" || ! printf '%s\n' "$snap" | grep -qx 'END' || printf '%s\n' "$snap" | grep -qx 'NOSCAN'; then
+  if ! snap="$(RRUN_SECS=60 rrun "$CODEX_SNAP_SH" "$WT" 2>/dev/null)" || ! grep -qx 'END' <<<"$snap" || grep -qx 'NOSCAN' <<<"$snap"; then
     CODEX_OK=0; return 0
   fi
   CODEX_LINES="$(printf '%s\n' "$snap" | awk '
@@ -1155,7 +1155,7 @@ list | while read -r pid comm; do printf "%s\t%s\t%s\n" "$pid" "$comm" "$(handle
       # unless it still belongs to a LIVE terminal of this worktree that --close-handle does not name: that is a
       # running session, not a leftover, and it refuses.
       case " $CODEX_PIDS " in *" $pp "*)
-        if [ -z "$ph" ] || ! printf '%s\n' "${HANDLES:-}" | grep -qxF -- "$ph"; then continue; fi
+        if [ -z "$ph" ] || ! grep -qxF -- "$ph" <<<"${HANDLES:-}"; then continue; fi
         case "$CLOSE_HANDLES" in *" $ph "*) continue ;; esac ;;
       esac
       if [ -n "$ph" ]; then
@@ -1829,7 +1829,7 @@ for f in "$1/.beads/embeddeddolt" "$1/.beads/dolt" "$1"/.beads/*.db; do
   if [ -e "$f" ] || [ -L "$f" ]; then printf "cm-bd-store: %s\n" "${f##*/}"; fi
 done
 c="$1/.beads/config.yaml"
-if [ -e "$c" ] && { [ ! -r "$c" ] || grep -v -e "^[[:space:]]*#" -e "^[[:space:]]*$" "$c" | grep -q .; }; then printf "cm-bd-config: set\n"; fi
+if [ -e "$c" ] && { [ ! -r "$c" ] || grep -v -e "^[[:space:]]*#" -e "^[[:space:]]*$" "$c" | grep . >/dev/null; }; then printf "cm-bd-config: set\n"; fi
 m="$1/.beads/metadata.json"
 if [ -e "$m" ]; then printf "cm-bd-meta: %s\n" "$(tr -d "\n" < "$m" 2>/dev/null || echo unreadable)"; fi
 if [ -n "${BEADS_DIR:-}${BEADS_DB:-}" ]; then printf "cm-bd-env: set\n"; fi
@@ -1986,7 +1986,7 @@ jq -e --arg c "$c/" "type == \"object\" and ((.path // \"\") | startswith(\$c)) 
 dbs() { find "$c/.beads/embeddeddolt" "$c/.beads/dolt" -mindepth 1 -maxdepth 1 2>/dev/null | LC_ALL=C sort | tr "\n" " "; }
 dbs0=$(dbs)
 runbd "$secs" dolt commit >"$c/out" 2>"$c/err" || true
-if cat "$c/out" "$c/err" | grep -Eiq "shared.server|dolt server|server mode"; then fail "bd on the copy talked to a Dolt server"; fi
+if cat "$c/out" "$c/err" | grep -Ei "shared.server|dolt server|server mode" >/dev/null; then fail "bd on the copy talked to a Dolt server"; fi
 r=0; runbd "$msecs" migrate schema >"$c/out" 2>"$c/err" || r=$?
 if [ "$r" != 0 ]; then
   case $r in 124|137|142|143) fail "bd migrate schema timed out on the copy after ${msecs}s" ;; esac
@@ -2780,7 +2780,7 @@ if [ "$TO_TRASH" -eq 1 ]; then
   # the folder is gone from its path, so neither step can delete a file of it
   [ -z "$ROW" ] || plugly_cmd worktree rm --worktree "id:$WID" --json >/dev/null || cm_warn "teardown: plugly worktree rm did not accept the row of the moved folder $WT"
   # shellcheck disable=SC2016  # runs on the lane's host
-  RRUN_SECS=60 rrun 'reg() { git --git-dir="$1" worktree list --porcelain | grep -Fxq -- "worktree $2"; }
+  RRUN_SECS=60 rrun 'reg() { git --git-dir="$1" worktree list --porcelain | grep -Fx -- "worktree $2" >/dev/null; }
 reg "$1" "$2" || exit 0
 git --git-dir="$1" worktree remove -- "$2"; ! reg "$1" "$2"' "$COMMON" "$WT" || fail "git still lists $WT (its folder is safe in $MOVED on $HOST)"
 elif [ -n "$ROW" ]; then

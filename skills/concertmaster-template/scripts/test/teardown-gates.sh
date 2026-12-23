@@ -1464,5 +1464,12 @@ run "control: the same row with each key once allows"                  0 'single
 ledger "{\"asks\":[{\"id\":\"a1\",\"state\":\"answered\",\"usedAt\":1,\"usedAt\":2}],\"workers\":{\"w-a\":$(w "$W1" '"standing":false')}}"
 run "an ask row that writes a key twice (usedAt) refuses"             3 'ledger held: an ask row writes the same key twice' "$W1"
 
+# a yes/no grep that exits early on a pipe can lose its match under pipefail (the writer gets SIGPIPE): a lost NOSCAN or a lost
+# handle would read as "no". Every early-exit grep here reads a here-string or a file; none sits behind a pipe.
+piped_q() { grep -v '^[[:space:]]*#' "$1" | grep -cE '(^|[^|])\| *grep +(-[A-Za-z-]+ +)*-[A-Za-z]*q'; }
+if [ "$(piped_q "$TD")" = 0 ]; then PASS=$((PASS + 1)); echo "PASS teardown.sh has no early-exit grep behind a pipe"; else FAIL=$((FAIL + 1)); echo "FAIL teardown.sh has an early-exit grep behind a pipe"; fi
+sed 's/! grep -qx .END. <<<"\$snap"/! printf "%s\\n" "$snap" | grep -qx END/' "$TD" > "$ROOT/td-mutant.sh"
+if [ "$(piped_q "$ROOT/td-mutant.sh")" -ge 1 ]; then PASS=$((PASS + 1)); echo "PASS mutant: a pipe put back before the END check is caught"; else FAIL=$((FAIL + 1)); echo "FAIL mutant: a pipe put back before the END check is not caught"; fi
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

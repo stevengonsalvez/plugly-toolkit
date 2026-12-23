@@ -490,7 +490,7 @@ lh_probe() {
     done
     if [ -z "$rt" ] && [ -n "$hp" ]; then rt=plugly; fi
     top=""; br=""; dirty=""; merged=""; onmain=""
-    if [ -n "$pre" ] && printf '%s\n' "$cwd" | grep -Eq -- "$pre" && command -v git >/dev/null 2>&1; then
+    if [ -n "$pre" ] && grep -Eq -- "$pre" <<<"$cwd" && command -v git >/dev/null 2>&1; then
       top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true)"
       if [ -n "$top" ]; then
         br="$(git -C "$top" symbolic-ref -q --short HEAD 2>/dev/null || true)"
@@ -499,7 +499,7 @@ lh_probe() {
         head="$(git -C "$top" rev-parse -q --verify HEAD 2>/dev/null || true)"
         if [ -n "$head" ] && git -C "$top" rev-parse -q --verify "$ref" >/dev/null 2>&1; then
           if git -C "$top" merge-base --is-ancestor "$head" "$ref" 2>/dev/null; then merged=1; else merged=0; fi
-          if git -C "$top" rev-list --first-parent "$ref" 2>/dev/null | grep -qxF -- "$head"; then onmain=1; else onmain=0; fi
+          if git -C "$top" rev-list --first-parent "$ref" 2>/dev/null | grep -xF -- "$head" >/dev/null; then onmain=1; else onmain=0; fi
         fi
       fi
     fi
@@ -626,19 +626,19 @@ pane_bottom() {
 }
 # has_bypass_footer <bottom text>: the bypass footer line itself (its mark first) on the bottom three lines; agent text
 # or a typed draft that names the mode is not it
-has_bypass_footer() { printf '%s\n' "$1" | tail -n 3 | grep -qiE '^[[:space:]]*⏵⏵[[:space:]]*bypass permissions on'; }
+has_bypass_footer() { grep -qiE '^[[:space:]]*⏵⏵[[:space:]]*bypass permissions on' <<<"$(tail -n 3 <<<"$1")"; }
 # pane_state <bottom text>: "<state><TAB><line>"; limit (also the usage-credits menu), error, menu, busy, idle, shell, other.
 pane_state() {   # a limit or an error is judged on the bottom 6 lines only: the agent's own text above may quote one
   local b="$1" l b6
   b6="$(printf '%s\n' "$b" | tail -n 6)"
-  if printf '%s\n' "$b" | grep -qE 'esc to interrupt'; then printf 'busy\t\n'; return; fi   # a working agent may print "resets at" itself
+  if grep -qE 'esc to interrupt' <<<"$b"; then printf 'busy\t\n'; return; fi   # a working agent may print "resets at" itself
   if l="$(printf '%s\n' "$b6" | grep -iE -- "$LIMIT_RE")" && [ -n "$l" ]; then   # the line naming the reset time, when there is one
     printf 'limit\t%s\n' "$({ printf '%s\n' "$l" | grep -i 'reset' || printf '%s\n' "$l"; } | head -n 1)"; return
   fi
   if l="$(printf '%s\n' "$b6" | grep -iE -- "$ERROR_RE" | tail -n 1)" && [ -n "$l" ]; then printf 'error\t%s\n' "$l"; return; fi
   if l="$(printf '%s\n' "$b" | grep -iE -- "$CM_MENU_RE" | tail -n 1)" && [ -n "$l" ]; then printf 'menu\t%s\n' "$(printf '%s\n' "$b" | grep -E '[?]' | tail -n 1)"; return; fi
-  if printf '%s\n' "$b" | tail -n 1 | grep -qE '^[^[:space:]]*[$#%] *$'; then printf 'shell\t\n'; return; fi
-  if printf '%s\n' "$b" | grep -qiE -- "$CM_FOOTER_RE|$CM_CLAUDE_RE"; then printf 'idle\t\n'; return; fi
+  if grep -qE '^[^[:space:]]*[$#%] *$' <<<"$(tail -n 1 <<<"$b")"; then printf 'shell\t\n'; return; fi
+  if grep -qiE -- "$CM_FOOTER_RE|$CM_CLAUDE_RE" <<<"$b"; then printf 'idle\t\n'; return; fi
   printf 'other\t\n'
 }
 
@@ -668,7 +668,7 @@ take_mkdir_lock() {
   mkdir -p "$(dirname "$d")" 2>/dev/null
   if ! mkdir "$d" 2>/dev/null; then
     p="$(cat "$d/pid" 2>/dev/null || true)"
-    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { ! ps -p "$p" -o args= >/dev/null 2>&1 || ps -p "$p" -o args= 2>/dev/null | grep -qE -- "$re"; }; then return 1; fi
+    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { ! ps -p "$p" -o args= >/dev/null 2>&1 || ps -p "$p" -o args= 2>/dev/null | grep -E -- "$re" >/dev/null; }; then return 1; fi
     if [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then return 1; fi
     moved="$d.stale.$$.$RANDOM"
     mv "$d" "$moved" 2>/dev/null || return 1
