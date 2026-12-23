@@ -168,11 +168,15 @@ if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
     [ .sessions[] | {name: (.name | S), host: (.host | canon), path: (.path | npath), dup: (.dup == true), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid} ] as $a
     # a lane is left out when its own row says dup: true (lane-health reports two processes in one worktree as ONE such row) or when
     # it shares a session id with a dup row, flagged or not
-    | ([ $a[] | select(.dup and .sid != "") | .sid ] | unique) as $ds
+    # one process read under two host names (same host and pid on two rows) is ONE session, not evidence of a copy: such rows are no
+    # duplicate by themselves
+    | ($a | map(select(.pid != null)) | group_by([.host, .pid]) | map(select(length > 1) | .[0] | [.host, .pid])) as $same
+    | ($a | map(. + {alias: ([.host, .pid] as $k | .pid != null and ($same | index([$k]) != null))})) as $a
+    | ([ $a[] | select(.dup and (.alias | not) and .sid != "") | .sid ] | unique) as $ds
     # every row grouped by session id, flagged or not, THEN the distinct host and pid pairs counted inside each group: two processes under
     # one id are two copies of the session (a host and pid that carries two ids must not hide a copy of either)
     | ([ $a[] | select(.sid != "" and .pid != null) ] | group_by(.sid) | map(select((unique_by([.host, .pid]) | length) > 1) | .[0].sid)) as $multi
-    | $a[] | select(. as $x | $x.dup or ($x.sid != "" and (($ds | index($x.sid)) != null or ($multi | index($x.sid)) != null))) | . as $r
+    | $a[] | select(. as $x | ($x.dup and ($x.alias | not)) or ($x.sid != "" and (($ds | index($x.sid)) != null or ($multi | index($x.sid)) != null))) | . as $r
     | ([ $a[] | select($r.sid != "" and .sid == $r.sid and .pid != null) ] | unique_by([.host, .pid])) as $g
     | (if ($g | length) > 1 then ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) else "\($r.name)@\($r.host): two processes in one worktree" end) as $list
     | "\($r.host)\t\($r.path)\t\($r.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
@@ -509,6 +513,8 @@ SEEN="$CM_HOME/auto-reap-seen.json"; PREV='{"ranAt":0,"keys":[]}'
 [ ! -r "$SEEN" ] || PREV="$(jq -c 'if (.keys | type) == "array" and (.ranAt | type) == "number" then . else {"ranAt":0,"keys":[]} end' "$SEEN" 2>/dev/null || echo "$PREV")"
 PREV_RAN="$(jq -r .ranAt <<<"$PREV")"
 host_list() { { jq -r '.chost' "$TMP/cands.ndjson" 2>/dev/null; jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' (.workers // {}) | to_entries[] | select(.value | type == "object") | select(.value.standing == true) | (.value.host | canon)' "$LEDGER" 2>/dev/null; } | sort -u; }
+  # a lead with a second copy of its session is left out (the duplicate report names it): never LEAD-DONE for it
+  awk -F '\t' -v h="$host" -v p="${path%/}" -v n="${path##*/}" -v i="$id" '$1 == h && ($2 == p || $3 == n || $3 == i) { found = 1 } END { exit found ? 0 : 1 }' "$TMP/duplanes.tsv" && return 0
 if [ "$VERDICTS" = 0 ]; then
   i=0; pids=()
   while IFS= read -r h; do
@@ -527,13 +533,12 @@ if [ "$VERDICTS" = 0 ]; then
   if [ -n "${HEALTH_BAD:-}" ]; then
     echo "auto-reap: the health document is not used ($HEALTH_BAD); duplicate sessions not checked" >> "$TMP/rows.txt"
   elif [ -r "$HEALTH" ] && jq -e '.sessions | type == "array"' "$HEALTH" >/dev/null 2>&1; then
-    # one process read through two host names is ONE session; two processes on one terminal are not copies of anything
-    # shellcheck disable=SC2016  # jq program
-    jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"'
-      [ .sessions[] | select(.dup == true and (.live.sessionId | type) == "string" and .live.pid != null)
-        | {name, host: (.host | canon), sid: .live.sessionId, pid: .live.pid, handle: (.live.handle // "")} ]
-      | unique_by([.host, .pid]) | group_by(.sid)[] | select(length > 1) | "\(.[0].name)\t\(.[0].host)\t\(map("\(.name)@\(.host):\(.pid)") | join(", "))"' "$HEALTH" 2>/dev/null \
-    | while IFS=$'\t' read -r dn dh dl; do grep -qF "dup-tie: copies of one session ($dl);" "$TMP/rows.txt" 2>/dev/null || row "BLOCKED $dn $dh dup-tie: copies of one session ($dl); stopping a copy is not done here, the owner picks"; done >> "$TMP/rows.txt"
+    # the ONE normalized set the lanes were judged by (duplanes.tsv: host, path, name, list): a single dup row, rows of one session id
+    # under two processes, flagged or not. One row per list, unless a lane row already says it
+    while IFS=$'\t' read -r dh dp dn dl; do
+      [ -n "$dn" ] || continue
+      grep -qF "dup-tie: copies of one session ($dl);" "$TMP/rows.txt" 2>/dev/null || row "BLOCKED $dn $dh dup-tie: copies of one session ($dl); stopping a copy is not done here, the owner picks"
+    done < "$TMP/duplanes.tsv" >> "$TMP/rows.txt"
   elif [ "$HEALTH_GIVEN" = 1 ]; then
     echo "auto-reap: CHECK INCOMPLETE: the health document $HEALTH could not be read; duplicate sessions not checked" >> "$TMP/rows.txt"
   fi
