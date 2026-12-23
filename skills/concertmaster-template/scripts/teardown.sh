@@ -548,6 +548,7 @@ xstore_scan() {
         | (.crossStoreParent) as $c
         | if $c == null then empty
           elif ($c | type) != "object" then error("crossStoreParent is not an object")
+          elif ($c | has("parent") | not) then error("crossStoreParent has no parent key")
           elif $c.parent == null then empty
           elif ($c.parent | type) != "object" then error("crossStoreParent.parent is not an object")
           elif $c.parent.instanceId == $i and ($n == "" or ($c.parent.installationId // "") == $n) then (.worktreeId // "unknown-id")
