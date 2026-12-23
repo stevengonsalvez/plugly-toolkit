@@ -1535,6 +1535,12 @@ expect "compare read (#373): a damaged entry with a no-break space before review
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z note: review #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#373): a damaged entry behind a prefix is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# #374: damaged entries main refuses must keep refusing (found by the entry shape: the PR number followed by a sha)
+for ROW in "2026-12-11T00:00:09Z reveiw #1 BASE12 findings: 1 line: 2" "2026-12-11T00:00:09Z pr-sweeper: review #1 BASE12 MAJOR" "2026-12-11T00:00:09Z re-review #1 BASE12 MAJOR" "2026-12-11 00:00:09Z review #1 BASE12 MAJOR"; do
+  cmpview "$CMP_OK" "$CMP_LINE"
+  printf '%s\n' "${ROW//BASE12/$BASE12}" >> "$JN/pr-sweeper/journal.md"
+  expect "compare read (#374): a damaged row ${ROW#2026-12-11?00:00:09Z } is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+done
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }

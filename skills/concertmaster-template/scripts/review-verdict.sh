@@ -98,11 +98,13 @@ else
   # rows that mention this PR (#<n>, any leading zeros) and the head's first 7 hex but are not exact: never an entry, never
   # a decision, but reported, so a damaged real entry is seen by the merging lane
   NONC="$(LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iF -- "${WANT:0:7}" | LC_ALL=C grep -vE -- "$canon" || true)"
-  # every DAMAGED REVIEW ENTRY of this PR (a row that names it, starts with review after its timestamp or carries an entry
-  # field (findings=, line=, unavailable=) anywhere, and is not an exact entry of ANY head): found by its content as well, so a typo in
-  # the first word or a stray prefix does not hide it. A note that only says review is no entry. A damaged entry for a reviewed head a compare read names may hide a MAJOR review of it, so such a compare read is
+  # every DAMAGED REVIEW ENTRY of this PR (a row that names it and starts with review after its timestamp, or carries an entry
+  # field (findings, line, unavailable), or has the entry shape (the PR number followed by a 7 to 40 character sha), and is not an exact
+  # entry of ANY head): found by its content, so a typo in the first word, a stray prefix or a damaged timestamp does not hide it. A note
+  # that only says review, or names the PR and a word, is no entry. A damaged entry for a reviewed head a compare read names may hide a MAJOR review of it, so such a compare read is
   # refused (the head under test is warned about by NONC above). An ordinary note that merely names the PR does not count.
-  BADROWS="$({ LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iE -- "^[^ ]+ +review|findings=|line=|unavailable=" | LC_ALL=C grep -vE -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" || true; } | jq -Rn '[inputs | ascii_downcase]' 2>/dev/null)" || BADROWS='[]'
+  NBSP="$(printf '\302\240')"
+  BADROWS="$({ LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iE -- "^[^ ]+ +review|findings[=:]|line[=:]|unavailable[=:]|#0*$PRN([[:space:]]|$NBSP)+[0-9a-f]{7,40}([^0-9a-f]|\$)" | LC_ALL=C grep -vE -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" || true; } | jq -Rn '[inputs | ascii_downcase]' 2>/dev/null)" || BADROWS='[]'
   [ -n "$BADROWS" ] || BADROWS='[]'
   # the pattern is plain ASCII, so an NBSP or any other byte where a space belongs never matches
   if [[ -n "$ENTRY" && "$ENTRY" =~ $canon ]]; then
