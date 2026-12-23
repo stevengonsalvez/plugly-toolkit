@@ -709,6 +709,16 @@ run --apply
 check "every read-only teardown dry run runs with a kill grace of 2 s" "$(grep '^dry ' "$FAKE/killgrace.log" | sort -u | tr '\n' ' ')" "dry 2 "
 check "the terminal close runs with no kill grace" "$(grep '^close ' "$FAKE/killgrace.log" | sort -u | tr '\n' ' ')" "close none "
 check "the removal (teardown --apply) runs with no kill grace" "$(grep '^apply ' "$FAKE/killgrace.log" | sort -u | tr '\n' ' ')" "apply none "
+# #374: a row with two distinct pids is a real duplicate even when its host and pid also appear under a second host name
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11, 12]')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')"
+run --apply --health "$H"
+has "a row with pids [11, 12] whose host and pid also sit under a second host name stays a duplicate" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "...and teardown never ran for it" "$(tdcalls w-ship)" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')"
+run --apply --health "$H"
+check "control: the same two rows with pids [11] are one session (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
