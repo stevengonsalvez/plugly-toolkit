@@ -103,7 +103,7 @@ done
 gthread="${CM_GO_LINE_THREAD:-$(cm_cfg .go_line.thread)}"; gpattern="${CM_GO_LINE_PATTERN:-$(cm_cfg .go_line.pattern)}"   # :- so an EMPTY override falls back to the config instead of switching the check off
 if [ -n "$gthread" ] && [ -n "$gpattern" ] && { [ "$gthread" = "$repo#$num" ] || [ "$gthread" = "$num" ]; }; then
   gtext="$(printf '%s' "$text" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-  if printf '%s' "$gtext" | grep -Eiq -- "$gpattern" 2>/dev/null; then
+  if printf '%s' "$gtext" | grep -Ei -- "$gpattern" 2>/dev/null >/dev/null; then
     die "refused: that text is a go line on the approval thread $gthread. The owner types it; no agent does (go_line.pattern)" 2
   fi
 fi

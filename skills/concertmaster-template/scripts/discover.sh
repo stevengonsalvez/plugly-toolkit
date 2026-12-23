@@ -496,7 +496,7 @@ if [ "$WITH_PRS" -eq 1 ] && command -v gh >/dev/null 2>&1; then
       | jq -c --arg repo "$repo" '.[] | . + {repo:$repo}' >> "$TMP/prs-all.ndjson" || err "gh pr list $repo" "bulk query failed"
   done
   while IFS="$(printf '\t')" read -r repo br; do
-    if ! jq -e --arg r "$repo" --arg b "$br" 'select(.repo == $r and .headRefName == $b)' "$TMP/prs-all.ndjson" 2>/dev/null | grep -q .; then
+    if ! jq -e --arg r "$repo" --arg b "$br" 'select(.repo == $r and .headRefName == $b)' "$TMP/prs-all.ndjson" 2>/dev/null | grep . >/dev/null; then
       cm_timeout 30 gh pr list -R "$CM_ORG/$repo" --head "$br" --state all --limit 1 \
         --json number,state,headRefName,headRefOid,mergedAt,closedAt,updatedAt,url,author,isDraft 2>/dev/null \
         | jq -c --arg repo "$repo" '.[] | . + {repo:$repo}' >> "$TMP/prs-all.ndjson" || true

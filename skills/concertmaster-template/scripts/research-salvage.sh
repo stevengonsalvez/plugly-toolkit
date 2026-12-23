@@ -130,8 +130,8 @@ _rs_ours_ahead() {
   local c list
   list="$(git -C "$1" rev-list origin/main..HEAD 2>/dev/null)" || return 1   # a failed listing is not "no commits ahead"
   for c in $list; do
-    git -C "$1" cat-file commit "$c" | sed '/^$/q' | grep -q '^gpgsig' || return 1
-    git -C "$1" log -1 --format=%s "$c" | grep -q '^docs(research): salvage ' || return 1
+    git -C "$1" cat-file commit "$c" | sed '/^$/q' | grep '^gpgsig' >/dev/null || return 1
+    git -C "$1" log -1 --format=%s "$c" | grep '^docs(research): salvage ' >/dev/null || return 1
   done
   return 0
 }

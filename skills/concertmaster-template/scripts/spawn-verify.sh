@@ -120,19 +120,19 @@ screen_ok() {
 screen_reason() {
   local win other
   win="$(screen_win "$1")"
-  if printf '%s\n' "$win" | grep -qiE 'command not found|no such file or directory|not on PATH|permission denied'; then echo command-not-found; return; fi
+  if printf '%s\n' "$win" | grep -iE 'command not found|no such file or directory|not on PATH|permission denied' >/dev/null; then echo command-not-found; return; fi
   other="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
-  if printf '%s\n' "$win" | grep -qiE 'Enter to (select|confirm)|Esc to (cancel|exit)'; then echo "claude-dialog: a menu is open, answer or cancel it first (Claude is live)"; return; fi
+  if printf '%s\n' "$win" | grep -iE 'Enter to (select|confirm)|Esc to (cancel|exit)' >/dev/null; then echo "claude-dialog: a menu is open, answer or cancel it first (Claude is live)"; return; fi
   # the bottom-most model line is not one the parser reads (the model does not start it, or it is not a banner or status
   # line): say that, whatever the line names
   if [ -n "$other" ] && [ "$(screen_live "$1")" = no-model-line ]; then
     echo "no-model-line: the model must start the line, as a banner or a status line: $(printf '%s' "$other" | tr -s ' ' | cut -c1-80)"; return
   fi
-  if printf '%s\n' "$other" | grep -qiE "$(model_re "$2" "$3")"; then
+  if printf '%s\n' "$other" | grep -iE "$(model_re "$2" "$3")" >/dev/null; then
     echo "claude-not-running: the model line is on screen but the last line is not a Claude footer (exited, crashed or stale scrollback)"; return
   fi
   if [ -n "$other" ]; then echo "wrong-model: $(printf '%s' "$other" | tr -s ' ' | cut -c1-80)"; return; fi
-  if printf '%s\n' "$win" | tail -n 1 | grep -qE '[%$#>]|❯|➜' && ! printf '%s\n' "$win" | grep -qiE "$CM_CLAUDE_RE"; then echo shell-prompt; return; fi
+  if printf '%s\n' "$win" | tail -n 1 | grep -E '[%$#>]|❯|➜' >/dev/null && ! printf '%s\n' "$win" | grep -iE "$CM_CLAUDE_RE" >/dev/null; then echo shell-prompt; return; fi
   echo no-banner
 }
 
@@ -154,9 +154,9 @@ screen_live() {
   line="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
   # ONLY these may stand in front of the model: spaces, box-drawing bars and the logo blocks of the real banner. Anything else
   # (an assistant marker, a bullet, a quote mark, a word) means the line is text on screen, not the banner or status line.
-  printf '%s\n' "$line" | grep -qiE '^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(sonnet|opus|haiku|fable)' || { echo no-model-line; return 1; }
+  printf '%s\n' "$line" | grep -iE '^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(sonnet|opus|haiku|fable)' >/dev/null || { echo no-model-line; return 1; }
   last="$(printf '%s\n' "$win" | tail -n 1)"
-  printf '%s\n' "$last" | grep -qiE "$CM_FOOTER_RE" || { echo claude-not-running; return 1; }
+  printf '%s\n' "$last" | grep -iE "$CM_FOOTER_RE" >/dev/null || { echo claude-not-running; return 1; }
   lc="$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')"
   if [[ "$lc" =~ $re_banner ]]; then
     fam="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; m="${BASH_REMATCH[4]}"; eff="${BASH_REMATCH[5]}"

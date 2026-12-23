@@ -112,9 +112,9 @@ cmd_add() {
     shift
   done
   case "$issue" in ''|*[!0-9]*) die "issue must be a number, got '$issue'" 2 ;; esac
-  printf '%s' "$lane" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9:._-]*$' || die "lane must be a lane name, got '$lane'" 2
+  printf '%s' "$lane" | grep -E '^[A-Za-z0-9][A-Za-z0-9:._-]*$' >/dev/null || die "lane must be a lane name, got '$lane'" 2
   case "$prio" in P0|urgent|normal) ;; *) die "priority must be P0, urgent or normal, got '$prio'" 2 ;; esac
-  [ -z "$host" ] || printf '%s' "$host" | grep -Eq '^[A-Za-z0-9._-]+$' || die "bad host name '$host'" 2
+  [ -z "$host" ] || printf '%s' "$host" | grep -E '^[A-Za-z0-9._-]+$' >/dev/null || die "bad host name '$host'" 2
   need_ledger
   lock_ledger
   local pos
@@ -182,7 +182,7 @@ cmd_grant() {
           ($base; .[$w.host].live += ([($w.agents // []) | to_entries[] | .value.paneKey // "i\(.key)"] | unique | length)
                   | if .[$w.host].known == null then .[$w.host].known = true else . end)' "$disc")" || die "cannot read discover document $disc" 2
   else
-    printf '%s' "$live" | grep -Eq '^[A-Za-z0-9._-]+=[0-9]+(,[A-Za-z0-9._-]+=[0-9]+)*$' \
+    printf '%s' "$live" | grep -E '^[A-Za-z0-9._-]+=[0-9]+(,[A-Za-z0-9._-]+=[0-9]+)*$' >/dev/null \
       || die "--live wants host=n[,host=n...], got '$live'" 2
     counts="$(printf '%s' "$live" | tr ',' '\n' | jq -R -s -c '
       split("\n") | map(select(length > 0) | split("=") | {key: .[0], value: {live: (.[1] | tonumber), known: true}}) | from_entries')"

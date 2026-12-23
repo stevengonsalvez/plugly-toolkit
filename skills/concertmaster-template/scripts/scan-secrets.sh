@@ -226,7 +226,7 @@ for f in ${FILES[@]+"${FILES[@]}"}; do
   res="$({ for re in "${RES[@]}"; do grep -aoE -e "$re" -- "$f" 2>/dev/null; [ $? -le 1 ] || echo '@@GREPFAIL'; done
          for re in "${RES_PWL[@]}"; do grep -aoE -e "$re" -- "$f" 2>/dev/null | sed 's/^/@@PWL /'; [ "${PIPESTATUS[0]}" -le 1 ] || echo '@@GREPFAIL'; done; } | awk -v pfx="$CM_SECRET_PFX" -v pfxs="$CM_SECRET_PFX_STRIPE" -v pfxw="$CM_SECRET_PFX_WORD" "$AWK_CLASSIFY"; printf 'rc=%s\n' "${PIPESTATUS[1]}")"
   rc="$(printf '%s\n' "$res" | tail -n 1)"
-  if [ "$rc" != "rc=0" ] || printf '%s\n' "$res" | grep -q '^@@fail'; then
+  if [ "$rc" != "rc=0" ] || printf '%s\n' "$res" | grep '^@@fail' >/dev/null; then
     cm_warn "scan-secrets.sh: scan failed for: $f"; errors=$((errors + 1)); continue
   fi
   printf '%s\n' "$res" | sed '$d' | CM_SCAN_F="$f" awk -F'\t' 'NF == 2 { printf "%s\t%s\t%s\n", ENVIRON["CM_SCAN_F"], $1, $2 }' >> "$TMP"

@@ -48,7 +48,7 @@ _ss_value() {
 # that closes the pipe early still counts, because grep's own status is read from PIPESTATUS.
 _ss_grep() {
   local rc
-  printf '%s' "$2" | grep -Eq -- "$1"
+  printf '%s' "$2" | grep -E -- "$1" >/dev/null
   rc=("${PIPESTATUS[@]}")
   [ "${rc[1]}" -eq 0 ] && return 0
   [ "${rc[1]}" -eq 1 ] && [ "${rc[0]}" -eq 0 ] && return 1

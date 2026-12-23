@@ -52,7 +52,7 @@ cmd_share() {
       --environment) [ $# -ge 2 ] && [ -n "$2" ] || { usage; exit 2; }; env_sel="$2"; shift 2 ;;
       --environment=*) env_sel="${1#--environment=}"; [ -n "$env_sel" ] || { usage; exit 2; }; shift ;;
       --allow) [ $# -ge 2 ] && [ -n "$2" ] || { usage; exit 2; }
-               printf '' | grep -qE -- "$2"; [ "$?" -ne 2 ] || { printf 'handoff: share: --allow %s is not a valid ERE\n' "$2" >&2; exit 2; }
+               printf '' | grep -E -- "$2" >/dev/null; [ "$?" -ne 2 ] || { printf 'handoff: share: --allow %s is not a valid ERE\n' "$2" >&2; exit 2; }
                allow_args+=(--allow "$2"); shift 2 ;;
       --no-check) nocheck=1; shift ;;
       --no-secret-scan) noscan=1; shift ;;
@@ -130,7 +130,7 @@ cmd_share() {
 _cm_allowed() {
   local a
   for a in ${allow[@]+"${allow[@]}"}; do
-    printf '%s' "$1" | grep -qE -- "$a" && return 0
+    printf '%s' "$1" | grep -E -- "$a" >/dev/null && return 0
   done
   return 1
 }
@@ -143,7 +143,7 @@ cmd_check() {
       --target) [ $# -ge 2 ] || { usage; exit 2; }; target="$2"; shift 2 ;;
       --target=*) target="${1#--target=}"; shift ;;
       --allow) [ $# -ge 2 ] && [ -n "$2" ] || { usage; exit 2; }
-               printf '' | grep -qE -- "$2"; [ "$?" -ne 2 ] || { printf 'handoff: check: --allow %s is not a valid ERE\n' "$2" >&2; exit 2; }
+               printf '' | grep -E -- "$2" >/dev/null; [ "$?" -ne 2 ] || { printf 'handoff: check: --allow %s is not a valid ERE\n' "$2" >&2; exit 2; }
                allow+=("$2"); shift 2 ;;
       -h|--help) usage; exit 0 ;;
       -) [ -z "$src" ] || { usage; exit 2; }; src="-"; shift ;;

@@ -406,7 +406,7 @@ cm_resume_lock_held() {
   rp="$(cat "$rl/pid" 2>/dev/null || true)"
   if [ -z "$rp" ]; then [ -n "$(find "$rl" -maxdepth 0 -mmin -1 2>/dev/null)" ]; return; fi
   kill -0 "$rp" 2>/dev/null || return 1
-  if ps -p "$rp" -o args= >/dev/null 2>&1; then ps -p "$rp" -o args= 2>/dev/null | grep -qE 'resume[.-]|lane-health'; return; fi
+  if ps -p "$rp" -o args= >/dev/null 2>&1; then ps -p "$rp" -o args= 2>/dev/null | grep -E 'resume[.-]|lane-health' >/dev/null; return; fi
   return 0   # ps cannot answer: assume held
 }
 
@@ -531,13 +531,13 @@ cm_lane_reason() {
   local l
   l="$(cm_lower "$1")"
   [ -n "$l" ] || return 1
-  if cm_cfg '.lanes[].name' 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr ' ' '\n' | grep -Fxq -- "$l"; then
+  if cm_cfg '.lanes[].name' 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr ' ' '\n' | grep -Fx -- "$l" >/dev/null; then
     echo "configured lane"; return 0
   fi
-  if printf '%s' "$CM_CFG_JSON" | jq -r '(.ownership.leads // {}) | keys[]' 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -Fxq -- "$l"; then
+  if printf '%s' "$CM_CFG_JSON" | jq -r '(.ownership.leads // {}) | keys[]' 2>/dev/null | tr '[:upper:]' '[:lower:]' | grep -Fx -- "$l" >/dev/null; then
     echo "ownership lead"; return 0
   fi
-  if printf '%s\n' "$l" | grep -Eq -- "$CM_LANE_SHAPE_RE"; then echo "lane-shaped name"; return 0; fi
+  if printf '%s\n' "$l" | grep -E -- "$CM_LANE_SHAPE_RE" >/dev/null; then echo "lane-shaped name"; return 0; fi
   return 1
 }
 

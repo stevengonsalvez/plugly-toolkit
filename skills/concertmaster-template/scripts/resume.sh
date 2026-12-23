@@ -126,7 +126,7 @@ lock_held() {
   if [ -z "$pid" ]; then [ -n "$(find "$LOCK" -maxdepth 0 -mmin -1 2>/dev/null)" ]; return; fi
   kill -0 "$pid" 2>/dev/null || return 1
   # lane-health.sh --act holds this same lock while it resumes or sleeps a session
-  ps -p "$pid" -o args= 2>/dev/null | grep -qE 'resume[.-]|lane-health' || { ps -p "$pid" -o args= >/dev/null 2>&1 && return 1; }
+  ps -p "$pid" -o args= 2>/dev/null | grep -E 'resume[.-]|lane-health' >/dev/null || { ps -p "$pid" -o args= >/dev/null 2>&1 && return 1; }
   return 0
 }
 if [ "$DRY" = 0 ]; then
@@ -516,13 +516,13 @@ resume_dead() {
   if [ -z "$bottom" ]; then
     RES_STATUS=held; RES_ACTION="$cmd started in terminal $h, nudge not sent (screen unreadable); read the pane, then nudge"; return
   fi
-  if printf '%s' "$bottom" | grep -qiE "$MENU_RE"; then
+  if printf '%s' "$bottom" | grep -iE "$MENU_RE" >/dev/null; then
     RES_STATUS=held; RES_ACTION="$cmd started in terminal $h, nudge not sent (question menu showing); answer or cancel it, then nudge"; return
   fi
-  if printf '%s\n' "$bottom" | tail -n 1 | grep -qE '^[^[:space:]]*[$#%] *$'; then
+  if printf '%s\n' "$bottom" | tail -n 1 | grep -E '^[^[:space:]]*[$#%] *$' >/dev/null; then
     RES_STATUS=failed; RES_ACTION="shell prompt on screen, not Claude (terminal $h left open), nudge not sent; re-census before any respawn"; return
   fi
-  if ! printf '%s' "$bottom" | grep -qiE "$CLAUDE_RE"; then
+  if ! printf '%s' "$bottom" | grep -iE "$CLAUDE_RE" >/dev/null; then
     if [ "$host" != local ] || ! proc_has_cwd "$path"; then
       RES_STATUS=failed; RES_ACTION="no Claude prompt on screen (terminal $h left open), nudge not sent; re-census before any respawn"; return
     fi

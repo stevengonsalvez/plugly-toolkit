@@ -460,8 +460,8 @@ case "$cmd" in
       echo "followups: $RESOLVE: claim resolved ($RESNUM)"
       exit 0
     fi
-    printf '%s' "$AFTER" | grep -Eq '^[0-9]+(\.[0-9]+)?$' || { cm_warn "followups.sh: --after-hours needs a number"; exit 2; }
-    printf '%s' "$MAXN" | grep -Eq '^[0-9]+$' || { cm_warn "followups.sh: --max needs a whole number"; exit 2; }
+    printf '%s' "$AFTER" | grep -E '^[0-9]+(\.[0-9]+)?$' >/dev/null || { cm_warn "followups.sh: --after-hours needs a number"; exit 2; }
+    printf '%s' "$MAXN" | grep -E '^[0-9]+$' >/dev/null || { cm_warn "followups.sh: --max needs a whole number"; exit 2; }
     [ -n "$CM_ORG" ] && [ -n "$CM_REPO" ] || { cm_warn "followups.sh: github.org / github.main_repo are not configured"; exit 1; }
     jq -e '(.followUps // []) | type == "array"' "$LEDGER" >/dev/null 2>&1 || { cm_warn "followups.sh: ledger followUps is not an array"; exit 1; }
     GH_T="${CM_FOLLOWUPS_GH_TIMEOUT:-30}"; FLOOR="${CM_FOLLOWUPS_FLOOR_S:-180}"; STAMP="$CM_HOME/.followups-escalate.stamp"

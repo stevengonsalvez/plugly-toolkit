@@ -508,7 +508,7 @@ cmd_beads() {
       id="$(printf '%s' "$desc" | bd create --json --title "$title" --type "$type" --priority 2 \
               --parent "$parent" --assignee "$assignee" --body-file - 2>"$TMP/bd.err" | jq -r '.id // empty')" \
         || die "bd create failed for $key ($mkey): $(head -n 1 "$TMP/bd.err" | cut -c1-160). Beads created so far are in $mapout; re-run with the same --map-out to continue."
-      printf '%s' "$id" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' || die "bd create returned '$(printf '%s' "$id" | cut -c1-60)', not a bead id, for $key ($mkey)"
+      printf '%s' "$id" | grep -E '^[A-Za-z0-9][A-Za-z0-9._-]*$' >/dev/null || die "bd create returned '$(printf '%s' "$id" | cut -c1-60)', not a bead id, for $key ($mkey)"
       jq --arg k "$mkey" --arg v "$id" '. + {($k): $v}' "$TMP/beadmap.json" > "$TMP/beadmap.tmp" && mv "$TMP/beadmap.tmp" "$TMP/beadmap.json"
       save_map
       # remember every id of the item, so a later run in any worktree sees it as filed
