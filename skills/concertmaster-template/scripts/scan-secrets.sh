@@ -65,7 +65,7 @@ if [ "${#PATHS[@]}" -eq 0 ]; then
   # Default dirs come from config. A config that is named but unreadable, cannot be parsed, or holds
   # a wrong-shaped credentials / transcript_dirs must not fall back to the default dir quietly: that
   # would report "clean" for dirs the owner never asked to scan.
-  if [ -n "${CM_CONFIG:-}" ] && [ -z "$CM_CONFIG_FILE" ]; then
+  if [ -n "${CM_CONFIG:-}" ] && { [ -z "$CM_CONFIG_FILE" ] || [ ! -r "$CM_CONFIG" ]; }; then   # named but unreadable: never the skill's own config.yaml in its place
     cm_warn "scan-secrets.sh: CM_CONFIG is set but unreadable; fix it or pass PATH arguments"; exit 2
   fi
   cfg_state=none

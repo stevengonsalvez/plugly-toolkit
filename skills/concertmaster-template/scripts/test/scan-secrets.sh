@@ -313,6 +313,14 @@ check "newline path counted" "$(grep '^SUMMARY' "$OUT")" "SUMMARY files=1 hits=0
 
 # an unreadable CM_CONFIG fails closed (no PATH args); with PATH args it is not consulted
 check "unreadable CM_CONFIG exits 2" "$(CM_CONFIG="$ROOT/no-such.yaml" run)" "2"
+# named but unreadable (missing, or no read permission) with a config.yaml next to the skill: exit 2, never that file in its place
+mkdir -p "$ROOT/inst/scripts" "$ROOT/instlogs"; cp "${SCRIPT%/*}"/*.sh "$ROOT/inst/scripts/"; printf 'credentials:\n  transcript_dirs: ["%s"]\n' "$ROOT/instlogs" > "$ROOT/inst/config.yaml"
+inst() { "$ROOT/inst/scripts/scan-secrets.sh" > "$OUT" 2> "$ERR"; echo $?; }
+if command -v yq >/dev/null 2>&1; then check "control: with no CM_CONFIG the config next to the skill is used" "$(unset CM_CONFIG; inst)" "0"; fi
+check "a missing CM_CONFIG never falls back to that config" "$(CM_CONFIG="$ROOT/no-such.yaml" inst)" "2"
+printf 'credentials: {}\n' > "$ROOT/locked.yaml"; chmod 000 "$ROOT/locked.yaml"
+[ -r "$ROOT/locked.yaml" ] || check "nor does one without read permission" "$(CM_CONFIG="$ROOT/locked.yaml" inst)" "2"
+chmod 600 "$ROOT/locked.yaml"
 check "unreadable CM_CONFIG does not block explicit paths" "$(CM_CONFIG="$ROOT/no-such.yaml" run "$ROOT/clean")" "0"
 
 # config shapes that must fail closed
