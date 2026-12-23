@@ -470,6 +470,12 @@ check "and the folder was kept" "$([ -d "$ROOT/w/w-ship" ] && echo kept)" "kept"
 mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')"
 run --apply --health "$H"
 check "control: the same single row with dup: false is not left out (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
+# a lane whose row is NOT flagged but shares its session id with a flagged row is left out too
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-other local sid-9 4000002 2026-12-22T11:00:00Z term_b)"
+run --apply --health "$H"
+has "an unflagged lane row sharing its session id with a dup row: BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
 reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
 rm -f -- "$CM_HOME/last-health.json"; NOHEALTH=1 run --apply
 check "no health document: --apply exits 3 and nothing runs" "$RC$(tdcalls w-ship)" "30"
