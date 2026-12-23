@@ -321,7 +321,7 @@ xcount "...before any show call" 0
 # 6: the limit is judged over all hosts first, with every list validated; nothing is printed inside the count and no call is made
 : > "$XL"
 OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" STUB_XSTORE_PS2="$(xrowsnk 3)" STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"; RC6=$?
-if [ "$RC6" = 3 ] && grep -q 'needs 3 worktree show calls' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS two fallback hosts over the limit: refused on the first host's count"; else FAIL=$((FAIL + 1)); echo "FAIL two fallback hosts over the limit rc=$RC6"; fi
+if [ "$RC6" = 3 ] && grep -q 'needs 6 worktree show calls' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS two fallback hosts over the limit: refused on the total over both hosts"; else FAIL=$((FAIL + 1)); echo "FAIL two fallback hosts over the limit rc=$RC6"; fi
 xcount "...no show call was made before the refusal" 0
 OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" STUB_XSTORE_PS2="$(xrowsnk 3)" STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"; RC6=$?
 if [ "$RC6" = 3 ] && grep -q 'needs 3 worktree show calls' <<<"$OUT6" && ! grep -q 'remote-1:' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS a child found from rows is not printed inside the limit count"; else FAIL=$((FAIL + 1)); echo "FAIL a child inside the limit count rc=$RC6: $OUT6"; fi
