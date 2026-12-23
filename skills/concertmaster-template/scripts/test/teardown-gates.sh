@@ -327,6 +327,20 @@ OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STU
 if [ "$RC6" = 3 ] && grep -q 'needs 3 worktree show calls' <<<"$OUT6" && ! grep -q 'remote-1:' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS a child found from rows is not printed inside the limit count"; else FAIL=$((FAIL + 1)); echo "FAIL a child inside the limit count rc=$RC6: $OUT6"; fi
 OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" STUB_XSTORE_READ_FAIL2=1 STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"; RC6=$?
 if [ "$RC6" = 3 ] && grep -q 'could not read every other host' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS an unread second host is refused as unread, not as a limit"; else FAIL=$((FAIL + 1)); echo "FAIL unread second host rc=$RC6"; fi
+# a failed write of the scan's own temp file (a full disk) is unknown, never "no children" (the scan runs in a harness; printf fails when
+# its output is a .kids file)
+cat > "$ROOT/xs-harness.sh" <<HARNESS
+set -uo pipefail
+. "$HERE/../lib.sh"
+PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
+$(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
+printf() { local me=\$BASHPID; case "\$(readlink /proc/\$me/fd/1 2>/dev/null)" in *.kids) return 1 ;; esac; builtin printf "\$@"; }
+xstore_children inst-wt-1 inst-local; echo "rc=\$?"
+HARNESS
+if [ -d /proc/self/fd ]; then
+  XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness.sh" 2>/dev/null | tail -1)"
+  if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a failed write of the scan's temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a failed write of the scan's temp file: $XRES (want rc=2)"; fi
+fi
 # two remote hosts: the batches of the parallel read
 STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts, the child on the second: found and named" 3 'remote-2:r1::kid' "$W1"
 STUB_HOSTS2=1 XSTORE_PAR=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts read one at a time, the child on the second: found" 3 'remote-2:r1::kid' "$W1"

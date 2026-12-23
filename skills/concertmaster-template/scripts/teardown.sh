@@ -566,7 +566,8 @@ xstore_scan() {
           elif $n != "" and ($c.parent.installationId | txt | not) then error("the parent has no text installationId")
           elif $c.parent.instanceId == $i and ($n == "" or $c.parent.installationId == $n) then (.worktreeId | if txt then . else "unknown-id" end)
           else empty end' 2>/dev/null)" || return 2
-      if [ -n "$kids" ]; then printf '%s\n' "$kids" > "$d/$i.kids"; else : > "$d/$i.kids"; fi
+      # the scan's own temp files are part of the answer: a write that fails (a full disk) is unknown, never "no children"
+      { if [ -n "$kids" ]; then printf '%s\n' "$kids"; fi; } > "$d/$i.kids" || return 2
       continue
     fi
     # no row carries the field: its top-level rows go through worktree show, counted now, called only if all hosts fit under the limit
@@ -583,9 +584,10 @@ xstore_scan() {
     if [ -e "$d/$i.kids" ]; then
       while IFS= read -r wid; do
         [ -z "$wid" ] || printf '%s:%s\n' "$h" "$wid"
-      done < "$d/$i.kids"
+      done < "$d/$i.kids" || return 2
       continue
     fi
+    [ -r "$d/$i.cand" ] || return 2
     cm_cli_host_into hs "$h" || return 2
     while IFS= read -r wid; do
       [ -n "$wid" ] || continue
@@ -596,7 +598,7 @@ xstore_scan() {
         '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1; then
         printf '%s:%s\n' "$h" "$wid"
       fi
-    done < "$d/$i.cand"
+    done < "$d/$i.cand" || return 2
   done
   return 0
 }
