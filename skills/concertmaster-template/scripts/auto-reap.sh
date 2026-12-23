@@ -723,6 +723,7 @@ lane() { # <json>
       blk teardown "the teardown dry run refused with no reason it could name"; return
     fi
     [ "$closed" = 0 ] || { blk session-busy "a session is still open after it was closed"; return; }
+    [ "$(left)" -gt 0 ] || { row "DEFERRED $name $host the ${BUDGET}s deadline is used up before the session close; next run"; return; }
     # the handle teardown refused on is the only one that may be closed: no handle named (a bare "live agent" refusal) means Plugly says working
     told="$(printf '%s\n' "$sess" | sed -n "s/.*terminal \([^ ]*\) runs agent.*/\1/p" | sort -u)"
     if grep -q 'live agent in worktree' <<<"$sess"; then blk session-busy "Plugly says a live agent is working in this lane (working, waiting, permission or blocked); not closed"; return; fi
@@ -878,6 +879,8 @@ if [ "$VERDICTS" = 0 ]; then
   # shellcheck disable=SC2016  # jq program
   FRESH=' def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60); '
   RC_REPEAT=0; : > "$TMP/keys.tsv"
+  # the time AFTER the host workers ran: progress a lane wrote late in a long run is not "in the future" (NOW_S is the start of the run)
+  REPEAT_NOW="$(now)"
   while IFS=$'\t' read -r k kind n h; do
     [ -n "$k" ] || continue
     ev=0

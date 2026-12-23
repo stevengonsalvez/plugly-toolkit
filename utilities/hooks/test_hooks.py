@@ -33,12 +33,14 @@ HOOKS_DIR = Path(__file__).parent
 UTILS_DIR = HOOKS_DIR / "utils"
 sys.path.insert(0, str(HOOKS_DIR))
 
+from pre_compact import HANDOVER_INSTRUCTIONS  # noqa: E402
+
 
 class TestPreCompactHook:
-    """Test pre_compact.py hook triggers /handover command."""
+    """Test pre_compact.py hook prints plain-text handover instructions."""
     
-    def test_pre_compact_triggers_handover_command(self):
-        """Test that pre_compact hook triggers /handover command when --handover flag is used."""
+    def test_pre_compact_handover_prints_plain_text_instructions(self):
+        """Test that pre_compact hook prints summary instructions when --handover flag is used."""
         # Arrange
         hook_path = Path(__file__).parent / "pre_compact.py"
         test_input = {
@@ -57,10 +59,11 @@ class TestPreCompactHook:
         capture_output=True
         )
         
-        # Assert - Should trigger handover command via JSON output
+        # Assert - PreCompact stdout is plain-text summary instructions, no JSON envelope
         assert result.returncode == 0
-        assert "hookSpecificOutput" in result.stdout
-        assert "handover" in result.stdout.lower()
+        assert "hookSpecificOutput" not in result.stdout
+        assert not result.stdout.lstrip().startswith("{")
+        assert "next step" in result.stdout.lower()
     
     def test_pre_compact_without_handover_flag_works_normally(self):
         """Test that pre_compact hook works normally without --handover flag."""
@@ -83,7 +86,7 @@ class TestPreCompactHook:
         
         # Assert - Should work normally without handover
         assert result.returncode == 0
-        assert "/handover" not in result.stdout
+        assert result.stdout == ""
 
 
 class TestSessionStartHook:
@@ -456,25 +459,6 @@ def run_concurrent_appenders(log, max_bytes):
         assert proc.returncode == 0, err
 
 
-CONVERTER = """
-import sys, time
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from utils.bounded_event_log import stream_jsonl_to_array
-src, dst, start = sys.argv[2], sys.argv[3], Path(sys.argv[4])
-while not start.exists():
-    time.sleep(0.001)
-for _ in range(20):
-    stream_jsonl_to_array(src, dst)
-"""
-
-
-def write_numbered_transcript(path, who, count):
-    records = [{"who": who, "n": n, "pad": "y" * 40} for n in range(count)]
-    path.write_text("".join(json.dumps(r) + "\n" for r in records))
-    return records
-
-
 class TestBoundedEventLog:
     """Hook logs are append-only, size-capped JSONL; transcripts are never loaded whole."""
 
@@ -652,16 +636,64 @@ class TestHookLoggingBehaviour:
         assert read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl") == [payload]
         backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
         assert [b.read_text() for b in backups] == [transcript.read_text()]
-        assert "backed up" in result.stdout
+        # --verbose status goes to stderr; stdout would be fed to the summary as instructions
+        assert "backed up" in result.stderr
+        assert result.stdout == ""
 
-    def test_pre_compact_appends_across_runs_and_handover_still_emits_context(self, tmp_path):
+    def test_pre_compact_handover_and_backup_work_together(self, tmp_path):
+        transcript = tmp_path / "sess.jsonl"
+        transcript.write_text('{"a":1}\n')
+        payload = {"session_id": "s1", "transcript_path": str(transcript), "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover", "--backup", "--verbose")
+
+        assert result.returncode == 0
+        backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
+        assert [b.read_text() for b in backups] == [transcript.read_text()]
+        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
+        assert "backed up" in result.stderr
+        assert "backed up" not in result.stdout
+
+    @pytest.mark.parametrize("flag", ["--back", "--h", "--handover=1", "--bogus"])
+    def test_pre_compact_inexact_flag_exits_zero_and_does_nothing(self, tmp_path, flag):
+        transcript = tmp_path / "sess.jsonl"
+        transcript.write_text('{"a":1}\n')
+        payload = {"session_id": "s1", "transcript_path": str(transcript), "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, flag)
+
+        assert result.returncode == 0  # a non-zero exit would block compaction
+        assert result.stdout == ""
+        assert not (tmp_path / "work" / "logs" / "transcript_backups").exists()
+
+    def test_pre_compact_unknown_flag_next_to_exact_flag_still_works(self, tmp_path):
+        payload = {"session_id": "s1", "transcript_path": "", "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover", "--bogus")
+
+        assert result.returncode == 0
+        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
+
+    def test_pre_compact_logging_failure_still_prints_instructions(self, tmp_path):
+        work = tmp_path / "work"
+        work.mkdir()
+        (work / "logs").write_text("a file where the log directory should be")
+        payload = {"session_id": "s1", "transcript_path": "", "trigger": "auto"}
+
+        result = run_hook("pre_compact.py", tmp_path, payload, "--handover")
+
+        assert result.returncode == 0
+        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
+
+    def test_pre_compact_appends_across_runs_and_handover_prints_plain_instructions(self, tmp_path):
         payload = {"session_id": "s1", "transcript_path": "", "trigger": "manual"}
 
         first = run_hook("pre_compact.py", tmp_path, payload, "--handover")
         second = run_hook("pre_compact.py", tmp_path, payload)
 
         assert first.returncode == second.returncode == 0
-        assert json.loads(first.stdout)["hookSpecificOutput"]["hookEventName"] == "PreCompact"
+        assert first.stdout.strip() == HANDOVER_INSTRUCTIONS
+        assert second.stdout == ""
         assert len(read_jsonl(tmp_path / "work" / "logs" / "pre_compact.jsonl")) == 2
 
     def test_session_start_logs_event_and_reports_git_status(self, tmp_path):
@@ -742,118 +774,12 @@ class TestHookLoggingBehaviour:
         assert exit_info.value.code == 2
 
 
-TRANSCRIPT_RECORDS = [
-    {"type": "user", "text": "h\u00e9llo \u2603 \"quoted\"\nnewline"},
-    {"nested": {"a": [1, 2, {"b": None}], "empty": {}, "list": []}},
-    5,
-    "plain string",
-    {"big": "x" * (2 * 1024 * 1024)},
-    {"last": True},
-]
-
-
-def write_messy_transcript(path):
-    """Valid records interleaved with blank, malformed and non-UTF-8 lines, ending in a partial line."""
-    lines = [
-        json.dumps(TRANSCRIPT_RECORDS[0]).encode(),
-        b"",
-        b"not json {",
-        json.dumps(TRANSCRIPT_RECORDS[1]).encode(),
-        b"\xff\xfe\xfa",
-        b"   " + json.dumps(TRANSCRIPT_RECORDS[2]).encode() + b"  ",
-        json.dumps(TRANSCRIPT_RECORDS[3]).encode(),
-        json.dumps(TRANSCRIPT_RECORDS[4]).encode(),
-        json.dumps(TRANSCRIPT_RECORDS[5]).encode(),
-    ]
-    path.write_bytes(b"\n".join(lines) + b'\n{"partial": ')
-
-
-class TestChatArrayConversion:
-    """--chat output stays the chat.json array it always was, written with bounded memory."""
-
-    def test_output_equals_json_dump_of_the_valid_records(self, tmp_path):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        src = tmp_path / "t.jsonl"
-        write_messy_transcript(src)
-        stream_jsonl_to_array(src, tmp_path / "logs" / "chat.json")
-
-        assert (tmp_path / "logs" / "chat.json").read_text() == json.dumps(TRANSCRIPT_RECORDS, indent=2)
-        assert [p.name for p in (tmp_path / "logs").iterdir()] == ["chat.json"]
-
-    @pytest.mark.parametrize("content", [b"", b"\n\n", b'{"partial": '])
-    def test_transcript_without_valid_records_gives_empty_array(self, tmp_path, content):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        src = tmp_path / "t.jsonl"
-        src.write_bytes(content)
-        stream_jsonl_to_array(src, tmp_path / "chat.json")
-
-        assert (tmp_path / "chat.json").read_text() == json.dumps([], indent=2)
-
-    def test_failed_conversion_keeps_previous_output_and_leaves_no_temp(self, tmp_path):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        dst = tmp_path / "chat.json"
-        dst.write_text("previous")
-        with pytest.raises(FileNotFoundError):
-            stream_jsonl_to_array(tmp_path / "missing.jsonl", dst)
-
-        assert dst.read_text() == "previous"
-        assert [p.name for p in tmp_path.iterdir()] == ["chat.json"]
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
-    def test_preplaced_symlink_at_the_old_temp_name_is_not_followed(self, tmp_path):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        victim = tmp_path / "victim.txt"
-        victim.write_text("precious")
-        (tmp_path / "chat.json.tmp").symlink_to(victim)
-        src = tmp_path / "t.jsonl"
-        src.write_text('{"a": 1}\n')
-        stream_jsonl_to_array(src, tmp_path / "chat.json")
-
-        assert victim.read_text() == "precious"
-        assert json.loads((tmp_path / "chat.json").read_text()) == [{"a": 1}]
-
-    def test_concurrent_conversions_publish_one_complete_output(self, tmp_path):
-        records = {who: write_numbered_transcript(tmp_path / f"{who}.jsonl", who, 4000) for who in ("a", "b")}
-        dst = tmp_path / "out" / "chat.json"
-        start = tmp_path / "start"
-        procs = [
-            subprocess.Popen(
-                [sys.executable, "-c", CONVERTER, str(HOOKS_DIR), str(tmp_path / f"{who}.jsonl"), str(dst), str(start)],
-                stderr=subprocess.PIPE, text=True,
-            )
-            for who in ("a", "b")
-        ]
-        start.write_text("go")
-        for proc in procs:
-            _, err = proc.communicate(timeout=120)
-            assert proc.returncode == 0, err
-
-        assert dst.read_text() in {json.dumps(r, indent=2) for r in records.values()}
-        assert [p.name for p in dst.parent.iterdir()] == ["chat.json"]
-
-    def test_conversion_never_holds_more_than_a_record_in_memory(self, tmp_path):
-        import tracemalloc
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        src = tmp_path / "t.jsonl"
-        write_transcript(src, 16)
-        tracemalloc.start()
-        try:
-            stream_jsonl_to_array(src, tmp_path / "chat.json")
-            _, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-
-        # A whole-file read() of this 16 MiB transcript alone exceeds the bound.
-        assert peak < 4 * 1024 * 1024
-        assert (tmp_path / "chat.json").stat().st_size > 16 * 1024 * 1024
+class TestChatFlagIsInert:
+    """--chat is still accepted (installed settings pass it) but no hook copies the transcript."""
 
     @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
-    def test_chat_flag_writes_chat_json_with_bounded_memory(self, tmp_path, hook):
+    def test_chat_flag_is_accepted_and_copies_nothing(self, tmp_path, hook):
+        """--chat stays accepted (installed settings pass it) but the transcript is not copied: it is already on disk as jsonl."""
         work = tmp_path / "work"
         work.mkdir()
         transcript = tmp_path / "t.jsonl"
@@ -862,15 +788,129 @@ class TestChatArrayConversion:
 
         code, peak_kb = run_hook_peak_rss_kb(hook, work, payload, "--chat")
 
-        chat = work / "logs" / "chat.json"
+        log = work / "logs" / hook.replace(".py", ".jsonl")
         assert code == 0
-        assert not (work / "logs" / "chat.jsonl").exists()
-        with open(chat, "rb") as f:
-            assert f.read(6) == b"[\n  {\n"
-            f.seek(-5, os.SEEK_END)
-            assert f.read() == b"  }\n]"[-5:]
-        # json.loads of this 40 MB transcript peaks above 200 MB; streaming stays near interpreter baseline.
+        assert not (work / "logs" / "chat.json").exists()
+        assert [json.loads(line)["session_id"] for line in log.read_text().splitlines()] == ["s"]
         assert_rss_bounded(peak_kb)
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_chat_flag_never_opens_the_transcript_for_a_copy(self, tmp_path, monkeypatch, hook):
+        import builtins
+
+        work = tmp_path / "work"
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        write_transcript(transcript, 1)
+        mod = load_module("chat_inert_" + hook[:-3], HOOKS_DIR / hook)
+        # the todo summary reads the transcript for the turn-end message: take it out so any other open of it is a copy
+        monkeypatch.setattr(mod, "extract_latest_todo_snapshot", lambda path: None)
+        for name in ("announce_completion", "announce_subagent_completion"):
+            if hasattr(mod, name):
+                monkeypatch.setattr(mod, name, lambda message: None)
+        opened = []
+        real_open = builtins.open
+
+        def spy_open(file, *args, **kwargs):
+            opened.append(str(file))
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", spy_open)
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [hook, "--chat"])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s", "transcript_path": str(transcript)})))
+
+        with pytest.raises(SystemExit) as exit_info:
+            mod.main()
+
+        assert exit_info.value.code == 0
+        assert str(transcript) not in opened
+        assert not (work / "logs" / "chat.json").exists()
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_speech_off_never_opens_the_transcript(self, tmp_path, monkeypatch, hook):
+        """The spoken message reads the transcript backwards to the last TodoWrite (all of it when there is none): with speech off it is not built."""
+        import builtins
+
+        home, work = tmp_path / "home", tmp_path / "work"
+        (home / ".claude").mkdir(parents=True)
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        write_transcript(transcript, 1)
+        mod = load_module("speech_off_" + hook[:-3], HOOKS_DIR / hook)
+        opened = []
+        real_open = builtins.open
+
+        def spy_open(file, *args, **kwargs):
+            opened.append(str(file))
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", spy_open)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [hook])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s", "transcript_path": str(transcript)})))
+
+        with pytest.raises(SystemExit) as exit_info:
+            mod.main()
+
+        assert exit_info.value.code == 0
+        assert str(transcript) not in opened
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a fifo blocks any open of it; Windows has none")
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_speech_off_hook_ends_without_touching_a_transcript_that_blocks_on_open(self, tmp_path, hook):
+        home, work = tmp_path / "home", tmp_path / "work"
+        home.mkdir()
+        work.mkdir()
+        fifo = tmp_path / "t.fifo"
+        os.mkfifo(fifo)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE", "TTS"))}
+        env["HOME"] = str(home)
+
+        try:
+            done = subprocess.run(
+                [sys.executable, str(HOOKS_DIR / hook)],
+                input=json.dumps({"session_id": "s", "transcript_path": str(fifo)}), text=True,
+                capture_output=True, cwd=work, env=env, timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail("the hook opened the transcript with speech off")
+
+        assert done.returncode == 0
+
+    @pytest.mark.parametrize("hook, expected", [
+        ("stop.py", "work complete. 1 pending, 1 in progress"),
+        ("subagent_stop.py", "reviewer complete in work. 1 pending, 1 in progress"),
+    ])
+    def test_speech_on_message_is_unchanged(self, tmp_path, monkeypatch, hook, expected):
+        home, work = tmp_path / "home", tmp_path / "work"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / ".tts-on").write_text("")
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        transcript.write_text(json.dumps({
+            "type": "assistant",
+            "message": {"content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": [
+                {"content": "a", "status": "completed"},
+                {"content": "b", "status": "in_progress"},
+                {"content": "c", "status": "pending"},
+            ]}}]},
+        }) + "\n")
+        mod = load_module("speech_on_" + hook[:-3], HOOKS_DIR / hook)
+        said = []
+        monkeypatch.setattr(mod, "announce_completion" if hook == "stop.py" else "announce_subagent_completion", said.append)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [hook])
+        payload = {"session_id": "s", "transcript_path": str(transcript), "cwd": str(work), "agent_type": "reviewer"}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+
+        with pytest.raises(SystemExit) as exit_info:
+            mod.main()
+
+        assert exit_info.value.code == 0
+        assert said == [expected]
 
     @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
     def test_without_chat_flag_no_transcript_copy_is_written(self, tmp_path, hook):
