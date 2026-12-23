@@ -184,7 +184,7 @@ echo "== lead mode: standing, self, flags"
 run "standing lane (sweeper name) refused even when listed"   3 'standing lane' "$SW" --owner lane-a
 lists $'cm:running\ncm:child kid-1'
 OUT="$(STUB_PATH="/elsewhere/kid-1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'more than one worktree'; then ok "a git-only target whose name a tracked worktree carries is ambiguous"; else bad "target not counted in ambiguity" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'more than one worktree' <<<"$OUT"; then ok "a git-only target whose name a tracked worktree carries is ambiguous"; else bad "target not counted in ambiguity" "$OUT"; fi
 FR="$(mkwt kid-other-repo)"
 # linked worktrees share one origin, so the foreign URL is set for this case only and restored right after
 ORIG_URL="$(git -C "$M" remote get-url origin)"
@@ -198,7 +198,7 @@ for _ln in release-sweeper-host-a feature-lead-x epic-abc; do
   LS="$(mkwt "$_ln")"
   lists $'cm:running\ncm:child '"$_ln"
   OUT="$(STUB_PATH="$LS" STUB_NAME="$_ln" "$TD" local "$LS" --owner lane-a 2>&1)"; rc=$?
-  if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'lane-shaped name'; then ok "lead mode refuses the lane-shaped name $_ln"; else bad "lane-shaped $_ln not refused" "$OUT"; fi
+  if [ "$rc" = 3 ] && grep -q 'lane-shaped name' <<<"$OUT"; then ok "lead mode refuses the lane-shaped name $_ln"; else bad "lane-shaped $_ln not refused" "$OUT"; fi
 done
 for _ln in sweep-101 research-cost-model; do
   LS="$(mkwt "$_ln")"
@@ -210,14 +210,14 @@ DW="$(mkwt demo-weird-name)"
 { cat "$HERE/fixtures/config.test.yaml"; printf 'ownership:\n  leads:\n    demo-weird-name: demo-lane\n'; } > "$ROOT/config-leads.yaml"
 lists $'cm:running\ncm:child demo-weird-name'
 OUT="$(CM_CONFIG="$ROOT/config-leads.yaml" STUB_PATH="$DW" STUB_NAME=demo-weird-name "$TD" local "$DW" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'ownership lead'; then ok "a configured ownership lead with an unshaped name is refused"; else bad "ownership lead not protected" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'ownership lead' <<<"$OUT"; then ok "a configured ownership lead with an unshaped name is refused"; else bad "ownership lead not protected" "$OUT"; fi
 { cat "$HERE/fixtures/config.test.yaml"; printf 'lanes:\n  - { name: triage, standing: true }\nownership:\n  leads:\n    demo-weird-name: demo-lane\n'; } > "$ROOT/config-both.yaml"
 TR="$(mkwt triage)"
 lists $'cm:running\ncm:child triage\ncm:child demo-weird-name'
 OUT="$(CM_CONFIG="$ROOT/config-both.yaml" STUB_PATH="$TR" STUB_NAME=triage "$TD" local "$TR" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'configured lane'; then ok "the last configured lane name is still protected beside ownership leads"; else bad "lane name lost beside the leads" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'configured lane' <<<"$OUT"; then ok "the last configured lane name is still protected beside ownership leads"; else bad "lane name lost beside the leads" "$OUT"; fi
 OUT="$(CM_CONFIG="$ROOT/config-both.yaml" STUB_PATH="$DW" STUB_NAME=demo-weird-name "$TD" local "$DW" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'ownership lead'; then ok "the first ownership lead is still protected beside lanes"; else bad "lead name lost beside the lanes" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'ownership lead' <<<"$OUT"; then ok "the first ownership lead is still protected beside lanes"; else bad "lead name lost beside the lanes" "$OUT"; fi
 OUT="$(STUB_PATH="$DW" STUB_NAME=demo-weird-name "$TD" local "$DW" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 0 ]; then ok "the same name is an ordinary child when no config lists it"; else bad "ordinary child refused" "$OUT"; fi
 lists $'cm:running\ncm:child kid-1'
@@ -237,23 +237,23 @@ run "clean child: plan ok again"                              0 'dry-run: nothin
 printf 'local\n' > "$K2/unpushed.txt"; git -C "$K2" add unpushed.txt; git -C "$K2" commit -qm local --no-gpg-sign
 run "unpushed commit refused"                                 3 'REFUSED' "$K2" --owner lane-a
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 STUB_COMMENT=$'cm:running\ncm:followup keep-me owner=owner-b keep this' "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q "open follow-up(s) in the child's comment"; then ok "open follow-up in the child's comment refused"; else bad "follow-up gate" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q "open follow-up(s) in the child's comment" <<<"$OUT"; then ok "open follow-up in the child's comment refused"; else bad "follow-up gate" "$OUT"; fi
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 STUB_COMMENT=$'cm:running\ncm:followup keep-me owner=owner-b keep this\ncm:followup-done keep-me' "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 0 ]; then ok "a follow-up closed in the same comment passes"; else bad "closed follow-up refused" "$OUT"; fi
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 STUB_COMMENT=$'cm:done parent work finished\ncm:child grandchild' "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q "declares its own children (grandchild)"; then ok "a child that declares its own cm:child is refused"; else bad "descendant gate (cm:child)" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q "declares its own children (grandchild)" <<<"$OUT"; then ok "a child that declares its own cm:child is refused"; else bad "descendant gate (cm:child)" "$OUT"; fi
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 STUB_COMMENT=$'cm:done x\nWORKERS I OWN: gk-1, gk-2' "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q "declares its own children (gk-1, gk-2)"; then ok "a child with a WORKERS I OWN list is refused"; else bad "descendant gate (WORKERS I OWN)" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q "declares its own children (gk-1, gk-2)" <<<"$OUT"; then ok "a child with a WORKERS I OWN list is refused"; else bad "descendant gate (WORKERS I OWN)" "$OUT"; fi
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 STUB_COMMENT=$'cm:done x\nWORKERS I OWN: none' "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 0 ]; then ok "WORKERS I OWN: none does not block"; else bad "WORKERS I OWN none refused" "$OUT"; fi
 
 echo "== lead mode: host unreachable"
 OUT="$(STUB_LIST_FAIL=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'unreachable or its worktree list unreadable'; then ok "lead's worktree list fails: refused"; else bad "owner list failure" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'unreachable or its worktree list unreadable' <<<"$OUT"; then ok "lead's worktree list fails: refused"; else bad "owner list failure" "$OUT"; fi
 OUT="$(STUB_ENV_DOWN=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a --owner-host host-b 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'owner host host-b unreachable'; then ok "--owner-host down: refused"; else bad "owner host down" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'owner host host-b unreachable' <<<"$OUT"; then ok "--owner-host down: refused"; else bad "owner host down" "$OUT"; fi
 OUT="$(STUB_PS_FAIL=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'unreachable'; then ok "child's Plugly host down: refused"; else bad "child host down" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'unreachable' <<<"$OUT"; then ok "child's Plugly host down: refused"; else bad "child host down" "$OUT"; fi
 lists $'cm:running\ncm:child kid-1@local'
 echo '{"result":{"worktrees":[]}}' > "$ROOT/empty.json"
 STUB_HOSTS=host-b STUB_LIST_LOCAL="$ROOT/empty.json" run "--owner-host given and reachable: listed child ok" 0 'listed in the comment of lane-a on host-b' "$K1" --owner lane-a --owner-host host-b
@@ -278,23 +278,23 @@ run "two worktrees named kid-1 on the lead host: ambiguous"    3 'more than one 
 lists $'cm:running\ncm:child kid-1'
 # the child's own host: two worktrees named kid-1 there (STUB_PS_TWO adds a second row to the ps answer)
 OUT="$(STUB_PS_TWO=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'more than one worktree on local'; then ok "two kid-1 on the child's host: ambiguous, refused"; else bad "child host ambiguity" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'more than one worktree on local' <<<"$OUT"; then ok "two kid-1 on the child's host: ambiguous, refused"; else bad "child host ambiguity" "$OUT"; fi
 
 OUT="$(STUB_PS_CUT=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census truncated and this worktree'; then ok "truncated child census with no row: refused, comment unknown"; else bad "truncated census accepted" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census truncated and this worktree' <<<"$OUT"; then ok "truncated child census with no row: refused, comment unknown"; else bad "truncated census accepted" "$OUT"; fi
 
 echo "== lead mode: only this project's leads prove ownership; cut-off lists prove nothing"
 jq -cn --arg k "$K1" '{result:{worktrees:[{path:"/lead/other-proj",displayName:"lane-f",repoName:"other-proj",comment:"cm:running\ncm:child kid-1"}]}}' > "$LIST"
 OUT="$(CM_PLUGLY_REPO=acme-app STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-f 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'not found, or not unique'; then ok "a lead of another repo does not prove ownership"; else bad "foreign lead accepted" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'not found, or not unique' <<<"$OUT"; then ok "a lead of another repo does not prove ownership"; else bad "foreign lead accepted" "$OUT"; fi
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-f 2>&1)"; rc=$?
 if [ "$rc" = 0 ]; then ok "no configured repo: the list is not filtered (unchanged)"; else bad "unfiltered list refused" "$OUT"; fi
 jq -cn '{result:{truncated:true,totalCount:900,worktrees:[{path:"/lead/lane-a",displayName:"lane-a",comment:"cm:running\ncm:child kid-1"}]}}' > "$LIST"
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'worktree list on local was truncated'; then ok "truncated owner list: refused"; else bad "truncated owner list accepted" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'worktree list on local was truncated' <<<"$OUT"; then ok "truncated owner list: refused"; else bad "truncated owner list accepted" "$OUT"; fi
 lists $'cm:running\ncm:child kid-1'
 OUT="$(STUB_PS_TRUNC_WITH_ROW=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census on local was truncated'; then ok "truncated child census that includes the row: refused"; else bad "truncated census with row accepted" "$OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census on local was truncated' <<<"$OUT"; then ok "truncated child census that includes the row: refused"; else bad "truncated census with row accepted" "$OUT"; fi
 
 echo "== lead mode on a remote child: the configured hostname is expected, no ledger"
 cat > "$ROOT/bin/ssh" <<'S'
@@ -308,23 +308,23 @@ SHORT="$(hostname -s)"
 { cat "$HERE/fixtures/config.test.yaml"; printf 'hosts:\n  per_host:\n    host-b: { role: general, maxWorkers: 2, hostname: %s }\n' "$SHORT"; } > "$ROOT/config-host.yaml"
 lists $'cm:running\ncm:child kid-1@host-b'
 OUT="$(CM_CONFIG="$ROOT/config-host.yaml" CM_SSH_TARGET=fleet-box STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" host-b "$K1" --owner lane-a 2>&1)"
-if printf '%s' "$OUT" | grep -q "ssh .*fleet-box is $SHORT"; then ok "configured hosts.per_host hostname satisfies the ssh identity check in lead mode"; else bad "config hostname ignored in lead mode" "$OUT"; fi
+if grep -q "ssh .*fleet-box is $SHORT" <<<"$OUT"; then ok "configured hosts.per_host hostname satisfies the ssh identity check in lead mode"; else bad "config hostname ignored in lead mode" "$OUT"; fi
 OUT="$(CM_SSH_TARGET=fleet-box STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" host-b "$K1" --owner lane-a 2>&1)"
-if printf '%s' "$OUT" | grep -q "ssh target is not host host-b"; then ok "no configured hostname: the host alias is still expected"; else bad "alias fallback lost" "$OUT"; fi
+if grep -q "ssh target is not host host-b" <<<"$OUT"; then ok "no configured hostname: the host alias is still expected"; else bad "alias fallback lost" "$OUT"; fi
 # A child on ANOTHER host must be listed as name@host: a bare name only matches a child on the lead's own host.
 remote_owner() { CM_CONFIG="$ROOT/config-host.yaml" CM_SSH_TARGET="fleet-box" STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" host-b "$K1" --owner lane-a 2>&1; }
 lists $'cm:running\ncm:child kid-1'
 OUT="$(remote_owner)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'not listed in the comment of'; then ok "remote child listed by bare name: refused as not listed"; else bad "remote child bare name accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'not listed in the comment of' <<<"$OUT"; then ok "remote child listed by bare name: refused as not listed"; else bad "remote child bare name accepted" "rc=$rc $OUT"; fi
 lists $'cm:running\nWORKERS I OWN: kid-1 (x)'
 OUT="$(remote_owner)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'not listed in the comment of'; then ok "remote child in WORKERS I OWN by bare name: refused as not listed"; else bad "remote child bare WORKERS I OWN accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'not listed in the comment of' <<<"$OUT"; then ok "remote child in WORKERS I OWN by bare name: refused as not listed"; else bad "remote child bare WORKERS I OWN accepted" "rc=$rc $OUT"; fi
 lists $'cm:running\ncm:child kid-1@host-b'
 OUT="$(remote_owner)"; rc=$?
-if printf '%s' "$OUT" | grep -q 'listed in the comment of lane-a' && ! printf '%s' "$OUT" | grep -q 'not listed'; then ok "remote child listed as name@host: accepted"; else bad "remote child name@host refused" "rc=$rc $OUT"; fi
+if grep -q 'listed in the comment of lane-a' <<<"$OUT" && ! grep -q 'not listed' <<<"$OUT"; then ok "remote child listed as name@host: accepted"; else bad "remote child name@host refused" "rc=$rc $OUT"; fi
 lists $'cm:running\nWORKERS I OWN: kid-1@host-b (x)'
 OUT="$(remote_owner)"; rc=$?
-if printf '%s' "$OUT" | grep -q 'listed in the comment of lane-a' && ! printf '%s' "$OUT" | grep -q 'not listed'; then ok "remote child in WORKERS I OWN as name@host: accepted"; else bad "remote child WORKERS I OWN name@host refused" "rc=$rc $OUT"; fi
+if grep -q 'listed in the comment of lane-a' <<<"$OUT" && ! grep -q 'not listed' <<<"$OUT"; then ok "remote child in WORKERS I OWN as name@host: accepted"; else bad "remote child WORKERS I OWN name@host refused" "rc=$rc $OUT"; fi
 rm -f -- "$ROOT/bin/ssh"
 lists $'cm:running\ncm:child kid-1'
 
@@ -372,35 +372,35 @@ rv "the same child name claimed by a lead on the other host: refuses" 3 'RIVAL' 
 echo "-- incomplete census refuses"
 envlist 'cm:running'
 OUT="$(STUB_HOSTS=host-b STUB_ENV_DOWN=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'UNKNOWN: the census of all hosts is incomplete'; then ok "a host that is offline: refused, not read as empty"; else bad "offline host accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'UNKNOWN: the census of all hosts is incomplete' <<<"$OUT"; then ok "a host that is offline: refused, not read as empty"; else bad "offline host accepted" "rc=$rc $OUT"; fi
 OUT="$(STUB_HOSTS=host-b STUB_ENV_GARBAGE=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete'; then ok "a host that answers garbage: refused"; else bad "malformed host accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census of all hosts is incomplete' <<<"$OUT"; then ok "a host that answers garbage: refused"; else bad "malformed host accepted" "rc=$rc $OUT"; fi
 OUT="$(STUB_HOSTS=host-b STUB_ENV_TRUNC=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'truncated'; then ok "a host list cut off at the limit: refused"; else bad "truncated host accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'truncated' <<<"$OUT"; then ok "a host list cut off at the limit: refused"; else bad "truncated host accepted" "rc=$rc $OUT"; fi
 OUT="$(STUB_HOSTS=host-b STUB_HOSTS_FAIL=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'plugly host list failed'; then ok "the host list itself failing: refused"; else bad "host list failure accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'plugly host list failed' <<<"$OUT"; then ok "the host list itself failing: refused"; else bad "host list failure accepted" "rc=$rc $OUT"; fi
 echo "-- a host with no repo of this project (repo_not_found) is complete only when proven; the dry run of a child does not refuse because of it"
 envlist 'cm:running'
 # CM_PLUGLY_REPO=acme-app on each case below scopes every list to the project repo, as production does (config worktrees.plugly_repo)
 LOGNR="$ROOT/norepo.log"; : > "$LOGNR"
 OUT="$(CM_PLUGLY_REPO=acme-app STUB_LOG="$LOGNR" STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'census complete' && ! printf '%s' "$OUT" | grep -q 'incomplete' \
-   && grep -E -q -- '^repo list .*host-b' "$LOGNR" && grep -E -- '^worktree list .*host-b' "$LOGNR" | grep -q -v -- '--repo'; then ok "host-b has no repo (proven): census complete, the child's dry run is not refused"; else bad "repo_not_found host refused or not complete" "rc=$rc $OUT"; fi
+if [ "$rc" = 0 ] && grep -q 'census complete' <<<"$OUT" && ! grep -q 'incomplete' <<<"$OUT" \
+   && grep -E -q -- '^repo list .*host-b' "$LOGNR" && grep -E -- '^worktree list .*host-b' "$LOGNR" | grep -v -- '--repo' >/dev/null; then ok "host-b has no repo (proven): census complete, the child's dry run is not refused"; else bad "repo_not_found host refused or not complete" "rc=$rc $OUT"; fi
 jq -cn '{ok:true,result:{repos:[{id:"r9",displayName:"renamed-app",path:"/w/acme/main",kind:"git"}]}}' > "$ROOT/repos-match.json"
 OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_REPOS="$ROOT/repos-match.json" STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete' && printf '%s' "$OUT" | grep -q '/w/acme/main'; then ok "repo_not_found but the repo exists under another name: refused, reason names its path"; else bad "renamed repo not caught" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census of all hosts is incomplete' <<<"$OUT" && grep -q '/w/acme/main' <<<"$OUT"; then ok "repo_not_found but the repo exists under another name: refused, reason names its path"; else bad "renamed repo not caught" "rc=$rc $OUT"; fi
 jq -cn '{result:{worktrees:[{path:"/w/acme/lane-q",displayName:"lane-q",comment:"cm:running"}]}}' > "$ROOT/env-match.json"
 OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_LIST_ENV="$ROOT/env-match.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete' && printf '%s' "$OUT" | grep -q '/w/acme/lane-q'; then ok "repo_not_found but a worktree matches path_match: refused, reason names its path"; else bad "matching worktree not caught" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census of all hosts is incomplete' <<<"$OUT" && grep -q '/w/acme/lane-q' <<<"$OUT"; then ok "repo_not_found but a worktree matches path_match: refused, reason names its path"; else bad "matching worktree not caught" "rc=$rc $OUT"; fi
 OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_NOREPO=1 STUB_REPOS_FAIL=1 STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete'; then ok "repo_not_found and the repo list fails: refused (fail closed)"; else bad "failed repo list accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census of all hosts is incomplete' <<<"$OUT"; then ok "repo_not_found and the repo list fails: refused (fail closed)"; else bad "failed repo list accepted" "rc=$rc $OUT"; fi
 OUT="$(CM_PLUGLY_REPO=acme-app STUB_HOSTS=host-b STUB_ENV_ERRCODE=unauthorized STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'census of all hosts is incomplete'; then ok "a different error code (unauthorized) on a host: refused"; else bad "other error code accepted" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'census of all hosts is incomplete' <<<"$OUT"; then ok "a different error code (unauthorized) on a host: refused"; else bad "other error code accepted" "rc=$rc $OUT"; fi
 echo "-- no destructive call after a refusal; the scan repeats after the terminals are closed"
 OUT="$(STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && ! printf '%s' "$OUT" | grep -q 'repeats on the re-run'; then ok "no terminals to close: the plan does not promise a re-run scan"; else bad "plan promises a re-run with no terminals" "rc=$rc $OUT"; fi
+if [ "$rc" = 0 ] && ! grep -q 'repeats on the re-run' <<<"$OUT"; then ok "no terminals to close: the plan does not promise a re-run scan"; else bad "plan promises a re-run with no terminals" "rc=$rc $OUT"; fi
 OUT="$(STUB_TERMS=1 STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'repeats on the re-run'; then ok "terminals to close: the plan says the scan repeats after they close"; else bad "plan lacks the re-run scan note" "rc=$rc $OUT"; fi
+if [ "$rc" = 0 ] && grep -q 'repeats on the re-run' <<<"$OUT"; then ok "terminals to close: the plan says the scan repeats after they close"; else bad "plan lacks the re-run scan note" "rc=$rc $OUT"; fi
 envlist $'cm:running\ncm:child rv-1'
 LOG1="$ROOT/log-refused"
 OUT="$(STUB_LOG="$LOG1" STUB_PLUGLY_RM_MAIN="$M" STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_TERMS=1 STUB_PATH="$RV1" STUB_NAME=rv-1 "$TD" local "$RV1" --owner lane-a --apply 2>&1)"; rc=$?
@@ -409,7 +409,7 @@ envlist 'cm:running'
 printf '%s\n' '{"result":{"worktrees":[{"path":"/rival/lane-z","displayName":"lane-z","comment":"cm:running\ncm:child rv-2"}]}}' > "$ROOT/env-claim.json"
 LOG2="$ROOT/log-flip"
 OUT="$(STUB_LOG="$LOG2" STUB_CLOSED="$ROOT/closed-flip" STUB_FLIP_ENV_LIST="$ROOT/env-claim.json" STUB_PLUGLY_RM_MAIN="$M" STUB_HOSTS=host-b STUB_LIST_ENV="$ROOT/env.json" STUB_TERMS=1 STUB_PATH="$RV2" STUB_NAME=rv-2 "$TD" local "$RV2" --owner lane-a --apply 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && [ -d "$RV2" ] && printf '%s' "$OUT" | grep -q 'closed terminals' && printf '%s' "$OUT" | grep -q 'RIVAL: claimed by lane-z@host-b' \
+if [ "$rc" = 3 ] && [ -d "$RV2" ] && grep -q 'closed terminals' <<<"$OUT" && grep -q 'RIVAL: claimed by lane-z@host-b' <<<"$OUT" \
    && grep -q 'terminal close' "$LOG2" && ! grep -q 'worktree rm' "$LOG2"; then
   ok "a claim that appears while terminals close is caught by the re-run: nothing removed"
 else bad "rival after the self-exec not caught" "rc=$rc $OUT $(cat "$LOG2" 2>/dev/null)"; fi
@@ -482,7 +482,7 @@ STUB_COMMENT="$DGOOD" run "accepted: reported as no PR (detached) on the nopr li
 STUB_COMMENT="$DGOOD" run "accepted: reported as no PR (detached) in the plan"     0 'no PR (detached): not a merged-PR proof' "$DT1" --owner lane-a
 STUB_COMMENT="$DGOOD" STUB_GH=open run "an OPEN PR for the sha is never consulted (no branch to look up)" 0 'dry-run: nothing changed' "$DT1" --owner lane-a
 OUT="$(STUB_PATH="$DT1" STUB_NAME=dt-1 STUB_COMMENT="$DGOOD" "$TD" local "$DT1" --owner lane-a 2>&1)"
-if ! printf '%s' "$OUT" | grep -q 'MERGED'; then ok "a merged-PR lookup never counts as the proof for a detached HEAD"; else bad "detached HEAD reported a merged PR" "$OUT"; fi
+if ! grep -q 'MERGED' <<<"$OUT"; then ok "a merged-PR lookup never counts as the proof for a detached HEAD"; else bad "detached HEAD reported a merged PR" "$OUT"; fi
 # one refusal per rule, each on its own
 STUB_COMMENT=$'cm:done review finished' run "no cm:retire: refused"                  3 'detach-retire .*NO cm:retire request' "$DT2" --owner lane-a
 STUB_COMMENT=$'cm:done review finished' run "no cm:retire: the refusal says why"      3 "detached HEAD: needs the child's comment to start with 'cm:retire" "$DT2" --owner lane-a
@@ -543,7 +543,7 @@ lists $'cm:running\ncm:child dt-1\ncm:child dt-2\ncm:child dt-3\ncm:child dt-4\n
 STUB_COMMENT=$'cm:retire done\ncm:followup keep-me owner=owner-a keep this' run "detached: an open follow-up still refuses" 3 'open follow-up' "$DT11" --owner lane-a
 # a branch worktree is unchanged: no detach-* lines, no cm:retire needed
 OUT="$(STUB_PATH="$DTB" STUB_NAME=dt-branch STUB_COMMENT='cm:done x' "$TD" local "$DTB" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && ! printf '%s' "$OUT" | grep -q 'detach-'; then ok "a branch worktree is unchanged: merged PR, no cm:retire needed, no detach-* lines"; else bad "branch worktree changed" "rc=$rc $OUT"; fi
+if [ "$rc" = 0 ] && ! grep -q 'detach-' <<<"$OUT"; then ok "a branch worktree is unchanged: merged PR, no cm:retire needed, no detach-* lines"; else bad "branch worktree changed" "rc=$rc $OUT"; fi
 # apply
 LOG5="$ROOT/log-detached-refused"
 OUT="$(STUB_LOG="$LOG5" STUB_COMMENT='cm:done x' STUB_PLUGLY_RM_MAIN="$M" STUB_PATH="$DT12" STUB_NAME=dt-12 "$TD" local "$DT12" --owner lane-a --apply 2>&1)"; rc=$?
@@ -573,10 +573,10 @@ run "bd runtime store with --salvage: plan ok"                0 'excused' "$N4" 
 # an Error that is not about the schema (an external database refusing the connection) is unknown
 # store state, not an old schema: never excused on its own
 OUT="$(STUB_BD_ERR='Error: dial tcp 10.0.0.5:3306: connect: connection refused' STUB_PATH="$N5" STUB_NAME=fresh-5 "$TD" local "$N5" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'beads-unreadable-ok'; then ok "a connection error is not excused, the flag is named"; else bad "connection error was excused" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'beads-unreadable-ok' <<<"$OUT"; then ok "a connection error is not excused, the flag is named"; else bad "connection error was excused" "rc=$rc $OUT"; fi
 # a bd that fails with no Error line (a crash, a timeout) is not an old-schema store: not excused
 OUT="$(STUB_BD_ERR='' STUB_BD_FAIL=1 STUB_PATH="$N5" STUB_NAME=fresh-5 "$TD" local "$N5" --owner lane-a 2>&1)"; rc=$?
-if [ "$rc" = 3 ] && printf '%s' "$OUT" | grep -q 'beads source failed\|beads read failed'; then ok "a bd failure with no Error line is not excused"; else bad "bd failure was excused" "rc=$rc $OUT"; fi
+if [ "$rc" = 3 ] && grep -q 'beads source failed\|beads read failed' <<<"$OUT"; then ok "a bd failure with no Error line is not excused"; else bad "bd failure was excused" "rc=$rc $OUT"; fi
 echo "-- concertmaster mode keeps the open-bead check"
 mkdir -p "$CM_HOME"
 printf '{"workers":{"w-a":{"host":"local","path":"%s","standing":false,"beadsEpic":"t-ep1"},"w-b":{"host":"local","path":"%s","standing":false,"beadsEpic":"t-par4"}}}' "$N1" "$N5" > "$CM_HOME/ledger.json"
