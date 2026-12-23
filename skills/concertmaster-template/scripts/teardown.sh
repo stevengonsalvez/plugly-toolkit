@@ -1315,11 +1315,11 @@ def hn: if . == "this machine" then "local" else . end;
     | select(((.h // $oh) | hn) == $th)
     | .r | scan("(?:^|\\s)epic=([A-Za-z0-9._-]+)") | .[0] ] | unique[]'
 # ---- lead mode: cross-host rival-claim scan -----------------------------------
-# One lead's listing proves ownership only if no OTHER worktree, on ANY host, claims the same child name. The
+# One lead's listing proves ownership only if no OTHER worktree, on any host that is read, claims the same child name. The
 # claim reader is claims.jq, the one classify.jq uses (markers from config ownership.comment_markers plus the two
 # that lead mode itself reads, cm:child and "workers i own"; negation, comment boundaries, whole names only, never
-# substrings). Every worktree comment of the project on every host is read through cm_fleet_worktrees
-# (fleet-read.sh); the lead's own row and the child's row are skipped. The census must be COMPLETE: the host
+# substrings). Every worktree comment of the project on every host except those in health.ignore_hosts (gone for good,
+# skipped by cm_fleet_worktrees) is read through cm_fleet_worktrees (fleet-read.sh); the lead's own row and the child's row are skipped. The census must be COMPLETE: the host
 # list, every host's worktree list and the lead's row must all have been read, none cut off at the limit.
 # rival_scan sets RIVAL_MSG and returns 0 (no rival, census complete), 1 (a rival claims the name) or 2 (the
 # census is incomplete or unreadable, so absence of a rival proves nothing).
