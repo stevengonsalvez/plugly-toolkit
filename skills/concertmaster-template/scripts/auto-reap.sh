@@ -10,7 +10,8 @@
 # It runs scripts/lane-sweep.sh, takes the `reap` and `adopt` rows, and acts on each one, one lane at a time per PHYSICAL machine (a
 # host read under two names is one machine), machines in parallel, inside ONE deadline counted from launch (reap.budget_s, default
 # 480; a lane it did not reach is DEFERRED, an --apply is never started without time to finish it, then it is left to finish; every
-# read is cut at the time left, and no terminal is closed once none is left: that lane is DEFERRED):
+# read (a teardown run included) is cut at the time left and a lane the deadline cut off is DEFERRED, never a blocker; a terminal is
+# closed only with the full 60 s a close may take left):
 #   1. Only a lane whose PR is MERGED (classify, and the teardown dry run must say so) is removed. The teardown dry run decides; its
 #      gates include HEAD being the merged PR head or an ancestor of it, no live child, a clean and fully pushed tree, no open or
 #      unknown beads, no open follow-up. No PR, a closed one or an unknown one is a BLOCKED row (reports of a lane with no PR are not
@@ -24,6 +25,8 @@
 #      again right before the close), by exact handle, with its saved tab. A failed read, a missing lastOutputAt, a menu, a question, a
 #      background shell, task or agent (the pattern cutover-host.sh uses) or Plugly saying working, waiting, permission or blocked means
 #      busy. The lane comment is re-read right before the close and before the removal; keep, ask, blocked, needs or waiting-owner stops it.
+#      Known gap: Plugly has no combined check-and-close, so the pane is read directly right before the close and an agent can still start
+#      between that last read and the close (a Plugly close that refuses when the agent is not idle would remove it).
 #      Ignored files re-run teardown with --salvage. A SLOW host (the dry run took over reap.slow_s, 120, or timed out): the session is
 #      closed and the folder is kept for a later run.
 #   5. A lane closed on purpose is recorded asleep in the ledger (so status says asleep and no pass reopens it). When a host's Plugly does
@@ -201,19 +204,23 @@ ORCA="$(cm_cli)" || exit 2
 left() { echo $(( DEADLINE - $(now) )); }
 # read_cap: the timeout of one read, 60 s at most and never past the run's deadline; non-zero when no time is left
 read_cap() { local l; l=$(left); [ "$l" -gt 0 ] || return 1; [ "$l" -le 60 ] && echo "$l" || echo 60; }
-hrun() { # <host> <script> [args]: run a bash script on a host (local, or over ssh to cm_ssh_target, under a timeout)
+hrun() { # <host> <script> [args]: run a bash script on a host (local, or over ssh to cm_ssh_target), cut at the time left
   local h="$1" s="$2" t cap; shift 2
-  if [ "$h" = local ]; then bash -c "$s" _ "$@"; return; fi
+  if [ "$h" = local ]; then cap=$(read_cap) || return 124; cm_timeout "$cap" bash -c "$s" _ "$@"; return; fi
   t="$(cm_ssh_target "$h")"
   case "$t" in -*|*[[:space:]]*|'') return 255 ;; esac
   cap=$(read_cap) || return 124
   cm_timeout "$cap" ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
 }
-cli() { local h="$1" hs=() cap; shift; cm_cli_host_into hs "$h" || return 2; cap=$(read_cap) || return 124; cm_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
-td() { cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1; }
+cli() { local h="$1" hs=() cap; shift; cm_cli_host_into hs "$h" || return 2; cap="${CLI_T:-}"; [ -n "$cap" ] || cap=$(read_cap) || return 124; cm_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
+# td <secs> ...: a teardown run under a timeout; none is started with no time left (rc 124, as for a timeout)
+td() { [ "$1" -gt 0 ] || return 124; cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1; }
+CLOSE_T=60   # the timeout of one terminal close: a close is started only with all of it left, so it is never cut short
 row() { printf '%s\n' "$(clean "$*")"; }
 # a named blocker: the row, and the same words on the lane's ledger row (apply only)
 blk() { # <category> <reason>   (uses name, host, wid of the lane being judged)
+  # a read cut off by the deadline is no blocker: say the deadline ran out, write nothing on the ledger row, judge the lane next run
+  if [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out while this lane was judged ($1: $2); next run"; return 0; fi
   row "BLOCKED $name $host $1: $2"
   [ "$APPLY" = 1 ] && [ -n "${wid:-}" ] && cm_ledger_write 'if .workers[$id] then .workers[$id].reapBlocker = {category: $c, reason: $r, at: $t} else . end' \
     --arg id "$wid" --arg c "$1" --arg r "$(clean "$2" | cut -c1-160)" --arg t "$(iso "$(now)")" >/dev/null 2>&1
@@ -388,7 +395,8 @@ lane() { # <json>
 
   # the teardown dry run decides; every refusal is read, none is overridden
   for _ in 1 2 3 4; do
-    t0=$SECONDS; out="$(td "$(( $(left) > 30 ? $(left) : 30 ))" "$host" "$path" ${flags[@]+"${flags[@]}"})"; rc=$?; el=$((SECONDS - t0))
+    t0=$SECONDS; out="$(td "$(left)" "$host" "$path" ${flags[@]+"${flags[@]}"})"; rc=$?; el=$((SECONDS - t0))
+    if [ "$rc" = 124 ] && [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out during the teardown dry run; next run"; return; fi
     if [ "$rc" = 124 ] || [ "$el" -gt "$SLOW_S" ]; then slow=1; fi
     if [ "$rc" = 0 ]; then break; fi
     if [ "$rc" = 124 ]; then row "WAIT $name $host slow host: the teardown dry run timed out; folder kept"; return; fi
@@ -428,8 +436,8 @@ lane() { # <json>
     [ "$(printf '%s\n' "$handles" | cut -f1)" = "$told" ] && [ "$(printf '%s\n' "$handles" | cut -f2)" = idle ] || { blk session-busy "the terminal changed or is no longer idle right before the close; not closed"; return; }
     lane_status_ok "$host" "$path" || { blk session-busy "Plugly no longer says the lane is quiet; not closed"; return; }
     h="$told"
-    [ "$(left)" -gt 0 ] || { row "DEFERRED $name $host the ${BUDGET}s deadline is used up before the close, so no terminal is closed; next run"; return; }
-    cli "$host" terminal close --terminal "$h" --tab >/dev/null || { blk session-busy "terminal close $h --tab was not accepted"; return; }
+    [ "$(left)" -ge "$CLOSE_T" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left before the close, less than the ${CLOSE_T}s a close may take; no terminal is closed, next run"; return; }
+    CLI_T="$CLOSE_T" cli "$host" terminal close --terminal "$h" --tab >/dev/null || { blk session-busy "terminal close $h --tab was not accepted"; return; }
     row "CLOSED-SESSION $name $host $h with its saved tab"; closed=1; mark_asleep "$wid"
     if [ "$slow" = 1 ]; then row "WAIT $name $host slow host (${el}s): session closed, folder kept for a later run"; return; fi
     continue
@@ -475,7 +483,7 @@ lead() { # <host> <json>
   local host="$1" j="$2" id path epic out rc lines
   id="$(jq -r .id <<<"$j")"; path="$(jq -r .path <<<"$j")"; epic="$(jq -r .epic <<<"$j")"
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
-  out="$(td "$(( $(left) > 30 ? $(left) : 30 ))" "$host" "$path" --retire-check)"; rc=$?
+  out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
   [ "$rc" = 3 ] || return 0
   lines="$(printf '%s\n' "$out" | sed -n 's/^  - //p')"
   [ -n "$lines" ] && [ "$(printf '%s\n' "$lines" | grep -vc '^standing lane (')" = 0 ] \

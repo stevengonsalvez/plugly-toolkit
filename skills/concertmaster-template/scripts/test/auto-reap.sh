@@ -564,18 +564,18 @@ jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW - 600)))"'"' "$L" > "$ROOT/x" &&
 check "a SPAWN row of the lanes.<lane>.queue form whose lane statusAt is OLDER than the previous run: exit 5 (no progress)" "$RC" "5"
 jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW + 15)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 20)) run --apply
 check "a SPAWN row of the lanes.<lane>.queue form whose lane statusAt is newer than the previous run: exit 0" "$RC" "0"
-rm -f -- "$CM_HOME/auto-reap-seen.json"; mkdir "$CM_HOME/auto-reap-seen.json.new"
-run --apply
-check "the repeat state cannot be saved: the run fails" "$([ "$RC" != 0 ] && echo failed)" "failed"
-has "and says so" "$OUT" "repeat state could not be saved"
-rmdir "$CM_HOME/auto-reap-seen.json.new"
-
 jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW + 100000)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 30)) run --apply
 check "...but a statusAt far in the future (over a minute past now) is no progress: exit 5" "$RC" "5"
 reset; classify "$(item w-pr idle OPEN)"; ledger "$(worker w-pr w-pr "{\"statusAt\":\"$(iso $((NOW + 100000)))\"}")"
 printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
 run --apply
 check "a nudge row whose lane statusAt is far in the future is no progress: exit 5" "$RC" "5"
+rm -f -- "$CM_HOME/auto-reap-seen.json"; mkdir "$CM_HOME/auto-reap-seen.json.new"
+run --apply
+check "the repeat state cannot be saved: the run fails" "$([ "$RC" != 0 ] && echo failed)" "failed"
+has "and says so" "$OUT" "repeat state could not be saved"
+rmdir "$CM_HOME/auto-reap-seen.json.new"
+
 # =====================================================================================================================
 # /cm-status shows idle time and a reap verdict
 reset; classify "$(item w-ship done-merged MERGED local 195)" "$(item lead-a standing-idle "" local 20)" "$(item w-hold done-merged MERGED local 30)" "$(item w-nopr done-selfreported "" local 600)"
@@ -632,14 +632,40 @@ RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
 reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
 sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 3 > "$FAKE/td/w-open.sleep"
 AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 2 --health "$H"
-has "a lane whose dry run used up the deadline: the close is DEFERRED" "$(rowof DEFERRED w-open)" "before the session close"
+has "a lane whose dry run used up the deadline: DEFERRED (the run says the deadline ran out)" "$(rowof DEFERRED w-open)" "deadline ran out during the teardown dry run"
 check "and no terminal was closed after the deadline" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+# a close needs a FULL close timeout (60s) left, else it is deferred: a close that lands late must not be recorded as refused
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 20 --health "$H"
+has "less than a full close timeout left: the close is DEFERRED" "$(rowof DEFERRED w-open)" "before the close"
+check "and no terminal was closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+# a teardown dry run is capped at the time left, and the run says the deadline ran out (not slow host, not a blocker)
+reset; GEN=$((RN - 30)); classify "$(item w-a1 done-merged MERGED)"; comments; ledger "$(worker w-a1 w-a1)"; mkhealth
+echo 3 > "$FAKE/td/w-a1.sleep"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 2 --health "$H"
+has "a dry run that outlasts the deadline: DEFERRED, naming the dry run" "$(rowof DEFERRED w-a1)" "teardown dry run"
+check "and no WAIT or BLOCKED row for it" "$(printf '%s\n' "$OUT" | grep -c '^WAIT w-a1 \|^BLOCKED w-a1 ')" "0"
+# a pane read cut at the deadline is DEFERRED, never a session-busy blocker (and nothing is written to the ledger row)
 reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
 sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 8 > "$FAKE/readsleep"
 T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 3 --health "$H"; EL=$((SECONDS - T0)); rm -f -- "$FAKE/readsleep"
+check "the slow pane read was reached" "$(grep -c '^terminal read' "$FAKE/cli.log" | tr -d ' ')" "1"
 check "a pane read is cut at the time left in the deadline (a read that takes 8s ends the run in 5s or less)" "$([ "$EL" -le 5 ] && echo cut || echo "took ${EL}s")" "cut"
+has "a pane read cut off at the deadline: DEFERRED" "$(rowof DEFERRED w-open)" "deadline"
+check "...not a BLOCKED row" "$(printf '%s\n' "$OUT" | grep -c '^BLOCKED ')" "0"
+check "...and no reapBlocker on the ledger row" "$(jq -r '.workers["w-open"].reapBlocker // "none"' "$L")" "none"
 check "and the lane's terminal was not closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+# a read on the lane's own host (no ssh) is cut at the time left too
+REAL_GIT="$(type -P git)"; printf '#!/usr/bin/env bash\nif [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ] && [ -r "$FAKE/gitsleep" ]; then exec sleep "$(cat "$FAKE/gitsleep")"; fi\nexec "%s" "$@"\n' "$REAL_GIT" > "$ROOT/bin/git"; chmod +x "$ROOT/bin/git"
+reset; GEN=$((RN - 30)); classify "$(item w-a1 done-merged MERGED)"; comments; ledger "$(worker w-a1 w-a1)"; mkhealth
+echo 8 > "$FAKE/gitsleep"
+T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 3 --health "$H"; EL=$((SECONDS - T0)); rm -f -- "$FAKE/gitsleep"
+check "a local read that takes 8s ends the run in 5s or less" "$([ "$EL" -le 5 ] && echo cut || echo "took ${EL}s")" "cut"
+has "and the lane is DEFERRED, not blocked" "$(rowof DEFERRED w-a1)" "deadline"
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REAL_GIT" > "$ROOT/bin/git"
 unset GEN HGEN SESS_T RN AR_REAL
+reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --host box-z
 check "--host box-z (a machine with no lane): exit 0, nothing reaped or deferred, teardown never called" "$RC$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')$(wc -l < "$FAKE/td.log" | tr -d ' ')" "000"
 run --apply
@@ -677,7 +703,6 @@ cfg "  lead_retirement: concertmaster"; run --apply
 has "lead_retirement concertmaster: the row says the concertmaster decides" "$OUT" "the concertmaster puts the lead to sleep"
 check "either way the lead gets only --retire-check" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
 cfg "  lead_retirement: whoever"; run --apply; check "an unknown reap.lead_retirement value: exit 2" "$RC" "2"
-reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 cfg "  budget_s: soon"; run --apply; check "a reap number that is not a number: exit 2" "$RC" "2"
 cfg
 

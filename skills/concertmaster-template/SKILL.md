@@ -619,7 +619,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      `scripts/auto-reap.sh --apply` (call timeout 600000 ms; without `--apply` it is a dry run that sends nothing; while config `reap.apply` is false, which is the shipped value, `--apply` is a dry run too: a new fleet turns removal on itself). It runs
      `scripts/lane-sweep.sh` (read only: every idle lane gets one outcome, nudge, reap, adopt, keep or ask) and acts on
      `reap` and `adopt` rows, one lane at a time per physical machine (one remote under two names is one machine), machines in parallel,
-     inside ONE deadline from launch (`reap.budget_s`, 480; an apply never starts without time to finish, every read is cut at the time left, and no terminal is closed once none is left). It refuses to act on a
+     inside ONE deadline from launch (`reap.budget_s`, 480; an apply never starts without time to finish, every read, a teardown run included, is cut at the time left, a lane the deadline cut off is DEFERRED and never written as a blocker, and a terminal is closed only with the full 60 s a close may take left). It refuses to act on a
      classification, discovery or health document older than one tick (`reap.max_input_age_s`) or dated in the future, and on a host that is
      not in the discovery or whose discovery was incomplete. `--apply` needs flock(1); without it nothing runs. Removal goes ONLY through
      `scripts/teardown.sh` (dry run, a re-check of repo, PR, path and HEAD, then `--apply`; no gate is loosened, no override flag is passed):
@@ -630,7 +630,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      session is closed (that one terminal, the very handle teardown refused on, by exact handle, with its saved tab) only when it is the ONLY
      refusal left, the pane's LAST prompt line is empty with only the status bar under it, no menu, question, background shell, task or agent, Plugly does not say working, waiting,
      permission or blocked, and `lastOutputAt` is old; the lane comment AND the ledger row (standing, parked, KEEP OPEN) are re-read right before the close and the removal (keep, ask,
-     blocked, needs and waiting-owner stop it). Ignored files re-run teardown with `--salvage`. On a slow host the session is closed and the
+     blocked, needs and waiting-owner stop it). Plugly has no combined check-and-close, so the pane is read directly right before the close; an agent can still start between that read and the close (a known gap). Ignored files re-run teardown with `--salvage`. On a slow host the session is closed and the
      folder kept. (5) A lane closed on purpose is recorded `asleep` in the ledger. When Plugly does not answer on a host, nothing is stopped or
      closed: a blocked row and the folder stays. (6) Dirty or unpushed work, a commit made after the PR head, open or unknown beads, open
      follow-ups, child worktrees and standing lanes are never removed: each gets ONE `BLOCKED <lane> <host> <category>: <reason>` row, put in the
