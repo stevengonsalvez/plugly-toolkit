@@ -828,6 +828,91 @@ class TestChatFlagIsInert:
         assert not (work / "logs" / "chat.json").exists()
 
     @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_speech_off_never_opens_the_transcript(self, tmp_path, monkeypatch, hook):
+        """The spoken message reads the transcript backwards to the last TodoWrite (all of it when there is none): with speech off it is not built."""
+        import builtins
+
+        home, work = tmp_path / "home", tmp_path / "work"
+        (home / ".claude").mkdir(parents=True)
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        write_transcript(transcript, 1)
+        mod = load_module("speech_off_" + hook[:-3], HOOKS_DIR / hook)
+        opened = []
+        real_open = builtins.open
+
+        def spy_open(file, *args, **kwargs):
+            opened.append(str(file))
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", spy_open)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [hook])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s", "transcript_path": str(transcript)})))
+
+        with pytest.raises(SystemExit) as exit_info:
+            mod.main()
+
+        assert exit_info.value.code == 0
+        assert str(transcript) not in opened
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a fifo blocks any open of it; Windows has none")
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_speech_off_hook_ends_without_touching_a_transcript_that_blocks_on_open(self, tmp_path, hook):
+        home, work = tmp_path / "home", tmp_path / "work"
+        home.mkdir()
+        work.mkdir()
+        fifo = tmp_path / "t.fifo"
+        os.mkfifo(fifo)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE", "TTS"))}
+        env["HOME"] = str(home)
+
+        try:
+            done = subprocess.run(
+                [sys.executable, str(HOOKS_DIR / hook)],
+                input=json.dumps({"session_id": "s", "transcript_path": str(fifo)}), text=True,
+                capture_output=True, cwd=work, env=env, timeout=15,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail("the hook opened the transcript with speech off")
+
+        assert done.returncode == 0
+
+    @pytest.mark.parametrize("hook, expected", [
+        ("stop.py", "work complete. 1 pending, 1 in progress"),
+        ("subagent_stop.py", "reviewer complete in work. 1 pending, 1 in progress"),
+    ])
+    def test_speech_on_message_is_unchanged(self, tmp_path, monkeypatch, hook, expected):
+        home, work = tmp_path / "home", tmp_path / "work"
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude" / ".tts-on").write_text("")
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        transcript.write_text(json.dumps({
+            "type": "assistant",
+            "message": {"content": [{"type": "tool_use", "name": "TodoWrite", "input": {"todos": [
+                {"content": "a", "status": "completed"},
+                {"content": "b", "status": "in_progress"},
+                {"content": "c", "status": "pending"},
+            ]}}]},
+        }) + "\n")
+        mod = load_module("speech_on_" + hook[:-3], HOOKS_DIR / hook)
+        said = []
+        monkeypatch.setattr(mod, "announce_completion" if hook == "stop.py" else "announce_subagent_completion", said.append)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [hook])
+        payload = {"session_id": "s", "transcript_path": str(transcript), "cwd": str(work), "agent_type": "reviewer"}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+
+        with pytest.raises(SystemExit) as exit_info:
+            mod.main()
+
+        assert exit_info.value.code == 0
+        assert said == [expected]
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
     def test_without_chat_flag_no_transcript_copy_is_written(self, tmp_path, hook):
         work = tmp_path / "work"
         work.mkdir()

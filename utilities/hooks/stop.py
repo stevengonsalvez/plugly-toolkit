@@ -74,6 +74,11 @@ def get_tts_script_path():
     return None
 
 
+def speech_enabled():
+    """TTS opt-in: speech is on only when ~/.claude/.tts-on exists."""
+    return (Path.home() / ".claude" / ".tts-on").exists()
+
+
 def build_completion_message(input_data):
     """Build a deterministic completion message with context."""
     label = build_session_label(input_data.get("cwd", os.getcwd()))
@@ -91,7 +96,7 @@ def build_completion_message(input_data):
 def announce_completion(completion_message):
     """Announce completion using the best available TTS service."""
     # TTS opt-in: stay silent unless ~/.claude/.tts-on exists.
-    if not (Path.home() / ".claude" / ".tts-on").exists():
+    if not speech_enabled():
         return
     try:
         tts_script = get_tts_script_path()
@@ -140,8 +145,9 @@ def main():
         if tracer:
             tracer.end_session_trace(session_id)
 
-        # Announce completion via TTS
-        announce_completion(build_completion_message(input_data))
+        # Announce completion via TTS. The message reads the transcript for the todo summary, so it is built only with speech on.
+        if speech_enabled():
+            announce_completion(build_completion_message(input_data))
 
         sys.exit(0)
 
