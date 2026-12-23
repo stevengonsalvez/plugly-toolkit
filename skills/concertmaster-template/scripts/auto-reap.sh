@@ -114,7 +114,12 @@ fi
 # the wake flags come from a saved lane-wake-check output (the tick writes $CM_HOME/last-wake.txt); none saved is none flagged.
 # This script reads files only: it never runs the fleet CLI through the sweep.
 if [ -z "$WAKE" ]; then WAKE="$CM_HOME/last-wake.txt"; [ -r "$WAKE" ] || { WAKE="$TMP/no-wake.txt"; : > "$WAKE"; }; fi
-SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE")
+# A wake flag only turns an idle lane into a nudge; a done lane keeps reap or adopt. So an UNREAD line in the saved output (a host, or one
+# ledger row the check could not judge, such as a standing that is not a boolean) must not stop every other lane: it is dropped here, and
+# that row stays its own BLOCKED standing row below. An unreadable --wake file is still left to the sweep to report.
+WAKE_IN="$TMP/wake.in"
+if [ -r "$WAKE" ]; then { grep -v '^UNREAD' -- "$WAKE" || true; } > "$WAKE_IN"; else WAKE_IN="$WAKE"; fi
+SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE_IN")
 "$HERE/lane-sweep.sh" "${SW_ARGS[@]}" > "$TMP/sweep.txt" 2>"$TMP/sweep.err"; SRC=$?
 if [ "$SRC" -ne 0 ]; then
   grep -E '^(UNREAD|lane-sweep:)' "$TMP/sweep.txt" | head -5
