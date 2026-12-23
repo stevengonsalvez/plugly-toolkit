@@ -40,7 +40,8 @@
 #   session id, one health row with dup: true (two processes in one worktree), or a row sharing its session id with a dup row, flagged or
 #   not, leave that lane out as a BLOCKED row only; nothing is stopped.
 # Repeats: a reap, adopt, nudge or SPAWN row (both forms) that shows in two applied runs with neither an action nor a named blocker (a
-#   row of this script for that host and lane, or a ledger statusAt newer than the previous run) is a BLOCKED row and the run exits 5.
+#   row of this script for that host and lane, a DEFERRED one included, or a ledger statusAt newer than the previous run) is a BLOCKED row
+#   and the run exits 5.
 # Stale input: classify, discover (and health) older than reap.max_input_age_s (1800) or missing a host the lane is on: nothing acted on.
 #
 # Rows (stdout, one per line, printable ASCII): REAPED, ADOPTED, CLOSED-SESSION, LEAD-DONE, WAIT,
@@ -542,7 +543,7 @@ if [ "$VERDICTS" = 0 ]; then
     [ -n "$k" ] || continue
     ev=0
     case "$kind" in
-      reap|adopt) grep -Eq "^(REAPED|ADOPTED|CLOSED-SESSION|STOPPED-PIDS|WAIT|BLOCKED|WOULD-[A-Z-]+) $n $h " "$TMP/rows.txt" && ev=1 ;;
+      reap|adopt) grep -Eq "^(REAPED|ADOPTED|CLOSED-SESSION|STOPPED-PIDS|WAIT|DEFERRED|BLOCKED|WOULD-[A-Z-]+) $n $h " "$TMP/rows.txt" && ev=1 ;;
       nudge) jq -e --arg n "$n" --arg h "$h" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson since "$PREV_RAN" --argjson now "$REPEAT_NOW" "$CANON"'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
         (.workers // {}) | to_entries | any(.[]; (.value | type) == "object" and (.value.host | canon) == ($h | canon) and (.key == $n or ((.value.path // "") | split("/") | last) == $n) and ((.value.statusAt // "") | fresh))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
       spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" --argjson now "$REPEAT_NOW" 'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
