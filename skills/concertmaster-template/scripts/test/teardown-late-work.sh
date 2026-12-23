@@ -46,6 +46,8 @@ far_child() { git -C "$BARE" commit-tree -p "$1" -m far "$1^{tree}"; }
 
 cat > "$ROOT/bin/gh" <<'G'
 #!/usr/bin/env bash
+if [ "$1" = api ]; then [ "${STUB_PULLS:-[]}" != fail ] || exit 1; printf '%s\n' "${STUB_PULLS:-[]}"; exit 0; fi
+[ "${STUB_PR_STATE:-}" != none ] || { echo '[]'; exit 0; }
 printf '[{"number":7,"state":"%s","headRefOid":"%s"}]\n' "${STUB_PR_STATE:-MERGED}" "$STUB_PR_HEAD"
 G
 cat > "$ROOT/bin/plugly-stub" <<'O'
@@ -190,6 +192,79 @@ kid2 concertmaster
 run "10h the concertmaster as parent resolves: passes" 0 'no live children' "$W7"
 CM_SELF_WORKTREE=acme-concertmaster-3 run "10h2 parent \"concertmaster\" resolves even when this concertmaster's own name is another one: passes" 0 'no live children' "$W7"
 
+echo "== a dead parent row, a symlinked row, the machine's other name"
+# w-old is gone but was THIS folder: the live child that names it is still a child of this worktree. Through a symlink too.
+dead() { ledger "{\"workers\":{\"w-lead2\":$(w "$W7"),\"w-old\":$(w "$1" "\"state\":\"gone\"${2:-}"),\"w-kid\":$(w /elsewhere '"host":"remote-1","parent":"w-old","state":"running"')}}"; }
+ln -s "$W7" "$ROOT/link7"
+dead "$W7"
+run "11a live child names a gone row of this folder: refused" 3 "$PARENT" "$W7"
+run "11a the same with --apply: refused" 3 "$PARENT" "$W7" --apply
+dead "$ROOT/link7"
+run "11b the gone row reaches this folder through a symlink: refused" 3 "$PARENT" "$W7"
+dead /somewhere/else
+run "11c the gone row was another folder: not this worktree's child, passes" 0 'no live children' "$W7"
+dead "$W7" ',"host":"remote-9"'
+run "11d the gone row was on another machine: passes" 0 'no live children' "$W7"
+ledger "{\"workers\":{\"w-lead2\":$(w "$W7"),\"w-stand\":{\"path\":\"$ROOT/link7\",\"standing\":true}}}"
+run "12a a standing row reaches the worktree through a symlink: refused" 3 'standing lane' "$W7" --apply
+SELF="$(hostname -s 2>/dev/null || hostname)"; SELF="${SELF%%.*}"
+ledger "{\"workers\":{\"w-lead2\":$(w "$W7"),\"w-stand\":{\"path\":\"$W7\",\"host\":\"$SELF\",\"standing\":true}}}"
+run "12b a standing row under this machine's own name, run as local: refused" 3 'standing lane' "$W7" --apply
+ledger "{\"hosts\":{\"box-1\":{\"hostname\":\"$SELF\"}},\"workers\":{\"w-stand\":{\"path\":\"$W7\",\"host\":\"box-1\",\"standing\":true},\"w-lead2\":$(w "$W7")}}"
+run "12c a standing row under another ledger name of this machine: refused" 3 'standing lane' "$W7" --apply
+there "11 and 12 nothing removed" "$W7"
+
+echo "== --allow-no-pr with no PR: what proves the commits live on"
+export STUB_PR_STATE=none
+W13="$(mkwt pushed)"; one "$W13"; ASK_NO='commit(s) pushed but never merged'
+run "13a one pushed commit ahead of main: refused" 3 "1 $ASK_NO" "$W13" --allow-no-pr
+ask() { ledger "{\"workers\":{\"w-a\":$(w "$1")},\"asks\":[{\"id\":\"q1\",\"kind\":\"$2\",\"state\":\"answered\",\"decision\":\"approved\",\"host\":\"local\",\"worker\":\"w-a\"}]}"; }
+ask "$W13" accept-pushed-unmerged
+run "13b the same with the owner's ask: passes" 0 'accepted in ask q1' "$W13" --allow-no-pr --accept-pushed-unmerged q1
+STUB_PULLS='[{"number":9,"state":"closed"}]' run "13c accepted, but a PR under another name holds the commit: refused" 3 '#9 closed' "$W13" --allow-no-pr --accept-pushed-unmerged q1
+ask "$W13" accept-unmerged-beads
+run "13d an ask of another kind: refused" 3 'not an unused, approved accept-pushed-unmerged ask' "$W13" --allow-no-pr --accept-pushed-unmerged q1
+ask "$W13" accept-pushed-unmerged; git -C "$BARE" update-ref -d refs/heads/b-pushed
+[ "$(git -C "$W13" rev-list --count HEAD --not --remotes)" = 0 ] && ok "13e the stale tracking ref still says nothing is unpushed" || bad "13e fixture"
+run "13e the branch is deleted on origin: refused, whatever was accepted" 3 'HEAD is on no branch origin still lists' "$W13" --allow-no-pr --accept-pushed-unmerged q1 --apply
+there "13 nothing removed" "$W13"
+git -C "$M" worktree add -q -b b-even "$ROOT/wt/even" main >/dev/null 2>&1; W14="$(cd "$ROOT/wt/even" && pwd -P)"; one "$W14"
+STUB_PULLS='[{"number":3,"state":"closed"}]' run "14a HEAD is a commit of main (it came from a merged PR): passes" 0 '0 commits ahead' "$W14" --allow-no-pr
+STUB_PULLS='[{"number":4,"state":"open"}]' run "14b an open PR holds HEAD under another branch name: refused" 3 '#4 open' "$W14" --allow-no-pr
+STUB_PULLS=fail run "14c GitHub cannot say: refused" 3 'could not read from GitHub which PRs hold HEAD' "$W14" --allow-no-pr
+STUB_PULLS='{"message":"no"}' run "14d an answer that is not a list: refused" 3 'could not read from GitHub which PRs hold HEAD' "$W14" --allow-no-pr
+mv "$BARE" "$BARE.away"
+run "14e origin cannot be read: refused" 3 'origin could not be read' "$W14" --allow-no-pr
+mv "$BARE.away" "$BARE"
+unset STUB_PR_STATE
+
+echo "== --expect-head and --to-trash"
+export STUB_PR_STATE=none
+W15="$W14"; H15="$(tip "$W15")"; OTHER="$(git -C "$M" commit-tree -m x "HEAD^{tree}")"
+run "15a another HEAD than the expected one: refused" 3 "not the expected $OTHER" "$W15" --allow-no-pr --expect-head "$OTHER" --apply
+run "15b a short id is a usage error" 2 'needs a full commit id' "$W15" --allow-no-pr --expect-head "${H15:0:12}"
+run "15c dry run: says it moves, never that it deletes" 0 'move .* to ~/.trash/reaped-' "$W15" --allow-no-pr --expect-head "$H15" --to-trash
+lacks "15c no worktree remove in that plan" 'worktree remove'
+# a commit in the last moment: made when the script starts to move things, after every check. mv is the first step of the move
+printf '#!/usr/bin/env bash\nif [ -r "%s/onmv" ]; then . "%s/onmv"; "%s" "%s/onmv" "%s/onmv.done"; fi\nexec "%s" "$@"\n' "$ROOT" "$ROOT" "$(command -v mv)" "$ROOT" "$ROOT" "$(command -v mv)" > "$ROOT/bin/mv"; chmod +x "$ROOT/bin/mv"
+printf 'git -C "%s" commit -q --allow-empty -m last-moment --no-gpg-sign\n' "$W15" > "$ROOT/onmv"
+run "15d a commit right before the move: refused" 3 'HEAD changed right before the removal' "$W15" --allow-no-pr --expect-head "$H15" --to-trash --apply
+there "15d the worktree is whole and at its path" "$W15"
+[ "$(git -C "$W15" log -1 --format=%s)" = last-moment ] && ok "15d the late commit is there" || bad "15d the late commit is there"
+git -C "$W15" reset -q --hard "$H15"
+mkdir -p "$W15/.agents/research"; printf '.agents/\n' >> "$M/.git/info/exclude"; echo old > "$W15/.agents/research/r.md"
+printf 'echo late > "%s/.agents/research/late.md"\n' "$W15" > "$ROOT/onmv"
+run "15e a report written in the last moment: moved, not deleted" 0 'moved to .*/.trash/reaped-' "$W15" --allow-no-pr --salvage --expect-head "$H15" --to-trash --apply
+gone "15e the folder left its path" "$W15"
+MV15="$(sed -n 's/^moved to \(.*\) on local .*/\1/p' <<<"$OUT")"
+[ "$(cat "$MV15/.agents/research/late.md" 2>/dev/null)" = late ] && ok "15e the moved folder holds the late report" || bad "15e late report" "$OUT"
+git -C "$M" worktree list --porcelain | grep -Fq "$W15" && bad "15e git still lists it" || ok "15e git no longer lists it"
+git -C "$M" show-ref -q --verify refs/heads/b-even && ok "15e the branch is kept" || bad "15e the branch is kept"
+git -C "$M" worktree add -q -b b-lock "$ROOT/wt/lock" main >/dev/null 2>&1; W16="$(cd "$ROOT/wt/lock" && pwd -P)"; one "$W16"; git -C "$M" worktree lock "$W16"
+run "15f a locked worktree is not moved" 4 'the worktree is locked (nothing deleted)' "$W16" --allow-no-pr --to-trash --apply
+there "15f it is still there" "$W16"
+unset STUB_PR_STATE
+
 echo "== still refused"
 one "$M"
 run "8 main checkout: refused" 3 'main checkout: never torn down' "$M" --apply
@@ -228,6 +303,10 @@ STUB_PR_HEAD="$(tip "$W7")"; kid2 lead2
 mutant "parent matched by worker id only" 's/any\(\$me\[\]; \. == \$p\)/any(\$ids[]; . == \$p)/' 3 "$PARENT" "$W7"
 kid2 lead
 mutant "parent matched as a substring" 's/any\(\$me\[\]; \. == \$p\)/any(\$me[]; contains(\$p))/; s/(lostParents: .*?); \. == \$p/$1; contains(\$p)/' 3 "$LOST: lead" "$W7"
+dead "$W7"
+mutant "a gone row of this folder gives no name" 's/--arg dead "\$DIDS"/--arg dead ""/' 3 "$PARENT" "$W7"
+ledger "{\"workers\":{\"w-lead2\":$(w "$W7"),\"w-stand\":{\"path\":\"$W7\",\"host\":\"$SELF\",\"standing\":true}}}"
+mutant "a row under the machine's other name is not seen" 's/and canon == \(\$h \| canon\)/and . == \$h/' 3 'standing lane' "$W7"
 kid2 nobody
 mutant "unresolved parent ignored" 's/refuse "a live worker names a parent/: "/' 3 "$LOST: nobody" "$W7"
 STUB_PR_HEAD="$(tip "$W5")"
