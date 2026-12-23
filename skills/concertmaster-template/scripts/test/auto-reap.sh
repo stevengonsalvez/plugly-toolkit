@@ -643,6 +643,16 @@ td_set w-ship apply 1 "boom"
 CM_NOW_FILE="$NF" run --apply
 has "a removal that failed (exit 1) after the deadline passed: BLOCKED teardown" "$(rowof BLOCKED w-ship)" "the removal step failed (exit 1)"
 check "...with its blocker on the ledger row" "$(jq -r '.workers["w-ship"].reapBlocker.category // "none"' "$L")" "teardown"
+# round 2: the repeat check takes the time AFTER the host workers ran: progress written late in a long run is not future-dated
+reset; classify "$(item w-ship done-merged MERGED)" "$(item w-pr idle OPEN)"; ledger "$(worker w-ship w-ship)" "$(worker w-pr w-pr)"
+printf '%s' "$NOW" > "$NF"
+cat > "$FAKE/td/w-ship.hook" <<HK
+printf '%s' $((NOW + 300)) > "$NF"
+jq --arg a "$(iso $((NOW + 250)))" '.workers["w-pr"].statusAt = \$a' "$L" > "$L.x" && mv "$L.x" "$L"
+HK
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+CM_NOW_FILE="$NF" run --apply
+check "a nudge row whose lane statusAt was written 250 s into the run (clock 300 s later): progress, exit 0" "$RC" "0"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))

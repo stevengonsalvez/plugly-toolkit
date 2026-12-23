@@ -535,14 +535,16 @@ if [ "$VERDICTS" = 0 ]; then
 
   # ---- repeated rows ---------------------------------------------------------------------------------------------------
   RC_REPEAT=0; : > "$TMP/keys.tsv"
+  # the time AFTER the host workers ran: progress a lane wrote late in a long run is not "in the future" (NOW_S is the start of the run)
+  REPEAT_NOW="$(now)"
   while IFS=$'\t' read -r k kind n h; do
     [ -n "$k" ] || continue
     ev=0
     case "$kind" in
       reap|adopt) grep -Eq "^(REAPED|ADOPTED|CLOSED-SESSION|STOPPED-PIDS|WAIT|BLOCKED|WOULD-[A-Z-]+) $n $h " "$TMP/rows.txt" && ev=1 ;;
-      nudge) jq -e --arg n "$n" --arg h "$h" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson since "$PREV_RAN" --argjson now "$NOW_S" "$CANON"'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
+      nudge) jq -e --arg n "$n" --arg h "$h" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson since "$PREV_RAN" --argjson now "$REPEAT_NOW" "$CANON"'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
         (.workers // {}) | to_entries | any(.[]; (.value | type) == "object" and (.value.host | canon) == ($h | canon) and (.key == $n or ((.value.path // "") | split("/") | last) == $n) and ((.value.statusAt // "") | fresh))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
-      spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" --argjson now "$NOW_S" 'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
+      spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" --argjson now "$REPEAT_NOW" 'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
         ((.queue.items // []) | any(.[]; .id == $n and ((.statusAt // "") | fresh)))
         or (. as $r | ($n | startswith("lanes.") and endswith(".queue")) and (($n | ltrimstr("lanes.") | rtrimstr(".queue")) as $ln | ($r.lanes[$ln].statusAt // "") | fresh))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
     esac
