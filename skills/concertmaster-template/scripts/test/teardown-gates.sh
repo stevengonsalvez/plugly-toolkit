@@ -96,7 +96,8 @@ case "$1 $2" in
   # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
   # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
   "host list") echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}' ;;
-  "worktree show") [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
+  "worktree show") printf 'show %s\n' "$*" >> "${STUB_SHOW_LOG:-/dev/null}"
+    [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
     # STUB_XSTORE_UNRELATED=1: the remote worktree has no cross-store parent at all
     [ "${STUB_XSTORE_UNRELATED:-0}" = 1 ] && { echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":null}}}'; exit 0; }
     jq -cn --arg i "${STUB_XSTORE:-}" '{ok:true,result:{worktree:{parentWorktreeId:null,crossStoreLineage:{parent:{installationId:"inst-local",instanceId:$i}}}}}' ;;
@@ -242,6 +243,41 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"h
 { cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1]\n'; } > "$ROOT/config-ign.yaml"
 CM_CONFIG="$ROOT/config-ign.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "omitted runtime id named in health.ignore_hosts: clear" 0 'no cross-store children' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":"runtime:x"}' run "hostScope a string: refused" 3 'could not read every other host' "$W1"
+# cross-store children from the worktree ps rows (#372): crossStoreParent.parent carries the parent's instance and installation id,
+# so no worktree show per row; a host whose rows never carry the field falls back to show, with its own limit text
+echo "== cross-store children from the ps rows"
+XL="$ROOT/xshow.log"
+xrows() { # xrows <count> [extra row json]: <count> top-level rows with crossStoreParent null, plus one extra row
+  jq -cn --argjson n "$1" --argjson x "${2:-null}" '{worktrees: ([range($n) | {worktreeId: ("r1::w\(.)"), parentWorktreeId: null, isMainWorktree: false, crossStoreParent: null}] + (if $x == null then [] else [$x] end))}'
+}
+xcount() { # xcount <label> <want>: the number of worktree show calls the last case made
+  local got; got="$(wc -l < "$XL" | tr -d ' ')"
+  if [ "$got" = "$2" ]; then PASS=$((PASS + 1)); printf 'PASS %-58s calls=%s\n' "$1" "$got"; else FAIL=$((FAIL + 1)); printf 'FAIL %-58s calls=%s want=%s\n' "$1" "$got" "$2"; fi
+}
+: > "$XL"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 400)" run "400 top-level rows on another host, none a child: clear" 0 'no cross-store children' "$W1"
+xcount "...and no worktree show call per row" 0
+: > "$XL"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 400 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-local"}}}')" run "400 rows and one child that names this worktree: refused, named" 3 'remote-1:r1::kid' "$W1"
+xcount "...still with no worktree show call" 0
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-other"}}}')" run "a parent with the same instance id in another installation: not a child" 0 'no cross-store children' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-elsewhere","installationId":"inst-local"}}}')" run "a parent with another instance id: not a child" 0 'no cross-store children' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":"inst-wt-1"}')" run "a crossStoreParent that is not an object: refused (state unknown)" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":"inst-wt-1"}}')" run "a crossStoreParent whose parent is not an object: refused" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 | jq -c '.truncated = true')" run "rows with the field but a truncated list: refused" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 | jq -c '.totalCount = 9')" run "rows with the field but a short list: refused" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_READ_FAIL=1 STUB_XSTORE_PS="$(xrows 5)" run "rows with the field but the host unreadable: refused" 3 'could not read every other host' "$W1"
+# a host whose rows never carry the field is read through worktree show, one call per top-level row
+: > "$XL"
+NOF='{"worktrees":[{"worktreeId":"r1::a","parentWorktreeId":null,"isMainWorktree":false},{"worktreeId":"r1::b","parentWorktreeId":null,"isMainWorktree":false},{"worktreeId":"r1::c","parentWorktreeId":null,"isMainWorktree":false}]}'
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$NOF" run "rows without the field: the fallback reads each row through show" 0 'no cross-store children' "$W1"
+xcount "...3 rows, 3 show calls" 3
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$NOF" run "rows without the field: a child found through show is still named" 3 'remote-1:r1::a' "$W1"
+# the fallback has its own limit, with the count and a text that does not say a host is unread; XSTORE_MAX is not raised
+: > "$XL"
+XSTORE_MAX=2 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$NOF" run "fallback over its limit: its own refusal with the count" 3 'needs 3 worktree show calls' "$W1"
+XSTORE_MAX=2 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$NOF" run "...which names the limit and every host was read" 3 'over the limit of 2' "$W1"
+xcount "...and no show call was made before refusing" 0
 echo "== standing: ledger only"
 one "$W1" '"standing":false'
 run "standing:false single-task worker: clean"            0 'single-task worker' "$W1"
