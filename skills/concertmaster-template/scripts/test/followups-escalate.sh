@@ -54,6 +54,7 @@ ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2:-}"; }
 has() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "want [$3] in: $2" ;; esac; }
 lacks() { case "$2" in *"$3"*) bad "$1" "unexpected [$3] in: $2" ;; *) ok "$1" ;; esac; }
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$3] got [$2]"; fi; }
 ago() { jq -nr --argjson h "$1" 'now - $h * 3600 | floor | todate'; }
 fpof() { printf '%s\n%s' "$(jq -c --arg id "$1" '[.followUps[] | select(.id == $id)][0] | (.owner // "")' "$L")" "$(jq -c --arg id "$1" '[.followUps[] | select(.id == $id)][0] | (.text // "")' "$L")" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-10; }
 creates() { local c; c="$(grep -c '^issue create' "$STUB/gh.log" 2>/dev/null || true)"; printf '%s\n' "${c:-0}"; }
@@ -340,19 +341,41 @@ fake() { # one fake secret-looking text per shape, built here so no literal toke
     skd)      printf '%s' "key%3D""rk_li""ve_$(rep 24 p)" ;;
     ska)      printf '%s' "k%3A""rk_te""st_$(rep 24 q)" ;;
     skdig)    printf '%s' "id9""sk_li""ve_$(rep 24 r)" ;;
+    # the prefixes lib.sh shares with scan-secrets.sh (CM_SECRET_PFX, CM_SECRET_PFX_WORD)
+    e2b)      printf '%s' "sandbox e2""b_$(rep 40 4)" ;;
+    npmbare)  printf '%s' "publish np""m_$(rep 36 A)" ;;
+    hf)       printf '%s' "model h""f_$(rep 34 H)" ;;
+    cfut)     printf '%s' "zone cf""ut_$(rep 40 U)" ;;
+    cfat)     printf '%s' "zone cf""at_$(rep 40 V)" ;;
+    glpat)    printf '%s' "mirror gl""pat-$(rep 20 G)" ;;
+    xapp)     printf '%s' "socket xa""pp-$(rep 24 J)" ;;
+    sntrys)   printf '%s' "sentry sn""trys_$(rep 40 K)" ;;
+    sntryu)   printf '%s' "sentry sn""tryu_$(rep 40 L)" ;;
   esac
 }
-for k in dburl gitlab npm asia sentence slack runner longtitle pguser redis acctok apikey pwd csecret keynl pctsk shy fe0f cgj skn skt skd ska skdig; do
+for k in dburl gitlab npm asia sentence slack runner longtitle pguser redis acctok apikey pwd csecret keynl pctsk shy fe0f cgj skn skt skd ska skdig e2b npmbare hf cfut cfat glpat xapp sntrys sntryu; do
   txt="$(fake "$k")"
   seed; jq --arg id "fake-$k" --arg t "$txt" '.followUps += [{id: $id, worker: "w-a", lane: "lane-a", owner: "w-a", text: $t, state: "open", openedAt: (now - 90000 | todate)}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
   out="$("$FU" escalate 2>&1)"
   has "shared check refuses the $k shape" "$out" "refused lane-a/fake-$k"
   lacks "shared check: the $k text never reaches a would-create line" "$out" "$txt"
 done
-for t in "the password is stale, rotate it" "see https://example.com/a/b and http://host:8080/x" "asia pacific rollout, issue #12"; do
+for t in "the password is stale, rotate it" "see https://example.com/a/b and http://host:8080/x" "asia pacific rollout, issue #12" "set npm_config_registry_and_more_names, hf_transfer_enabled_for_all_downloads" "shel""f_$(rep 30 q) is a name"; do
   seed; jq --arg t "$t" '.followUps += [{id: "plain-text", worker: "w-a", lane: "lane-a", owner: "w-a", text: $t, state: "open", openedAt: (now - 90000 | todate)}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"
   has "shared check allows: $t" "$("$FU" escalate 2>&1)" "would create: [lane-a/plain-text]"
 done
+
+# the same samples through the redactions and the lane journal's predicate: one shared list (lib.sh), so none can lag behind
+for k in e2b npmbare hf cfut cfat glpat xapp sntrys sntryu slack runner skn; do
+  txt="$(fake "$k")"; txt="${txt##* }"; txt="${txt##*\\n}"
+  out="$(. "$HERE/../lib.sh"; jq -nr --arg tok "$CM_JQ_TOKEN_RE" --arg t "x $txt y" '$t | gsub($tok; "[redacted]")')"
+  is "redaction covers the $k shape" "$out" "x [redacted] y"
+  out="$(. "$HERE/../lib.sh"; . "$HERE/../secret-shape.sh"; secret_shaped_prefix "a $txt" && echo refused)"
+  is "secret-shape.sh knows the $k shape" "$out" "refused"
+done
+# secret-shape.sh is streamed to hosts with no lib.sh: alone it must know the very same prefixes
+is "secret-shape.sh without lib.sh has the lists of lib.sh" "$(bash -uc 'unset CM_SECRET_PFX CM_SECRET_PFX_STRIPE CM_SECRET_PFX_WORD; . "$1"; printf "%s\n" "$_SS_PREFIX"' _ "$HERE/../secret-shape.sh")" "$(. "$HERE/../lib.sh"; . "$HERE/../secret-shape.sh"; printf '%s\n' "$_SS_PREFIX")"
+for f in roster.sh programme-rollup.sh; do is "$f redacts with the shared list" "$(grep -c 'gsub((\$tok + ' "$HERE/../$f")$(grep -c -- '--arg tok "\$CM_JQ_TOKEN_RE"' "$HERE/../$f")" "11"; done
 
 # a refused text makes the run exit 1 (SKILL.md says so), also with two of them
 seed; jq --arg t "$(fake pguser)" --arg u "$(fake acctok)" '.followUps += [{id: "r1", worker: "w-a", lane: "lane-a", owner: "w-a", text: $t, state: "open", openedAt: (now - 90000 | todate)}, {id: "r2", worker: "w-a", lane: "lane-a", owner: "w-a", text: $u, state: "open", openedAt: (now - 90000 | todate)}]' "$L" > "$ROOT/l.json" && mv "$ROOT/l.json" "$L"

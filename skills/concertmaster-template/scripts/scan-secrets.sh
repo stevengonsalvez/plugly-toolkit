@@ -11,7 +11,7 @@
 # ~/.claude/projects. A config that is unreadable or wrong-shaped exits 2. Symlinks are followed. A dir is searched for *.jsonl and *.log; a file argument is scanned as is.
 # Classes (strict = decides the exit code):
 #   private_key     strict    PEM block header
-#   token_prefix    strict    vendor prefix + long body (sk-ant-, sk-None-, ghp_, whsec_, sbp_, ...), not inside a longer word
+#   token_prefix    strict    vendor prefix + long body (sk-ant-, sk-None-, ghp_, whsec_, sbp_, e2b_, npm_, glpat-, hf_, ...), not inside a longer word
 #   jwt             strict    three base64url parts, the first two starting eyJ
 #   aws_key         strict    AKIA/ASIA + 16
 #   url_credential  strict    scheme://user:password@host with a password-shaped password
@@ -104,10 +104,13 @@ RE_PK='-----BEGIN [A-Z ]*PRI''VATE KEY-----'
 # AIza, the legacy bare sk-48 key) need a left boundary: line start, a JSON/URL escape (\n \t \r %XX)
 # or a char that is not alnum, _ or -. awk strips the boundary before classifying.
 BND='(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z0-9_-])'
-RE_TP='(sk-ant-|sk-proj-|whsec_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|sbp_|sb_secret_)[A-Za-z0-9_-]{16,}'
+RE_TP="$CM_RE_TOK"   # the token patterns, prefix lists, boundaries and lengths: lib.sh
 # The Stripe-style keys end in a word snake_case text also ends in (task_test_data): a letter before the prefix
 # is the tail of a longer word. Any other character, a digit or _ included, is a boundary. Same rule as lib.sh.
-RE_TPS='(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])(sk_live_|sk_test_|rk_live_|rk_test_)[A-Za-z0-9_-]{16,}'
+RE_TPS="$CM_RE_TOK_STRIPE"
+# Short word-like prefixes: the same boundary (not the tail of "shelf_", say) and an unbroken body, so names such as
+# npm_config_registry or hf_transfer_enabled do not count.
+RE_TPW="$CM_RE_TOK_WORD"
 RE_TPB="${BND}(sk-svcacct-|sk-admin-|sk-or-|sk-None-|AIza)[A-Za-z0-9_-]{16,}"
 RE_SK="${BND}sk-[A-Za-z0-9]{48}"
 RE_JWT='eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
@@ -126,7 +129,7 @@ RE_BEARER="$(ci BEARER)[[:space:]]+[A-Za-z0-9._~+/=-]{24,}"
 PWFAM="($(ci PASSWORD)|$(ci PASSWD)|$(ci PWD)|$(ci PASSPHRASE))"
 RE_PWL="${PWFAM}[\\\\\"']{0,6}[[:space:]]*[:=][[:space:]]*[\\\\\"']{0,6}[A-Za-z]{8,}([^A-Za-z0-9]|\$)"
 RE_PWI="${PWFAM}[[:space:]]+($(ci IS)|$(ci WAS))[[:space:]]+[\\\\]{0,3}[\"'][A-Za-z]{8,}[]\\\\.,;:!?)}]{0,3}[\\\\]{0,3}[\"']"   # in JSONL the quotes arrive as \"
-RES=("$RE_PK" "$RE_TP" "$RE_TPS" "$RE_TPB" "$RE_SK" "$RE_JWT" "$RE_AWS" "$RE_URL" "$RE_PW" "$RE_BEARER")
+RES=("$RE_PK" "$RE_TP" "$RE_TPS" "$RE_TPW" "$RE_TPB" "$RE_SK" "$RE_JWT" "$RE_AWS" "$RE_URL" "$RE_PW" "$RE_BEARER")
 RES_PWL=("$RE_PWL" "$RE_PWI")
 
 # shellcheck disable=SC2016  # awk program, no shell expansion wanted
@@ -162,11 +165,12 @@ function pwword(v,   l, r) {
   # the boundary of a bounded-prefix match: an escape, then any run of non-key bytes (multibyte safe)
   if (m ~ /^(\\[ntr]|%[0-9A-Fa-f][0-9A-Fa-f])/) sub(/^(\\[ntr]|%[0-9A-Fa-f][0-9A-Fa-f])/, "", m)
   if (m ~ /^[^A-Za-z0-9_-]/) sub(/^[^A-Za-z0-9_-]+/, "", m)
+  if (m ~ ("^[0-9_-](" pfxw ")")) m = substr(m, 2)
   if (m ~ /^[0-9_-][sr]k_(live|test)_/) m = substr(m, 2)   # a digit, _ or - is a boundary of the Stripe shapes, and is not stripped above
   if (m ~ /^-----BEGIN/) c["private_key"]++
   else if (m ~ /^eyJ/) c["jwt"]++
   else if (m ~ /^(AKIA|ASIA)/) c["aws_key"]++
-  else if (m ~ /^(sk-|sk_live_|sk_test_|rk_live_|rk_test_|whsec_|gh[poushr]_|github_pat_|xox|sbp_|sb_secret_|AIza)/) c["token_prefix"]++
+  else if (m ~ ("^(sk-|AIza|" pfx "|" pfxs "|" pfxw ")")) c["token_prefix"]++
   else if (tolower(m) ~ /^bearer[ \t]/) {
     v = m; sub(/^[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+/, "", v)
     if (shape(v, 3)) c["bearer_token"]++
@@ -220,7 +224,7 @@ for f in ${FILES[@]+"${FILES[@]}"}; do
   if [ ! -f "$f" ]; then cm_warn "scan-secrets.sh: not a regular file: $f"; errors=$((errors + 1)); continue; fi
   if [ ! -r "$f" ]; then cm_warn "scan-secrets.sh: cannot read file: $f"; errors=$((errors + 1)); continue; fi
   res="$({ for re in "${RES[@]}"; do grep -aoE -e "$re" -- "$f" 2>/dev/null; [ $? -le 1 ] || echo '@@GREPFAIL'; done
-         for re in "${RES_PWL[@]}"; do grep -aoE -e "$re" -- "$f" 2>/dev/null | sed 's/^/@@PWL /'; [ "${PIPESTATUS[0]}" -le 1 ] || echo '@@GREPFAIL'; done; } | awk "$AWK_CLASSIFY"; printf 'rc=%s\n' "${PIPESTATUS[1]}")"
+         for re in "${RES_PWL[@]}"; do grep -aoE -e "$re" -- "$f" 2>/dev/null | sed 's/^/@@PWL /'; [ "${PIPESTATUS[0]}" -le 1 ] || echo '@@GREPFAIL'; done; } | awk -v pfx="$CM_SECRET_PFX" -v pfxs="$CM_SECRET_PFX_STRIPE" -v pfxw="$CM_SECRET_PFX_WORD" "$AWK_CLASSIFY"; printf 'rc=%s\n' "${PIPESTATUS[1]}")"
   rc="$(printf '%s\n' "$res" | tail -n 1)"
   if [ "$rc" != "rc=0" ] || printf '%s\n' "$res" | grep -q '^@@fail'; then
     cm_warn "scan-secrets.sh: scan failed for: $f"; errors=$((errors + 1)); continue
