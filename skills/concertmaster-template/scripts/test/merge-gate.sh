@@ -1504,6 +1504,13 @@ expect "compare read (#366): a reviewed head with a /review receipt and no unava
 BASEC="$BASE_RV,$(cu 8001 OWNER acme-fleet-bot "in-session review: /review APPROVED at $BASE40"),$(cu 8002 OWNER acme-fleet-bot "Codex review unavailable @$BASE12: quota")" NOJ=1 cmpview "$CMP_OK" "$CMP_LINE"
 jappend pr-sweeper "review #1 $BASE12 findings=8000 line=8001 unavailable=8002"
 expect "compare read (#366): a reviewed head with a /review receipt beside its journaled unavailable note passes" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+# a damaged (not exact) newer journal row that names the reviewed head may hide a MAJOR review of it: the compare read refuses
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z review #1 %s  findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#366): a mistyped newer journal row for the reviewed head is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z review #1 %s  findings=8010 line=8011\n' "cccccccccccc" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#366): a mistyped journal row for ANOTHER head does not matter (control)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
