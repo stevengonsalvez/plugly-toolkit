@@ -575,12 +575,15 @@ backup:
 # scripts/auto-reap.sh: the tick removes finished lanes. [script]
 reap:
   apply: false                    # off until you turn it on: the tick runs auto-reap.sh dry (rows only) until this is true
-  budget_s: 480                    # ONE deadline from launch; a lane it did not reach is DEFERRED, an --apply is never started without time to finish
+  budget_s: 480                    # ONE deadline from launch, never above 500 (the tick's call timeout is 600 s); a lane it did not reach is DEFERRED, an --apply is never started without time to finish
   slow_s: 120                      # a teardown dry run slower than this marks the host slow: close the session, keep the folder
   quiet_s: 120                     # a session is closed only after this many seconds without output
   max_input_age_s: 1800            # classify and discover older than this are never acted on (one tick)
-  apply_min_s: 60                  # an --apply needs at least this long (or twice its dry run) left before the deadline
+  apply_min_s: 60                  # an --apply needs at least this long (or three times its dry run) left before the deadline
   lead_retirement: owner           # owner | concertmaster: who puts a lead whose epic is closed to sleep (the script never retires a lead)
+  no_pr_wait_hours: 48             # a lane with no PR is removed this long after cm:done was first seen; a new commit, activity or another state starts it again
+  salvage_repo: none               # PRIVATE repo (owner/name) the reports of such a lane are pushed to, and read back from, before it is removed. No default: none (or unset) lists these lanes and never removes one
+  salvage_paths: [.agents/research, .agents/plans, .agents/handover, .agents/reports]   # its report folders, relative to the worktree, no spaces
 
 # scripts/cred-check.sh: weekly validity probe of the credentials in a names-only index. [script]
 credentials:
