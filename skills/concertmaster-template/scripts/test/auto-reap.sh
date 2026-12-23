@@ -657,6 +657,15 @@ check "a nudge row whose lane statusAt was written 250 s into the run (clock 300
 reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --budget 0; run --apply --budget 0
 check "a reap row DEFERRED in two applied runs: exit 0, no BLOCKED repeat" "$RC$(printf '%s\n' "$OUT" | grep -c 'repeat:')" "00"
+# round 3: all rows by session id, flagged or not: two unflagged rows of one session id (two processes) leave their lane out
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-7 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-7 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+has "two UNFLAGGED rows of one session id (two processes): BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
+mkhealth "$(sessrow w-ship local sid-7 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-8 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+check "control: two unflagged rows with different session ids are not left out (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))

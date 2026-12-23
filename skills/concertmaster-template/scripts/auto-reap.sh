@@ -37,7 +37,7 @@
 # Leads: a standing lane whose epic is closed (teardown --retire-check refuses it only with the standing gate) gets ONE LEAD-DONE
 #   row. The script NEVER retires a lead (hard rule 27). Who decides is config reap.lead_retirement: owner (default: the row asks the
 #   owner) or concertmaster (the tick puts the lead to sleep with lane-health.sh sleep). Duplicates (--health): two sessions with one
-#   session id, one health row with dup: true (two processes in one worktree), or a row sharing its session id with a dup row, flagged or
+#   session id, one health row with dup: true (two processes in one worktree), or rows of one session id under two processes, flagged or
 #   not, leave that lane out as a BLOCKED row only; nothing is stopped.
 # Repeats: a reap, adopt, nudge or SPAWN row (both forms) that shows in two applied runs with neither an action nor a named blocker (a
 #   row of this script for that host and lane, a DEFERRED one included, or a ledger statusAt newer than the previous run) is a BLOCKED row
@@ -169,7 +169,9 @@ if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
     # a lane is left out when its own row says dup: true (lane-health reports two processes in one worktree as ONE such row) or when
     # it shares a session id with a dup row, flagged or not
     | ([ $a[] | select(.dup and .sid != "") | .sid ] | unique) as $ds
-    | $a[] | select(. as $x | $x.dup or ($x.sid != "" and ($ds | index($x.sid)) != null)) | . as $r
+    # every row grouped by session id, flagged or not: two processes (host and pid) under one id are two copies of the session
+    | ([ $a[] | select(.sid != "" and .pid != null) ] | unique_by([.host, .pid]) | group_by(.sid) | map(select(length > 1) | .[0].sid)) as $multi
+    | $a[] | select(. as $x | $x.dup or ($x.sid != "" and (($ds | index($x.sid)) != null or ($multi | index($x.sid)) != null))) | . as $r
     | ([ $a[] | select($r.sid != "" and .sid == $r.sid and .pid != null) ] | unique_by([.host, .pid])) as $g
     | (if ($g | length) > 1 then ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) else "\($r.name)@\($r.host): two processes in one worktree" end) as $list
     | "\($r.host)\t\($r.path)\t\($r.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
