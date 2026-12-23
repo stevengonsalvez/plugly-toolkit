@@ -629,7 +629,9 @@ check "a pane read is cut at the time left in the deadline (a read that takes 8s
 check "and the lane's terminal was not closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
 unset GEN HGEN SESS_T RN AR_REAL
 run --apply --host box-z
-check "--host limits the run to that machine" "$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')" "0"
+check "--host box-z (a machine with no lane): exit 0, nothing reaped or deferred, teardown never called" "$RC$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')$(wc -l < "$FAKE/td.log" | tr -d ' ')" "000"
+run --apply
+check "control: the same fixtures without --host reap the lane" "$(printf '%s\n' "$OUT" | grep -c '^REAPED a1 ')" "1"
 echo '{"items": 5}' > "$ROOT/bad.json"; OUT="$(bash "$AR" --classify "$ROOT/bad.json" --discover "$D" --ledger "$L" --apply 2>/dev/null)"; RC=$?
 check "an unreadable classify file: exit 3, CHECK INCOMPLETE, nothing acted" "$RC" "3"
 bash "$AR" --nope >/dev/null 2>&1; check "usage: an unknown flag exits 2" "$?" "2"
@@ -663,6 +665,7 @@ cfg "  lead_retirement: concertmaster"; run --apply
 has "lead_retirement concertmaster: the row says the concertmaster decides" "$OUT" "the concertmaster puts the lead to sleep"
 check "either way the lead gets only --retire-check" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
 cfg "  lead_retirement: whoever"; run --apply; check "an unknown reap.lead_retirement value: exit 2" "$RC" "2"
+reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 cfg "  budget_s: soon"; run --apply; check "a reap number that is not a number: exit 2" "$RC" "2"
 cfg
 
