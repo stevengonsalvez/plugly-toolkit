@@ -99,7 +99,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --no-project ~/.claude/hooks/stop.py --chat"
+            "command": "uv run --no-project ~/.claude/hooks/stop.py"
           }
         ]
       },
