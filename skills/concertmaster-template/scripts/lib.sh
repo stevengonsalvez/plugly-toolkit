@@ -395,7 +395,10 @@ cm_timeout() {
   elif command -v gtimeout >/dev/null 2>&1; then
     gtimeout ${CM_TIMEOUT_KILL_S:+-k "$CM_TIMEOUT_KILL_S"} "$secs" "$@"
   else
-    perl -e 'alarm shift; exec @ARGV or exit 127' "$secs" "$@"
+    # no timeout command: fork the command, kill it when the alarm rings and answer 124 like timeout(1) (a bare alarm exits 142)
+    perl -e '$s = shift; $p = fork; if (!$p) { exec @ARGV or exit 127 }
+      $SIG{ALRM} = sub { kill "TERM", $p; waitpid($p, 0); exit 124 }; alarm $s; waitpid($p, 0); alarm 0;
+      exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs" "$@"
   fi
 }
 

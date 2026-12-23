@@ -673,6 +673,14 @@ mkhealth "$(sessrow w-other local sid-2 4000001 2026-12-22T10:00:00Z term_x | jq
 run --apply --health "$H"
 has "one host and pid under two session ids does not hide a copy of one of them: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
 check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
+# final round: cm_timeout on the perl path (no timeout, no gtimeout) answers 124 like the others
+NP="$ROOT/nopath"; mkdir -p "$NP"; for t in bash sh env sed grep head tr cat dirname basename uname awk date hostname jq yq perl sleep cut sort tail mktemp wc readlink stat git; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$NP/$t"; done
+tmo() { PATH="$NP" bash -c '. "$1"; shift; cm_timeout "$@"' _ "$SKILL/scripts/lib.sh" "$@" >/dev/null 2>&1; echo $?; }
+check "the test PATH has neither timeout nor gtimeout" "$(PATH="$NP" command -v timeout gtimeout | wc -l | tr -d ' ')" "0"
+check "cm_timeout without timeout or gtimeout: a command that outlasts the limit gives 124" "$(tmo 1 sleep 5)" "124"
+check "...an exit status passes through" "$(tmo 3 bash -c 'exit 7')" "7"
+check "...success is 0" "$(tmo 3 bash -c 'exit 0')" "0"
+check "...a command that does not exist is 127" "$(tmo 3 no-such-command-x)" "127"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
