@@ -25,6 +25,7 @@ comment-fold.sh	none		writes lastComment and moves spawning to running on a cm:r
 config-check.sh	scan	project	reads the config project, not a ledger worker field
 digest.sh	seam	state,issue,worker	every field: scripts/test/fixtures/digest-fields.tsv
 discover.sh	scan	state	display of the worktree comment state
+fleet-read.sh	none		reads no ledger: only the host names of config health.ignore_hosts, to skip them
 fleet-state.sh	scan	state,freeze	ledger freeze read as exactly {state: on|off} or absent, anything else publishes freeze=on (fzbad)
 followups.sh	scan	state,issue,issueUrl,worker	issue and issueUrl read through fu_esc (cm_fu_esc, typed)
 host-health.sh	none		reads the config health thresholds (health.max_load_per_core, health.min_mem_available_pct), never the ledger
