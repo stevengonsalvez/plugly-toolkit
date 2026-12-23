@@ -98,9 +98,10 @@ else
   # rows that mention this PR (#<n>, any leading zeros) and the head's first 7 hex but are not exact: never an entry, never
   # a decision, but reported, so a damaged real entry is seen by the merging lane
   NONC="$(LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iF -- "${WANT:0:7}" | LC_ALL=C grep -vE -- "$canon" || true)"
-  # every row that names this PR but is not an exact entry of ANY head: a damaged row for a reviewed head a compare read names may hide
-  # a MAJOR review of it, so such a compare read is refused (the head under test is warned about by NONC above)
-  BADROWS="$({ LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -vE -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" || true; } | jq -Rn '[inputs | ascii_downcase]' 2>/dev/null)" || BADROWS='[]'
+  # every DAMAGED REVIEW ENTRY of this PR (a row that names it, starts with "review" after its timestamp and is not an exact entry of ANY
+  # head): a damaged entry for a reviewed head a compare read names may hide a MAJOR review of it, so such a compare read is refused (the
+  # head under test is warned about by NONC above). An ordinary note that merely names the PR does not count.
+  BADROWS="$({ LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iE -- "^[^ ]+ +review" | LC_ALL=C grep -vE -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" || true; } | jq -Rn '[inputs | ascii_downcase]' 2>/dev/null)" || BADROWS='[]'
   [ -n "$BADROWS" ] || BADROWS='[]'
   # the pattern is plain ASCII, so an NBSP or any other byte where a space belongs never matches
   if [[ -n "$ENTRY" && "$ENTRY" =~ $canon ]]; then

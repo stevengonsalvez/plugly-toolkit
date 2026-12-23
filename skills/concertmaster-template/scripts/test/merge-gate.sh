@@ -1518,6 +1518,13 @@ expect "compare read (#366): a newer row of a head sharing the first characters 
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z review #1 %s findings=8010 line=8011\n' "cccccccccccc" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#366): an exact row of an unrelated head does not matter (control)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+# #373: only a DAMAGED REVIEW ENTRY refuses; an ordinary journal note that names the PR and the head's first characters does not
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper note: #1 head %s looks fine, waiting for CI\n' "${BASE40:0:7}" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a progress note naming the PR and the base's first characters does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z REVIEW #1 %s findings=8010 line=8011 extra\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged review entry in upper case is still refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
