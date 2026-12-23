@@ -1548,6 +1548,13 @@ for ROW in "2026-12-11T00:00:09Z reveiw #1 BASE12 findings: 1 line: 2" "2026-12-
   printf '%s\n' "${ROW//BASE12/$BASE12}" >> "$JN/pr-sweeper/journal.md"
   expect "compare read (#374): a damaged row ${ROW#2026-12-11?00:00:09Z } is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
 done
+# #375 item 2: a damaged review row with the sha right after the number (#1@sha) refuses; a relay note with a space before the @ does not
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper: review #1@%s MAJOR\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#375): a damaged review row with #1@sha is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z relay: please merge #1 @%s when green\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#375): a relay note with #1 @sha (a space before the @) does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
