@@ -506,7 +506,7 @@ xstore_children() {
   ( trap 'rm -rf -- "${d:?}"' EXIT; xstore_scan "$d" "$@" )
 }
 xstore_scan() {
-  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids par max
+  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids cand par max
   local -a hs hosts
   par="${XSTORE_PAR:-4}"; max="${XSTORE_MAX:-300}"
   case "$par" in ''|*[!0-9]*|0) return 2 ;; esac
@@ -582,12 +582,15 @@ xstore_scan() {
   for h in ${hosts[@]+"${hosts[@]}"}; do
     i=$((i + 1))
     if [ -e "$d/$i.kids" ]; then
+      # the whole file is read first: a read that fails part way must not end the list quietly
+      kids="$(cat "$d/$i.kids")" || return 2
       while IFS= read -r wid; do
         [ -z "$wid" ] || printf '%s:%s\n' "$h" "$wid"
-      done < "$d/$i.kids" || return 2
+      done <<< "$kids"
       continue
     fi
     [ -r "$d/$i.cand" ] || return 2
+    cand="$(cat "$d/$i.cand")" || return 2
     cm_cli_host_into hs "$h" || return 2
     while IFS= read -r wid; do
       [ -n "$wid" ] || continue
@@ -598,7 +601,7 @@ xstore_scan() {
         '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1; then
         printf '%s:%s\n' "$h" "$wid"
       fi
-    done < "$d/$i.cand" || return 2
+    done <<< "$cand"
   done
   return 0
 }

@@ -341,6 +341,21 @@ if [ -d /proc/self/fd ]; then
   XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness.sh" 2>/dev/null | tail -1)"
   if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a failed write of the scan's temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a failed write of the scan's temp file: $XRES (want rc=2)"; fi
 fi
+# a read of those files that fails part way (not just an open that fails) is unknown too: cat fails for a .kids / .cand file
+for KIND in kids cand; do
+  cat > "$ROOT/xs-harness-$KIND.sh" <<HARNESS
+set -uo pipefail
+. "$HERE/../lib.sh"
+PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
+$(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
+cat() { case "\$1" in *.$KIND) return 1 ;; esac; command cat "\$@"; }
+xstore_children inst-wt-1 inst-local; echo "rc=\$?"
+HARNESS
+done
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-kids.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the kids file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the kids file that fails: $XRES (want rc=2)"; fi
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the candidates file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the candidates file that fails: $XRES (want rc=2)"; fi
 # two remote hosts: the batches of the parallel read
 STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts, the child on the second: found and named" 3 'remote-2:r1::kid' "$W1"
 STUB_HOSTS2=1 XSTORE_PAR=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts read one at a time, the child on the second: found" 3 'remote-2:r1::kid' "$W1"
