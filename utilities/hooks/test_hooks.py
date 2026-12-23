@@ -904,7 +904,8 @@ class TestChatArrayConversion:
         assert (tmp_path / "chat.json").stat().st_size > 16 * 1024 * 1024
 
     @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
-    def test_chat_flag_writes_chat_json_with_bounded_memory(self, tmp_path, hook):
+    def test_chat_flag_is_accepted_and_copies_nothing(self, tmp_path, hook):
+        """--chat stays accepted (installed settings pass it) but the transcript is not copied: it is already on disk as jsonl."""
         work = tmp_path / "work"
         work.mkdir()
         transcript = tmp_path / "t.jsonl"
@@ -913,15 +914,44 @@ class TestChatArrayConversion:
 
         code, peak_kb = run_hook_peak_rss_kb(hook, work, payload, "--chat")
 
-        chat = work / "logs" / "chat.json"
+        log = work / "logs" / hook.replace(".py", ".jsonl")
         assert code == 0
-        assert not (work / "logs" / "chat.jsonl").exists()
-        with open(chat, "rb") as f:
-            assert f.read(6) == b"[\n  {\n"
-            f.seek(-5, os.SEEK_END)
-            assert f.read() == b"  }\n]"[-5:]
-        # json.loads of this 40 MB transcript peaks above 200 MB; streaming stays near interpreter baseline.
+        assert not (work / "logs" / "chat.json").exists()
+        assert [json.loads(line)["session_id"] for line in log.read_text().splitlines()] == ["s"]
         assert_rss_bounded(peak_kb)
+
+    @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
+    def test_chat_flag_never_opens_the_transcript_for_a_copy(self, tmp_path, monkeypatch, hook):
+        import builtins
+
+        work = tmp_path / "work"
+        work.mkdir()
+        transcript = tmp_path / "t.jsonl"
+        write_transcript(transcript, 1)
+        mod = load_module("chat_inert_" + hook[:-3], HOOKS_DIR / hook)
+        # the todo summary reads the transcript for the turn-end message: take it out so any other open of it is a copy
+        monkeypatch.setattr(mod, "extract_latest_todo_snapshot", lambda path: None)
+        for name in ("announce_completion", "announce_subagent_completion"):
+            if hasattr(mod, name):
+                monkeypatch.setattr(mod, name, lambda message: None)
+        opened = []
+        real_open = builtins.open
+
+        def spy_open(file, *args, **kwargs):
+            opened.append(str(file))
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", spy_open)
+        monkeypatch.chdir(work)
+        monkeypatch.setattr(sys, "argv", [hook, "--chat"])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s", "transcript_path": str(transcript)})))
+
+        with pytest.raises(SystemExit) as exit_info:
+            mod.main()
+
+        assert exit_info.value.code == 0
+        assert str(transcript) not in opened
+        assert not (work / "logs" / "chat.json").exists()
 
     @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
     def test_without_chat_flag_no_transcript_copy_is_written(self, tmp_path, hook):
