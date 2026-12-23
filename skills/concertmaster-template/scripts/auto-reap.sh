@@ -165,14 +165,15 @@ fi
 if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
   # shellcheck disable=SC2016  # jq program
   jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"'
-    [ .sessions[] | {name: (.name | S), host: (.host | canon), path: (.path | npath), dup: (.dup == true), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid, np: ((.pids // []) | unique | length)} ] as $a
+    [ .sessions[] | {name: (.name | S), host: (.host | canon), path: (.path | npath), dup: (.dup == true), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid, np: ((.pids // []) | unique | length), hl: ((.meaning // "") | tostring | contains(":headless"))} ] as $a
     # a lane is left out when its own row says dup: true (lane-health reports two processes in one worktree as ONE such row) or when
     # it shares a session id with a dup row, flagged or not
     # one process read under two host names (same host and pid on two rows) is ONE session, not evidence of a copy: such rows are no
     # duplicate by themselves. A row that itself lists two or more distinct pids (pids: [11, 12]) is a real duplicate whatever else shares
-    # its host and pid.
+    # its host and pid. A row whose meaning names a headless copy (lane-health writes host:headless there; the session rows hold only
+    # interactive processes) is never an alias.
     | ($a | map(select(.pid != null)) | group_by([.host, .pid]) | map(select(length > 1) | .[0] | [.host, .pid])) as $same
-    | ($a | map(. + {alias: ([.host, .pid] as $k | .pid != null and .np < 2 and ($same | index([$k]) != null))})) as $a
+    | ($a | map(. + {alias: ([.host, .pid] as $k | .pid != null and .np < 2 and (.hl | not) and ($same | index([$k]) != null))})) as $a
     | ([ $a[] | select(.dup and (.alias | not) and .sid != "") | .sid ] | unique) as $ds
     # every row grouped by session id, flagged or not, THEN the distinct host and pid pairs counted inside each group: two processes under
     # one id are two copies of the session (a host and pid that carries two ids must not hide a copy of either)
