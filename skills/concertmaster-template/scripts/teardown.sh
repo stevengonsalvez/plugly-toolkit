@@ -484,7 +484,8 @@ plugly_cmd() {
 # caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
 # Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
 # A remote's hostScope.omittedHostIds do not refuse when every id is `runtime:<env id>` with a strict id ([A-Za-z0-9._~%-]+) that
-# is the env id of a host in the host list (read by this very scan) or a name in health.ignore_hosts, any case. An `ssh:<target>`
+# is the environment id of a host of the host list that this scan reads, or an id health.ignore_hosts names itself (a host name never
+# matches an id; the local host has no environment id), any case. An `ssh:<target>`
 # id, an empty, unknown or oddly shaped `runtime:` key (a colon, a newline), a non-string, a present-but-not-array omittedHostIds
 # (false, null, string, object), a hostScope that is not an object, or any other shape still returns 2.
 xstore_children() {
@@ -492,8 +493,9 @@ xstore_children() {
   local -a hs
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
-  # the runtime: ids that are no gap: the env id of every non-ssh host of the list, and every ignored host name (lower case)
-  rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind != "ssh") | .id | strings), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
+  # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
+  # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
+  rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
   while IFS= read -r h; do
     [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
     cm_cli_host_into hs "$h" || return 2
