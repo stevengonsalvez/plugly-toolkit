@@ -109,6 +109,8 @@ case "$1 $2" in
     case " $* " in *" --environment remote-1 "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
       [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
       # STUB_XSTORE_PS: the whole result object of the remote list (a truncated or host-omitting reply)
+      # STUB_XSTORE_PSFILE: the same, from a file (a reply too big for an environment variable)
+      [ -z "${STUB_XSTORE_PSFILE:-}" ] || { printf '{"result":'; cat "$STUB_XSTORE_PSFILE"; printf '}\n'; exit 0; }
       [ -z "${STUB_XSTORE_PS:-}" ] || { printf '{"result":%s}\n' "$STUB_XSTORE_PS"; exit 0; }
       echo '{"result":{"installationId":"inst-r1","worktrees":[{"worktreeId":"r2::/r1/xchild","parentWorktreeId":null,"isMainWorktree":false}]}}'; exit 0; fi ;; esac
     jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" --arg x "${STUB_XSTORE:-}" \
@@ -356,6 +358,22 @@ XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/x
 if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the kids file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the kids file that fails: $XRES (want rc=2)"; fi
 XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand.sh" 2>/dev/null | tail -1)"
 if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the candidates file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the candidates file that fails: $XRES (want rc=2)"; fi
+# a here-string the shell cannot write to its temp file (a full disk or a size limit) drops the loop and its status: the loops carry
+# || return 2. The fault is injected right after the file is read whole (ulimit -f 1, SIGXFSZ ignored) with a list of over 64 KiB,
+# the size from which bash uses a temp file instead of a pipe
+jq -c '{worktrees: [range(1200) | {worktreeId: ("r1::" + ("k" * 60) + "\(.)"), parentWorktreeId: null, isMainWorktree: false, crossStoreParent: {parent: {instanceId: "inst-wt-1", installationId: "inst-local"}}}]}' <<<null > "$ROOT/big-kids.json"
+jq -c '{worktrees: [range(1200) | {worktreeId: ("r1::" + ("c" * 60) + "\(.)"), parentWorktreeId: null, isMainWorktree: false}]}' <<<null > "$ROOT/big-cand.json"
+for KIND in kids cand; do
+  H="$(grep -v '^cat() ' "$ROOT/xs-harness-$KIND.sh")"
+  PAT="$KIND=\"\$(cat \"\$d/\$i.$KIND\")\" || return 2"
+  H="${H//"$PAT"/"$PAT; ulimit -f 1"}"
+  { echo 'trap "" XFSZ'; printf '%s\n' "$H"; } > "$ROOT/xs-harness-ulimit-$KIND.sh"
+  if [ "$(grep -c 'ulimit -f 1' "$ROOT/xs-harness-ulimit-$KIND.sh")" != 1 ]; then FAIL=$((FAIL + 1)); echo "FAIL the fault could not be injected for the $KIND loop (the read line changed)"; fi
+done
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PSFILE="$ROOT/big-kids.json" bash "$ROOT/xs-harness-ulimit-kids.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a children list the shell cannot write to a temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a children list the shell cannot write to a temp file: $XRES (want rc=2)"; fi
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PSFILE="$ROOT/big-cand.json" XSTORE_MAX=5000 bash "$ROOT/xs-harness-ulimit-cand.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a candidates list the shell cannot write to a temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a candidates list the shell cannot write to a temp file: $XRES (want rc=2)"; fi
 # two remote hosts: the batches of the parallel read
 STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts, the child on the second: found and named" 3 'remote-2:r1::kid' "$W1"
 STUB_HOSTS2=1 XSTORE_PAR=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts read one at a time, the child on the second: found" 3 'remote-2:r1::kid' "$W1"

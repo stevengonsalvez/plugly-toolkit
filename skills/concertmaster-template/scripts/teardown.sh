@@ -586,7 +586,7 @@ xstore_scan() {
       kids="$(cat "$d/$i.kids")" || return 2
       while IFS= read -r wid; do
         [ -z "$wid" ] || printf '%s:%s\n' "$h" "$wid"
-      done <<< "$kids"
+      done <<< "$kids" || return 2
       continue
     fi
     [ -r "$d/$i.cand" ] || return 2
@@ -601,7 +601,7 @@ xstore_scan() {
         '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1; then
         printf '%s:%s\n' "$h" "$wid"
       fi
-    done <<< "$cand"
+    done <<< "$cand" || return 2
   done
   return 0
 }
