@@ -483,26 +483,28 @@ plugly_cmd() {
 # `worktree show` names this one as its cross-store parent. Status 2 when any host, list or show cannot be read (the
 # caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
 # Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
-# A remote's hostScope.omittedHostIds do not refuse when every id is `runtime:<id>`: that is a control plane the remote has
-# paired with, named by an env id from the remote's OWN pairing store (it cannot be mapped to a name here), and this function
-# already scans every fleet host itself. An `ssh:<target>` id, an empty `runtime:` key, a non-string, a present-but-not-array
-# omittedHostIds (false, null, string, object), a hostScope that is not an object, or any other shape still returns 2.
+# A remote's hostScope.omittedHostIds do not refuse when every id is `runtime:<env id>` with a strict id ([A-Za-z0-9._~%-]+) that
+# is the env id of a host in the host list (read by this very scan) or a name in health.ignore_hosts, any case. An `ssh:<target>`
+# id, an empty, unknown or oddly shaped `runtime:` key (a colon, a newline), a non-string, a present-but-not-array omittedHostIds
+# (false, null, string, object), a hostScope that is not an object, or any other shape still returns 2.
 xstore_children() {
-  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign
+  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign rtok
   local -a hs
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
+  # the runtime: ids that are no gap: the env id of every non-ssh host of the list, and every ignored host name (lower case)
+  rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind != "ssh") | .id | strings), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
   while IFS= read -r h; do
     [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
     cm_cli_host_into hs "$h" || return 2
     ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
     # a partial list must never clear the gate: no rows, a truncated list or an omitted non-runtime host leaves a child unseen
-    printf '%s' "$ps" | jq -e '
+    printf '%s' "$ps" | jq -e --argjson ok "$rtok" '
       (.result.worktrees | type == "array") and (.result.truncated != true)
       and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
       and (if (.result | has("hostScope")) then
              (.result.hostScope | type == "object" and (if has("omittedHostIds")
-               then (.omittedHostIds | type == "array" and all(type == "string" and test("^runtime:.")))
+               then (.omittedHostIds | type == "array" and all(type == "string" and test("\\Aruntime:[A-Za-z0-9._~%-]+\\z") and ((ltrimstr("runtime:") | ascii_downcase) as $e | $ok | index($e)) != null))
                else true end))
            else true end)' >/dev/null 2>&1 || return 2
     while IFS= read -r wid; do
