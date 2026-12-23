@@ -492,6 +492,7 @@ lead() { # <host> <json>
   id="$(jq -r .id <<<"$j")"; path="$(jq -r .path <<<"$j")"; epic="$(jq -r .epic <<<"$j")"
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
   out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
+  [ "$rc" != 124 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline ran out during the retire check; next run"; return; }
   [ "$rc" = 3 ] || return 0
   lines="$(printf '%s\n' "$out" | sed -n 's/^  - //p')"
   [ -n "$lines" ] && [ "$(printf '%s\n' "$lines" | grep -vc '^standing lane (')" = 0 ] \

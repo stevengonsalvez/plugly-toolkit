@@ -691,6 +691,13 @@ T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 3 --health "$H
 check "a local read that takes 8s ends the run in 5s or less" "$([ "$EL" -le 5 ] && echo cut || echo "took ${EL}s")" "cut"
 has "and the lane is DEFERRED, not blocked" "$(rowof DEFERRED w-a1)" "deadline"
 printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REAL_GIT" > "$ROOT/bin/git"
+# round 2: a standing lead whose --retire-check is cut off by the deadline is DEFERRED, not silent
+reset; GEN=$((RN - 30)); classify; comments; ledger "$(worker w-lead-a lead-a '{"standing":true,"beadsEpic":"x-1"}')"; mkhealth
+td_set lead-a retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+echo 3 > "$FAKE/td/lead-a.sleep"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 2 --health "$H"
+has "a lead whose retire check outlasts the deadline: a DEFERRED row" "$(rowof DEFERRED w-lead-a)" "retire"
 unset GEN HGEN SESS_T RN AR_REAL
 reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --host box-z
