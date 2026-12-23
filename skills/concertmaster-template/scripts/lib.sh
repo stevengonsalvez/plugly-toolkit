@@ -1539,12 +1539,31 @@ _cm_secret_init() {   # lazy: building the case-insensitive names costs forks, a
   CM_RE_SECRET_READY=1
 }
 CM_RE_SECRET_CS='(AKIA|ASIA)[A-Z0-9]{12,}|npm_[A-Za-z0-9]{20,}'
-CM_RE_SECRET_CI='(ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|xapp-[A-Za-z0-9-]{8,}|xox[abeprs]-[A-Za-z0-9-]{8,}|(^|[^A-Za-z0-9-])sk-[A-Za-z0-9_-]{16,}|(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])[sr]k_(live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|sb_(secret|publishable)_[A-Za-z0-9_-]{8,}|sbp_[A-Za-z0-9]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|AIza[0-9A-Za-z_-]{20,}|-----BEGIN|_authToken[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|(password|passwd|passphrase|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*([A-Za-z0-9+/_.-]{3,}[0-9]|[A-Za-z0-9+/_.-]*[0-9][A-Za-z0-9+/_.-]{3,})|(password|passwd|passphrase|secret|api[_-]?key)[[:space:]]+(is|was|are|=)[[:space:]]+[^[:space:]]*[0-9][^[:space:]]*|(password|passwd|passphrase)[[:space:]]+(is|was)[[:space:]]+[^[:space:]]{8,}|\.secrets|(^|[^[:alnum:]_.])\.env([^[:alnum:]_]|$)|briefs?/|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/root/|~/|bearer [A-Za-z0-9._-]{12,}'
+CM_RE_SECRET_CI='(ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|xapp-[A-Za-z0-9-]{8,}|xox[abeprs]-[A-Za-z0-9-]{8,}|(^|[^A-Za-z0-9-])sk-[A-Za-z0-9_-]{16,}|(^|\\[ntr]|%[0-9A-Fa-f]{2}|[^A-Za-z])[sr]k_(live|test)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|sb_(secret|publishable)_[A-Za-z0-9_-]{8,}|sbp_[A-Za-z0-9]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|AIza[0-9A-Za-z_-]{20,}|-----BEGIN|_authToken[[:space:]]*=[[:space:]]*[^[:space:]]{6,}|(password|passwd|passphrase|secret|token|api[_-]?key)[[:space:]]*[=:][[:space:]]*([A-Za-z0-9+/_.-]{3,}[0-9]|[A-Za-z0-9+/_.-]*[0-9][A-Za-z0-9+/_.-]{3,})|(password|passwd|passphrase|secret|api[_-]?key)[[:space:]]+(is|was|are|=)[[:space:]]+[^[:space:]]*[0-9][^[:space:]]*|(password|passwd|passphrase)[[:space:]]+(is|was)[[:space:]]+[^[:space:]]{8,}|bearer [A-Za-z0-9._-]{12,}'
+CM_RE_SECRET_PATHS='\.secrets|(^|[^[:alnum:]_.])\.env([^[:alnum:]_]|$)|briefs?/|/home/[A-Za-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/|/root/|~/'
+# file NAMES that hold secrets (the set backup-offhost.sh excludes): a report folder holding one is never saved, whatever it says inside
+# shellcheck disable=SC2034  # read by auto-reap.sh
+CM_SECRET_FILE_NAME_RE='(^|/)(mc\.env|[^/]*\.env|\.env[^/]*|\.?secrets|[^/]*\.(pem|key))(/|$)'
 _cm_secret_hit() { # $1 = text; 0 when any shape matches (a newline is a line break for grep, so a key after one still counts)
   local re; _cm_secret_init
   for re in "${CM_RE_SECRET_SCAN[@]}"; do grep -Eq -e "$re" <<<"$1" && return 0; done
   grep -Eq -e "$CM_RE_SECRET_CS" <<<"$1" && return 0
+  grep -Eqi -e "$CM_RE_SECRET_CI" <<<"$1" && return 0
+  grep -Eqi -e "$CM_RE_SECRET_PATHS" <<<"$1"
+}
+# the same shapes WITHOUT the private-path and brief ones: a research report may name a home folder, a credential may not be in it
+_cm_credential_hit() {
+  local re; _cm_secret_init
+  for re in "${CM_RE_SECRET_SCAN[@]}"; do grep -Eq -e "$re" <<<"$1" && return 0; done
+  grep -Eq -e "$CM_RE_SECRET_CS" <<<"$1" && return 0
   grep -Eqi -e "$CM_RE_SECRET_CI" <<<"$1"
+}
+cm_text_has_credential() {
+  local t a; t="$(cat)"
+  _cm_credential_hit "$t" && return 0
+  a="$(printf '%s' "$t" | LC_ALL=C tr -d '\200-\377')"
+  [ "$a" = "$t" ] && return 1
+  _cm_credential_hit "$a"
 }
 cm_text_looks_secret() {
   local t a; t="$(cat)"
