@@ -135,6 +135,30 @@ cm_resolve_self_host() {
   fi
 }
 
+# cm_host_map <ledger-file> [name...]: JSON object, every known host name (lower case) -> ONE name per physical machine: "local" for this
+# machine, else the first of that machine's names in sort order. Two names are one machine when they share a hostname (ledger
+# hosts.<h>.hostname, config hosts.per_host.<h>.hostname or a health.host_aliases name; a name with no hostname IS its hostname) or an
+# ssh target. Names are compared WHOLE: a.example.com and a.other.net are two machines until one of those keys says otherwise. For this
+# machine both its short and its full hostname count. A caller looks a name up as ($map[ascii_downcase] // .).
+# Used only to tell machines apart: a CLI or ssh call still gets the name its own row carries.
+cm_host_map() {
+  local me full L="$1"; shift
+  full="$(cm_lower "$(hostname 2>/dev/null || true)")"; me="$(cm_lower "$(hostname -s 2>/dev/null || true)")"; me="${me:-$full}"; me="${me%%.*}"
+  jq -c --arg me "$me" --arg full "${full:-$me}" --argjson cfg "$CM_CFG_JSON" '
+    def obj: if type == "object" then . else {} end;
+    def str: select(type == "string" and length > 0);
+    (.hosts | obj) as $lh | ($cfg.hosts | obj | .per_host | obj) as $ch | ($cfg.health | obj | .host_aliases | obj) as $al
+    | [ "local", (($lh, $ch, $al) | keys[]), ((.workers | obj)[] | obj | .host | str), ($ARGS.positional[] | str) ] | unique
+    | map(. as $n | { n: ascii_downcase, ids: (if ascii_downcase == "local" then ["h:" + $me, "h:" + $full] else
+          ([ ($lh[$n], $ch[$n]) | obj | .hostname | str ]) as $hn
+          | [ (if ($hn | length) == 0 or ($n | ascii_downcase | . == $me or . == $full) then $n else empty end), $hn[], ($al[$n] | arrays | .[] | str) | "h:" + ascii_downcase ]
+            + [ $lh[$n] | obj | .sshTarget | str | "s:" + (ascii_downcase | sub("^.*@"; "")) ] end | map(select(. != "h:"))) })
+    | reduce .[] as $x ([]; [ .[] | select((.names | index($x.n)) or any(.ids[]; . as $i | $x.ids | index($i))) ] as $hit
+        | (. - $hit) + [ {names: ([ $hit[].names[] ] + [$x.n] | unique), ids: ([ $hit[].ids[] ] + $x.ids | unique)} ])
+    | [ .[] | .names as $m | $m[] | {key: ., value: (if ($m | index("local")) != null then "local" else $m[0] end)} ] | from_entries' \
+    --args "$@" < "$L"
+}
+
 # cm_plugly_repo [default]: project repo name (CM_PLUGLY_REPO, else worktrees.plugly_repo).
 cm_plugly_repo() {
   local v="${CM_PLUGLY_REPO:-}"
