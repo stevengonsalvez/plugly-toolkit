@@ -215,25 +215,39 @@ jq -n -c -L "$HERE" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --slurpfile 
 ORCA="$(cm_cli)" || exit 2
 left() { echo $(( DEADLINE - $(now) )); }
 # read_cap: the timeout of one read, 60 s at most and never past the run's deadline; non-zero when no time is left
-read_cap() { local l; l=$(left); [ "$l" -gt 0 ] || return 1; [ "$l" -le 60 ] && echo "$l" || echo 60; }
+read_cap() { local l; l=$(( $(left) - KILL_S )); [ "$l" -gt 0 ] || return 1; [ "$l" -le 60 ] && echo "$l" || echo 60; }
+# the kill grace of a READ-ONLY call (a read that ignores TERM is killed this many seconds later, counted in the time left); a removal and
+# a close get none: killing them partway would leave the work half done
+KILL_S=2
+# dl_out: the deadline is out for a read: none is left once the kill grace is taken from it (a read cut at left - KILL_S ends here)
+dl_out() { [ "$(left)" -le "$KILL_S" ]; }
+# ro_timeout <secs> <cmd...>: cm_timeout for a read, with the kill grace; a KILL (137) is a timeout like any other, 124
+ro_timeout() { local rc=0; CM_TIMEOUT_KILL_S="$KILL_S" cm_timeout "$@" || rc=$?; [ "$rc" -ne 137 ] || rc=124; return "$rc"; }
 hrun() { # <host> <script> [args]: run a bash script on a host (local, or over ssh to cm_ssh_target), cut at the time left
   local h="$1" s="$2" t cap; shift 2
-  if [ "$h" = local ]; then cap=$(read_cap) || return 124; cm_timeout "$cap" bash -c "$s" _ "$@"; return; fi
+  if [ "$h" = local ]; then cap=$(read_cap) || return 124; ro_timeout "$cap" bash -c "$s" _ "$@"; return; fi
   t="$(cm_ssh_target "$h")"
   case "$t" in -*|*[[:space:]]*|'') return 255 ;; esac
   cap=$(read_cap) || return 124
-  cm_timeout "$cap" ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
+  ro_timeout "$cap" ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
 }
-cli() { local h="$1" hs=() cap; shift; cm_cli_host_into hs "$h" || return 2; cap="${CLI_T:-}"; [ -n "$cap" ] || cap=$(read_cap) || return 124; cm_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
+cli() { local h="$1" hs=() cap; shift; cm_cli_host_into hs "$h" || return 2; cap="${CLI_T:-}"; if [ -n "$cap" ]; then CM_TIMEOUT_KILL_S="" cm_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; else cap=$(read_cap) || return 124; ro_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; fi; }
 # td <secs> ...: a teardown run under a timeout; none is started with no time left (rc 124, as for a timeout)
-td() { [ "$1" -gt 0 ] || return 124; cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1; }
+# A dry run and a retire check are reads: kill grace, counted in the time left. --apply removes: no grace, the whole time left.
+td() {
+  [ "$1" -gt 0 ] || return 124
+  case " ${*:2} " in
+    *" --apply "*) CM_TIMEOUT_KILL_S="" cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1 ;;
+    *) [ $(( $1 - KILL_S )) -gt 0 ] || return 124; ro_timeout $(( $1 - KILL_S )) "$TD" "${@:2}" </dev/null 2>&1 ;;
+  esac
+}
 CLOSE_T=60   # the timeout of one terminal close: a close is started only with all of it left, so it is never cut short
 row() { printf '%s\n' "$(clean "$*")"; }
 # a named blocker: the row, and the same words on the lane's ledger row (apply only)
 blk() { # <category> <reason>   (uses name, host, wid of the lane being judged)
   # a READ or pre-apply check cut off by the deadline is no blocker: say the deadline ran out, write nothing on the ledger row, judge the
   # lane next run. Once an action has started (a terminal close, the removal) its failure keeps its blocker: ACTING is set then
-  if [ "${ACTING:-0}" = 0 ] && [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out while this lane was judged ($1: $2); next run"; return 0; fi
+  if [ "${ACTING:-0}" = 0 ] && dl_out; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out while this lane was judged ($1: $2); next run"; return 0; fi
   row "BLOCKED $name $host $1: $2"
   [ "$APPLY" = 1 ] && [ -n "${wid:-}" ] && cm_ledger_write 'if .workers[$id] then .workers[$id].reapBlocker = {category: $c, reason: $r, at: $t} else . end' \
     --arg id "$wid" --arg c "$1" --arg r "$(clean "$2" | cut -c1-160)" --arg t "$(iso "$(now)")" >/dev/null 2>&1
@@ -410,7 +424,7 @@ lane() { # <json>
   # the teardown dry run decides; every refusal is read, none is overridden
   for _ in 1 2 3 4; do
     t0=$SECONDS; out="$(td "$(left)" "$host" "$path" ${flags[@]+"${flags[@]}"})"; rc=$?; el=$((SECONDS - t0))
-    if [ "$rc" = 124 ] && [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out during the teardown dry run; next run"; return; fi
+    if [ "$rc" = 124 ] && dl_out; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out during the teardown dry run; next run"; return; fi
     if [ "$rc" = 124 ] || [ "$el" -gt "$SLOW_S" ]; then slow=1; fi
     if [ "$rc" = 0 ]; then break; fi
     if [ "$rc" = 124 ]; then row "WAIT $name $host slow host: the teardown dry run timed out; folder kept"; return; fi
@@ -499,6 +513,8 @@ lead() { # <host> <json>
   local host="$1" j="$2" id path epic out rc lines
   id="$(jq -r .id <<<"$j")"; path="$(jq -r .path <<<"$j")"; epic="$(jq -r .epic <<<"$j")"
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
+  # a lead with a second copy of its session is left out (the duplicate report names it): never LEAD-DONE for it
+  awk -F '\t' -v h="$host" -v p="${path%/}" -v n="${path##*/}" -v i="$id" '$1 == h && ($2 == p || $3 == n || $3 == i) { found = 1 } END { exit found ? 0 : 1 }' "$TMP/duplanes.tsv" && return 0
   out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
   [ "$rc" != 124 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline ran out during the retire check; next run"; return; }
   [ "$rc" = 3 ] || return 0
@@ -513,8 +529,6 @@ SEEN="$CM_HOME/auto-reap-seen.json"; PREV='{"ranAt":0,"keys":[]}'
 [ ! -r "$SEEN" ] || PREV="$(jq -c 'if (.keys | type) == "array" and (.ranAt | type) == "number" then . else {"ranAt":0,"keys":[]} end' "$SEEN" 2>/dev/null || echo "$PREV")"
 PREV_RAN="$(jq -r .ranAt <<<"$PREV")"
 host_list() { { jq -r '.chost' "$TMP/cands.ndjson" 2>/dev/null; jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' (.workers // {}) | to_entries[] | select(.value | type == "object") | select(.value.standing == true) | (.value.host | canon)' "$LEDGER" 2>/dev/null; } | sort -u; }
-  # a lead with a second copy of its session is left out (the duplicate report names it): never LEAD-DONE for it
-  awk -F '\t' -v h="$host" -v p="${path%/}" -v n="${path##*/}" -v i="$id" '$1 == h && ($2 == p || $3 == n || $3 == i) { found = 1 } END { exit found ? 0 : 1 }' "$TMP/duplanes.tsv" && return 0
 if [ "$VERDICTS" = 0 ]; then
   i=0; pids=()
   while IFS= read -r h; do
