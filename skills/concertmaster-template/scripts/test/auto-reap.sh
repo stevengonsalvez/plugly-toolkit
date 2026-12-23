@@ -719,6 +719,19 @@ reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-s
 mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')"
 run --apply --health "$H"
 check "control: the same two rows with pids [11] are one session (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
+# #375 item 1: two alias rows of one process plus a headless copy of the same session are a duplicate; lane-health names the headless
+# process in .meaning (host:headless), the session rows hold only interactive processes
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+HLM='two copies of session sid-1 are running (local:11, local:headless): pick the one that keeps going; nothing was touched'
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$HLM" '.meaning = $m')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$HLM" '.meaning = $m')"
+run --apply --health "$H"
+has "two alias rows of one process plus a headless copy of the session: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "...and teardown never ran for it" "$(tdcalls w-ship)" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+PLM='session sid-1 already runs somewhere else'
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$PLM" '.meaning = $m')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$PLM" '.meaning = $m')"
+run --apply --health "$H"
+check "control: two plain alias rows (no headless in the meaning) are still one session (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
