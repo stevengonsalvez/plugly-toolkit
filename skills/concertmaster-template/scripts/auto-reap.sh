@@ -273,11 +273,13 @@ BG_RE='[0-9]+ (local |background |remote )?(shell|task|agent|monitor|subagent|ba
 prompt_empty() { # <screen text>
   local n rest
   n="$(printf '%s\n' "$1" | grep -nE '^[[:space:]│|]*[>❯]' | tail -1 | cut -d: -f1)"; [ -n "$n" ] || return 1
-  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$' || return 1
+  grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$' <<<"$(sed -n "${n}p" <<<"$1")" || return 1
   rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]╭╰─╮╯┌└┐┘│]*$')"
   [ -z "$rest" ] && return 0
-  [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! printf '%s\n' "$rest" | grep -qvE "$CM_FOOTER_RE"
+  [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! grep -qvE "$CM_FOOTER_RE" <<<"$rest"
 }
+# every yes/no grep in this script reads a here-string: `printf | grep -q` under pipefail can lose a match (grep exits first, printf gets
+# SIGPIPE), and a lost menu or background task would read as an idle pane
 agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when the list could not be read
   local h="$1" p="$2" tl hnd scr last age out body
   [ -n "$BG_RE" ] || return 1
@@ -291,10 +293,10 @@ agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when t
     age=$(( $(now) - last / 1000 ))
     body="$(printf '%s\n' "$scr" | grep -vE '^[[:space:]│|╭╰─╮╯>❯]*$')"
     if [ -n "$scr" ] && [ "$age" -ge "$QUIET_S" ] && prompt_empty "$scr" \
-       && ! printf '%s\n' "$scr" | grep -qiE "$CM_MENU_RE" \
-       && ! printf '%s\n' "$scr" | tail -n 6 | grep -qiE "$BG_RE" && ! printf '%s\n' "$scr" | grep -qE '^[[:space:]]*◯' \
-       && ! printf '%s\n' "$scr" | grep -Eqi 'esc to interrupt|ctrl\+c to interrupt|press esc to cancel|[0-9]s · .*tokens|waiting for|\(y/n\)|\[y/n\]' \
-       && ! printf '%s\n' "$body" | grep -vE '\? for shortcuts' | grep -q '?'; then
+       && ! grep -qiE "$CM_MENU_RE" <<<"$scr" \
+       && ! grep -qiE "$BG_RE" <<<"$(tail -n 6 <<<"$scr")" && ! grep -qE '^[[:space:]]*◯' <<<"$scr" \
+       && ! grep -Eqi 'esc to interrupt|ctrl\+c to interrupt|press esc to cancel|[0-9]s · .*tokens|waiting for|\(y/n\)|\[y/n\]' <<<"$scr" \
+       && ! grep -q '?' <<<"$(grep -vE '\? for shortcuts' <<<"$body")"; then
       printf '%s\tidle\n' "$hnd"; else printf '%s\tbusy\n' "$hnd"; fi
   done < <(printf '%s' "$tl" | jq -r '.result.terminals[] | select((.agentIdentity // "") != "") | "\(.handle)\t\(.lastOutputAt // "")"')
 }
@@ -717,13 +719,13 @@ lane() { # <json>
     if [ -n "$down" ]; then blk session-busy "Plugly does not answer on $host, so the lane's session cannot be read or closed; the folder is kept"; return; fi
     if [ -z "$sess" ]; then
       [ -z "$procs" ] || { blk session-busy "$procs"; return; }
-      if printf '%s\n' "$reason" | grep -q 'ignored files would be deleted' && ! printf ' %s ' "${flags[*]-}" | grep -q -- ' --salvage '; then flags+=(--salvage); continue; fi
+      if grep -q 'ignored files would be deleted' <<<"$reason" && ! grep -q -- ' --salvage ' <<<" ${flags[*]-} "; then flags+=(--salvage); continue; fi
       blk teardown "the teardown dry run refused with no reason it could name"; return
     fi
     [ "$closed" = 0 ] || { blk session-busy "a session is still open after it was closed"; return; }
     # the handle teardown refused on is the only one that may be closed: no handle named (a bare "live agent" refusal) means Plugly says working
     told="$(printf '%s\n' "$sess" | sed -n "s/.*terminal \([^ ]*\) runs agent.*/\1/p" | sort -u)"
-    if printf '%s\n' "$sess" | grep -q 'live agent in worktree'; then blk session-busy "Plugly says a live agent is working in this lane (working, waiting, permission or blocked); not closed"; return; fi
+    if grep -q 'live agent in worktree' <<<"$sess"; then blk session-busy "Plugly says a live agent is working in this lane (working, waiting, permission or blocked); not closed"; return; fi
     [ "$(printf '%s\n' "$told" | grep -c .)" = 1 ] || { blk session-busy "teardown did not name exactly one terminal to close; read the lane by hand"; return; }
     [ -z "$procs" ] || only_procs_of "$procs" "$told" || { blk session-busy "$procs"; return; }
     if [ -n "$need_done" ] && [ -n "$procs" ]; then
@@ -760,11 +762,11 @@ lane() { # <json>
   done
   [ "$rc" = 0 ] || { blk other "the teardown dry run kept refusing"; return; }
   # only a verified MERGED PR (or, for a done lane with none, no PR of any state) is removable: the dry run says so itself
-  printf '%s\n' "$out" | grep -Eq "$prre" || { blk teardown "the teardown dry run does not report $([ -n "$need_done" ] && echo "that the lane has no PR" || echo "a merged PR"); not removed"; return; }
+  grep -Eq "$prre" <<<"$out" || { blk teardown "the teardown dry run does not report $([ -n "$need_done" ] && echo "that the lane has no PR" || echo "a merged PR"); not removed"; return; }
   if [ "$slow" = 1 ]; then row "WAIT $name $host slow host (${el}s): checks pass, folder kept for a later run"; return; fi
   want="$(printf '%s\n' "$out" | grep -E '^[[:space:]]+(repo|path|pr)[[:space:]]' | sed 's/[[:space:]]\+/ /g' | sort)"
   # the dry run must name a repo, a path and a merged PR: an empty one is a refusal before anything is applied
-  printf '%s\n' "$want" | grep -Eq '^ repo [^ ]' && printf '%s\n' "$want" | grep -Eq '^ path [^ ]' || { blk teardown "the teardown dry run names no repo or no path; not removed"; return; }
+  grep -Eq '^ repo [^ ]' <<<"$want" && grep -Eq '^ path [^ ]' <<<"$want" || { blk teardown "the teardown dry run names no repo or no path; not removed"; return; }
   head0="$(hrun "$host" 'cd -- "$1" 2>/dev/null && git rev-parse HEAD' "$path" 2>/dev/null)"
   [ -n "$head0" ] || { blk other "HEAD of the lane could not be read; not removed"; return; }
   [ -z "$need_done" ] || [ "$head0" = "$NOPR_HEAD" ] || { blk other "HEAD moved while the lane was judged; not removed"; return; }
@@ -788,7 +790,7 @@ lane() { # <json>
   [ "$rc" = 0 ] || { blk other "the teardown re-check right before the removal did not pass (exit $rc); not removed"; return; }
   seen1="$(printf '%s\n' "$out2" | grep -E '^[[:space:]]+(repo|path|pr)[[:space:]]' | sed 's/[[:space:]]\+/ /g' | sort)"
   head1="$(hrun "$host" 'cd -- "$1" 2>/dev/null && git rev-parse HEAD' "$path" 2>/dev/null)"
-  { [ "$seen1" = "$want" ] && [ "$head1" = "$head0" ] && printf '%s\n' "$out2" | grep -Eq "$prre"; } || { blk other "the repo, PR, path or HEAD changed between the dry run and the removal; not removed"; return; }
+  { [ "$seen1" = "$want" ] && [ "$head1" = "$head0" ] && grep -Eq "$prre" <<<"$out2"; } || { blk other "the repo, PR, path or HEAD changed between the dry run and the removal; not removed"; return; }
   [ "$(left)" -ge "$n1" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left after the re-check, not enough to finish a removal (needs ${n1}s)"; return; }
   if [ -n "$need_done" ]; then   # the LAST look: the pushed copy as the remote holds it now, then HEAD and the reports on the host against it
     salvage_on_remote "$sv" "$dest" || { blk salvage "the pushed copy could not be read again, or it no longer holds exactly these reports; not removed"; return; }

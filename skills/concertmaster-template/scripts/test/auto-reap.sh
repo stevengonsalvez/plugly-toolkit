@@ -988,6 +988,7 @@ run --apply --host box-z
 check "--host box-z (a machine with no lane): exit 0, nothing reaped or deferred, teardown never called" "$RC$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')$(wc -l < "$FAKE/td.log" | tr -d ' ')" "000"
 run --apply
 check "control: the same fixtures without --host reap the lane" "$(printf '%s\n' "$OUT" | grep -c '^REAPED a1 ')" "1"
+check "no yes/no grep reads a pipe (under pipefail a match can be lost, and a busy pane would read as idle)" "$(grep -v '^ *#' "$AR" | grep -cE '\| *grep -[A-Za-z]*q')" "0"
 echo '{"items": 5}' > "$ROOT/bad.json"; OUT="$(bash "$AR" --classify "$ROOT/bad.json" --discover "$D" --ledger "$L" --apply 2>/dev/null)"; RC=$?
 check "an unreadable classify file: exit 3, CHECK INCOMPLETE, nothing acted" "$RC" "3"
 bash "$AR" --nope >/dev/null 2>&1; check "usage: an unknown flag exits 2" "$?" "2"
@@ -1051,7 +1052,7 @@ mutant "a session is closed before the other refusals are read" 's/if \[ -n "\$o
 m_idle() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT" null; }
 mutant "a missing lastOutputAt counts as idle" "s/case \"\\\$last\" in ''\\|\\*\\[!0-9\\]\\*\\|0\\) printf '%s\\\\tbusy\\\\n' \"\\\$hnd\"; continue ;; esac/last=1/" m_idle '[ "$(grep -c "terminal close" "$FAKE/cli.log")" = 0 ]'
 m_bg() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 $'1 background task running\n│ >  │'; }
-mutant "a background task does not make a session busy" 's/&& ! printf .%s\\n. "\$scr" \| tail -n 6 \| grep -qiE "\$BG_RE"//' m_bg '[ "$(grep -c "terminal close" "$FAKE/cli.log")" = 0 ]'
+mutant "a background task does not make a session busy" 's/&& ! grep -qiE "\$BG_RE" <<<"\$\(tail -n 6 <<<"\$scr"\)"//' m_bg '[ "$(grep -c "terminal close" "$FAKE/cli.log")" = 0 ]'
 m_stale() { GEN=$((NOW - 3600)); classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; comments; unset GEN; }
 mutant "a stale classification is acted on" 's/\[ "\$a" -le "\$MAX_AGE" \] \|\| \{/[ "\$a" -le 99999999 ] || {/' m_stale '[ "$(tdcalls w-ship)" = 0 ]'
 m_cm() { classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"; printf 'cm:waiting-owner x\n' > "$FAKE/comment/w-ship"; }
