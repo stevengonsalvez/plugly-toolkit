@@ -459,25 +459,6 @@ def run_concurrent_appenders(log, max_bytes):
         assert proc.returncode == 0, err
 
 
-CONVERTER = """
-import sys, time
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from utils.bounded_event_log import stream_jsonl_to_array
-src, dst, start = sys.argv[2], sys.argv[3], Path(sys.argv[4])
-while not start.exists():
-    time.sleep(0.001)
-for _ in range(20):
-    stream_jsonl_to_array(src, dst)
-"""
-
-
-def write_numbered_transcript(path, who, count):
-    records = [{"who": who, "n": n, "pad": "y" * 40} for n in range(count)]
-    path.write_text("".join(json.dumps(r) + "\n" for r in records))
-    return records
-
-
 class TestBoundedEventLog:
     """Hook logs are append-only, size-capped JSONL; transcripts are never loaded whole."""
 
@@ -793,115 +774,8 @@ class TestHookLoggingBehaviour:
         assert exit_info.value.code == 2
 
 
-TRANSCRIPT_RECORDS = [
-    {"type": "user", "text": "h\u00e9llo \u2603 \"quoted\"\nnewline"},
-    {"nested": {"a": [1, 2, {"b": None}], "empty": {}, "list": []}},
-    5,
-    "plain string",
-    {"big": "x" * (2 * 1024 * 1024)},
-    {"last": True},
-]
-
-
-def write_messy_transcript(path):
-    """Valid records interleaved with blank, malformed and non-UTF-8 lines, ending in a partial line."""
-    lines = [
-        json.dumps(TRANSCRIPT_RECORDS[0]).encode(),
-        b"",
-        b"not json {",
-        json.dumps(TRANSCRIPT_RECORDS[1]).encode(),
-        b"\xff\xfe\xfa",
-        b"   " + json.dumps(TRANSCRIPT_RECORDS[2]).encode() + b"  ",
-        json.dumps(TRANSCRIPT_RECORDS[3]).encode(),
-        json.dumps(TRANSCRIPT_RECORDS[4]).encode(),
-        json.dumps(TRANSCRIPT_RECORDS[5]).encode(),
-    ]
-    path.write_bytes(b"\n".join(lines) + b'\n{"partial": ')
-
-
-class TestChatArrayConversion:
-    """--chat output stays the chat.json array it always was, written with bounded memory."""
-
-    def test_output_equals_json_dump_of_the_valid_records(self, tmp_path):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        src = tmp_path / "t.jsonl"
-        write_messy_transcript(src)
-        stream_jsonl_to_array(src, tmp_path / "logs" / "chat.json")
-
-        assert (tmp_path / "logs" / "chat.json").read_text() == json.dumps(TRANSCRIPT_RECORDS, indent=2)
-        assert [p.name for p in (tmp_path / "logs").iterdir()] == ["chat.json"]
-
-    @pytest.mark.parametrize("content", [b"", b"\n\n", b'{"partial": '])
-    def test_transcript_without_valid_records_gives_empty_array(self, tmp_path, content):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        src = tmp_path / "t.jsonl"
-        src.write_bytes(content)
-        stream_jsonl_to_array(src, tmp_path / "chat.json")
-
-        assert (tmp_path / "chat.json").read_text() == json.dumps([], indent=2)
-
-    def test_failed_conversion_keeps_previous_output_and_leaves_no_temp(self, tmp_path):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        dst = tmp_path / "chat.json"
-        dst.write_text("previous")
-        with pytest.raises(FileNotFoundError):
-            stream_jsonl_to_array(tmp_path / "missing.jsonl", dst)
-
-        assert dst.read_text() == "previous"
-        assert [p.name for p in tmp_path.iterdir()] == ["chat.json"]
-
-    @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
-    def test_preplaced_symlink_at_the_old_temp_name_is_not_followed(self, tmp_path):
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        victim = tmp_path / "victim.txt"
-        victim.write_text("precious")
-        (tmp_path / "chat.json.tmp").symlink_to(victim)
-        src = tmp_path / "t.jsonl"
-        src.write_text('{"a": 1}\n')
-        stream_jsonl_to_array(src, tmp_path / "chat.json")
-
-        assert victim.read_text() == "precious"
-        assert json.loads((tmp_path / "chat.json").read_text()) == [{"a": 1}]
-
-    def test_concurrent_conversions_publish_one_complete_output(self, tmp_path):
-        records = {who: write_numbered_transcript(tmp_path / f"{who}.jsonl", who, 4000) for who in ("a", "b")}
-        dst = tmp_path / "out" / "chat.json"
-        start = tmp_path / "start"
-        procs = [
-            subprocess.Popen(
-                [sys.executable, "-c", CONVERTER, str(HOOKS_DIR), str(tmp_path / f"{who}.jsonl"), str(dst), str(start)],
-                stderr=subprocess.PIPE, text=True,
-            )
-            for who in ("a", "b")
-        ]
-        start.write_text("go")
-        for proc in procs:
-            _, err = proc.communicate(timeout=120)
-            assert proc.returncode == 0, err
-
-        assert dst.read_text() in {json.dumps(r, indent=2) for r in records.values()}
-        assert [p.name for p in dst.parent.iterdir()] == ["chat.json"]
-
-    def test_conversion_never_holds_more_than_a_record_in_memory(self, tmp_path):
-        import tracemalloc
-        from utils.bounded_event_log import stream_jsonl_to_array
-
-        src = tmp_path / "t.jsonl"
-        write_transcript(src, 16)
-        tracemalloc.start()
-        try:
-            stream_jsonl_to_array(src, tmp_path / "chat.json")
-            _, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-
-        # A whole-file read() of this 16 MiB transcript alone exceeds the bound.
-        assert peak < 4 * 1024 * 1024
-        assert (tmp_path / "chat.json").stat().st_size > 16 * 1024 * 1024
+class TestChatFlagIsInert:
+    """--chat is still accepted (installed settings pass it) but no hook copies the transcript."""
 
     @pytest.mark.parametrize("hook", ["stop.py", "subagent_stop.py"])
     def test_chat_flag_is_accepted_and_copies_nothing(self, tmp_path, hook):
