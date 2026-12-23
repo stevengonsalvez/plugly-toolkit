@@ -104,7 +104,7 @@ else
   # that only says review, or names the PR and a word, is no entry. A damaged entry for a reviewed head a compare read names may hide a MAJOR review of it, so such a compare read is
   # refused (the head under test is warned about by NONC above). An ordinary note that merely names the PR does not count.
   NBSP="$(printf '\302\240')"
-  BADROWS="$({ LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iE -- "^[^ ]+ +review|findings[=:]|line[=:]|unavailable[=:]|#0*$PRN([[:space:]]|$NBSP)+[0-9a-f]{7,40}([^0-9a-f]|\$)" | LC_ALL=C grep -vE -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" || true; } | jq -Rn '[inputs | ascii_downcase]' 2>/dev/null)" || BADROWS='[]'
+  BADROWS="$({ LC_ALL=C grep -iE -- "#0*$PRN([^0-9]|\$)" <<<"$JRAW" | LC_ALL=C grep -iE -- "^[^ ]+ +review|(^|[^[:alnum:]])(findings|line|unavailable)[=:]|#0*$PRN([[:space:]]|$NBSP)+[0-9a-f]{7,40}([^0-9a-f]|\$)" | LC_ALL=C grep -vE -- "^$TS review #$PRN [0-9a-f]{12} findings=[1-9][0-9]* line=[1-9][0-9]*( unavailable=[1-9][0-9]*)?\$" || true; } | jq -Rn '[inputs | ascii_downcase]' 2>/dev/null)" || BADROWS='[]'
   [ -n "$BADROWS" ] || BADROWS='[]'
   # the pattern is plain ASCII, so an NBSP or any other byte where a space belongs never matches
   if [[ -n "$ENTRY" && "$ENTRY" =~ $canon ]]; then

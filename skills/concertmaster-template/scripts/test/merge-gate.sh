@@ -1535,6 +1535,13 @@ expect "compare read (#373): a damaged entry with a no-break space before review
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z note: review #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#373): a damaged entry behind a prefix is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# #374 round 2: an ordinary note that merely ends a word in line: or findings: is no damaged entry
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper note: #1 head %s pipeline: pending\n' "${BASE40:0:7}" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#374): a note with pipeline: after the PR and the head does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper note: #1 head %s deadline: friday, timeline= later\n' "${BASE40:0:7}" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#374): a note with deadline: and timeline= does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
 # #374: damaged entries main refuses must keep refusing (found by the entry shape: the PR number followed by a sha)
 for ROW in "2026-12-11T00:00:09Z reveiw #1 BASE12 findings: 1 line: 2" "2026-12-11T00:00:09Z pr-sweeper: review #1 BASE12 MAJOR" "2026-12-11T00:00:09Z re-review #1 BASE12 MAJOR" "2026-12-11 00:00:09Z review #1 BASE12 MAJOR"; do
   cmpview "$CMP_OK" "$CMP_LINE"
