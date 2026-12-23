@@ -666,6 +666,13 @@ check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
 mkhealth "$(sessrow w-ship local sid-7 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-8 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
 run --apply --health "$H"
 check "control: two unflagged rows with different session ids are not left out (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
+# final round: group by session id FIRST, then count the distinct host and pid pairs inside each group: a host and pid that carries two
+# session ids must not hide the second copy of one of them
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-other local sid-2 4000001 2026-12-22T10:00:00Z term_x | jq -c '.dup = false')" "$(sessrow w-ship local sid-1 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-1 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+has "one host and pid under two session ids does not hide a copy of one of them: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))

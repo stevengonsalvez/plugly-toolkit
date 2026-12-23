@@ -169,8 +169,9 @@ if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
     # a lane is left out when its own row says dup: true (lane-health reports two processes in one worktree as ONE such row) or when
     # it shares a session id with a dup row, flagged or not
     | ([ $a[] | select(.dup and .sid != "") | .sid ] | unique) as $ds
-    # every row grouped by session id, flagged or not: two processes (host and pid) under one id are two copies of the session
-    | ([ $a[] | select(.sid != "" and .pid != null) ] | unique_by([.host, .pid]) | group_by(.sid) | map(select(length > 1) | .[0].sid)) as $multi
+    # every row grouped by session id, flagged or not, THEN the distinct host and pid pairs counted inside each group: two processes under
+    # one id are two copies of the session (a host and pid that carries two ids must not hide a copy of either)
+    | ([ $a[] | select(.sid != "" and .pid != null) ] | group_by(.sid) | map(select((unique_by([.host, .pid]) | length) > 1) | .[0].sid)) as $multi
     | $a[] | select(. as $x | $x.dup or ($x.sid != "" and (($ds | index($x.sid)) != null or ($multi | index($x.sid)) != null))) | . as $r
     | ([ $a[] | select($r.sid != "" and .sid == $r.sid and .pid != null) ] | unique_by([.host, .pid])) as $g
     | (if ($g | length) > 1 then ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) else "\($r.name)@\($r.host): two processes in one worktree" end) as $list
