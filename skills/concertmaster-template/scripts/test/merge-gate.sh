@@ -1525,6 +1525,16 @@ expect "compare read (#373): a progress note naming the PR and the base's first 
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z REVIEW #1 %s findings=8010 line=8011 extra\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#373): a damaged review entry in upper case is still refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# a damaged entry is found by its content (the entry fields), not by a correctly spelled first word
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z reveiw #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged entry with a typo in the word review is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z\302\240review #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged entry with a no-break space before review is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z note: review #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged entry behind a prefix is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }
