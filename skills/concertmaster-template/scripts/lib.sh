@@ -395,10 +395,12 @@ cm_timeout() {
   elif command -v gtimeout >/dev/null 2>&1; then
     gtimeout ${CM_TIMEOUT_KILL_S:+-k "$CM_TIMEOUT_KILL_S"} "$secs" "$@"
   else
-    # no timeout command: fork the command, kill it when the alarm rings and answer 124 like timeout(1) (a bare alarm exits 142)
-    perl -e '$s = shift; $p = fork; if (!$p) { exec @ARGV or exit 127 }
-      $SIG{ALRM} = sub { kill "TERM", $p; waitpid($p, 0); exit 124 }; alarm $s; waitpid($p, 0); alarm 0;
-      exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs" "$@"
+    # no timeout command: the alarm kills the command (exec'd, so it cannot outlive the limit) and the shell sees 142, 128 + SIGALRM;
+    # answer 124 like timeout(1). `|| rc=$?` keeps a non-zero status from tripping set -e in the caller.
+    local rc=0
+    perl -e 'alarm shift; exec @ARGV or exit 127' "$secs" "$@" || rc=$?
+    [ "$rc" -ne 142 ] || rc=124
+    return "$rc"
   fi
 }
 

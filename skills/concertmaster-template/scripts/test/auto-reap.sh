@@ -681,6 +681,9 @@ check "cm_timeout without timeout or gtimeout: a command that outlasts the limit
 check "...an exit status passes through" "$(tmo 3 bash -c 'exit 7')" "7"
 check "...success is 0" "$(tmo 3 bash -c 'exit 0')" "0"
 check "...a command that does not exist is 127" "$(tmo 3 no-such-command-x)" "127"
+T0=$SECONDS; TMO_RC="$(tmo 1 bash -c 'trap "" TERM; exec sleep 8')"; TMO_EL=$((SECONDS - T0))
+check "...a command that ignores TERM ends with 124" "$TMO_RC" "124"
+check "...and at the limit, not when the command ends on its own (limit 1 s, command 8 s, ended within 4 s)" "$([ "$TMO_EL" -le 4 ] && echo at-limit || echo "took ${TMO_EL}s")" "at-limit"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
