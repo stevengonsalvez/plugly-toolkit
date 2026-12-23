@@ -26,7 +26,7 @@
 # verdict line with at least 12 hex of it and the whole word CLEAN or MINOR, not itself a compare read) and its machine line is an
 # APPROVED /codex:review receipt at that full head, or an APPROVED /review receipt beside the unavailable note the entry names. A
 # base with a MAJOR verdict or a CHANGES_REQUESTED receipt never carries a follow-up to CLEAN, and a journal row for this PR that
-# names the reviewed head but is not an exact entry (it may hide a newer MAJOR) makes the read invalid. Anything else
+# names the reviewed head but is not an exact entry (it may hide a newer MAJOR), or an exact entry of another head that shares its first 7 hex, makes the read invalid. Anything else
 # is the word COMPARE-INVALID (a failure, with a "hint: " line). A valid compare read gives codex=DEGRADED (the contract callers
 # pin; a distinct word is a follow-up). A `compare-read` machine line never counts beside a findings comment that is not one.
 # Prints "<severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
@@ -158,6 +158,8 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
      else ($cl[0].a | ascii_downcase) as $ca | ($cl[0].b | ascii_downcase) as $cb
        | ($head | startswith($cb)) and (($head | startswith($ca)) | not)
          and (($badrows | any(.[]; contains($ca[0:7]))) | not)
+         # an exact row of another head that shares the first 7 hex of the reviewed head: which head it reviewed is not known, so the read fails
+         and (($bases | any(.[]; (.s[0:7] == $ca[0:7]) and (.s != $ca[0:12]))) | not)
          and (([$bases[] | select(.s == $ca[0:12])] | last) as $e
               | $e != null
               # the NEWEST entry for the reviewed head must pass the normal rules: its verdict word CLEAN or MINOR (a whole word,

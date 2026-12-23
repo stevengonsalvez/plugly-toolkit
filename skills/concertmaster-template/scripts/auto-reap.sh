@@ -54,7 +54,7 @@
 #   when even that cannot be written, the restart mark (refs) stays where it was and the next run checks the same start again.
 # Hosts: a machine under two names is one machine (cm_host_map, lib.sh).
 # Repeats: a reap, adopt, nudge or SPAWN row (both forms) that shows in two applied runs with neither an action nor a named blocker (a
-#   row of this script for that host and lane, or a ledger statusAt newer than the previous run and not over 60 s in the future) is a BLOCKED row and the run exits 5.
+#   row of this script for that host and lane, a DEFERRED one included, or a ledger statusAt newer than the previous run and not over 60 s in the future) is a BLOCKED row and the run exits 5.
 # Stale input: classify, discover (and health) older than reap.max_input_age_s (1800) or missing a host the lane is on: nothing acted on.
 #
 # Rows (stdout, one per line, printable ASCII): REAPED, ADOPTED, SALVAGED, CLOSED-SESSION, CLOSED-TABS, RESTART-CHECK <host>, LEAD-DONE, WAIT, DEFERRED, BLOCKED <lane> <host> <category>: <reason>, and in a dry run
@@ -63,7 +63,7 @@
 # State: $CM_HOME/auto-reap-seen.json (repeats, last run time, refs: the health document last used per machine), $CM_HOME/auto-reap-last.json (the verdicts), both written by --apply only.
 # Exit: 0 done (BLOCKED rows are outcomes, not failures); 2 usage; 3 CHECK INCOMPLETE (an input could not be read or is stale: nothing
 #   acted); 4 another --apply run holds the lock (flock; never taken from a live holder); 5 a repeated row, or the repeat state could not
-#   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_REAP_SALVAGE_URL, CM_NOW.
+#   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_REAP_SALVAGE_URL, CM_NOW, CM_NOW_FILE (a file holding the clock).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -112,7 +112,10 @@ TD="$HERE/teardown.sh"; NOFLOCK=0
 if [ "${CM_TEST:-}" = 1 ]; then TD="${CM_TEARDOWN:-$TD}"; NOFLOCK="${CM_REAP_NOFLOCK:-0}"; fi
 # the real teardown.sh reads $CM_HOME/ledger.json and nothing else
 if [ "$TD" = "$HERE/teardown.sh" ] && cm_ledger_conflict; then cm_warn "auto-reap.sh: the ledger ($LEDGER) is not the file teardown.sh reads ($CM_HOME/ledger.json)"; exit 2; fi
-now() { if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW:-}" ]; then printf '%s\n' "$CM_NOW"; else date +%s; fi; }
+now() {
+  if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW_FILE:-}" ] && [ -r "$CM_NOW_FILE" ]; then cat "$CM_NOW_FILE"   # a clock a test moves during the run
+  elif [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW:-}" ]; then printf '%s\n' "$CM_NOW"; else date +%s; fi
+}
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
 clean() { printf '%s' "$*" | LC_ALL=C tr -c ' -~' '?' | cut -c1-220; }
 DEADLINE=$(( $(now) + BUDGET ))
