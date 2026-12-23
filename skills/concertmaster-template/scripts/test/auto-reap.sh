@@ -564,6 +564,12 @@ check "the repeat state cannot be saved: the run fails" "$([ "$RC" != 0 ] && ech
 has "and says so" "$OUT" "repeat state could not be saved"
 rmdir "$CM_HOME/auto-reap-seen.json.new"
 
+jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW + 100000)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 30)) run --apply
+check "...but a statusAt far in the future (over a minute past now) is no progress: exit 5" "$RC" "5"
+reset; classify "$(item w-pr idle OPEN)"; ledger "$(worker w-pr w-pr "{\"statusAt\":\"$(iso $((NOW + 100000)))\"}")"
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+run --apply
+check "a nudge row whose lane statusAt is far in the future is no progress: exit 5" "$RC" "5"
 # =====================================================================================================================
 # /cm-status shows idle time and a reap verdict
 reset; classify "$(item w-ship done-merged MERGED local 195)" "$(item lead-a standing-idle "" local 20)" "$(item w-hold done-merged MERGED local 30)" "$(item w-nopr done-selfreported "" local 600)"
