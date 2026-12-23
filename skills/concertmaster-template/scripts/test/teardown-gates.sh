@@ -95,15 +95,22 @@ cat > "$ROOT/bin/plugly-stub" <<'O'
 case "$1 $2" in
   # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
   # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
-  "host list") echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}' ;;
-  "worktree show") [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
+  # STUB_HOSTS2=1: a second environment host, remote-2 (id e2); its worktree list is STUB_XSTORE_PS2, unreadable with STUB_XSTORE_READ_FAIL2=1
+  "host list") if [ "${STUB_HOSTS2:-0}" = 1 ]; then echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"},{"kind":"environment","id":"e2","name":"remote-2"}]}}'
+    else echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}'; fi ;;
+  "worktree show") printf 'show %s\n' "$*" >> "${STUB_SHOW_LOG:-/dev/null}"
+    [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
     # STUB_XSTORE_UNRELATED=1: the remote worktree has no cross-store parent at all
     [ "${STUB_XSTORE_UNRELATED:-0}" = 1 ] && { echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":null}}}'; exit 0; }
     jq -cn --arg i "${STUB_XSTORE:-}" '{ok:true,result:{worktree:{parentWorktreeId:null,crossStoreLineage:{parent:{installationId:"inst-local",instanceId:$i}}}}}' ;;
   "worktree ps") [ "${STUB_PLUGLY_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
+    case " $* " in *" --environment remote-2 "*) [ "${STUB_XSTORE_READ_FAIL2:-0}" = 1 ] && exit 1
+      printf '{"result":%s}\n' "${STUB_XSTORE_PS2:-{\"worktrees\":[]\}}"; exit 0 ;; esac
     case " $* " in *" --environment remote-1 "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
       [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
       # STUB_XSTORE_PS: the whole result object of the remote list (a truncated or host-omitting reply)
+      # STUB_XSTORE_PSFILE: the same, from a file (a reply too big for an environment variable)
+      [ -z "${STUB_XSTORE_PSFILE:-}" ] || { printf '{"result":'; cat "$STUB_XSTORE_PSFILE"; printf '}\n'; exit 0; }
       [ -z "${STUB_XSTORE_PS:-}" ] || { printf '{"result":%s}\n' "$STUB_XSTORE_PS"; exit 0; }
       echo '{"result":{"installationId":"inst-r1","worktrees":[{"worktreeId":"r2::/r1/xchild","parentWorktreeId":null,"isMainWorktree":false}]}}'; exit 0; fi ;; esac
     jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" --arg x "${STUB_XSTORE:-}" \
@@ -242,6 +249,136 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"h
 { cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1]\n'; } > "$ROOT/config-ign.yaml"
 CM_CONFIG="$ROOT/config-ign.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "omitted runtime id named in health.ignore_hosts: clear" 0 'no cross-store children' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":"runtime:x"}' run "hostScope a string: refused" 3 'could not read every other host' "$W1"
+# cross-store children from the worktree ps rows (#372): crossStoreParent.parent carries the parent's instance and installation id,
+# so no worktree show per row; a host whose rows never carry the field falls back to show, with its own limit text
+echo "== cross-store children from the ps rows"
+XL="$ROOT/xshow.log"
+xrows() { # xrows <count> [extra row json]: <count> top-level rows with crossStoreParent null, plus one extra row
+  jq -cn --argjson n "$1" --argjson x "${2:-null}" '{worktrees: ([range($n) | {worktreeId: ("r1::w\(.)"), parentWorktreeId: null, isMainWorktree: false, crossStoreParent: null}] + (if $x == null then [] else [$x] end))}'
+}
+xcount() { # xcount <label> <want>: the number of worktree show calls the last case made
+  local got; got="$(wc -l < "$XL" | tr -d ' ')"
+  if [ "$got" = "$2" ]; then PASS=$((PASS + 1)); printf 'PASS %-58s calls=%s\n' "$1" "$got"; else FAIL=$((FAIL + 1)); printf 'FAIL %-58s calls=%s want=%s\n' "$1" "$got" "$2"; fi
+}
+: > "$XL"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 400)" run "400 top-level rows on another host, none a child: clear" 0 'no cross-store children' "$W1"
+xcount "...and no worktree show call per row" 0
+: > "$XL"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 400 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-local"}}}')" run "400 rows and one child that names this worktree: refused, named" 3 'remote-1:r1::kid' "$W1"
+xcount "...still with no worktree show call" 0
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-other"}}}')" run "a parent with the same instance id in another installation: not a child" 0 'no cross-store children' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-elsewhere","installationId":"inst-local"}}}')" run "a parent with another instance id: not a child" 0 'no cross-store children' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":"inst-wt-1"}')" run "a crossStoreParent that is not an object: refused (state unknown)" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":"inst-wt-1"}}')" run "a crossStoreParent whose parent is not an object: refused" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{}}')" run "a crossStoreParent object with no parent key: refused (state unknown)" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 '{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":null}}')" run "a crossStoreParent whose parent is an explicit null: no parent" 0 'no cross-store children' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 | jq -c '.truncated = true')" run "rows with the field but a truncated list: refused" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 5 | jq -c '.totalCount = 9')" run "rows with the field but a short list: refused" 3 'could not read every other host' "$W1"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_READ_FAIL=1 STUB_XSTORE_PS="$(xrows 5)" run "rows with the field but the host unreadable: refused" 3 'could not read every other host' "$W1"
+# a host whose rows never carry the field is read through worktree show, one call per top-level row
+: > "$XL"
+NOF='{"worktrees":[{"worktreeId":"r1::a","parentWorktreeId":null,"isMainWorktree":false},{"worktreeId":"r1::b","parentWorktreeId":null,"isMainWorktree":false},{"worktreeId":"r1::c","parentWorktreeId":null,"isMainWorktree":false}]}'
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$NOF" run "rows without the field: the fallback reads each row through show" 0 'no cross-store children' "$W1"
+xcount "...3 rows, 3 show calls" 3
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$NOF" run "rows without the field: a child found through show is still named" 3 'remote-1:r1::a' "$W1"
+# the fallback has its own limit, with the count and a text that does not say a host is unread; XSTORE_MAX is not raised
+: > "$XL"
+XSTORE_MAX=2 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$NOF" run "fallback over its limit: its own refusal with the count" 3 'needs 3 worktree show calls' "$W1"
+XSTORE_MAX=2 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$NOF" run "...which names the limit and every host was read" 3 'over the limit of 2' "$W1"
+xcount "...and no show call was made before refusing" 0
+# #374 round 1
+echo "== cross-store scan: crashes, missing ids, the limit over all hosts, two hosts"
+CHILD='{"worktreeId":"r1::kid","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-local"}}}'
+xrowsnk() { # xrowsnk <count> [extra row json]: rows WITHOUT the crossStoreParent key (what the real CLI sends for a worktree with no parent)
+  jq -cn --argjson n "$1" --argjson x "${2:-null}" '{worktrees: ([range($n) | {worktreeId: ("r1::w\(.)"), parentWorktreeId: null, isMainWorktree: false}] + (if $x == null then [] else [$x] end))}'
+}
+xtmpleft() { # xtmpleft <label>: no scan temp dir is left behind in the test's TMPDIR
+  local got=0 f; for f in "$ROOT"/xtmp/cm-xstore.*; do [ -e "$f" ] && got=$((got + 1)); done
+  if [ "$got" = 0 ]; then PASS=$((PASS + 1)); printf 'PASS %-58s left=%s\n' "$1" "$got"; else FAIL=$((FAIL + 1)); printf 'FAIL %-58s left=%s\n' "$1" "$got"; fi
+}
+mkdir -p "$ROOT/xtmp"
+# 1: a scan that crashes reads as unknown, never as "no children" (a child is present in each)
+TMPDIR="$ROOT/xtmp" XSTORE_PAR=0 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" run "XSTORE_PAR=0 with a child present: refused (state unknown)" 3 'could not read every other host' "$W1"
+TMPDIR="$ROOT/xtmp" XSTORE_PAR=abc STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" run "XSTORE_PAR=abc with a child present: refused (state unknown)" 3 'could not read every other host' "$W1"
+xtmpleft "...and the scan leaves no temp dir behind when it aborts"
+XSTORE_MAX=abc STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" run "XSTORE_MAX=abc with a child present: refused (state unknown)" 3 'could not read every other host' "$W1"
+TWODOCS="$(xrows 3 "$CHILD")}"$'\n'"{\"result\":$(xrows 3 "$CHILD")"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$TWODOCS" run "a ps reply of two JSON documents with a child present: refused" 3 'could not read every other host' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" XSTORE_PAR=1 run "XSTORE_PAR=1 is a whole number: the child is found" 3 'remote-1:r1::kid' "$W1"
+# 3: a parent with a missing or non-text id is unknown, never "not a child"
+for P in '{"parent":{}}' '{"parent":{"instanceId":"inst-wt-1"}}' '{"parent":{"instanceId":7,"installationId":"inst-local"}}' '{"parent":{"instanceId":"","installationId":"inst-local"}}'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "{\"worktreeId\":\"r1::kid\",\"parentWorktreeId\":null,\"isMainWorktree\":false,\"crossStoreParent\":$P}")" run "a parent with missing or bad ids $P: refused (state unknown)" 3 'could not read every other host' "$W1"
+done
+# 5: a matching child with an empty worktreeId is reported, as unknown-id
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$(jq -c '.worktreeId = ""' <<<"$CHILD")")" run "a child with an empty worktreeId is reported as unknown-id" 3 'remote-1:unknown-id' "$W1"
+# real-CLI shape: rows without the key, and only the child row carries it
+: > "$XL"
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrowsnk 400 "$CHILD")" run "400 rows with no key and one keyed child row: the child is found" 3 'remote-1:r1::kid' "$W1"
+xcount "...with no worktree show call" 0
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrowsnk 400 "$(jq -c '.crossStoreParent.parent.instanceId = "inst-elsewhere"' <<<"$CHILD")")" run "400 rows with no key, one keyed row of another parent: clear" 0 'no cross-store children' "$W1"
+xcount "...with no worktree show call" 0
+# a host with no keyed row at all (a new CLI with no cross-store child on it) uses show per row, so over 300 rows it refuses: it fails closed
+STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 400)" run "400 rows and no keyed row at all: the fallback limit refuses, with the count" 3 'needs 400 worktree show calls' "$W1"
+xcount "...before any show call" 0
+# 6: the limit is judged over all hosts first, with every list validated; nothing is printed inside the count and no call is made
+: > "$XL"
+OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" STUB_XSTORE_PS2="$(xrowsnk 3)" STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"; RC6=$?
+if [ "$RC6" = 3 ] && grep -q 'needs 6 worktree show calls' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS two fallback hosts over the limit: refused on the total over both hosts"; else FAIL=$((FAIL + 1)); echo "FAIL two fallback hosts over the limit rc=$RC6"; fi
+xcount "...no show call was made before the refusal" 0
+OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_SHOW_LOG="$XL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" STUB_XSTORE_PS2="$(xrowsnk 3)" STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"; RC6=$?
+if [ "$RC6" = 3 ] && grep -q 'needs 3 worktree show calls' <<<"$OUT6" && ! grep -q 'remote-1:' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS a child found from rows is not printed inside the limit count"; else FAIL=$((FAIL + 1)); echo "FAIL a child inside the limit count rc=$RC6: $OUT6"; fi
+OUT6="$(XSTORE_MAX=2 STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" STUB_XSTORE_READ_FAIL2=1 STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"; RC6=$?
+if [ "$RC6" = 3 ] && grep -q 'could not read every other host' <<<"$OUT6"; then PASS=$((PASS + 1)); echo "PASS an unread second host is refused as unread, not as a limit"; else FAIL=$((FAIL + 1)); echo "FAIL unread second host rc=$RC6"; fi
+# a failed write of the scan's own temp file (a full disk) is unknown, never "no children" (the scan runs in a harness; printf fails when
+# its output is a .kids file)
+cat > "$ROOT/xs-harness.sh" <<HARNESS
+set -uo pipefail
+. "$HERE/../lib.sh"
+PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
+$(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
+printf() { local me=\$BASHPID; case "\$(readlink /proc/\$me/fd/1 2>/dev/null)" in *.kids) return 1 ;; esac; builtin printf "\$@"; }
+xstore_children inst-wt-1 inst-local; echo "rc=\$?"
+HARNESS
+if [ -d /proc/self/fd ]; then
+  XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness.sh" 2>/dev/null | tail -1)"
+  if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a failed write of the scan's temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a failed write of the scan's temp file: $XRES (want rc=2)"; fi
+fi
+# a read of those files that fails part way (not just an open that fails) is unknown too: cat fails for a .kids / .cand file
+for KIND in kids cand; do
+  cat > "$ROOT/xs-harness-$KIND.sh" <<HARNESS
+set -uo pipefail
+. "$HERE/../lib.sh"
+PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
+$(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
+cat() { case "\$1" in *.$KIND) return 1 ;; esac; command cat "\$@"; }
+xstore_children inst-wt-1 inst-local; echo "rc=\$?"
+HARNESS
+done
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-kids.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the kids file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the kids file that fails: $XRES (want rc=2)"; fi
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the candidates file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the candidates file that fails: $XRES (want rc=2)"; fi
+# a here-string the shell cannot write to its temp file (a full disk or a size limit) drops the loop and its status: the loops carry
+# || return 2. The fault is injected right after the file is read whole (ulimit -f 1, SIGXFSZ ignored) with a list of over 64 KiB,
+# the size from which bash uses a temp file instead of a pipe
+jq -c '{worktrees: [range(1200) | {worktreeId: ("r1::" + ("k" * 60) + "\(.)"), parentWorktreeId: null, isMainWorktree: false, crossStoreParent: {parent: {instanceId: "inst-wt-1", installationId: "inst-local"}}}]}' <<<null > "$ROOT/big-kids.json"
+jq -c '{worktrees: [range(1200) | {worktreeId: ("r1::" + ("c" * 60) + "\(.)"), parentWorktreeId: null, isMainWorktree: false}]}' <<<null > "$ROOT/big-cand.json"
+for KIND in kids cand; do
+  H="$(grep -v '^cat() ' "$ROOT/xs-harness-$KIND.sh")"
+  PAT="$KIND=\"\$(cat \"\$d/\$i.$KIND\")\" || return 2"
+  H="${H//"$PAT"/"$PAT; ulimit -f 1"}"
+  { echo 'trap "" XFSZ'; printf '%s\n' "$H"; } > "$ROOT/xs-harness-ulimit-$KIND.sh"
+  if [ "$(grep -c 'ulimit -f 1' "$ROOT/xs-harness-ulimit-$KIND.sh")" != 1 ]; then FAIL=$((FAIL + 1)); echo "FAIL the fault could not be injected for the $KIND loop (the read line changed)"; fi
+done
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PSFILE="$ROOT/big-kids.json" bash "$ROOT/xs-harness-ulimit-kids.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a children list the shell cannot write to a temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a children list the shell cannot write to a temp file: $XRES (want rc=2)"; fi
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PSFILE="$ROOT/big-cand.json" XSTORE_MAX=5000 bash "$ROOT/xs-harness-ulimit-cand.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a candidates list the shell cannot write to a temp file is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a candidates list the shell cannot write to a temp file: $XRES (want rc=2)"; fi
+# two remote hosts: the batches of the parallel read
+STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts, the child on the second: found and named" 3 'remote-2:r1::kid' "$W1"
+STUB_HOSTS2=1 XSTORE_PAR=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 "$CHILD")" run "two hosts read one at a time, the child on the second: found" 3 'remote-2:r1::kid' "$W1"
+STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3)" run "two hosts, no child on either: clear" 0 'no cross-store children' "$W1"
+STUB_HOSTS2=1 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3)" STUB_XSTORE_PS2="$(xrows 3 | jq -c '.truncated = true')" run "two hosts, the second list truncated: refused" 3 'could not read every other host' "$W1"
 echo "== standing: ledger only"
 one "$W1" '"standing":false'
 run "standing:false single-task worker: clean"            0 'single-task worker' "$W1"

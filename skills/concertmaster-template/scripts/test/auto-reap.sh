@@ -41,6 +41,7 @@ cat > "$ROOT/bin/teardown" <<'E'
 n="${2##*/}"; printf '%s %s\n' "$n" "$*" >> "$FAKE/td.log"
 mode=dry; case " $* " in *" --apply "*) mode=apply ;; esac; case " $* " in *" --retire-check "*) mode=retire ;; esac
 printf 'start %s\n' "$n" >> "$FAKE/td.order"
+printf '%s %s\n' "$mode" "${CM_TIMEOUT_KILL_S:-none}" >> "$FAKE/killgrace.log"
 [ ! -r "$FAKE/td/$n.hook" ] || [ "$mode" != dry ] || bash "$FAKE/td/$n.hook"
 [ ! -r "$FAKE/td/$n.applyhook" ] || [ "$mode" != apply ] || bash "$FAKE/td/$n.applyhook"
 [ ! -r "$FAKE/td/$n.sleep" ] || sleep "$(cat "$FAKE/td/$n.sleep")"
@@ -77,8 +78,8 @@ case "$*" in
     if [ -e "$FAKE/badshow" ]; then echo "{not json"; exit 0; fi
     st="idle"; [ ! -r "$FAKE/status/$n" ] || st="$(cat "$FAKE/status/$n")"
     jq -Rs --arg st "$st" '{ok: true, result: {worktree: {comment: ., status: $st, agents: []}}}' < <(cat "$FAKE/comment/$n" 2>/dev/null) ;;
-  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; [ ! -r "$FAKE/readsleep" ] || exec sleep "$(cat "$FAKE/readsleep")"; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
-  "terminal close --terminal "*) touch "$FAKE/closed-$(cat "$FAKE/h2n/$4")"; echo '{"ok":true}' ;;
+  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; [ ! -e "$FAKE/readnoterm" ] || trap '' TERM; [ ! -r "$FAKE/readsleep" ] || exec sleep "$(cat "$FAKE/readsleep")"; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
+  "terminal close --terminal "*) printf 'close %s\n' "${CM_TIMEOUT_KILL_S:-none}" >> "$FAKE/killgrace.log"; touch "$FAKE/closed-$(cat "$FAKE/h2n/$4")"; echo '{"ok":true}' ;;
   *) echo "stub: unexpected: $*" >&2; exit 9 ;;
 esac
 E
@@ -684,6 +685,40 @@ check "...a command that does not exist is 127" "$(tmo 3 no-such-command-x)" "12
 T0=$SECONDS; TMO_RC="$(tmo 1 bash -c 'trap "" TERM; exec sleep 8')"; TMO_EL=$((SECONDS - T0))
 check "...a command that ignores TERM ends with 124" "$TMO_RC" "124"
 check "...and at the limit, not when the command ends on its own (limit 1 s, command 8 s, ended within 4 s)" "$([ "$TMO_EL" -le 4 ] && echo at-limit || echo "took ${TMO_EL}s")" "at-limit"
+# #373 item 1: the duplicate report and lead() read the one normalized set. A duplicate outside the reap and adopt candidates prints a
+# BLOCKED row, and a lead with two copies is left out of lead(), no LEAD-DONE
+reset; classify; ledger
+mkhealth "$(sessrow w-solo local sid-5 4000011 2026-12-22T10:00:00Z term_s)" "$(sessrow w-un-a local sid-6 4000021 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-un-b box-b sid-6 4000022 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+has "a single dup row outside the candidates: a BLOCKED dup-tie row" "$(rowof BLOCKED w-solo)" "dup-tie"
+has "unflagged rows of one session id under two processes: a BLOCKED dup-tie row" "$(printf '%s\n' "$OUT" | grep '^BLOCKED w-un-' | head -1)" "dup-tie"
+reset; classify; ledger "$(worker w-lead-a lead-a '{"standing":true,"beadsEpic":"x-1"}')"
+td_set lead-a retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+mkhealth "$(sessrow lead-a local sid-L 4000031 2026-12-22T10:00:00Z term_l)"
+run --apply --health "$H"
+check "a lead with two copies of its session: no LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE')" "0"
+has "...and a BLOCKED dup-tie row names it" "$(printf '%s\n' "$OUT" | grep '^BLOCKED lead-a ' | head -1)" "dup-tie"
+mkhealth
+run --apply --health "$H"
+check "control: the same lead with no duplicate gets its LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE w-lead-a')" "1"
+# #373 item 3: the read-only calls get a short kill grace (counted in the time left); the removal and the close get none
+reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"
+sess w-open term_1 "$EMPTY_PROMPT"
+run --apply
+check "every read-only teardown dry run runs with a kill grace of 2 s" "$(grep '^dry ' "$FAKE/killgrace.log" | sort -u | tr '\n' ' ')" "dry 2 "
+check "the terminal close runs with no kill grace" "$(grep '^close ' "$FAKE/killgrace.log" | sort -u | tr '\n' ' ')" "close none "
+check "the removal (teardown --apply) runs with no kill grace" "$(grep '^apply ' "$FAKE/killgrace.log" | sort -u | tr '\n' ' ')" "apply none "
+# #374: a row with two distinct pids is a real duplicate even when its host and pid also appear under a second host name
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11, 12]')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')"
+run --apply --health "$H"
+has "a row with pids [11, 12] whose host and pid also sit under a second host name stays a duplicate" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "...and teardown never ran for it" "$(tdcalls w-ship)" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11]')"
+run --apply --health "$H"
+check "control: the same two rows with pids [11] are one session (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
@@ -729,6 +764,12 @@ td_set lead-a retire 3 "RETIRE REFUSED:
 echo 10 > "$FAKE/td/lead-a.sleep"
 AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"
 has "a lead whose retire check outlasts the deadline: a DEFERRED row" "$(rowof DEFERRED w-lead-a)" "retire"
+# #373 item 3: a read that ignores TERM is killed after the grace, so it cannot hold the run past its deadline
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 20 > "$FAKE/readsleep"; touch "$FAKE/readnoterm"
+T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"; EL=$((SECONDS - T0)); rm -f -- "$FAKE/readsleep" "$FAKE/readnoterm"
+check "the slow read that ignores TERM was reached" "$(grep -c '^terminal read' "$FAKE/cli.log" | tr -d ' ')" "1"
+check "a read that ignores TERM for 20s ends the run within the deadline plus the grace (12s)" "$([ "$EL" -le 12 ] && echo killed || echo "took ${EL}s")" "killed"
 unset GEN HGEN SESS_T RN AR_REAL
 reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --host box-z

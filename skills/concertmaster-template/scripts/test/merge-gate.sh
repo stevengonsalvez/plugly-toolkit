@@ -1518,6 +1518,36 @@ expect "compare read (#366): a newer row of a head sharing the first characters 
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z review #1 %s findings=8010 line=8011\n' "cccccccccccc" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#366): an exact row of an unrelated head does not matter (control)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+# #373: only a DAMAGED REVIEW ENTRY refuses; an ordinary journal note that names the PR and the head's first characters does not
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper note: #1 head %s looks fine, waiting for CI\n' "${BASE40:0:7}" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a progress note naming the PR and the base's first characters does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z REVIEW #1 %s findings=8010 line=8011 extra\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged review entry in upper case is still refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# a damaged entry is found by its content (the entry fields), not by a correctly spelled first word
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z reveiw #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged entry with a typo in the word review is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z\302\240review #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged entry with a no-break space before review is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z note: review #1 %s findings=8010 line=8011\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#373): a damaged entry behind a prefix is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# #374 round 2: an ordinary note that merely ends a word in line: or findings: is no damaged entry
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper note: #1 head %s pipeline: pending\n' "${BASE40:0:7}" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#374): a note with pipeline: after the PR and the head does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper note: #1 head %s deadline: friday, timeline= later\n' "${BASE40:0:7}" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#374): a note with deadline: and timeline= does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+# #374: damaged entries main refuses must keep refusing (found by the entry shape: the PR number followed by a sha)
+for ROW in "2026-12-11T00:00:09Z reveiw #1 BASE12 findings: 1 line: 2" "2026-12-11T00:00:09Z pr-sweeper: review #1 BASE12 MAJOR" "2026-12-11T00:00:09Z re-review #1 BASE12 MAJOR" "2026-12-11 00:00:09Z review #1 BASE12 MAJOR"; do
+  cmpview "$CMP_OK" "$CMP_LINE"
+  printf '%s\n' "${ROW//BASE12/$BASE12}" >> "$JN/pr-sweeper/journal.md"
+  expect "compare read (#374): a damaged row ${ROW#2026-12-11?00:00:09Z } is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+done
 expect "compare read: the head moved is still head-moved" 1 "head-moved" "$RV" 1 0000000000000000000000000000000000000000
 
 [ "$FAILS" -eq 0 ] && { echo "ALL PASS"; exit 0; }

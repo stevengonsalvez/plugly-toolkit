@@ -480,26 +480,64 @@ plugly_cmd() {
 }
 
 # xstore_children <instanceId> <installationId>: prints "<host>:<worktreeId>" for every worktree on another host whose
-# `worktree show` names this one as its cross-store parent. Status 2 when any host, list or show cannot be read (the
-# caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
+# cross-store parent names this one. The parent comes from the `worktree ps` rows already read (row.crossStoreParent.parent
+# {instanceId, installationId}), so there is no `worktree show` per row. A row with no crossStoreParent key looks the same on a CLI
+# build that lacks the field, so a host is read from its rows only when at least one of its rows carries the key (null included);
+# a host whose rows never carry it is read through `worktree show`, one call per top-level row, up to XSTORE_MAX in all.
+# A host on the new CLI with no cross-store child at all has no keyed row, so it also takes the `show` path and, above XSTORE_MAX
+# top-level rows, refuses: it fails closed, never open.
+# Every host's reply is read and validated FIRST, the `show` calls the fallback hosts need are totalled, and only then is anything
+# called or printed: over XSTORE_MAX nothing is called and nothing but the count is printed.
+# Status 0 clear (the output names the children), 3 when the fallback would need more than XSTORE_MAX `show` calls (prints the
+# count; every host's list was read, the check is just too long to finish), any other status (2 for an unreadable host, list or row,
+# 1 for a crash) is unknown: the caller refuses on every non-zero status. XSTORE_PAR (a whole number, 1 or more, default 4) hosts
+# are listed at a time; XSTORE_MAX must be a whole number too, anything else is unknown.
 # Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
 # A remote's hostScope.omittedHostIds do not refuse when every id is `runtime:<env id>` with a strict id ([A-Za-z0-9._~%-]+) that
 # is the environment id of a host of the host list that this scan reads, or an id health.ignore_hosts names itself (a host name never
-# matches an id; the local host has no environment id), any case. An `ssh:<target>`
-# id, an empty, unknown or oddly shaped `runtime:` key (a colon, a newline), a non-string, a present-but-not-array omittedHostIds
-# (false, null, string, object), a hostScope that is not an object, or any other shape still returns 2.
+# matches an id; the local host has no environment id), any case. An `ssh:<target>` id, an empty, unknown or oddly shaped `runtime:`
+# key (a colon, a newline), a non-string, a present-but-not-array omittedHostIds (false, null, string, object), a hostScope that is
+# not an object, or any other shape still returns 2.
 xstore_children() {
-  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign rtok
-  local -a hs
+  local d
+  d="$(mktemp -d "${TMPDIR:-/tmp}/cm-xstore.XXXXXX" 2>/dev/null)" || d=""
+  [ -n "$d" ] && [ -d "$d" ] || return 2
+  # the scan runs in a subshell whose EXIT trap removes the temp dir however it ends, an abort included
+  ( trap 'rm -rf -- "${d:?}"' EXIT; xstore_scan "$d" "$@" )
+}
+xstore_scan() {
+  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids cand par max
+  local -a hs hosts
+  par="${XSTORE_PAR:-4}"; max="${XSTORE_MAX:-300}"
+  case "$par" in ''|*[!0-9]*|0) return 2 ;; esac
+  case "$max" in ''|*[!0-9]*) return 2 ;; esac
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
+  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
   # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
   # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
   rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
   while IFS= read -r h; do
     [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
-    cm_cli_host_into hs "$h" || return 2
-    ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
+    hosts+=("$h")
+  done < <(printf '%s' "$hl" | jq -r --argjson ign "$ign" '.result.hosts[]? | select(.kind != "ssh") | (if .kind == "local" then "local" else (.name // .id // empty) end) | select(. as $x | ($ign | index($x)) == null)') || return 2
+  # phase 1: every host's worktree list, $par at a time (a failed read leaves a non-zero .rc, judged below)
+  i=0
+  for h in ${hosts[@]+"${hosts[@]}"}; do
+    i=$((i + 1))
+    ( local -a hh; cm_cli_host_into hh "$h" || { echo 2 > "$d/$i.rc"; exit 0; }
+      cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hh[@]+"${hh[@]}"} > "$d/$i.ps" 2>/dev/null; echo $? > "$d/$i.rc" ) &
+    [ $((i % par)) -ne 0 ] || wait
+  done
+  wait
+  # phase 2: read and validate EVERY host; a child found from rows is kept aside, a fallback host's top-level rows are counted
+  i=0
+  for h in ${hosts[@]+"${hosts[@]}"}; do
+    i=$((i + 1))
+    [ "$(cat "$d/$i.rc" 2>/dev/null)" = 0 ] || return 2
+    ps="$(cat "$d/$i.ps" 2>/dev/null)"
+    # exactly one JSON document: two (or none) leave the rows ambiguous
+    printf '%s' "$ps" | jq -s -e 'length == 1' >/dev/null 2>&1 || return 2
     # a partial list must never clear the gate: no rows, a truncated list or an omitted non-runtime host leaves a child unseen
     printf '%s' "$ps" | jq -e --argjson ok "$rtok" '
       (.result.worktrees | type == "array") and (.result.truncated != true)
@@ -509,9 +547,53 @@ xstore_children() {
                then (.omittedHostIds | type == "array" and all(type == "string" and test("\\Aruntime:[A-Za-z0-9._~%-]+\\z") and ((ltrimstr("runtime:") | ascii_downcase) as $e | $ok | index($e)) != null))
                else true end))
            else true end)' >/dev/null 2>&1 || return 2
+    # positive evidence that this host's CLI has the field: at least one row carries the key (null counts)
+    evid="$(printf '%s' "$ps" | jq -r '[.result.worktrees[] | has("crossStoreParent")] | any' 2>/dev/null)" || return 2
+    case "$evid" in true|false) ;; *) return 2 ;; esac
+    if [ "$evid" = true ]; then
+      # a top-level row is a child when its crossStoreParent.parent names this worktree; no key or null is no parent; a parent that
+      # cannot be compared (no text instanceId, no text installationId while this worktree has one) or any other shape is unreadable
+      kids="$(printf '%s' "$ps" | jq -r --arg i "$pinst" --arg n "$pinstall" '
+        def txt: type == "string" and . != "";
+        .result.worktrees[] | select((.parentWorktreeId // "") == "" and (.isMainWorktree | not))
+        | (.crossStoreParent) as $c
+        | if $c == null then empty
+          elif ($c | type) != "object" then error("crossStoreParent is not an object")
+          elif ($c | has("parent") | not) then error("crossStoreParent has no parent key")
+          elif $c.parent == null then empty
+          elif ($c.parent | type) != "object" then error("crossStoreParent.parent is not an object")
+          elif ($c.parent.instanceId | txt | not) then error("the parent has no text instanceId")
+          elif $n != "" and ($c.parent.installationId | txt | not) then error("the parent has no text installationId")
+          elif $c.parent.instanceId == $i and ($n == "" or $c.parent.installationId == $n) then (.worktreeId | if txt then . else "unknown-id" end)
+          else empty end' 2>/dev/null)" || return 2
+      # the scan's own temp files are part of the answer: a write that fails (a full disk) is unknown, never "no children"
+      { if [ -n "$kids" ]; then printf '%s\n' "$kids"; fi; } > "$d/$i.kids" || return 2
+      continue
+    fi
+    # no row carries the field: its top-level rows go through worktree show, counted now, called only if all hosts fit under the limit
+    printf '%s' "$ps" | jq -r '.result.worktrees[] | select((.parentWorktreeId // "") == "" and (.isMainWorktree | not)) | .worktreeId // empty' > "$d/$i.cand" 2>/dev/null || return 2
+    cnt="$(grep -c . "$d/$i.cand" || true)"
+    case "$cnt" in ''|*[!0-9]*) return 2 ;; esac
+    total=$((total + cnt))
+  done
+  if [ "$total" -gt "$max" ]; then printf '%s\n' "$total"; return 3; fi
+  # phase 3: print the children found from rows and call show for the fallback hosts, in host order
+  i=0
+  for h in ${hosts[@]+"${hosts[@]}"}; do
+    i=$((i + 1))
+    if [ -e "$d/$i.kids" ]; then
+      # the whole file is read first: a read that fails part way must not end the list quietly
+      kids="$(cat "$d/$i.kids")" || return 2
+      while IFS= read -r wid; do
+        [ -z "$wid" ] || printf '%s:%s\n' "$h" "$wid"
+      done <<< "$kids" || return 2
+      continue
+    fi
+    [ -r "$d/$i.cand" ] || return 2
+    cand="$(cat "$d/$i.cand")" || return 2
+    cm_cli_host_into hs "$h" || return 2
     while IFS= read -r wid; do
       [ -n "$wid" ] || continue
-      n=$((n + 1)); [ "$n" -le "${XSTORE_MAX:-300}" ] || return 2
       sh="$(cm_timeout 30 "$PLUGLY" worktree show --worktree "id:$wid" --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
       printf '%s' "$sh" | jq -e '.ok == true' >/dev/null 2>&1 || return 2
       # an if, not `jq && printf`: an unrelated worktree (jq false) must not leave the loop with status 1
@@ -519,9 +601,8 @@ xstore_children() {
         '.result.worktree.crossStoreLineage.parent | . != null and .instanceId == $i and ($n == "" or (.installationId // "") == $n)' >/dev/null 2>&1; then
         printf '%s:%s\n' "$h" "$wid"
       fi
-    done < <(printf '%s' "$ps" | jq -r '.result.worktrees[]? | select((.parentWorktreeId // "") == "" and (.isMainWorktree | not)) | .worktreeId // empty') || return 2
-  done < <(printf '%s' "$hl" | jq -r --argjson ign "$ign" '.result.hosts[]? | select(.kind != "ssh") | (if .kind == "local" then "local" else (.name // .id // empty) end) | select(. as $x | ($ign | index($x)) == null)') || return 2
-  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
+    done <<< "$cand" || return 2
+  done
   return 0
 }
 
@@ -834,7 +915,10 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
       check xstore "skipped (row has no instance id)"
     else
       XKIDS="$(xstore_children "$XINST" "$(printf '%s' "$PS" | jq -r '.result.installationId // empty')")"; XRC=$?
-      if [ "$XRC" = 2 ]; then
+      if [ "$XRC" = 3 ]; then
+        check xstore "UNKNOWN (over the limit: $XKIDS show calls needed, XSTORE_MAX ${XSTORE_MAX:-300})"
+        refuse "the cross-store check needs $XKIDS worktree show calls (hosts whose worktree list has no crossStoreParent field), over the limit of ${XSTORE_MAX:-300}: state unknown; every host's list was read, no show call was made"
+      elif [ "$XRC" != 0 ]; then
         check xstore "UNKNOWN (another host could not be read)"
         refuse "could not read every other host for cross-store children: state unknown"
       elif [ -n "$XKIDS" ]; then
