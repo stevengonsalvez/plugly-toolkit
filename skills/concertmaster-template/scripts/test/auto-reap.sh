@@ -42,6 +42,7 @@ n="${2##*/}"; printf '%s %s\n' "$n" "$*" >> "$FAKE/td.log"
 mode=dry; case " $* " in *" --apply "*) mode=apply ;; esac; case " $* " in *" --retire-check "*) mode=retire ;; esac
 printf 'start %s\n' "$n" >> "$FAKE/td.order"
 [ ! -r "$FAKE/td/$n.hook" ] || [ "$mode" != dry ] || bash "$FAKE/td/$n.hook"
+[ ! -r "$FAKE/td/$n.applyhook" ] || [ "$mode" != apply ] || bash "$FAKE/td/$n.applyhook"
 [ ! -r "$FAKE/td/$n.sleep" ] || sleep "$(cat "$FAKE/td/$n.sleep")"
 f="$FAKE/td/$n.$mode"
 c=$(( $(cat "$FAKE/td/$n.$mode.cnt" 2>/dev/null || echo 0) + 1 )); echo $c > "$FAKE/td/$n.$mode.cnt"
@@ -626,6 +627,22 @@ reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --budget 20
 has "an --apply that cannot finish in the time left is DEFERRED, not started" "$(rowof DEFERRED a1)" "not enough to finish a removal"
 check "its dry run ran, its --apply did not" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+# round 2: a removal (teardown --apply) that fails or is cut off keeps its blocker, even when the deadline passed while it ran.
+# The clock is a file here (CM_NOW_FILE, test only), so the fake teardown can move it during the apply.
+NF="$ROOT/now"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+printf '%s' "$NOW" > "$NF"; printf 'printf "%%s" %s > "%s"\n' "$((NOW + 10000))" "$NF" > "$FAKE/td/w-ship.applyhook"
+td_set w-ship apply 3 "REFUSED:
+  - dirty tree (3 paths): save with git diff before anything"
+CM_NOW_FILE="$NF" run --apply
+has "a removal refused after the deadline passed: BLOCKED dirty, not DEFERRED" "$(rowof BLOCKED w-ship)" "dirty:"
+check "...and the blocker is written on the ledger row" "$(jq -r '.workers["w-ship"].reapBlocker.category // "none"' "$L")" "dirty"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+printf '%s' "$NOW" > "$NF"; printf 'printf "%%s" %s > "%s"\n' "$((NOW + 10000))" "$NF" > "$FAKE/td/w-ship.applyhook"
+td_set w-ship apply 1 "boom"
+CM_NOW_FILE="$NF" run --apply
+has "a removal that failed (exit 1) after the deadline passed: BLOCKED teardown" "$(rowof BLOCKED w-ship)" "the removal step failed (exit 1)"
+check "...with its blocker on the ledger row" "$(jq -r '.workers["w-ship"].reapBlocker.category // "none"' "$L")" "teardown"
 # #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
 printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
 RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))

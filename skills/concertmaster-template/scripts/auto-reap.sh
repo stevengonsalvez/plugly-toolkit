@@ -10,8 +10,9 @@
 # It runs scripts/lane-sweep.sh, takes the `reap` and `adopt` rows, and acts on each one, one lane at a time per PHYSICAL machine (a
 # host read under two names is one machine), machines in parallel, inside ONE deadline counted from launch (reap.budget_s, default
 # 480; a lane it did not reach is DEFERRED, an --apply is never started without time to finish it, then it is left to finish; every
-# read (a teardown run included) is cut at the time left and a lane the deadline cut off is DEFERRED, never a blocker; a terminal is
-# closed only with the full 60 s a close may take left):
+# read (a teardown run included) is cut at the time left and a lane the deadline cut off while it was being READ or checked is DEFERRED,
+# never a blocker (a close or removal that has started and fails keeps its blocker); a terminal is closed only with the full 60 s a
+# close may take left):
 #   1. Only a lane whose PR is MERGED (classify, and the teardown dry run must say so) is removed. The teardown dry run decides; its
 #      gates include HEAD being the merged PR head or an ancestor of it, no live child, a clean and fully pushed tree, no open or
 #      unknown beads, no open follow-up. No PR, a closed one or an unknown one is a BLOCKED row (reports of a lane with no PR are not
@@ -48,7 +49,7 @@
 # State: $CM_HOME/auto-reap-seen.json (repeats, last run time), $CM_HOME/auto-reap-last.json (the verdicts), both written by --apply only.
 # Exit: 0 done (BLOCKED rows are outcomes, not failures); 2 usage; 3 CHECK INCOMPLETE (an input could not be read or is stale: nothing
 #   acted); 4 another --apply run holds the lock (flock; never taken from a live holder); 5 a repeated row, or the repeat state could not
-#   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_NOW.
+#   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_NOW, CM_NOW_FILE (a file holding the clock).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -89,7 +90,10 @@ export CM_LEDGER="$LEDGER"
 
 TD="$HERE/teardown.sh"; NOFLOCK=0
 if [ "${CM_TEST:-}" = 1 ]; then TD="${CM_TEARDOWN:-$TD}"; NOFLOCK="${CM_REAP_NOFLOCK:-0}"; fi
-now() { if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW:-}" ]; then printf '%s\n' "$CM_NOW"; else date +%s; fi; }
+now() {
+  if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW_FILE:-}" ] && [ -r "$CM_NOW_FILE" ]; then cat "$CM_NOW_FILE"   # a clock a test moves during the run
+  elif [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW:-}" ]; then printf '%s\n' "$CM_NOW"; else date +%s; fi
+}
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
 clean() { printf '%s' "$*" | LC_ALL=C tr -c ' -~' '?' | cut -c1-220; }
 DEADLINE=$(( $(now) + BUDGET ))
@@ -219,8 +223,9 @@ CLOSE_T=60   # the timeout of one terminal close: a close is started only with a
 row() { printf '%s\n' "$(clean "$*")"; }
 # a named blocker: the row, and the same words on the lane's ledger row (apply only)
 blk() { # <category> <reason>   (uses name, host, wid of the lane being judged)
-  # a read cut off by the deadline is no blocker: say the deadline ran out, write nothing on the ledger row, judge the lane next run
-  if [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out while this lane was judged ($1: $2); next run"; return 0; fi
+  # a READ or pre-apply check cut off by the deadline is no blocker: say the deadline ran out, write nothing on the ledger row, judge the
+  # lane next run. Once an action has started (a terminal close, the removal) its failure keeps its blocker: ACTING is set then
+  if [ "${ACTING:-0}" = 0 ] && [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out while this lane was judged ($1: $2); next run"; return 0; fi
   row "BLOCKED $name $host $1: $2"
   [ "$APPLY" = 1 ] && [ -n "${wid:-}" ] && cm_ledger_write 'if .workers[$id] then .workers[$id].reapBlocker = {category: $c, reason: $r, at: $t} else . end' \
     --arg id "$wid" --arg c "$1" --arg r "$(clean "$2" | cut -c1-160)" --arg t "$(iso "$(now)")" >/dev/null 2>&1
@@ -336,6 +341,7 @@ category() {
 
 # ---- one lane -------------------------------------------------------------------------------------------------------
 lane() { # <json>
+  ACTING=0
   local j="$1" lh dups dname newid down host name path cls pr wid standing own amb t0 el out rc flags=() reason others sess handles h busy slow=0 closed=0 n1 lc need kind rpath told head0 head1 seen1 out2 want
   host="$(jq -r .host <<<"$j")"; name="$(jq -r .name <<<"$j")"
   amb="$(jq -r '.amb // empty' <<<"$j")"
@@ -437,8 +443,9 @@ lane() { # <json>
     lane_status_ok "$host" "$path" || { blk session-busy "Plugly no longer says the lane is quiet; not closed"; return; }
     h="$told"
     [ "$(left)" -ge "$CLOSE_T" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left before the close, less than the ${CLOSE_T}s a close may take; no terminal is closed, next run"; return; }
+    ACTING=1
     CLI_T="$CLOSE_T" cli "$host" terminal close --terminal "$h" --tab >/dev/null || { blk session-busy "terminal close $h --tab was not accepted"; return; }
-    row "CLOSED-SESSION $name $host $h with its saved tab"; closed=1; mark_asleep "$wid"
+    row "CLOSED-SESSION $name $host $h with its saved tab"; closed=1; ACTING=0; mark_asleep "$wid"
     if [ "$slow" = 1 ]; then row "WAIT $name $host slow host (${el}s): session closed, folder kept for a later run"; return; fi
     continue
   done
@@ -465,6 +472,7 @@ lane() { # <json>
   head1="$(hrun "$host" 'cd -- "$1" 2>/dev/null && git rev-parse HEAD' "$path" 2>/dev/null)"
   { [ "$seen1" = "$want" ] && [ "$head1" = "$head0" ] && printf '%s\n' "$out2" | grep -Eq '^[[:space:]]+pr[[:space:]]+#[0-9]+ MERGED'; } || { blk other "the repo, PR, path or HEAD changed between the dry run and the removal; not removed"; return; }
   [ "$(left)" -ge "$n1" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left after the re-check, not enough to finish a removal (needs ${n1}s)"; return; }
+  ACTING=1
   out="$(td "$(left)" "$host" "$path" ${flags[@]+"${flags[@]}"} --apply)"; rc=$?   # never longer than the time left in the deadline
   case "$rc" in
     0) row "REAPED $name $host removed through teardown.sh" ;;
