@@ -900,9 +900,11 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    `<reviewed-head>` is the FULL 40-character sha of a head that was really reviewed. `scripts/review-verdict.sh` accepts it only
    when: the word is `CLEAN` (anything else is a review, not a compare read); the comment has exactly one `reviewer:` line and
    exactly one `compared:` line, both outside code fences (`scripts/fence-lines.jq`: a fence closes only on the same character, as
-   long as it opened); the right side of `compared:` is this head; and the reviewed head has a journal entry of its own (step 5)
-   whose findings comment is a real review of it (a verdict line, not itself a compare read) and whose machine line is a
-   `/codex:review` or `/review` receipt of it. Anything else prints `COMPARE-INVALID` and blocks. The gate reports a valid read
+   long as it opened); the right side of `compared:` is this head; and the NEWEST journal entry of the reviewed head (step 5)
+   passes the normal rules: its findings comment is a real review of it (a verdict line with the whole word `CLEAN` or `MINOR`, not
+   itself a compare read) and its machine line is an APPROVED `/codex:review` receipt of it, or an APPROVED `/review` receipt beside
+   the unavailable note that entry names. A reviewed head with a `MAJOR` verdict or a `CHANGES_REQUESTED` receipt never carries a
+   compare read, nor does a journal row for another head that shares its first 7 hex (which head it reviewed is unknown). Anything else prints `COMPARE-INVALID` and blocks. The gate reports a valid read
    as `codex=DEGRADED` (the word the callers pin). A delta that touches code is a review, never a compare read.
 5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
    so the merging lane never accepts a verdict or machine line it did not

@@ -9,7 +9,10 @@
 #
 # It runs scripts/lane-sweep.sh, takes the `reap` and `adopt` rows, and acts on each one, one lane at a time per PHYSICAL machine (a
 # host read under two names is one machine), machines in parallel, inside ONE deadline counted from launch (reap.budget_s, default
-# 480; a lane it did not reach is DEFERRED, an --apply is never started without time to finish it, then it is left to finish):
+# 480; a lane it did not reach is DEFERRED, an --apply is never started without time to finish it, then it is left to finish; every
+# read (a teardown run included) is cut at the time left and a lane the deadline cut off while it was being READ or checked is DEFERRED,
+# never a blocker (a close or removal that has started and fails keeps its blocker); a terminal is closed only with the full 60 s a
+# close may take left):
 #   1. Only a lane whose PR is MERGED (classify, and the teardown dry run must say so) is removed. The teardown dry run decides; its
 #      gates include HEAD being the merged PR head or an ancestor of it, no live child, a clean and fully pushed tree, no open or
 #      unknown beads, no open follow-up. No PR, a closed one or an unknown one is a BLOCKED row (reports of a lane with no PR are not
@@ -23,6 +26,8 @@
 #      again right before the close), by exact handle, with its saved tab. A failed read, a missing lastOutputAt, a menu, a question, a
 #      background shell, task or agent (the pattern cutover-host.sh uses) or Plugly saying working, waiting, permission or blocked means
 #      busy. The lane comment is re-read right before the close and before the removal; keep, ask, blocked, needs or waiting-owner stops it.
+#      Known gap: Plugly has no combined check-and-close, so the pane is read directly right before the close and an agent can still start
+#      between that last read and the close (a Plugly close that refuses when the agent is not idle would remove it).
 #      Ignored files re-run teardown with --salvage. A SLOW host (the dry run took over reap.slow_s, 120, or timed out): the session is
 #      closed and the folder is kept for a later run.
 #   5. A lane closed on purpose is recorded asleep in the ledger (so status says asleep and no pass reopens it). When a host's Plugly does
@@ -32,9 +37,11 @@
 # Leads: a standing lane whose epic is closed (teardown --retire-check refuses it only with the standing gate) gets ONE LEAD-DONE
 #   row. The script NEVER retires a lead (hard rule 27). Who decides is config reap.lead_retirement: owner (default: the row asks the
 #   owner) or concertmaster (the tick puts the lead to sleep with lane-health.sh sleep). Duplicates (--health): two sessions with one
-#   session id are a BLOCKED row only; nothing is stopped.
+#   session id, one health row with dup: true (two processes in one worktree), or rows of one session id under two processes, flagged or
+#   not, leave that lane out as a BLOCKED row only; nothing is stopped.
 # Repeats: a reap, adopt, nudge or SPAWN row (both forms) that shows in two applied runs with neither an action nor a named blocker (a
-#   row of this script for that host and lane, or a ledger statusAt newer than the previous run) is a BLOCKED row and the run exits 5.
+#   row of this script for that host and lane, a DEFERRED one included, or a ledger statusAt newer than the previous run) is a BLOCKED row
+#   and the run exits 5.
 # Stale input: classify, discover (and health) older than reap.max_input_age_s (1800) or missing a host the lane is on: nothing acted on.
 #
 # Rows (stdout, one per line, printable ASCII): REAPED, ADOPTED, CLOSED-SESSION, LEAD-DONE, WAIT,
@@ -43,7 +50,7 @@
 # State: $CM_HOME/auto-reap-seen.json (repeats, last run time), $CM_HOME/auto-reap-last.json (the verdicts), both written by --apply only.
 # Exit: 0 done (BLOCKED rows are outcomes, not failures); 2 usage; 3 CHECK INCOMPLETE (an input could not be read or is stale: nothing
 #   acted); 4 another --apply run holds the lock (flock; never taken from a live holder); 5 a repeated row, or the repeat state could not
-#   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_NOW.
+#   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_NOW, CM_NOW_FILE (a file holding the clock).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -84,7 +91,10 @@ export CM_LEDGER="$LEDGER"
 
 TD="$HERE/teardown.sh"; NOFLOCK=0
 if [ "${CM_TEST:-}" = 1 ]; then TD="${CM_TEARDOWN:-$TD}"; NOFLOCK="${CM_REAP_NOFLOCK:-0}"; fi
-now() { if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW:-}" ]; then printf '%s\n' "$CM_NOW"; else date +%s; fi; }
+now() {
+  if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW_FILE:-}" ] && [ -r "$CM_NOW_FILE" ]; then cat "$CM_NOW_FILE"   # a clock a test moves during the run
+  elif [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_NOW:-}" ]; then printf '%s\n' "$CM_NOW"; else date +%s; fi
+}
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
 clean() { printf '%s' "$*" | LC_ALL=C tr -c ' -~' '?' | cut -c1-220; }
 DEADLINE=$(( $(now) + BUDGET ))
@@ -155,10 +165,17 @@ fi
 if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
   # shellcheck disable=SC2016  # jq program
   jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"'
-    [ .sessions[] | select(.dup == true and (.live.sessionId | type) == "string" and .live.pid != null)
-      | {name: (.name | S), host: (.host | canon), path: (.path | npath), sid: .live.sessionId, pid: .live.pid} ]
-    | unique_by([.host, .pid]) | group_by(.sid)[] | select(length > 1) | . as $g
-    | ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) as $list | $g[] | "\(.host)\t\(.path)\t\(.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
+    [ .sessions[] | {name: (.name | S), host: (.host | canon), path: (.path | npath), dup: (.dup == true), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid} ] as $a
+    # a lane is left out when its own row says dup: true (lane-health reports two processes in one worktree as ONE such row) or when
+    # it shares a session id with a dup row, flagged or not
+    | ([ $a[] | select(.dup and .sid != "") | .sid ] | unique) as $ds
+    # every row grouped by session id, flagged or not, THEN the distinct host and pid pairs counted inside each group: two processes under
+    # one id are two copies of the session (a host and pid that carries two ids must not hide a copy of either)
+    | ([ $a[] | select(.sid != "" and .pid != null) ] | group_by(.sid) | map(select((unique_by([.host, .pid]) | length) > 1) | .[0].sid)) as $multi
+    | $a[] | select(. as $x | $x.dup or ($x.sid != "" and (($ds | index($x.sid)) != null or ($multi | index($x.sid)) != null))) | . as $r
+    | ([ $a[] | select($r.sid != "" and .sid == $r.sid and .pid != null) ] | unique_by([.host, .pid])) as $g
+    | (if ($g | length) > 1 then ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) else "\($r.name)@\($r.host): two processes in one worktree" end) as $list
+    | "\($r.host)\t\($r.path)\t\($r.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
     || { : > "$TMP/duplanes.tsv"; HEALTH_BAD="its session list could not be read"
          [ "$APPLY" != 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the duplicate read failed on the health document ($HEALTH_BAD), so duplicate sessions cannot be ruled out; nothing acted on"; exit 3; }; }
 fi
@@ -192,19 +209,27 @@ jq -n -c -L "$HERE" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --slurpfile 
 
 # ---- helpers ------------------------------------------------------------------------------------------------------
 ORCA="$(cm_cli)" || exit 2
-hrun() { # <host> <script> [args]: run a bash script on a host (local, or over ssh to cm_ssh_target, under a timeout)
-  local h="$1" s="$2" t; shift 2
-  if [ "$h" = local ]; then bash -c "$s" _ "$@"; return; fi
+left() { echo $(( DEADLINE - $(now) )); }
+# read_cap: the timeout of one read, 60 s at most and never past the run's deadline; non-zero when no time is left
+read_cap() { local l; l=$(left); [ "$l" -gt 0 ] || return 1; [ "$l" -le 60 ] && echo "$l" || echo 60; }
+hrun() { # <host> <script> [args]: run a bash script on a host (local, or over ssh to cm_ssh_target), cut at the time left
+  local h="$1" s="$2" t cap; shift 2
+  if [ "$h" = local ]; then cap=$(read_cap) || return 124; cm_timeout "$cap" bash -c "$s" _ "$@"; return; fi
   t="$(cm_ssh_target "$h")"
   case "$t" in -*|*[[:space:]]*|'') return 255 ;; esac
-  cm_timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
+  cap=$(read_cap) || return 124
+  cm_timeout "$cap" ssh -o BatchMode=yes -o ConnectTimeout=10 "$t" "bash -c $(printf '%q' "$s") _ $(printf '%q ' "$@")"
 }
-cli() { local h="$1" hs=(); shift; cm_cli_host_into hs "$h" || return 2; cm_timeout 60 "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
-left() { echo $(( DEADLINE - $(now) )); }
-td() { cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1; }
+cli() { local h="$1" hs=() cap; shift; cm_cli_host_into hs "$h" || return 2; cap="${CLI_T:-}"; [ -n "$cap" ] || cap=$(read_cap) || return 124; cm_timeout "$cap" "$ORCA" "$@" ${hs[@]+"${hs[@]}"} --json </dev/null 2>/dev/null; }
+# td <secs> ...: a teardown run under a timeout; none is started with no time left (rc 124, as for a timeout)
+td() { [ "$1" -gt 0 ] || return 124; cm_timeout "$1" "$TD" "${@:2}" </dev/null 2>&1; }
+CLOSE_T=60   # the timeout of one terminal close: a close is started only with all of it left, so it is never cut short
 row() { printf '%s\n' "$(clean "$*")"; }
 # a named blocker: the row, and the same words on the lane's ledger row (apply only)
 blk() { # <category> <reason>   (uses name, host, wid of the lane being judged)
+  # a READ or pre-apply check cut off by the deadline is no blocker: say the deadline ran out, write nothing on the ledger row, judge the
+  # lane next run. Once an action has started (a terminal close, the removal) its failure keeps its blocker: ACTING is set then
+  if [ "${ACTING:-0}" = 0 ] && [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out while this lane was judged ($1: $2); next run"; return 0; fi
   row "BLOCKED $name $host $1: $2"
   [ "$APPLY" = 1 ] && [ -n "${wid:-}" ] && cm_ledger_write 'if .workers[$id] then .workers[$id].reapBlocker = {category: $c, reason: $r, at: $t} else . end' \
     --arg id "$wid" --arg c "$1" --arg r "$(clean "$2" | cut -c1-160)" --arg t "$(iso "$(now)")" >/dev/null 2>&1
@@ -320,6 +345,7 @@ category() {
 
 # ---- one lane -------------------------------------------------------------------------------------------------------
 lane() { # <json>
+  ACTING=0
   local j="$1" lh dups dname newid down host name path cls pr wid standing own amb t0 el out rc flags=() reason others sess handles h busy slow=0 closed=0 n1 lc need kind rpath told head0 head1 seen1 out2 want
   host="$(jq -r .host <<<"$j")"; name="$(jq -r .name <<<"$j")"
   amb="$(jq -r '.amb // empty' <<<"$j")"
@@ -379,7 +405,8 @@ lane() { # <json>
 
   # the teardown dry run decides; every refusal is read, none is overridden
   for _ in 1 2 3 4; do
-    t0=$SECONDS; out="$(td "$(( $(left) > 30 ? $(left) : 30 ))" "$host" "$path" ${flags[@]+"${flags[@]}"})"; rc=$?; el=$((SECONDS - t0))
+    t0=$SECONDS; out="$(td "$(left)" "$host" "$path" ${flags[@]+"${flags[@]}"})"; rc=$?; el=$((SECONDS - t0))
+    if [ "$rc" = 124 ] && [ "$(left)" -le 0 ]; then row "DEFERRED $name $host the ${BUDGET}s deadline ran out during the teardown dry run; next run"; return; fi
     if [ "$rc" = 124 ] || [ "$el" -gt "$SLOW_S" ]; then slow=1; fi
     if [ "$rc" = 0 ]; then break; fi
     if [ "$rc" = 124 ]; then row "WAIT $name $host slow host: the teardown dry run timed out; folder kept"; return; fi
@@ -397,6 +424,7 @@ lane() { # <json>
       blk teardown "the teardown dry run refused with no reason it could name"; return
     fi
     [ "$closed" = 0 ] || { blk session-busy "a session is still open after it was closed"; return; }
+    [ "$(left)" -gt 0 ] || { row "DEFERRED $name $host the ${BUDGET}s deadline is used up before the session close; next run"; return; }
     # the handle teardown refused on is the only one that may be closed: no handle named (a bare "live agent" refusal) means Plugly says working
     told="$(printf '%s\n' "$sess" | sed -n "s/.*terminal \([^ ]*\) runs agent.*/\1/p" | sort -u)"
     if printf '%s\n' "$sess" | grep -q 'live agent in worktree'; then blk session-busy "Plugly says a live agent is working in this lane (working, waiting, permission or blocked); not closed"; return; fi
@@ -418,8 +446,10 @@ lane() { # <json>
     [ "$(printf '%s\n' "$handles" | cut -f1)" = "$told" ] && [ "$(printf '%s\n' "$handles" | cut -f2)" = idle ] || { blk session-busy "the terminal changed or is no longer idle right before the close; not closed"; return; }
     lane_status_ok "$host" "$path" || { blk session-busy "Plugly no longer says the lane is quiet; not closed"; return; }
     h="$told"
-    cli "$host" terminal close --terminal "$h" --tab >/dev/null || { blk session-busy "terminal close $h --tab was not accepted"; return; }
-    row "CLOSED-SESSION $name $host $h with its saved tab"; closed=1; mark_asleep "$wid"
+    [ "$(left)" -ge "$CLOSE_T" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left before the close, less than the ${CLOSE_T}s a close may take; no terminal is closed, next run"; return; }
+    ACTING=1
+    CLI_T="$CLOSE_T" cli "$host" terminal close --terminal "$h" --tab >/dev/null || { blk session-busy "terminal close $h --tab was not accepted"; return; }
+    row "CLOSED-SESSION $name $host $h with its saved tab"; closed=1; ACTING=0; mark_asleep "$wid"
     if [ "$slow" = 1 ]; then row "WAIT $name $host slow host (${el}s): session closed, folder kept for a later run"; return; fi
     continue
   done
@@ -446,6 +476,7 @@ lane() { # <json>
   head1="$(hrun "$host" 'cd -- "$1" 2>/dev/null && git rev-parse HEAD' "$path" 2>/dev/null)"
   { [ "$seen1" = "$want" ] && [ "$head1" = "$head0" ] && printf '%s\n' "$out2" | grep -Eq '^[[:space:]]+pr[[:space:]]+#[0-9]+ MERGED'; } || { blk other "the repo, PR, path or HEAD changed between the dry run and the removal; not removed"; return; }
   [ "$(left)" -ge "$n1" ] || { row "DEFERRED $name $host only $(left)s of the ${BUDGET}s deadline left after the re-check, not enough to finish a removal (needs ${n1}s)"; return; }
+  ACTING=1
   out="$(td "$(left)" "$host" "$path" ${flags[@]+"${flags[@]}"} --apply)"; rc=$?   # never longer than the time left in the deadline
   case "$rc" in
     0) row "REAPED $name $host removed through teardown.sh" ;;
@@ -464,7 +495,8 @@ lead() { # <host> <json>
   local host="$1" j="$2" id path epic out rc lines
   id="$(jq -r .id <<<"$j")"; path="$(jq -r .path <<<"$j")"; epic="$(jq -r .epic <<<"$j")"
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
-  out="$(td "$(( $(left) > 30 ? $(left) : 30 ))" "$host" "$path" --retire-check)"; rc=$?
+  out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
+  [ "$rc" != 124 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline ran out during the retire check; next run"; return; }
   [ "$rc" = 3 ] || return 0
   lines="$(printf '%s\n' "$out" | sed -n 's/^  - //p')"
   [ -n "$lines" ] && [ "$(printf '%s\n' "$lines" | grep -vc '^standing lane (')" = 0 ] \
@@ -508,14 +540,18 @@ if [ "$VERDICTS" = 0 ]; then
 
   # ---- repeated rows ---------------------------------------------------------------------------------------------------
   RC_REPEAT=0; : > "$TMP/keys.tsv"
+  # the time AFTER the host workers ran: progress a lane wrote late in a long run is not "in the future" (NOW_S is the start of the run)
+  REPEAT_NOW="$(now)"
   while IFS=$'\t' read -r k kind n h; do
     [ -n "$k" ] || continue
     ev=0
     case "$kind" in
-      reap|adopt) grep -Eq "^(REAPED|ADOPTED|CLOSED-SESSION|STOPPED-PIDS|WAIT|BLOCKED|WOULD-[A-Z-]+) $n $h " "$TMP/rows.txt" && ev=1 ;;
-      nudge) jq -e --arg n "$n" --arg h "$h" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson since "$PREV_RAN" "$CANON"'(.workers // {}) | to_entries | any(.[]; (.value | type) == "object" and (.value.host | canon) == ($h | canon) and (.key == $n or ((.value.path // "") | split("/") | last) == $n) and ((.value.statusAt // "") | type == "string") and ((.value.statusAt | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
-      spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" '((.queue.items // []) | any(.[]; .id == $n and ((.statusAt // "") | type == "string") and ((.statusAt | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) > $since)))
-        or ($n | startswith("lanes.") and endswith(".queue") and ((. | ltrimstr("lanes.") | rtrimstr(".queue")) as $ln | (.lanes[$ln].statusAt // "") | type == "string"))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
+      reap|adopt) grep -Eq "^(REAPED|ADOPTED|CLOSED-SESSION|STOPPED-PIDS|WAIT|DEFERRED|BLOCKED|WOULD-[A-Z-]+) $n $h " "$TMP/rows.txt" && ev=1 ;;
+      nudge) jq -e --arg n "$n" --arg h "$h" --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson since "$PREV_RAN" --argjson now "$REPEAT_NOW" "$CANON"'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
+        (.workers // {}) | to_entries | any(.[]; (.value | type) == "object" and (.value.host | canon) == ($h | canon) and (.key == $n or ((.value.path // "") | split("/") | last) == $n) and ((.value.statusAt // "") | fresh))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
+      spawn) jq -e --arg n "$n" --argjson since "$PREV_RAN" --argjson now "$REPEAT_NOW" 'def fresh: type == "string" and ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0) as $t | $t > $since and $t <= $now + 60);
+        ((.queue.items // []) | any(.[]; .id == $n and ((.statusAt // "") | fresh)))
+        or (. as $r | ($n | startswith("lanes.") and endswith(".queue")) and (($n | ltrimstr("lanes.") | rtrimstr(".queue")) as $ln | ($r.lanes[$ln].statusAt // "") | fresh))' "$LEDGER" >/dev/null 2>&1 && ev=1 ;;
     esac
     printf '%s\t%s\t%s\n' "$k" "$ev" "$n" >> "$TMP/keys.tsv"
     if [ "$ev" = 0 ] && jq -e --arg k "$k" '.keys | index($k)' <<<"$PREV" >/dev/null 2>&1; then

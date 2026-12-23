@@ -514,6 +514,32 @@ KD="$ROOT/kindless"; mkdir -p "$KD"
 ( . "$S/lib.sh"; . "$S/fleet-read.sh"; cm_fleet_worktrees "$KD" ) >/dev/null 2>&1
 if jq -e -s 'map(select(.host == "host-a")) | length == 1' "$KD/hosts.ndjson" "$KD/unreach.ndjson" >/dev/null 2>&1; then pass "fleet-read: a host row with no kind is read, not dropped"; else fail "kindless host" "$(cat "$KD/hosts.ndjson" "$KD/unreach.ndjson" 2>&1)"; fi
 rm -f "$FX/hl-kindless"
+# health.ignore_hosts: an ignored host is neither read nor listed unreachable (#366 item 2); host-b is the unreachable one
+cat > "$ROOT/config-ign.yaml" <<'CFG'
+schema: concertmaster.config/v1
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster }
+health: { ignore_hosts: [Host-B] }
+CFG
+OUT="$(CM_CONFIG="$ROOT/config-ign.yaml" "$F" check --worktree name:lane-a 2>&1)"
+! grep -q '^unreachable: host-b' <<<"$OUT" && pass "ignore_hosts (case-insensitive): the ignored unreachable host is not listed by check" || fail "ignore host" "$OUT"
+OUT="$("$F" check --worktree name:lane-a 2>&1)"
+grep -q '^unreachable: host-b' <<<"$OUT" && pass "no ignore_hosts: the same host is still listed unreachable" || fail "ignore control" "$OUT"
+# an ignored host that is also the pinned self_host is never read, so the gate fails closed (host-unread), never GO.
+# host-a is REACHABLE and holds a fresh freeze=off line: GO while it is not ignored, BLOCK host-unread once it is
+# (without the ignore rule in fleet-read.sh the second case would be GO too, so this case fails if the rule is removed)
+[ ! -e "$FX/host-a.json" ] || mv -f "$FX/host-a.json" "$ROOT/host-a.keep"   # host-a may not be answering here: put back what was there, or nothing
+jq -cn --arg c "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:50:00Z)" '{ok:true,result:{worktrees:[{path:"/w/acme/concertmaster",displayName:"concertmaster",comment:$c}]}}' > "$FX/host-a.json"
+cat > "$ROOT/config-ign-a.yaml" <<'CFG'
+schema: concertmaster.config/v1
+worktrees: { path_match: "/acme/", plugly_repo: app, self_name: concertmaster }
+health: { ignore_hosts: [Host-A] }
+CFG
+OUT="$(CM_SELF_HOST=host-a "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q '^GO freeze=off' <<<"$OUT" && pass "pinned reachable self_host=host-a, not ignored: GO on its fresh freeze=off line" || fail "pin control" "rc=$RC $OUT"
+OUT="$(CM_CONFIG="$ROOT/config-ign-a.yaml" CM_SELF_HOST=host-a "$F" check --worktree name:lane-a 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q 'cm:state host-unread' <<<"$OUT" && pass "pinned self_host=host-a also in ignore_hosts: BLOCK host-unread (fail closed), the ignore never turns into GO" || fail "ignored pin" "rc=$RC $OUT"
+mv -f "$FX/host-a.json" "$ROOT/host-a.used"; [ ! -e "$ROOT/host-a.keep" ] || mv -f "$ROOT/host-a.keep" "$FX/host-a.json"
+setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:50:00Z)"   # the state the cases below start from
 
 # ---- review fixes: stale limit from the tick delays, ledger beats the old comment, override lifts STALE only, \n kept ----
 cat > "$ROOT/config-quiet.yaml" <<'CFG'

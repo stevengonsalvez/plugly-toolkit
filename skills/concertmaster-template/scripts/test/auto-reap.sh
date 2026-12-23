@@ -42,6 +42,7 @@ n="${2##*/}"; printf '%s %s\n' "$n" "$*" >> "$FAKE/td.log"
 mode=dry; case " $* " in *" --apply "*) mode=apply ;; esac; case " $* " in *" --retire-check "*) mode=retire ;; esac
 printf 'start %s\n' "$n" >> "$FAKE/td.order"
 [ ! -r "$FAKE/td/$n.hook" ] || [ "$mode" != dry ] || bash "$FAKE/td/$n.hook"
+[ ! -r "$FAKE/td/$n.applyhook" ] || [ "$mode" != apply ] || bash "$FAKE/td/$n.applyhook"
 [ ! -r "$FAKE/td/$n.sleep" ] || sleep "$(cat "$FAKE/td/$n.sleep")"
 f="$FAKE/td/$n.$mode"
 c=$(( $(cat "$FAKE/td/$n.$mode.cnt" 2>/dev/null || echo 0) + 1 )); echo $c > "$FAKE/td/$n.$mode.cnt"
@@ -76,7 +77,7 @@ case "$*" in
     if [ -e "$FAKE/badshow" ]; then echo "{not json"; exit 0; fi
     st="idle"; [ ! -r "$FAKE/status/$n" ] || st="$(cat "$FAKE/status/$n")"
     jq -Rs --arg st "$st" '{ok: true, result: {worktree: {comment: ., status: $st, agents: []}}}' < <(cat "$FAKE/comment/$n" 2>/dev/null) ;;
-  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
+  "terminal read --terminal "*) if [ -e "$FAKE/noread" ]; then echo "no" >&2; exit 1; fi; [ ! -r "$FAKE/readsleep" ] || exec sleep "$(cat "$FAKE/readsleep")"; jq -Rs '{ok: true, result: {terminal: {handle: "x", source: "screen", tail: (split("\n") | map(select(length > 0)))}}}' < "$FAKE/screen/$4" ;;
   "terminal close --terminal "*) touch "$FAKE/closed-$(cat "$FAKE/h2n/$4")"; echo '{"ok":true}' ;;
   *) echo "stub: unexpected: $*" >&2; exit 9 ;;
 esac
@@ -460,6 +461,22 @@ has "a lane with a copy of its session: BLOCKED dup-tie, left out" "$(rowof BLOC
 check "and teardown never ran for it (not even a dry run)" "$(tdcalls w-ship)" "0"
 check "and nothing was closed or removed (no terminal close, folder kept)" "$(grep -c 'terminal close' "$FAKE/cli.log" 2>/dev/null | tr -d ' ')$([ -d "$ROOT/w/w-ship" ] && echo kept)" "0kept"
 check "and the copies are reported once, not twice" "$(printf '%s\n' "$OUT" | grep -c 'dup-tie')" "1"
+# #366 item 4: lane-health reports two processes in ONE worktree as a single row with dup: true; that lane is left out too
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a)"
+run --apply --health "$H"
+has "a lane whose ONE health row has dup: true: BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it (not even a dry run)" "$(tdcalls w-ship)" "0"
+check "and the folder was kept" "$([ -d "$ROOT/w/w-ship" ] && echo kept)" "kept"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')"
+run --apply --health "$H"
+check "control: the same single row with dup: false is not left out (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
+# a lane whose row is NOT flagged but shares its session id with a flagged row is left out too
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-9 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-other local sid-9 4000002 2026-12-22T11:00:00Z term_b)"
+run --apply --health "$H"
+has "an unflagged lane row sharing its session id with a dup row: BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
 reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
 rm -f -- "$CM_HOME/last-health.json"; NOHEALTH=1 run --apply
 check "no health document: --apply exits 3 and nothing runs" "$RC$(tdcalls w-ship)" "30"
@@ -543,6 +560,17 @@ check "a SPAWN row whose queue item was touched since: exit 0" "$RC" "0"
 reset; classify; ledger; jq '.lanes = {"lead-z": {"queue": ["a","b"]}}' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"
 run --apply; run --apply
 check "a SPAWN row of the lanes.<lane>.queue form repeated with no action: exit 5" "$RC" "5"
+# #366 item 6: a statusAt on lanes.<lane> counts as progress only when it is newer than the previous run, like the queue-item branch
+jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW - 600)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 10)) run --apply
+check "a SPAWN row of the lanes.<lane>.queue form whose lane statusAt is OLDER than the previous run: exit 5 (no progress)" "$RC" "5"
+jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW + 15)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 20)) run --apply
+check "a SPAWN row of the lanes.<lane>.queue form whose lane statusAt is newer than the previous run: exit 0" "$RC" "0"
+jq '.lanes["lead-z"].statusAt = "'"$(iso $((NOW + 100000)))"'"' "$L" > "$ROOT/x" && mv "$ROOT/x" "$L"; CM_NOW=$((NOW + 30)) run --apply
+check "...but a statusAt far in the future (over a minute past now) is no progress: exit 5" "$RC" "5"
+reset; classify "$(item w-pr idle OPEN)"; ledger "$(worker w-pr w-pr "{\"statusAt\":\"$(iso $((NOW + 100000)))\"}")"
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+run --apply
+check "a nudge row whose lane statusAt is far in the future is no progress: exit 5" "$RC" "5"
 rm -f -- "$CM_HOME/auto-reap-seen.json"; mkdir "$CM_HOME/auto-reap-seen.json.new"
 run --apply
 check "the repeat state cannot be saved: the run fails" "$([ "$RC" != 0 ] && echo failed)" "failed"
@@ -599,8 +627,114 @@ reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --budget 20
 has "an --apply that cannot finish in the time left is DEFERRED, not started" "$(rowof DEFERRED a1)" "not enough to finish a removal"
 check "its dry run ran, its --apply did not" "$(grep -c -- '--apply' "$FAKE/td.log" | tr -d ' ')" "0"
+# round 2: a removal (teardown --apply) that fails or is cut off keeps its blocker, even when the deadline passed while it ran.
+# The clock is a file here (CM_NOW_FILE, test only), so the fake teardown can move it during the apply.
+NF="$ROOT/now"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+printf '%s' "$NOW" > "$NF"; printf 'printf "%%s" %s > "%s"\n' "$((NOW + 10000))" "$NF" > "$FAKE/td/w-ship.applyhook"
+td_set w-ship apply 3 "REFUSED:
+  - dirty tree (3 paths): save with git diff before anything"
+CM_NOW_FILE="$NF" run --apply
+has "a removal refused after the deadline passed: BLOCKED dirty, not DEFERRED" "$(rowof BLOCKED w-ship)" "dirty:"
+check "...and the blocker is written on the ledger row" "$(jq -r '.workers["w-ship"].reapBlocker.category // "none"' "$L")" "dirty"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+printf '%s' "$NOW" > "$NF"; printf 'printf "%%s" %s > "%s"\n' "$((NOW + 10000))" "$NF" > "$FAKE/td/w-ship.applyhook"
+td_set w-ship apply 1 "boom"
+CM_NOW_FILE="$NF" run --apply
+has "a removal that failed (exit 1) after the deadline passed: BLOCKED teardown" "$(rowof BLOCKED w-ship)" "the removal step failed (exit 1)"
+check "...with its blocker on the ledger row" "$(jq -r '.workers["w-ship"].reapBlocker.category // "none"' "$L")" "teardown"
+# round 2: the repeat check takes the time AFTER the host workers ran: progress written late in a long run is not future-dated
+reset; classify "$(item w-ship done-merged MERGED)" "$(item w-pr idle OPEN)"; ledger "$(worker w-ship w-ship)" "$(worker w-pr w-pr)"
+printf '%s' "$NOW" > "$NF"
+cat > "$FAKE/td/w-ship.hook" <<HK
+printf '%s' $((NOW + 300)) > "$NF"
+jq --arg a "$(iso $((NOW + 250)))" '.workers["w-pr"].statusAt = \$a' "$L" > "$L.x" && mv "$L.x" "$L"
+HK
+printf '{"ranAt": %s, "keys": ["nudge|local|w-pr"]}\n' "$((NOW - 1200))" > "$CM_HOME/auto-reap-seen.json"
+CM_NOW_FILE="$NF" run --apply
+check "a nudge row whose lane statusAt was written 250 s into the run (clock 300 s later): progress, exit 0" "$RC" "0"
+# round 3: a DEFERRED row is not a repeat (the lane was not judged, so "no action and no blocker" does not apply)
+reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
+run --apply --budget 0; run --apply --budget 0
+check "a reap row DEFERRED in two applied runs: exit 0, no BLOCKED repeat" "$RC$(printf '%s\n' "$OUT" | grep -c 'repeat:')" "00"
+# round 3: all rows by session id, flagged or not: two unflagged rows of one session id (two processes) leave their lane out
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-7 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-7 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+has "two UNFLAGGED rows of one session id (two processes): BLOCKED dup-tie, left out" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
+mkhealth "$(sessrow w-ship local sid-7 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-8 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+check "control: two unflagged rows with different session ids are not left out (teardown ran)" "$([ "$(tdcalls w-ship)" -gt 0 ] && echo ran)" "ran"
+# final round: group by session id FIRST, then count the distinct host and pid pairs inside each group: a host and pid that carries two
+# session ids must not hide the second copy of one of them
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-other local sid-2 4000001 2026-12-22T10:00:00Z term_x | jq -c '.dup = false')" "$(sessrow w-ship local sid-1 4000001 2026-12-22T10:00:00Z term_a | jq -c '.dup = false')" "$(sessrow w-ship-copy box-b sid-1 4000002 2026-12-22T11:00:00Z term_b | jq -c '.dup = false')"
+run --apply --health "$H"
+has "one host and pid under two session ids does not hide a copy of one of them: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "and teardown never ran for it" "$(tdcalls w-ship)" "0"
+# final round: cm_timeout on the perl path (no timeout, no gtimeout) answers 124 like the others
+NP="$ROOT/nopath"; mkdir -p "$NP"; for t in bash sh env sed grep head tr cat dirname basename uname awk date hostname jq yq perl sleep cut sort tail mktemp wc readlink stat git; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$NP/$t"; done
+tmo() { PATH="$NP" bash -c '. "$1"; shift; cm_timeout "$@"' _ "$SKILL/scripts/lib.sh" "$@" >/dev/null 2>&1; echo $?; }
+check "the test PATH has neither timeout nor gtimeout" "$(PATH="$NP" command -v timeout gtimeout | wc -l | tr -d ' ')" "0"
+check "cm_timeout without timeout or gtimeout: a command that outlasts the limit gives 124" "$(tmo 1 sleep 5)" "124"
+check "...an exit status passes through" "$(tmo 3 bash -c 'exit 7')" "7"
+check "...success is 0" "$(tmo 3 bash -c 'exit 0')" "0"
+check "...a command that does not exist is 127" "$(tmo 3 no-such-command-x)" "127"
+T0=$SECONDS; TMO_RC="$(tmo 1 bash -c 'trap "" TERM; exec sleep 8')"; TMO_EL=$((SECONDS - T0))
+check "...a command that ignores TERM ends with 124" "$TMO_RC" "124"
+check "...and at the limit, not when the command ends on its own (limit 1 s, command 8 s, ended within 4 s)" "$([ "$TMO_EL" -le 4 ] && echo at-limit || echo "took ${TMO_EL}s")" "at-limit"
+# #366 item 5: the deadline also covers the close of a terminal. These cases use the real clock (the deadline passes DURING the run).
+printf '#!/usr/bin/env bash\nunset CM_NOW\nexec bash "$AR_REAL" "$@"\n' > "$ROOT/bin/ar-realclock"; export AR_REAL="$AR"
+RN="$(date +%s)"; HGEN=$((RN - 30)); SESS_T=$(( (RN - 3000) * 1000 ))
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 10 > "$FAKE/td/w-open.sleep"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"
+has "a lane whose dry run used up the deadline: DEFERRED (the run says the deadline ran out)" "$(rowof DEFERRED w-open)" "deadline ran out during the teardown dry run"
+check "and no terminal was closed after the deadline" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+# a close needs a FULL close timeout (60s) left, else it is deferred: a close that lands late must not be recorded as refused
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 20 --health "$H"
+has "less than a full close timeout left: the close is DEFERRED" "$(rowof DEFERRED w-open)" "before the close"
+check "and no terminal was closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+# a teardown dry run is capped at the time left, and the run says the deadline ran out (not slow host, not a blocker)
+reset; GEN=$((RN - 30)); classify "$(item w-a1 done-merged MERGED)"; comments; ledger "$(worker w-a1 w-a1)"; mkhealth
+echo 10 > "$FAKE/td/w-a1.sleep"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"
+has "a dry run that outlasts the deadline: DEFERRED, naming the dry run" "$(rowof DEFERRED w-a1)" "teardown dry run"
+check "and no WAIT or BLOCKED row for it" "$(printf '%s\n' "$OUT" | grep -c '^WAIT w-a1 \|^BLOCKED w-a1 ')" "0"
+# a pane read cut at the deadline is DEFERRED, never a session-busy blocker (and nothing is written to the ledger row)
+reset; GEN=$((RN - 30)); classify "$(item w-open done-merged MERGED)"; comments; ledger "$(worker w-open w-open)"; mkhealth
+sess w-open term_1 "$EMPTY_PROMPT" "$SESS_T"; echo 20 > "$FAKE/readsleep"
+T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"; EL=$((SECONDS - T0)); rm -f -- "$FAKE/readsleep"
+check "the slow pane read was reached" "$(grep -c '^terminal read' "$FAKE/cli.log" | tr -d ' ')" "1"
+check "a pane read is cut at the time left in the deadline (a read that takes 20s ends the run in 15s or less)" "$([ "$EL" -le 15 ] && echo cut || echo "took ${EL}s")" "cut"
+has "a pane read cut off at the deadline: DEFERRED" "$(rowof DEFERRED w-open)" "deadline"
+check "...not a BLOCKED row" "$(printf '%s\n' "$OUT" | grep -c '^BLOCKED ')" "0"
+check "...and no reapBlocker on the ledger row" "$(jq -r '.workers["w-open"].reapBlocker // "none"' "$L")" "none"
+check "and the lane's terminal was not closed" "$(grep -c 'terminal close' "$FAKE/cli.log" | tr -d ' ')" "0"
+# a read on the lane's own host (no ssh) is cut at the time left too
+REAL_GIT="$(type -P git)"; printf '#!/usr/bin/env bash\nif [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ] && [ -r "$FAKE/gitsleep" ]; then exec sleep "$(cat "$FAKE/gitsleep")"; fi\nexec "%s" "$@"\n' "$REAL_GIT" > "$ROOT/bin/git"; chmod +x "$ROOT/bin/git"
+reset; GEN=$((RN - 30)); classify "$(item w-a1 done-merged MERGED)"; comments; ledger "$(worker w-a1 w-a1)"; mkhealth
+echo 20 > "$FAKE/gitsleep"
+T0=$SECONDS; AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"; EL=$((SECONDS - T0)); rm -f -- "$FAKE/gitsleep"
+check "a local read that takes 20s ends the run in 15s or less" "$([ "$EL" -le 15 ] && echo cut || echo "took ${EL}s")" "cut"
+has "and the lane is DEFERRED, not blocked" "$(rowof DEFERRED w-a1)" "deadline"
+printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REAL_GIT" > "$ROOT/bin/git"
+# round 2: a standing lead whose --retire-check is cut off by the deadline is DEFERRED, not silent
+reset; GEN=$((RN - 30)); classify; comments; ledger "$(worker w-lead-a lead-a '{"standing":true,"beadsEpic":"x-1"}')"; mkhealth
+td_set lead-a retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+echo 10 > "$FAKE/td/lead-a.sleep"
+AR_RUN="$ROOT/bin/ar-realclock" run --apply --budget 8 --health "$H"
+has "a lead whose retire check outlasts the deadline: a DEFERRED row" "$(rowof DEFERRED w-lead-a)" "retire"
+unset GEN HGEN SESS_T RN AR_REAL
+reset; classify "$(item a1 done-merged MERGED)"; ledger "$(worker w-a1 a1)"
 run --apply --host box-z
-check "--host limits the run to that machine" "$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')" "0"
+check "--host box-z (a machine with no lane): exit 0, nothing reaped or deferred, teardown never called" "$RC$(printf '%s\n' "$OUT" | grep -c '^REAPED \|^DEFERRED ')$(wc -l < "$FAKE/td.log" | tr -d ' ')" "000"
+run --apply
+check "control: the same fixtures without --host reap the lane" "$(printf '%s\n' "$OUT" | grep -c '^REAPED a1 ')" "1"
 echo '{"items": 5}' > "$ROOT/bad.json"; OUT="$(bash "$AR" --classify "$ROOT/bad.json" --discover "$D" --ledger "$L" --apply 2>/dev/null)"; RC=$?
 check "an unreadable classify file: exit 3, CHECK INCOMPLETE, nothing acted" "$RC" "3"
 bash "$AR" --nope >/dev/null 2>&1; check "usage: an unknown flag exits 2" "$?" "2"

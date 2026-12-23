@@ -483,19 +483,32 @@ plugly_cmd() {
 # `worktree show` names this one as its cross-store parent. Status 2 when any host, list or show cannot be read (the
 # caller refuses: an unread host may hold a child), or when more than XSTORE_MAX top-level worktrees would need a show.
 # Same-host children are in childWorktreeIds already, so $HOST is skipped; ssh targets and health.ignore_hosts too.
+# A remote's hostScope.omittedHostIds do not refuse when every id is `runtime:<env id>` with a strict id ([A-Za-z0-9._~%-]+) that
+# is the environment id of a host of the host list that this scan reads, or an id health.ignore_hosts names itself (a host name never
+# matches an id; the local host has no environment id), any case. An `ssh:<target>`
+# id, an empty, unknown or oddly shaped `runtime:` key (a colon, a newline), a non-string, a present-but-not-array omittedHostIds
+# (false, null, string, object), a hostScope that is not an object, or any other shape still returns 2.
 xstore_children() {
-  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign
+  local pinst="$1" pinstall="${2:-}" hl h ps wid sh n=0 ign rtok
   local -a hs
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
+  # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
+  # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
+  rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
   while IFS= read -r h; do
     [ -n "$h" ] && [ "$h" != "$HOST" ] || continue
     cm_cli_host_into hs "$h" || return 2
     ps="$(cm_timeout 30 "$PLUGLY" worktree ps --limit 10000 --json ${hs[@]+"${hs[@]}"} 2>/dev/null)" || return 2
-    # a partial list must never clear the gate: no rows, a truncated list or an omitted host leaves a child unseen
-    printf '%s' "$ps" | jq -e '(.result.worktrees | type == "array") and (.result.truncated != true)
+    # a partial list must never clear the gate: no rows, a truncated list or an omitted non-runtime host leaves a child unseen
+    printf '%s' "$ps" | jq -e --argjson ok "$rtok" '
+      (.result.worktrees | type == "array") and (.result.truncated != true)
       and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
-      and ((.result.hostScope.omittedHostIds // []) | length == 0)' >/dev/null 2>&1 || return 2
+      and (if (.result | has("hostScope")) then
+             (.result.hostScope | type == "object" and (if has("omittedHostIds")
+               then (.omittedHostIds | type == "array" and all(type == "string" and test("\\Aruntime:[A-Za-z0-9._~%-]+\\z") and ((ltrimstr("runtime:") | ascii_downcase) as $e | $ok | index($e)) != null))
+               else true end))
+           else true end)' >/dev/null 2>&1 || return 2
     while IFS= read -r wid; do
       [ -n "$wid" ] || continue
       n=$((n + 1)); [ "$n" -le "${XSTORE_MAX:-300}" ] || return 2
@@ -1273,11 +1286,11 @@ def hn: if . == "this machine" then "local" else . end;
     | select(((.h // $oh) | hn) == $th)
     | .r | scan("(?:^|\\s)epic=([A-Za-z0-9._-]+)") | .[0] ] | unique[]'
 # ---- lead mode: cross-host rival-claim scan -----------------------------------
-# One lead's listing proves ownership only if no OTHER worktree, on ANY host, claims the same child name. The
+# One lead's listing proves ownership only if no OTHER worktree, on any host that is read, claims the same child name. The
 # claim reader is claims.jq, the one classify.jq uses (markers from config ownership.comment_markers plus the two
 # that lead mode itself reads, cm:child and "workers i own"; negation, comment boundaries, whole names only, never
-# substrings). Every worktree comment of the project on every host is read through cm_fleet_worktrees
-# (fleet-read.sh); the lead's own row and the child's row are skipped. The census must be COMPLETE: the host
+# substrings). Every worktree comment of the project on every host except those in health.ignore_hosts (gone for good,
+# skipped by cm_fleet_worktrees) is read through cm_fleet_worktrees (fleet-read.sh); the lead's own row and the child's row are skipped. The census must be COMPLETE: the host
 # list, every host's worktree list and the lead's row must all have been read, none cut off at the limit.
 # rival_scan sets RIVAL_MSG and returns 0 (no rival, census complete), 1 (a rival claims the name) or 2 (the
 # census is incomplete or unreadable, so absence of a rival proves nothing).
