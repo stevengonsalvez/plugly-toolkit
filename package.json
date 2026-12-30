@@ -4,7 +4,8 @@
   "description": "Plugly toolkit: skills, agents and plugins installed through APM.",
   "type": "module",
   "scripts": {
-    "test": "jest",
+    "test": "npm run test:node && jest",
+    "test:node": "node --test plugins/agytoggle/agytoggle.test.js",
     "test:plugin": "bats tests/plugin",
     "test:plugin:e2e": "bash tests/plugin/e2e-install.sh",
     "test:plugin:e2e:legacy": "bash tests/plugin/e2e-legacy-upgrade.sh"
@@ -18,7 +19,8 @@
     "testEnvironment": "node",
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "/.claude/"
+      "/.claude/",
+      "/plugins/agytoggle/agytoggle\\.test\\.js$"
     ]
   },
   "author": "",
