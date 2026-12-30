@@ -4,10 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const AGYTOGGLE_BIN = join(__dirname, 'agytoggle.js');
+// Every child process runs with this preload, so no test reaches Google.
+const FETCH_STUB = pathToFileURL(join(__dirname, 'test-fetch-stub.mjs')).href;
 
 function makeTempHarness() {
   const tempDir = mkdtempSync(join(tmpdir(), 'agytoggle-test-'));
@@ -15,7 +17,7 @@ function makeTempHarness() {
   const tokenPath = join(tempDir, 'antigravity-oauth-token');
 
   const run = (args, options = {}) => {
-    return execFileSync(process.execPath, [AGYTOGGLE_BIN, ...args], {
+    return execFileSync(process.execPath, ['--import', FETCH_STUB, AGYTOGGLE_BIN, ...args], {
       env: {
         ...process.env,
         AGYTOGGLE_ACCOUNTS_PATH: accountsPath,
@@ -23,6 +25,7 @@ function makeTempHarness() {
         PATH: process.env.PATH
       },
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
       ...options
     });
   };
@@ -144,11 +147,8 @@ test('agytoggle cooldown marks account with cooldownUntil', () => {
       activeIndex: 0
     }));
 
-    try {
-      run(['cooldown', '2']);
-    } catch (err) {
-      // Expected since fake refresh token cannot reach Google API
-    }
+    // The stub answers invalid_grant, so the switch to the next account must fail with that reason.
+    assert.throws(() => run(['cooldown', '2']), (err) => /token refresh failed.*"stubbed":true/s.test(err.stderr));
 
     const accountsData = JSON.parse(readFileSync(accountsPath, 'utf8'));
     assert.ok(accountsData.accounts[0].cooldownUntil > Date.now());
@@ -160,9 +160,10 @@ test('agytoggle cooldown marks account with cooldownUntil', () => {
 test('agytoggle add validates token against Google OAuth API', () => {
   const { run, cleanup } = makeTempHarness();
   try {
-    assert.throws(() => {
-      run(['add', 'bad@test.com', 'invalid_token']);
-    });
+    assert.throws(
+      () => run(['add', 'bad@test.com', 'invalid_token']),
+      (err) => /Token validation failed.*"stubbed":true/s.test(err.stderr)
+    );
   } finally {
     cleanup();
   }
@@ -183,12 +184,11 @@ test('agytoggle auth-url prints single-line OAuth URL', () => {
 test('agytoggle code validates input and handles errors', () => {
   const { run, cleanup } = makeTempHarness();
   try {
-    assert.throws(() => {
-      run(['code']);
-    });
-    assert.throws(() => {
-      run(['code', 'http://localhost:8085/auth/callback?code=bad_test_code']);
-    });
+    assert.throws(() => run(['code']), (err) => /Usage: agytoggle code/.test(err.stderr));
+    assert.throws(
+      () => run(['code', 'http://localhost:8085/auth/callback?code=bad_test_code']),
+      (err) => /Exchange failed.*"stubbed":true/s.test(err.stderr)
+    );
   } finally {
     cleanup();
   }
