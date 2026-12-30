@@ -114,6 +114,13 @@ main() {
   mkdir -p "$R" || { echo "TICK FAILED: cannot create $R"; return 2; }
   exec 9>"$CM_HOME/tick.lock"
   flock -n 9 || { echo "TICK SKIPPED: another tick holds $CM_HOME/tick.lock (started $(cat "$R/started" 2>/dev/null || echo unknown))"; return 4; }
+  # ask ages staged by the run `tick` links to, when that run was killed between publish and commit (or its commit failed):
+  # commit them now, under the lock, before this tick's asks step reads asks-seen.json (#384)
+  if [ -L "$T" ] && [ -s "$T/asks-seen.json" ]; then
+    # a damaged file is moved aside by asks.sh and the tick goes on; a file that cannot be applied stops the tick before any step,
+    # because the next published run would hide it for good
+    "$skill/scripts/asks.sh" --commit "$(readlink -f -- "$T")" || { echo "TICK FAILED: cannot save the ask ages left in $(readlink -f -- "$T") (disk full or read-only?): nothing run, the previous run stays published"; return 3; }
+  fi
   date -u +%Y-%m-%dT%H:%M:%SZ > "$R/started" || { echo "TICK FAILED: cannot write $R/started (disk full or read-only?)"; return 3; }
   # a run is built in its own directory and published by one rename of the `tick` link when it is complete
   id="r-$(date -u +%Y%m%dT%H%M%SZ)-$(printf '%07d' "$$")"; O="$R/$id"
@@ -165,6 +172,9 @@ main() {
       legacy=0; echo "TICK FAILED: cannot publish $O as $T"; return 2; }
   legacy=0
   rm -rf -- "${R:?}/legacy"
+  # the ask ages of this run count only now that the run is published (asks.sh --commit): a tick that was interrupted
+  # and is run again ages each ask once (#384)
+  if [ -s "$O/asks-seen.json" ]; then "$skill/scripts/asks.sh" --commit "$O" || echo "TICK WARNING: could not save the ask ages of $O: asks-seen.json is unchanged"; fi
   # prune (we hold the lock, so any other run that is not whole is a crash leftover): never the run `tick` links to,
   # the 2 newest whole runs stay, the rest go. Names start with a fixed-width UTC time, so a reverse sort is newest first.
   cur="$(readlink -f -- "$T")"; keep=0
