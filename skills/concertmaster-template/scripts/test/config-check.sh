@@ -279,7 +279,13 @@ doctor "a compound pager command (|| true) fails"               "$ROOT/page-comp
 yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true"' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
 doctor "a compound pager command fails even with asks menu"     "$ROOT/menu-compound.yaml" 1 'ONE executable plus plain arguments'
 yq '.owner.asks = "pgae"' "$ROOT/example.yaml" > "$ROOT/asks-typo.yaml"
-doctor "owner.asks must be menu or page"                        "$ROOT/asks-typo.yaml" 1 'owner.asks must be menu or page'
+doctor "owner.asks must be menu, page or item"                  "$ROOT/asks-typo.yaml" 1 'owner.asks must be menu, page or item'
+yq '.owner.asks = "item"' "$ROOT/example.yaml" > "$ROOT/item-noscope.yaml"
+doctor "owner.asks item with no item_scope fails"               "$ROOT/item-noscope.yaml" 1 'owner.asks is item but owner.item_scope is empty'
+yq '.owner.asks = "item" | .owner.item_scope = "(unclosed"' "$ROOT/example.yaml" > "$ROOT/item-badscope.yaml"
+doctor "owner.asks item with an invalid item_scope fails"       "$ROOT/item-badscope.yaml" 1 'owner.item_scope is not a valid extended regular expression'
+yq '.owner.asks = "item" | .owner.item_scope = "/cm/"' "$ROOT/example.yaml" > "$ROOT/item-ok.yaml"
+doctor "owner.asks item with a valid item_scope passes"         "$ROOT/item-ok.yaml" 0 'owner.asks is item with a valid owner.item_scope'
 if grep -q '^  asks: menu' "$EXAMPLE"; then pass "the example ships owner.asks: menu"; else fail "the example ships owner.asks: menu" "not menu"; fi
 
 echo "passed=$PASS failed=$FAIL"

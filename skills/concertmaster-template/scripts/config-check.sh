@@ -230,7 +230,14 @@ case "$OASK" in
     if [ -z "$OPAGE" ]; then bad "owner.asks is page but owner.page_command is empty: every menu would be denied and no ask could be paged (set a pager, or use asks: menu)"
     elif ! cm_page_command_ok "$OPAGE"; then bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
     else ok "owner.asks is page with a pager command of the accepted shape"; fi ;;
-  *) bad "owner.asks must be menu or page, got '$OASK'" ;;
+  item)
+    OSCOPE="$(printf '%s' "$JSON" | jq -r '.owner.item_scope // empty | strings')"
+    if [ -z "$OSCOPE" ]; then bad "owner.asks is item but owner.item_scope is empty: the menu could not be limited to the concertmaster's own checkout, so it would be denied everywhere (set the scope, or use asks: menu)"
+    else
+      # [[ =~ ]] returns 2 for a pattern that is not a valid ERE
+      [[ "" =~ $OSCOPE ]]; if [ $? -le 1 ]; then ok "owner.asks is item with a valid owner.item_scope"; else bad "owner.item_scope is not a valid extended regular expression"; fi
+    fi ;;
+  *) bad "owner.asks must be menu, page or item, got '$OASK'" ;;
 esac
 if [ "$OASK" != page ] && [ -n "$OPAGE" ]; then
   if cm_page_command_ok "$OPAGE"; then ok "owner.page_command has the accepted shape"; else bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"; fi

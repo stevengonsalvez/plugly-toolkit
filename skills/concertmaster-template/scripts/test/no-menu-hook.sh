@@ -100,9 +100,28 @@ HOOKRUN=("$HOOK")
 
 echo "--- unrelated input is never blocked"
 [ "$(printf 'not json' | CM_CONFIG="$ROOT/page.yaml" "$HOOK" 2>/dev/null; echo "rc=$?")" = "rc=0" ] && echo "ok   garbage input that does not name the menu tool is allowed" || { echo "FAIL garbage input"; fail=1; }
+echo "--- owner.asks item: only the concertmaster's own checkout loses the menu"
+printf 'owner:\n  asks: item\n  item_scope: "/acme-app/cm/"\n' > "$ROOT/item.yaml"
+printf 'owner:\n  asks: item\n' > "$ROOT/item-noscope.yaml"
+printf 'owner:\n  asks: item\n  item_scope: "(unclosed"\n' > "$ROOT/item-badscope.yaml"
+CMCWD="/home/user/plugly/workspaces/acme-app/cm/main"
+payload AskUserQuestion "$CMCWD" | want deny-json  "item: the menu in the concertmaster checkout" "$ROOT/item.yaml"
+payload AskUserQuestion "$CWD"   | want allow      "item: the menu in a lane of the same project is allowed" "$ROOT/item.yaml"
+payload AskUserQuestion /home/user/other-project | want allow "item: the menu in another project is allowed" "$ROOT/item.yaml"
+payload Bash "$CMCWD"            | want allow      "item: another tool in the concertmaster checkout" "$ROOT/item.yaml"
+payload AskUserQuestion "$CMCWD" PostToolUse | want allow "item: a non-PreToolUse event" "$ROOT/item.yaml"
+payload AskUserQuestion "$CMCWD" | want deny-exit2 "item with an empty owner.item_scope cannot place the session" "$ROOT/item-noscope.yaml"
+payload AskUserQuestion "$CMCWD" | want deny-exit2 "item with an invalid owner.item_scope" "$ROOT/item-badscope.yaml"
+payload AskUserQuestion "$CMCWD" | jq -c 'del(.cwd)' | want deny-exit2 "item with no cwd" "$ROOT/item.yaml"
+payload AskUserQuestion "$CMCWD" | CM_OWNER_ITEM_SCOPE="/acme-app/lane/" want allow "env CM_OWNER_ITEM_SCOPE beats the config" "$ROOT/item.yaml"
+payload AskUserQuestion "$CWD" | want deny-json "page mode is unchanged: project scope applies, a lane is denied" "$ROOT/page.yaml"
 echo "--- the refusal"
 out="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/page.yaml" "$HOOK")"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'owner-ask.sh add' && echo "ok   the refusal points to owner-ask.sh" || { echo "FAIL refusal text"; fail=1; }
+out="$(payload AskUserQuestion "$CMCWD" | CM_CONFIG="$ROOT/item.yaml" "$HOOK")"
+reason="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+case "$reason" in *"owner-item.sh publish"*"owner-item.sh read"*"owner-item.sh ack"*) echo "ok   the item refusal names publish, read and ack" ;; *) echo "FAIL item refusal text"; fail=1 ;; esac
+case "$reason" in *owner-ask.sh*) echo "FAIL the item refusal still points at the page script"; fail=1 ;; *) echo "ok   the item refusal does not point at the page script" ;; esac
 err="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/typo.yaml" "$HOOK" 2>&1 >/dev/null)"
 printf '%s' "$err" | grep -q 'cannot decide' && echo "ok   a cannot-decide denial says why on stderr" || { echo "FAIL stderr reason"; fail=1; }
 [ "$fail" = 0 ] && [ ! -e "$ROOT/failed" ]
