@@ -189,7 +189,7 @@ dependencies:
     - stevengonsalvez/plugly-toolkit/plugins/orchestrate#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/illustration#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/demo#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
-    - stevengonsalvez/plugly-toolkit/plugins/agytoggle#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    - stevengonsalvez/plugly-toolkit/plugins/agytoggle#f0583e556090c63b32cd1a36a2e3efb74cde5ae5
     # agents: one package per format, each declaring the targets that can load it
     - stevengonsalvez/plugly-toolkit/packages/toolkit-agents#6057aea64bd84ac5dcf6ab9d5d82bae693ec7007
     - stevengonsalvez/plugly-toolkit/packages/toolkit-agents-opencode#3f52c4316e4705bcfe9768980d7a67940de8dfd2
