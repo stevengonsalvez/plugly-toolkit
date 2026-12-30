@@ -32,7 +32,7 @@ F="$CM_HOME/state.json"; L="$CM_HOME/state.log"; A="$CM_HOME/state-archive"
 
 echo "--- the tick refuses a path that does not exist"
 OUT="$("$S" check)"; RC=$?
-check "check: no state file: exit 1 and the path is named" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "the state path does not exist: $F"'
+check "check: no state file: exit 1 and the path is named" '[ "$RC" = 1 ] && grep -q "the state path does not exist: $F" <<<"$OUT"'
 check "get and set refuse too, and create nothing" '"$S" get pins.x >/dev/null 2>&1; A1=$?; "$S" set pins.x 1 >/dev/null 2>&1; A2=$?; [ "$A1" = 1 ] && [ "$A2" = 1 ] && [ ! -e "$F" ]'
 CM_STATE_FILE="$ROOT/nodir/deeper/state.json" "$S" check >/dev/null; check "a state path in a directory that does not exist is refused" '[ "$?" = 1 ]'
 printf '{"hello":"world"}\n' > "$ROOT/other.json"
@@ -60,7 +60,7 @@ check "false and null are stored as JSON, not as strings" '[ "$(jq -c ".pins.f" 
 check "an empty value and a non-JSON value stay strings" '[ "$(jq -c ".pins.e" "$F")" = "\"\"" ] && [ "$(jq -c ".pins.v" "$F")" = "\"v1.2.3\"" ]'
 check "get of a stored false prints false and exits 0" 'OUT="$("$S" get pins.f)"; [ "$?" = 0 ] && [ "$OUT" = false ]'
 check "get of a stored null prints null and exits 0" 'OUT="$("$S" get pins.n)"; [ "$?" = 0 ] && [ "$OUT" = null ]'
-check "get of a path that does not exist still exits 1 and says so" 'ERR="$("$S" get pins.nope 2>&1 >/dev/null)"; [ "$?" = 1 ] && printf "%s" "$ERR" | grep -q "no value at pins.nope" && "$S" get pins.f.x >/dev/null 2>&1; [ "$?" = 1 ]'
+check "get of a path that does not exist still exits 1 and says so" 'ERR="$("$S" get pins.nope 2>&1 >/dev/null)"; [ "$?" = 1 ] && grep -q "no value at pins.nope" <<<"$ERR" && "$S" get pins.f.x >/dev/null 2>&1; [ "$?" = 1 ]'
 
 echo "--- the lock: no lost update, a dead owner is cleared, a live owner is waited for"
 G="$ROOT/g-set"
@@ -81,7 +81,7 @@ wait "$PA"; RA=$?; wait "$PB"; RB=$?
 check "two writers finding the same dead lock both succeed and both keys are stored" '[ "$RA" = 0 ] && [ "$RB" = 0 ] && [ "$("$S" get pins.d1)" = 1 ] && [ "$("$S" get pins.d2)" = 2 ] && [ ! -e "$F.lock" ]'
 mkdir "$F.lock" && printf '%s\n' "$$" > "$F.lock/pid"
 ERR="$(CM_STATE_LOCK_TRIES=2 "$S" set pins.live 1 2>&1)"; RC=$?
-check "a lock held by a live owner is refused after the wait, naming the lock, and left in place" '[ "$RC" = 1 ] && printf "%s" "$ERR" | grep -q "$F.lock" && [ -e "$F.lock/pid" ] && ! "$S" get pins.live >/dev/null 2>&1'
+check "a lock held by a live owner is refused after the wait, naming the lock, and left in place" '[ "$RC" = 1 ] && grep -q "$F.lock" <<<"$ERR" && [ -e "$F.lock/pid" ] && ! "$S" get pins.live >/dev/null 2>&1'
 rm -f "$F.lock/pid"; rmdir "$F.lock"
 
 echo "--- a failed rename is an error, init goes through a rename under the lock"
@@ -89,10 +89,10 @@ mkdir "$ROOT/fakebin"; REALMV="$(command -v mv)"; export REALMV
 printf '#!/bin/sh\nfor a; do d="$a"; done\ncase "$d" in */state.json) exit 1 ;; esac\nexec "$REALMV" "$@"\n' > "$ROOT/fakebin/mv"; chmod +x "$ROOT/fakebin/mv"
 BEFORE="$(cat "$F")"
 OUT="$(PATH="$ROOT/fakebin:$PATH" "$S" set pins.lost 1 2>&1)"; RC=$?
-check "set: a failed rename exits non-zero, does not say 'set', keeps the file and leaves no temp file or lock" '[ "$RC" != 0 ] && ! printf "%s" "$OUT" | grep -q "^state: set" && [ "$(cat "$F")" = "$BEFORE" ] && [ ! -e "$F.lock" ] && [ -z "$(ls "$CM_HOME" | grep "^state.json\." )" ]'
+check "set: a failed rename exits non-zero, does not say 'set', keeps the file and leaves no temp file or lock" '[ "$RC" != 0 ] && ! grep -q "^state: set" <<<"$OUT" && [ "$(cat "$F")" = "$BEFORE" ] && [ ! -e "$F.lock" ] && [ -z "$(ls "$CM_HOME" | grep "^state.json\." )" ]'
 FI="$ROOT/fresh/state.json"
 OUT="$(PATH="$ROOT/fakebin:$PATH" CM_STATE_FILE="$FI" "$S" init 2>&1)"; RC=$?
-check "init: a failed write exits non-zero and leaves no empty or partial state file, temp file or lock" '[ "$RC" != 0 ] && ! printf "%s" "$OUT" | grep -q "created" && [ ! -e "$FI" ] && [ -z "$(ls "$ROOT/fresh" | grep "^state.json\.")" ]'
+check "init: a failed write exits non-zero and leaves no empty or partial state file, temp file or lock" '[ "$RC" != 0 ] && ! grep -q "created" <<<"$OUT" && [ ! -e "$FI" ] && [ -z "$(ls "$ROOT/fresh" | grep "^state.json\.")" ]'
 CM_STATE_FILE="$FI" "$S" init >/dev/null; check "init without the failure still creates a valid state" 'CM_STATE_FILE="$FI" "$S" check >/dev/null'
 FJ="$ROOT/race/state.json"; G="$ROOT/g-init"
 CM_TEST=1 CM_STATE_GATE_PRELOCK="$G" CM_STATE_FILE="$FJ" "$S" init >/dev/null 2>&1 & PA=$!

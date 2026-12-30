@@ -72,10 +72,10 @@ echo "--- a failed page is NOT PAGED, never apply default"
 N0="$(wc -l < "$F" | tr -d ' ')"
 OUT="$(STUB_PAGER_FAIL=1 CM_NOW=$T0 "$A" add "third ask" --default "skip it" --deadline 10 2>&1)"; RC=$?
 ID3="$(jq -r 'select(.ev == "ask") | .id' "$F" | tail -n 1)"
-check "a failing pager: exit 1, the message says NOT paged, the ask and an unpaged line are recorded, no paged line" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "NOT paged" && [ "$(wc -l < "$F" | tr -d " ")" = $((N0 + 2)) ] && [ "$(tail -n 1 "$F" | jq -r .ev)" = unpaged ] && ! grep -q "\"ev\":\"paged\".*$ID3" "$F"'
-check "the unpaged line keeps at most 200 bytes of the pager stderr" 'E="$(tail -n 1 "$F" | jq -r .err)"; [ "${#E}" -le 200 ] && [ "${#E}" -gt 20 ] && printf "%s" "$E" | grep -q "^pager says no"'
+check "a failing pager: exit 1, the message says NOT paged, the ask and an unpaged line are recorded, no paged line" '[ "$RC" = 1 ] && grep -q "NOT paged" <<<"$OUT" && [ "$(wc -l < "$F" | tr -d " ")" = $((N0 + 2)) ] && [ "$(tail -n 1 "$F" | jq -r .ev)" = unpaged ] && ! grep -q "\"ev\":\"paged\".*$ID3" "$F"'
+check "the unpaged line keeps at most 200 bytes of the pager stderr" 'E="$(tail -n 1 "$F" | jq -r .err)"; [ "${#E}" -le 200 ] && [ "${#E}" -gt 20 ] && grep -q "^pager says no" <<<"$E"'
 O="$(CM_NOW=$((T0 + 100000)) "$A" overdue | grep "$ID3")"
-check "long past its deadline it prints NOT PAGED and never apply default" 'printf "%s" "$O" | grep -q "^NOT PAGED: $ID3" && ! printf "%s" "$O" | grep -qi "apply default" && printf "%s" "$O" | grep -q "pager says no"'
+check "long past its deadline it prints NOT PAGED and never apply default" 'grep -q "^NOT PAGED: $ID3" <<<"$O" && ! grep -qi "apply default" <<<"$O" && grep -q "pager says no" <<<"$O"'
 check "it is NOT PAGED even before its deadline, and list says so" 'CM_NOW=$T0 "$A" overdue | grep -q "^NOT PAGED: $ID3" && CM_NOW=$T0 "$A" list | grep "^$ID3" | grep -q "NOT PAGED"'
 OUT="$(CM_OWNER_PAGE_COMMAND='' CM_NOW=$T0 "$A" add "fourth ask" --default "skip" --deadline 10 2>&1)"; RC=$?
 ID4="$(jq -r 'select(.ev == "ask") | .id' "$F" | tail -n 1)"

@@ -79,26 +79,26 @@ check "ledger is one JSON object after adds" one_doc
 # --- grant at and under the cap ---------------------------------------------
 cp "$L" "$ROOT/before.json"
 out="$("$Q" grant --live local=11,host-a=15,host-b=4)"
-printf '%s' "$out" | grep -q '^granted nothing$' && cmp -s "$L" "$ROOT/before.json" \
+grep -q '^granted nothing$' <<<"$out" && cmp -s "$L" "$ROOT/before.json" \
   && pass "30 live sessions: nothing granted, ledger unchanged" || fail "grant at cap" "$out"
 out="$(CM_NOW=2026-10-18T09:30:00Z "$Q" grant --live local=10,host-a=15,host-b=4)"
-[ "$(printf '%s\n' "$out" | grep -c '^granted ')" = 1 ] && printf '%s' "$out" | grep -q '^granted q-3 #103 dev-sweeper P0 -> local$' \
+[ "$(printf '%s\n' "$out" | grep -c '^granted ')" = 1 ] && grep -q '^granted q-3 #103 dev-sweeper P0 -> local$' <<<"$out" \
   && pass "29 live sessions: exactly the top P0 item granted" || fail "grant under cap" "$out"
 [ "$(state_of 103)" = granted ] && [ "$(jq -r '.queue.items[] | select(.issue == 103) | .grantedAt + " " + .host' "$L")" = "2026-10-18T09:30:00Z local" ] \
   && pass "granted item has state, grantedAt and host" || fail "granted fields" "$(jq -c '.queue.items[] | select(.issue == 103)' "$L")"
 [ "$(state_of 102)" = queued ] && pass "the next item stays queued" || fail "next queued" "$(state_of 102)"
 check "ledger is one JSON object after a grant" one_doc
 out="$(CM_NOW=2026-10-18T09:35:00Z "$Q" grant --live local=10,host-a=15,host-b=4)"
-printf '%s' "$out" | grep -q '^granted nothing$' && printf '%s' "$out" | grep -q 'local 10+1/11' \
+grep -q '^granted nothing$' <<<"$out" && grep -q 'local 10+1/11' <<<"$out" \
   && pass "a fresh grant counts as live until it shows up: no second grant into that slot" || fail "pending grant" "$out"
 out="$(CM_NOW=2026-10-18T10:05:00Z "$Q" grant --live local=10,host-a=15,host-b=4 --dry-run)"
-printf '%s' "$out" | grep -q '^would grant q-2 #102' \
+grep -q '^would grant q-2 #102' <<<"$out" \
   && pass "after queue.grant_hold_minutes the grant no longer holds a slot" || fail "hold expiry" "$out"
 
 # --- host caps --------------------------------------------------------------
 # total 20 of 30, but local and host-a full: the next items go to host-b, the one free general host
 out="$("$Q" grant --live local=11,host-a=15,host-b=0 --dry-run)"
-printf '%s' "$out" | grep -q 'would grant q-2 #102 ops-sweeper urgent -> host-b' \
+grep -q 'would grant q-2 #102 ops-sweeper urgent -> host-b' <<<"$out" \
   && pass "an item with no host goes to the general host with a free slot" || fail "host pick" "$out"
 [ "$(state_of 102)" = queued ] && pass "--dry-run writes nothing" || fail "dry run" "$(state_of 102)"
 # host-b has 4 slots; total cap would allow more but host-b fills at 4
@@ -123,9 +123,9 @@ cat > "$ROOT/discover.json" <<'EOF'
   {"host":"host-b","path":"/w/acme-app/e","liveTerminalCount":1,"agents":[{"paneKey":"p5"}]}]}
 EOF
 out="$("$Q" grant --discover "$ROOT/discover.json" --dry-run)"
-printf '%s' "$out" | grep -q '^live=.*host-b ?/4, host-c -/2, local 4/11' && printf '%s' "$out" | grep -q 'host-a ?/15' \
+grep -q '^live=.*host-b ?/4, host-c -/2, local 4/11' <<<"$out" && grep -q 'host-a ?/15' <<<"$out" \
   && pass "discover: live agent panes under path_match counted, unknown hosts shown as ?" || fail "discover counts" "$out"
-printf '%s' "$out" | grep -q '^live=23/30' && printf '%s' "$out" | grep -q 'would grant q-1 #301 dev-sweeper normal -> local' \
+grep -q '^live=23/30' <<<"$out" && grep -q 'would grant q-1 #301 dev-sweeper normal -> local' <<<"$out" \
   && pass "discover: unreachable and truncated hosts count as full, missing ones as 0; the native host is never picked" || fail "discover grant" "$out"
 
 # --- no cap anywhere --------------------------------------------------------
@@ -147,7 +147,7 @@ CM_NOW=2026-10-18T12:05:00Z "$Q" grant --live local=10 >/dev/null   # one slot: 
 
 # --- host names and the lock ------------------------------------------------
 err="$("$Q" grant --live local=0,host-d=1 --dry-run 2>&1 >/dev/null)"
-printf '%s' "$err" | grep -q 'census hosts host-d not in config' \
+grep -q 'census hosts host-d not in config' <<<"$err" \
   && pass "a census host missing from config, with config hosts unseen, warns" || fail "host name warn" "$err"
 mkdir "$L.lock" && printf '999999\n' > "$L.lock/pid"
 # shellcheck source=SCRIPTDIR/../lib.sh
@@ -187,7 +187,7 @@ CM_HOME="${CM_HOME:-/nonexistent}"; CM_PATH_MATCH=""
 EOF2
 cp "$L" "$ROOT/before.json"
 err="$(bash "$ROOT/nolib/queue.sh" add 602 dev-sweeper 2>&1 >/dev/null)"; rc=$?
-[ "$rc" = 1 ] && printf '%s' "$err" | grep -q 'needs cm_ledger_write' && cmp -s "$L" "$ROOT/before.json" \
+[ "$rc" = 1 ] && grep -q 'needs cm_ledger_write' <<<"$err" && cmp -s "$L" "$ROOT/before.json" \
   && pass "no cm_ledger_write: add refuses with a message, ledger untouched" || fail "no writer add" "rc=$rc $err"
 bash "$ROOT/nolib/queue.sh" mark q-1 "done" >/dev/null 2>&1; rc=$?
 [ "$rc" = 1 ] && cmp -s "$L" "$ROOT/before.json" && pass "no cm_ledger_write: mark refuses (exit 1)" || fail "no writer mark" "rc=$rc"

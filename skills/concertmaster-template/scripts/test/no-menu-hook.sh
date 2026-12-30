@@ -104,5 +104,5 @@ echo "--- the refusal"
 out="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/page.yaml" "$HOOK")"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'owner-ask.sh add' && echo "ok   the refusal points to owner-ask.sh" || { echo "FAIL refusal text"; fail=1; }
 err="$(payload AskUserQuestion "$CWD" | CM_CONFIG="$ROOT/typo.yaml" "$HOOK" 2>&1 >/dev/null)"
-printf '%s' "$err" | grep -q 'cannot decide' && echo "ok   a cannot-decide denial says why on stderr" || { echo "FAIL stderr reason"; fail=1; }
+grep -q 'cannot decide' <<<"$err" && echo "ok   a cannot-decide denial says why on stderr" || { echo "FAIL stderr reason"; fail=1; }
 [ "$fail" = 0 ] && [ ! -e "$ROOT/failed" ]

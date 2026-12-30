@@ -61,7 +61,7 @@ check "newline, tab, CR and control characters become spaces: still one line" '[
 printf 'from stdin\nsecond line\n' | "$J" append stdin-lane -
 check "text - reads stdin" 'grep -Eq "${STAMP}from stdin second line$" "$(jf stdin-lane)"'
 "$J" append capped "$(printf 'word %.0s' $(seq 1 60))"
-check "an entry is cut at journal.max_chars (80) with a mark" 'l="$(cut -d" " -f2- "$(jf capped)")"; [ "${#l}" -le 86 ] && printf "%s" "$l" | grep -q " \[cut\]$"'
+check "an entry is cut at journal.max_chars (80) with a mark" 'l="$(cut -d" " -f2- "$(jf capped)")"; [ "${#l}" -le 86 ] && grep -q " \[cut\]$" <<<"$l"'
 "$J" append x >/dev/null 2>&1; RC=$?
 "$J" append emptyone "   " >/dev/null 2>&1; RC2=$?
 check "an empty entry is refused (usage), nothing created" '[ "$RC2" = 2 ] && [ ! -e "$LANES/emptyone" ] && [ "$RC" = 2 ]'
@@ -110,7 +110,7 @@ check "a journal that is a symlink is refused, the target stays empty" '[ "$RC" 
 
 echo "--- multibyte text"
 "$J" append utf8 "a$(printf 'é%.0s' $(seq 1 100))"; RC=$?
-check "a cut never leaves half a multibyte character (valid UTF-8, within the cap)" '[ "$RC" = 0 ] && l="$(cut -d" " -f2- "$(jf utf8)")" && printf "%s" "$l" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && [ "$(printf "%s" "$l" | LC_ALL=C wc -c | tr -d " ")" -le 86 ] && printf "%s" "$l" | grep -q " \[cut\]$"'
+check "a cut never leaves half a multibyte character (valid UTF-8, within the cap)" '[ "$RC" = 0 ] && l="$(cut -d" " -f2- "$(jf utf8)")" && printf "%s" "$l" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && [ "$(printf "%s" "$l" | LC_ALL=C wc -c | tr -d " ")" -le 86 ] && grep -q " \[cut\]$" <<<"$l"'
 
 echo "--- concurrent appends"
 for i in $(seq 1 30); do "$J" append busy "writer $i says hello" & done; wait

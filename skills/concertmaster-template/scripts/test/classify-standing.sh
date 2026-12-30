@@ -95,7 +95,7 @@ PASS=0; FAIL=0
 expect() { # expect <label> <path> <class> <suggest-pattern>
   local got
   got="$(printf '%s' "$OUT" | jq -r --arg p "$2" '.items[] | select(.path == $p) | "\(.class)\t\(.suggest)"')"
-  if [ "${got%%	*}" = "$3" ] && printf '%s' "${got#*	}" | grep -q -- "$4"; then
+  if [ "${got%%	*}" = "$3" ] && grep -q -- "$4" <<<"${got#*	}"; then
     PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"
   else
     FAIL=$((FAIL + 1)); printf 'FAIL %s: got "%s"\n' "$1" "$got"

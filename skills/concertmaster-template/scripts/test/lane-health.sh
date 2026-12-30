@@ -228,7 +228,7 @@ V="$(CM_HEALTH_PROBE_S=1 "$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?
 check "(a) cm-status: a timed-out local probe is ONE row in NEEDS A LOOK (3 sessions, 1 row), exit 3" \
   '[ "$VRC" = 3 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (1)$" && [ "$(box "$V" | wc -l)" = 1 ] && box "$V" | grep -q "^  local .*✗ down .*probe timed out.*; 3 sessions not checked" && ! box "$V" | grep -q "task-"' "$V"
 check "(a) the timed-out sessions are counted under the host line, not listed" \
-  'printf "%s\n" "$V" | grep -q "^  host offline: 3 sessions not checked (lead lead-a)" && ! printf "%s\n" "$V" | grep -qE "^ +(task-1|task-2) "' "$V"
+  'grep -q "^  host offline: 3 sessions not checked (lead lead-a)" <<<"$V" && ! grep -qE "^ +(task-1|task-2) " <<<"$V"' "$V"
 # the same probe, the old 40 s ssh bound shrunk to 1 s: the probe has its own, longer bound, so it still answers
 echo 2 > "$STUB/slow"
 OUT="$(CM_HEALTH_SSH_S=1 lhj --all --no-write)"
@@ -279,19 +279,19 @@ check "(4) the rows say what is wrong and how many sessions were not checked" \
 check "(4) the host row names the leads it could not check" \
   'box "$V" | grep -q "^  host-m .*; 4 sessions not checked (leads lead-c, lead-d)" && box "$V" | grep -q "^  host-g .*; 1 session not checked (lead lead-g)"' "$V"
 check "(4) none of the sessions on those hosts is a row of its own; the tree counts them under the host" \
-  '! box "$V" | grep -qE "^  [^ ]+ +(lead-c|k1|k2|lead-d|lead-g) " && printf "%s\n" "$V" | grep -q "^  host offline: 4 sessions not checked (leads lead-c, lead-d)" && printf "%s\n" "$V" | grep -q "^  host offline: 1 session not checked (lead lead-g)"' "$V"
+  '! box "$V" | grep -qE "^  [^ ]+ +(lead-c|k1|k2|lead-d|lead-g) " && grep -q "^  host offline: 4 sessions not checked (leads lead-c, lead-d)" <<<"$V" && grep -q "^  host offline: 1 session not checked (lead lead-g)" <<<"$V"' "$V"
 check "(d) done and retired workers are not shown anywhere in the view" \
-  '! printf "%s\n" "$V" | grep -qE "(done-1|retired-1|wt-A)"' "$V"
+  '! grep -qE "(done-1|retired-1|wt-A)" <<<"$V"' "$V"
 check "(4) the retired worker that came back is still a row of its own" 'box "$V" | grep -q "retired-2"' "$V"
 V="$("$SCRIPTS/cm-status.sh" --detail 2>&1)"
-check "(4) --detail lists the sessions of an offline host" 'printf "%s\n" "$V" | grep -qE "^ +k1 +· unknown"' "$V"
+check "(4) --detail lists the sessions of an offline host" 'grep -qE "^ +k1 +· unknown" <<<"$V"' "$V"
 # a status document saved before lane-health skipped them: cm-status hides a done or retired row that runs nothing
 jq -n '{generatedAt: "2026-11-19T10:00:00Z", mode: "all", hosts: [{host: "local", ok: true}],
         sessions: [{key: "a", name: "deploy-20261001", host: "host-m", isLead: false, state: "done", word: "unknown", mark: "·", pids: [], meaning: "host did not answer"},
                    {key: "b", name: "lead-a", host: "local", isLead: true, state: "running", word: "running", mark: "●", pids: [1], task: "ok"}]}' > "$ROOT/old-doc.json"
 V="$("$SCRIPTS/cm-status.sh" --from "$ROOT/old-doc.json" 2>&1)"; VRC=$?
 check "(d) cm-status --from: a done worker on a host that did not answer, in an older document, is hidden: all clear, exit 0" \
-  '[ "$VRC" = 0 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (0): all clear" && ! printf "%s\n" "$V" | grep -q deploy-2026' "$V"
+  '[ "$VRC" = 0 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (0): all clear" && ! grep -q deploy-2026 <<<"$V"' "$V"
 rm -f "$STUB/ssh-down-host-m" "$STUB/ssh-down-host-g"
 
 # (b) host identity: the name a host answers as is not always its Plugly name
@@ -365,7 +365,7 @@ jq -n '{generatedAt: "2026-11-19T16:00:00Z", mode: "all", hosts: [{host: "host-m
                    {key: "L", name: "lead1", host: "host-m", isLead: true, state: "done", word: "unknown", mark: "·", pids: [], meaning: "host did not answer"}]}' > "$ROOT/doc-lead-down.json"
 V="$("$SCRIPTS/cm-status.sh" --from "$ROOT/doc-lead-down.json" 2>&1)"
 check "cm-status --from: on a host that did not answer a retired worker is quiet but a lead is never (1 session not checked, lead lead1)" \
-  'printf "%s\n" "$V" | grep -q "^  host offline: 1 session not checked (lead lead1)" && box "$V" | grep -q "; 1 session not checked"' "$V"
+  'grep -q "^  host offline: 1 session not checked (lead lead1)" <<<"$V" && box "$V" | grep -q "; 1 session not checked"' "$V"
 
 # a standing lead is never skipped, whatever its state, on a host that did not answer
 reset_world
@@ -557,7 +557,7 @@ OUT="$("$LH" --lead w-lead-a --act --json 2>/dev/null)"
 check "--lead resumes its own child once (and writes no ledger)" \
   '[ "$(creates)" = 1 ] && [ "$(word "$OUT" w-task-1)" = running ] && [ -s "$CM_HOME/cache/lane-health-lead-w-lead-a.json" ] && [ "$(jq -r ".workers[\"w-task-1\"].resumeAttempts // 0" "$CM_HOME/ledger.json")" = 0 ]' "$OUT"
 LINE="$("$LH" --lead w-lead-a --line --no-write 2>/dev/null)"
-check "--line prints one cm:health line for the lead comment" 'printf "%s" "$LINE" | grep -Eq "^cm:health 1/1 ok \| at "' "$LINE"
+check "--line prints one cm:health line for the lead comment" 'grep -Eq "^cm:health 1/1 ok \| at " <<<"$LINE"' "$LINE"
 
 echo "--- duplicates"
 reset_world
@@ -633,7 +633,7 @@ wlrow "$LEAD_A" 'cm:running plan\ncm:child task-1' > "$STUB/wl-local.json"
 mkproc "$P" 101 2000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --dangerously-skip-permissions --resume "$SID_A" --model claude-x-1-0
 transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$("$LH" sleep w-lead-a 2>&1)"
-check "sleep is a dry run by default" 'printf "%s" "$OUT" | grep -q "dry run" && ! grep -q "^kill" "$STUB/calls.log"' "$OUT"
+check "sleep is a dry run by default" 'grep -q "dry run" <<<"$OUT" && ! grep -q "^kill" "$STUB/calls.log"' "$OUT"
 OUT="$("$LH" sleep w-lead-a --apply 2>&1)"
 check "sleep --apply: process stopped, terminal closed, state asleep, session id kept" \
   'grep -q "^kill 101$" "$STUB/calls.log" && grep -q "^plugly terminal close .*handle=term_a" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"] | [.state, .asleepFrom, .live.sessionId] | @tsv" "$CM_HOME/ledger.json")" = "$(printf "asleep\trunning\t%s" "$SID_A")" ]' "$OUT"
@@ -643,7 +643,7 @@ check "roster.sh leaves an asleep row out (resume.sh never revives it)" '"$SCRIP
 OUT="$(lhj --all --act)"
 check "an asleep lead is never resumed by the check" '[ "$(creates)" = 0 ] && [ "$(word "$OUT" w-lead-a)" = asleep ]'
 check "teardown.sh refuses a standing row and says only the owner cleans up a lead" \
-  'T="$("$SCRIPTS/teardown.sh" local "$LEAD_A" 2>&1)"; printf "%s" "$T" | grep -q "only Owner cleans up a lead"' "$("$SCRIPTS/teardown.sh" local "$LEAD_A" 2>&1 | tail -n 5)"
+  'T="$("$SCRIPTS/teardown.sh" local "$LEAD_A" 2>&1)"; grep -q "only Owner cleans up a lead" <<<"$T"' "$("$SCRIPTS/teardown.sh" local "$LEAD_A" 2>&1 | tail -n 5)"
 OUT="$("$LH" wake w-lead-a --apply 2>&1)"
 check "wake --apply resumes the same session id, sets the state back and drops the cm:asleep line" \
   '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "--resume $SID_A --model claude-x-1-0" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ] \
@@ -823,7 +823,7 @@ OUT="$(lhj --all --act)"
 check "two ledger rows on one session id: neither is resumed" '[ "$(creates)" = 0 ] && meaning "$OUT" w-a | grep -q "share session"' "$OUT"
 jq '.health = {checkedAt: "'"$(isoz "$NOW")"'", summary: {}} | .hostEvents = [{host: "local", at: "'"$(isoz $((NOW - 600)))"'", kind: "reboot", watched: false}]' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
 D="$(CM_DIGEST_GH_TIMEOUT=1 "$SCRIPTS/digest.sh" 2>/dev/null)"
-check "digest: a first-seen boot (not watched) is not counted as a restart" '! printf "%s\n" "$D" | grep -q "restarts in the window"' "$D"
+check "digest: a first-seen boot (not watched) is not counted as a restart" '! grep -q "restarts in the window" <<<"$D"' "$D"
 
 echo "--- review fixes: lead id forms, adopted sessions, own worktree, resume model fallback"
 # a lead is named by its ledger key (w-lead-a); the bare lane name finds the same children
@@ -833,7 +833,7 @@ mkproc "$P" 101 1000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "
 mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_t1" claude --resume "$SID_1"; printf '  esc to interrupt\n' > "$STUB/pane-term_t1.txt"
 transcript "$T1" "$SID_1" $((NOW - 30))
 L_KEY="$("$LH" --lead w-lead-a --line --no-write 2>/dev/null)"; L_NAME="$("$LH" --lead lead-a --line --no-write 2>/dev/null)"
-check "--lead <ledger key> sees its child" 'printf "%s" "$L_KEY" | grep -Eq "^cm:health 1/1 ok \| at "' "$L_KEY"
+check "--lead <ledger key> sees its child" 'grep -Eq "^cm:health 1/1 ok \| at " <<<"$L_KEY"' "$L_KEY"
 check "--lead <lane name> is the same lead: no false green 0/0" '[ "$L_NAME" = "$L_KEY" ]' "$L_NAME"
 check "--lead with a name no ledger key matches stays 0/0 (nothing invented)" '"$LH" --lead nobody --line --no-write 2>/dev/null | grep -Eq "^cm:health 0/0"'
 
@@ -959,7 +959,7 @@ transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/
 "$LH" sleep w-lead-a --apply >/dev/null 2>&1
 OUT="$("$LH" wake w-lead-a --bypass 2>&1)"
 check "wake --bypass of a session recorded without it: refused, wake never widens" \
-  'printf "%s" "$OUT" | grep -q "never widens" && [ "$(creates)" = 0 ]' "$OUT"
+  'grep -q "never widens" <<<"$OUT" && [ "$(creates)" = 0 ]' "$OUT"
 OUT="$("$LH" wake w-lead-a --apply 2>&1)"
 check "wake of a session that ran without the bypass: resumed without it" \
   '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --resume $SID_A" && ! grep -q "terminal create .*dangerously" "$STUB/calls.log"' "$OUT"
@@ -969,7 +969,7 @@ wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply 2>&1)"
 check "wake of a session whose permission mode was never recorded: refused until the owner says which" \
-  'printf "%s" "$OUT" | grep -q "add --bypass or --no-bypass" && [ "$(creates)" = 0 ]' "$OUT"
+  'grep -q "add --bypass or --no-bypass" <<<"$OUT" && [ "$(creates)" = 0 ]' "$OUT"
 OUT="$("$LH" wake w-lead-a --apply --bypass 2>&1)"
 check "wake --apply --bypass on the owner's word: resumed with the bypass" \
   '[ "$(creates)" = 1 ] && grep "terminal create" "$STUB/calls.log" | grep -q -- "--dangerously-skip-permissions --resume $SID_A" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ]' "$OUT"
@@ -996,23 +996,23 @@ OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "wake --apply --no-bypass names the mode itself: --permission-mode default, no bypass flag" \
   'grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --resume $SID_A --permission-mode default" && ! grep -q "terminal create .*dangerously" "$STUB/calls.log"' "$OUT"
 check "with a settings defaultMode of bypass, the narrowed wake is resumed narrowed: agent footer, ledger bypass false" \
-  'printf "%s" "$OUT" | grep -q ": resumed (" && printf "%s" "$OUT" | grep -q "agent footer" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
+  'grep -q ": resumed (" <<<"$OUT" && grep -q "agent footer" <<<"$OUT" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
 reset_world; touch "$STUB/settings-force-bypass"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
 wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "wake --apply --no-bypass that comes up in bypass anyway is not resumed: state stays asleep, ledger not flipped to false" \
-  '! printf "%s" "$OUT" | grep -q ": resumed (" && printf "%s" "$OUT" | grep -q "state stays asleep" && printf "%s" "$OUT" | grep -q "bypass footer" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = asleep ] && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = true ]' "$OUT"
+  '! grep -q ": resumed (" <<<"$OUT" && grep -q "state stays asleep" <<<"$OUT" && grep -q "bypass footer" <<<"$OUT" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = asleep ] && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = true ]' "$OUT"
 check "wake --apply --no-bypass that comes up in bypass anyway: the widened process is stopped and its terminal closed" \
-  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && [ ! -d "$P/9001" ] && printf "%s" "$OUT" | grep -q "process stopped, terminal"' "$OUT"
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && [ ! -d "$P/9001" ] && grep -q "process stopped, terminal" <<<"$OUT"' "$OUT"
 reset_world; touch "$STUB/settings-default-bypass"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
 wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply 2>&1)"
 check "wake --apply of a bypass row: the bypass command is unchanged, no --permission-mode" \
-  'grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --dangerously-skip-permissions --resume $SID_A" && ! grep -q "terminal create .*permission-mode" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q ": resumed ("' "$OUT"
+  'grep "terminal create" "$STUB/calls.log" | grep -q -- "cmd=/opt/claude/bin/claude --dangerously-skip-permissions --resume $SID_A" && ! grep -q "terminal create .*permission-mode" "$STUB/calls.log" && grep -q ": resumed (" <<<"$OUT"' "$OUT"
 reset_world; touch "$STUB/settings-default-bypass"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","health":{"word":"running"},"live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":false}}')}"
 jq --arg b "$(isoz $((NOW - 86400 * 3)))" '.hosts.local = {bootAt: $b}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
@@ -1036,7 +1036,7 @@ wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "a second copy of the session during a widened resume: neither process is signalled, the new terminal is closed" \
-  '! grep -q "^kill " "$STUB/calls.log" && [ -d "$P/101" ] && [ -d "$P/9001" ] && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q "state stays asleep" && printf "%s" "$OUT" | grep -q "nothing was stopped"' "$OUT"
+  '! grep -q "^kill " "$STUB/calls.log" && [ -d "$P/101" ] && [ -d "$P/9001" ] && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && grep -q "state stays asleep" <<<"$OUT" && grep -q "nothing was stopped" <<<"$OUT"' "$OUT"
 # the bypass footer on a pane that is an error, or readable only once, is still a widened resume
 reset_world; touch "$STUB/force-bypass-error"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
@@ -1044,14 +1044,14 @@ wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "a bypass footer on an API-error pane is a widened resume: stopped and closed at once" \
-  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && ! printf "%s" "$OUT" | grep -q ": resumed ("' "$OUT"
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && ! grep -q ": resumed (" <<<"$OUT"' "$OUT"
 reset_world; touch "$STUB/force-bypass-once"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
 wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "$STUB/wl-local.json"
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "a bypass footer seen once, then an unreadable pane, is still a widened resume: stopped and closed" \
-  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q "process stopped"' "$OUT"
+  'grep -q "^kill 9001$" "$STUB/calls.log" && grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && grep -q "process stopped" <<<"$OUT"' "$OUT"
 # a stop that fails still closes the terminal this call created
 reset_world; touch "$STUB/settings-force-bypass"
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a","state":"asleep","asleepAt":"2026-11-10T09:00:00Z","live":{"sessionId":"'"$SID_A"'","runtime":"plugly","bypass":true}}')}"
@@ -1059,7 +1059,7 @@ wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$(CM_HEALTH_KILL_CMD=true "$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "a stop that fails (TERM does nothing): the terminal this call created is closed anyway, said plainly" \
-  'grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && printf "%s" "$OUT" | grep -q "could not be stopped" && printf "%s" "$OUT" | grep -q "terminal term_new_1 closed" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = asleep ]' "$OUT"
+  'grep -q "terminal close .*handle=term_new_1" "$STUB/calls.log" && grep -q "could not be stopped" <<<"$OUT" && grep -q "terminal term_new_1 closed" <<<"$OUT" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = asleep ]' "$OUT"
 # /proc scan: node -r esm <agent> with no --resume has no command-line id (-r is the runtime's preload)
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
@@ -1076,7 +1076,7 @@ wlrow "$LEAD_A" 'cm:asleep 2026-11-10T09:00:00Z put to sleep by lane-health' > "
 transcript "$LEAD_A" "$SID_A" $((NOW - 7200))
 OUT="$("$LH" wake w-lead-a --apply --no-bypass 2>&1)"
 check "wake --apply --no-bypass with no settings bypass is resumed on the agent footer" \
-  'printf "%s" "$OUT" | grep -q ": resumed (" && printf "%s" "$OUT" | grep -q "agent footer" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
+  'grep -q ": resumed (" <<<"$OUT" && grep -q "agent footer" <<<"$OUT" && [ "$(jq -r ".workers[\"w-lead-a\"].live.bypass" "$CM_HOME/ledger.json")" = false ]' "$OUT"
 reset_world
 ledger "{\"w-b\":$(row "$T1" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude --resume "$SID_1"; transcript "$T1" "$SID_1" "$NOW"
@@ -1192,7 +1192,7 @@ check "no /proc: a zombie agent is not a copy, and a process name with spaces do
   '[ "$(word "$OUT_M" w-task-4)" = asleep ] && [ "$(jq -r ".hosts[0].incomplete" <<<"$OUT_M")" = false ]' "$OUT_M"
 V="$(mac "$SCRIPTS/cm-status.sh" 2>&1)"
 check "no /proc: cm-status shows the lead running and only real problems in NEEDS A LOOK" \
-  'printf "%s\n" "$V" | grep -q "^  lead-a .*● running" && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (3)"' "$V"
+  'grep -q "^  lead-a .*● running" <<<"$V" && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (3)"' "$V"
 
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
@@ -1282,7 +1282,7 @@ transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/
 mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude; : > "$P/107/nolsof"
 OUT="$(mac "$LH" sleep w-lead-a --apply 2>&1)"
 check "sleep --apply refuses when the host scan was incomplete (a second copy may be unseen): nothing stopped" \
-  'printf "%s" "$OUT" | grep -q "scan on local was incomplete" && ! grep -q "^kill" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ]' "$OUT"
+  'grep -q "scan on local was incomplete" <<<"$OUT" && ! grep -q "^kill" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ]' "$OUT"
 
 for up in 3000 7200; do   # etime as mm:ss, then as hh:mm:ss
   reset_world
@@ -1468,7 +1468,7 @@ mkproc "$PR" 301 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_r" claude; : > "$PR/301
 printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"name":"host-b"}]}}\n' > "$STUB/hosts.json"
 OUT="$(mac "$LH" wake w-lead-a --apply 2>&1)"
 check "wake refuses while any host's scan is incomplete (a copy there cannot be ruled out)" \
-  'printf "%s" "$OUT" | grep -q "process scan of host-b was incomplete.*nothing done" && [ "$(creates)" = 0 ]' "$OUT"
+  'grep -q "process scan of host-b was incomplete.*nothing done" <<<"$OUT" && [ "$(creates)" = 0 ]' "$OUT"
 
 reset_world
 ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
@@ -1477,7 +1477,7 @@ mkproc "$P" 101 2000 "$LEAD_A" "PLUGLY_TERMINAL_HANDLE=term_a" claude --resume "
 transcript "$LEAD_A" "$SID_A" "$NOW"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_a.txt"
 OUT="$(mac "$LH" sleep w-lead-a --apply 2>&1)"
 check "no /proc: a cwd that cannot be read at the kill is left alone, state and comment put back" \
-  'printf "%s" "$OUT" | grep -q "could not be read: left alone" && ! grep -q "^kill" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ] \
+  'grep -q "could not be read: left alone" <<<"$OUT" && ! grep -q "^kill" "$STUB/calls.log" && [ "$(jq -r ".workers[\"w-lead-a\"].state" "$CM_HOME/ledger.json")" = running ] \
    && [ "$(jq -r ".result.worktrees[0].comment" "$STUB/wl-local.json")" = "cm:running plan" ]' "$OUT"
 
 reset_world
@@ -1511,11 +1511,11 @@ V="$("$SCRIPTS/cm-status.sh" 2>&1)"
 check "cm-status: NEEDS A LOOK box first, with the stopped child and its meaning" \
   'printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (1)" && printf "%s\n" "$V" | sed -n 2p | grep -q "✗ task-2 .*stopped"' "$V"
 check "cm-status: a tree of host, lead and the sessions it owns" \
-  'printf "%s\n" "$V" | grep -q "^local" && printf "%s\n" "$V" | grep -q "^  lead-a .*● running" && printf "%s\n" "$V" | grep -q "├ task-1 .*○ idle" && printf "%s\n" "$V" | grep -q "└ task-2 .*✗ stopped"' "$V"
+  'grep -q "^local" <<<"$V" && grep -q "^  lead-a .*● running" <<<"$V" && grep -q "├ task-1 .*○ idle" <<<"$V" && grep -q "└ task-2 .*✗ stopped" <<<"$V"' "$V"
 check "cm-status writes nothing" 'cmp -s "$ROOT/before.json" "$CM_HOME/ledger.json"'
 V="$("$SCRIPTS/cm-status.sh" --detail 2>&1)"
 check "cm-status --detail adds pid, session, handle, runtime and the host events log" \
-  'printf "%s\n" "$V" | grep -q "pid 101 · session $SID_A · handle term_a · plugly" && printf "%s\n" "$V" | grep -q "^Host events"' "$V"
+  'grep -q "pid 101 · session $SID_A · handle term_a · plugly" <<<"$V" && grep -q "^Host events" <<<"$V"' "$V"
 
 echo "--- digest fleet health"
 reset_world
@@ -1523,12 +1523,12 @@ ledger "{\"w-lead-a\":$(row "$LEAD_A" '{"standing":true,"lane":"lead-a"}')}"
 transcript "$LEAD_A" "$SID_A" $((NOW - 1200))
 "$LH" --all >/dev/null 2>&1
 D="$(CM_DIGEST_GH_TIMEOUT=1 PATH="$BIN:$PATH" "$SCRIPTS/digest.sh" 2>/dev/null)"
-check "digest: a Fleet health section with counts and no names" 'printf "%s\n" "$D" | grep -q "^Fleet health" && printf "%s\n" "$D" | grep -q "1 stopped" && ! printf "%s\n" "$D" | grep -q "lead-a"' "$D"
+check "digest: a Fleet health section with counts and no names" 'grep -q "^Fleet health" <<<"$D" && grep -q "1 stopped" <<<"$D" && ! grep -q "lead-a" <<<"$D"' "$D"
 DF="$(CM_DIGEST_GH_TIMEOUT=1 "$SCRIPTS/digest.sh" --full 2>/dev/null)"
-check "digest --full: names the session that needs a look" 'printf "%s\n" "$DF" | grep -q "lead-a on local: stopped"' "$DF"
+check "digest --full: names the session that needs a look" 'grep -q "lead-a on local: stopped" <<<"$DF"' "$DF"
 jq '.health.checkedAt = "2026-01-01T00:00:00Z"' "$CM_HOME/ledger.json" > "$ROOT/l.json" && cp "$ROOT/l.json" "$CM_HOME/ledger.json"
 D="$(CM_DIGEST_GH_TIMEOUT=1 "$SCRIPTS/digest.sh" 2>/dev/null)"
-check "digest: an old check says the concertmaster check is missing" 'printf "%s\n" "$D" | grep -q "concertmaster check missing"' "$D"
+check "digest: an old check says the concertmaster check is missing" 'grep -q "concertmaster check missing" <<<"$D"' "$D"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
