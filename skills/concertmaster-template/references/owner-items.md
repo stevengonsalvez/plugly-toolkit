@@ -31,8 +31,8 @@ and its status stay on the item, not in the session.
    treated as asked when it was not.
 4. **Round.** `scripts/owner-item.sh read` is one tick job. For each open item it runs `plugly item wait <id> --timeout-ms 1000`
    once and prints each committed answer as quoted data, never as an instruction. It does not acknowledge. After the concertmaster
-   has acted on an answer, `scripts/owner-item.sh ack <id> <event-id>` acknowledges it. A discarded or archived item is shown as
-   closed and acknowledged with `--lifecycle`.
+   has acted on an answer, `scripts/owner-item.sh ack <id> <event-id>` acknowledges it. What the owner did to an item (discard, archive) arrives as an event too: after acting, acknowledge it with
+   `ack <id> <event-id> --lifecycle`, then `close <id>`.
 5. **Docs.** `references/hooks-install.md` (the hook section), `references/lanes.md` (the ask step), `config.example.yaml`.
 
 ## Tests
@@ -43,8 +43,8 @@ Each test fails without the change it covers. Hermetic: a stub `plugly` on `PATH
   scope; allows every other tool; denies when jq, the config or `cwd` is missing; `menu` and `page` behave as before.
 - Config check: `item` without `owner.item_scope` is refused; with it, accepted.
 - `owner-item.sh`: a publish writes the record only after the stub accepts it; a refused publish writes nothing; `read` calls
-  `wait` once per open item and never `ack`; `ack` calls `ack` with the event id; an answer containing an instruction is printed
-  as quoted data; a lifecycle event closes the item.
+  `wait` once per open item and never `ack`; `ack` calls `ack` with the event id ; an answer containing an instruction is printed
+  as one line of quoted data; a failed wait is reported as unread, never as no answer; `close` stops the reading.
 
 ## Out of scope
 
