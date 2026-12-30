@@ -4,12 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const AGYTOGGLE_BIN = join(__dirname, 'agytoggle.js');
 // Every child process runs with this preload, so no test reaches Google.
-const FETCH_STUB = pathToFileURL(join(__dirname, 'test-fetch-stub.mjs')).href;
+const FETCH_STUB = join(__dirname, 'test-fetch-stub.cjs');
 
 function makeTempHarness() {
   const tempDir = mkdtempSync(join(tmpdir(), 'agytoggle-test-'));
@@ -17,7 +17,7 @@ function makeTempHarness() {
   const tokenPath = join(tempDir, 'antigravity-oauth-token');
 
   const run = (args, options = {}) => {
-    return execFileSync(process.execPath, ['--import', FETCH_STUB, AGYTOGGLE_BIN, ...args], {
+    return execFileSync(process.execPath, ['--require', FETCH_STUB, AGYTOGGLE_BIN, ...args], {
       env: {
         ...process.env,
         AGYTOGGLE_ACCOUNTS_PATH: accountsPath,
