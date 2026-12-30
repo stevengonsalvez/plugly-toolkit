@@ -397,4 +397,4 @@ npm install --prefix "$H/oc" opencode-ai@1.19.6 --no-audit --no-fund \
   && scripts/check-opencode-policy-mutations "$H/oc/node_modules/.bin/opencode"
 ```
 
-`npm test` (jest) is not run by CI. Today it passes `godmode-apm-hooks.test.js` and fails to load `plugins/agytoggle/agytoggle.test.js` (an ESM `import` under jest). Generated files (the Backstage catalogue, the OpenCode agents) change only through their generator; CI checks they are in sync.
+`npm test` is not run by CI (tracked in #383). It runs the agytoggle suite through `node --test` (the runner it is written for, with Google calls stubbed), then jest for the rest, so arguments after `--` reach jest. Generated files (the Backstage catalogue, the OpenCode agents) change only through their generator; CI checks they are in sync.
