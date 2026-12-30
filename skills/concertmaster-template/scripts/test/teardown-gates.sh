@@ -96,8 +96,9 @@ case "$1 $2" in
   # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
   # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
   # STUB_HOSTS2=1: a second environment host, remote-2 (id e2); its worktree list is STUB_XSTORE_PS2, unreadable with STUB_XSTORE_READ_FAIL2=1
-  "host list") if [ "${STUB_HOSTS2:-0}" = 1 ]; then echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"},{"kind":"environment","id":"e2","name":"remote-2"}]}}'
-    else echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}'; fi ;;
+  "host list") R1="${STUB_R1:-remote-1}"   # STUB_R1: the name of the first environment host (a hostile name in a test)
+    if [ "${STUB_HOSTS2:-0}" = 1 ]; then jq -cn --arg r "$R1" '{ok:true,result:{hosts:[{kind:"local",id:"local",name:"this machine"},{kind:"environment",id:"e1",name:$r},{kind:"environment",id:"e2",name:"remote-2"}]}}'
+    else jq -cn --arg r "$R1" '{ok:true,result:{hosts:[{kind:"local",id:"local",name:"this machine"},{kind:"environment",id:"e1",name:$r}]}}'; fi ;;
   "worktree show") printf 'show %s\n' "$*" >> "${STUB_SHOW_LOG:-/dev/null}"
     [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
     # STUB_XSTORE_UNRELATED=1: the remote worktree has no cross-store parent at all
@@ -106,7 +107,7 @@ case "$1 $2" in
   "worktree ps") [ "${STUB_PLUGLY_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
     case " $* " in *" --environment remote-2 "*) [ "${STUB_XSTORE_READ_FAIL2:-0}" = 1 ] && exit 1
       printf '{"result":%s}\n' "${STUB_XSTORE_PS2:-{\"worktrees\":[]\}}"; exit 0 ;; esac
-    case " $* " in *" --environment remote-1 "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
+    case " $* " in *" --environment ${STUB_R1:-remote-1} "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
       [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
       # STUB_XSTORE_PS: the whole result object of the remote list (a truncated or host-omitting reply)
       # STUB_XSTORE_PSFILE: the same, from a file (a reply too big for an environment variable)
@@ -248,6 +249,23 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"h
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:E1"]}}' run "runtime id of a listed host in another case: clear" 0 'no cross-store children' "$W1"
 { cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1]\n'; } > "$ROOT/config-ign.yaml"
 CM_CONFIG="$ROOT/config-ign.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "omitted runtime id named in health.ignore_hosts: clear" 0 'no cross-store children' "$W1"
+# the clear line says how many servers were left out through health.ignore_hosts (#384); none left out adds nothing
+{ cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, ENV-gone-2]\n'; } > "$ROOT/config-ign2.yaml"
+CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1","runtime:env-gone-2","runtime:env-gone-1"]}}' run "two ignored servers left out: count printed" 0 'no cross-store children; 2 server ids a remote list left out and health.ignore_hosts names' "$W1"
+CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "one ignored server left out: singular" 0 'no cross-store children; 1 server id a remote list left out and health.ignore_hosts names' "$W1"
+out="$(CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":[]}}' STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"
+if grep -q 'left out and health.ignore_hosts names' <<<"$out"; then FAIL=$((FAIL + 1)); printf 'FAIL %-58s\n%s\n' "nothing left out: no count line" "$out"; else PASS=$((PASS + 1)); printf 'PASS %-58s\n' "nothing left out: no count line"; fi
+# ids are counted in the forms the runtime: check accepts: URI-encoded and any case, each distinct entry once
+{ cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, "env/x"]\n'; } > "$ROOT/config-ign3.yaml"
+CM_CONFIG="$ROOT/config-ign3.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env%2Fx","runtime:ENV%2fX","runtime:env-gone-1"]}}' run "encoded and upper-case forms of one id: counted once" 0 'no cross-store children; 2 server ids a remote list left out and health.ignore_hosts names' "$W1"
+# one omitted id that two entries match (raw and encoded form of the same id both in the config) is counted once
+{ cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, "env/x", "env%%2Fx"]\n'; } > "$ROOT/config-ign4.yaml"
+CM_CONFIG="$ROOT/config-ign4.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env%2Fx"]}}' run "one id matching two entries: counted once" 0 'no cross-store children; 1 server id a remote list left out and health.ignore_hosts names' "$W1"
+# a child whose environment is named like the count marker still refuses and is named (the marker is matched whole)
+STUB_R1='#left-out 3' STUB_XSTORE=inst-wt-1 run "a child on an environment named like the count marker: refused" 3 'has cross-store child worktrees' "$W1"
+STUB_R1='#left-out staging' STUB_XSTORE=inst-wt-1 run "a child on an environment named '#left-out staging': names the child" 3 'xchild' "$W1"
+# a child and an ignored server together: the child still refuses and is named
+CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[{"worktreeId":"r2::/r1/xchild","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-local"}}}],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "a child and an ignored server together: refused, child named" 3 'xchild' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":"runtime:x"}' run "hostScope a string: refused" 3 'could not read every other host' "$W1"
 # cross-store children from the worktree ps rows (#372): crossStoreParent.parent carries the parent's instance and installation id,
 # so no worktree show per row; a host whose rows never carry the field falls back to show, with its own limit text
@@ -713,7 +731,7 @@ if [ "$AS_ROOT" = 0 ]; then
   chmod 555 "$W19/.beads/backup"; sleep 1
   STUB_PLUGLY_NONE=1 run "partial bd runtime delete: stops, salvage kept" 4 '' "$W19" --apply --salvage
   sleep 1; OUT19="$(STUB_PATH="$W19" STUB_PLUGLY_NONE=1 "$TD" local "$W19" --apply --salvage 2>&1)"
-  if printf '%s' "$OUT19" | grep -q 'only partly removed (still present: .*\.beads/backup.*salvage kept at'; then
+  if grep -q 'only partly removed (still present: .*\.beads/backup.*salvage kept at' <<<"$OUT19"; then
     PASS=$((PASS + 1)); echo "PASS partial delete names what is left and the salvage"
   else
     FAIL=$((FAIL + 1)); echo "FAIL partial delete message: $OUT19"
@@ -1454,7 +1472,7 @@ STUB_COMMENT="$DGOOD" run "accepted: no operation in progress, own line"        
 STUB_COMMENT="$DGOOD" run "accepted: reported as no PR (detached) on the nopr line" 0 'nopr .*no PR (detached)' "$DT1"
 STUB_COMMENT="$DGOOD" STUB_GH=none run "no PR lookup is needed: the branch has none to find" 0 'dry-run: nothing changed' "$DT1"
 OUT="$(STUB_PATH="$DT1" STUB_COMMENT="$DGOOD" "$TD" local "$DT1" 2>&1)"
-if ! printf '%s' "$OUT" | grep -q 'MERGED'; then PASS=$((PASS + 1)); echo "PASS a merged-PR lookup never counts as the proof for a detached HEAD"; else FAIL=$((FAIL + 1)); echo "FAIL detached HEAD reported a merged PR"; echo "$OUT"; fi
+if ! grep -q 'MERGED' <<<"$OUT"; then PASS=$((PASS + 1)); echo "PASS a merged-PR lookup never counts as the proof for a detached HEAD"; else FAIL=$((FAIL + 1)); echo "FAIL detached HEAD reported a merged PR"; echo "$OUT"; fi
 # one refusal per rule, each on its own
 dtled "$DT2"
 STUB_COMMENT=$'cm:done review finished' run "no cm:retire: refused"                  3 'detach-retire .*NO cm:retire request' "$DT2"
