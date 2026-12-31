@@ -117,6 +117,7 @@ refused() { local name="$1" N; shift; N="$(wc -l < "$F" | tr -d ' ')"
   env "$@" "$A" add "q $name" --default "d" --deadline 5 >"$ROOT/o.txt" 2>&1; RC=$?
   [ "$RC" = 1 ] && [ "$(wc -l < "$F" | tr -d ' ')" = "$((N + 2))" ] && [ "$(tail -n 1 "$F" | jq -r .ev)" = unpaged ] && tail -n 1 "$F" | jq -r .err | grep -q "owner.page_allow" && grep -q "NOT paged" "$ROOT/o.txt"; }
 check "a program that is not on the list: the ask is recorded as unpaged naming owner.page_allow, exit 1, so every tick prints NOT PAGED" 'refused a CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}"'
+check "a * in the test override is one bad entry, not the files of the folder" '(cd "$ROOT/bin" && . "$SCRIPTS/lib.sh" && CM_TEST=1 CM_OWNER_PAGE_ALLOW="*" && ! cm_page_command_ok "pager {text}")'
 check "an empty list does the same for every pager" 'refused b CM_TEST=1 CM_OWNER_PAGE_ALLOW= CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}"'
 check "and the tick prints NOT PAGED for it, never apply default" 'ID5="$(jq -r "select(.ev == \"unpaged\") | .id" "$F" | tail -n 1)"; O5="$(CM_NOW=$((T0 + 100000)) "$A" overdue)"; grep -q "^NOT PAGED: $ID5" <<<"$O5" && ! grep -qi "apply default.*$ID5" <<<"$O5"'
 N9="$(wc -l < "$F" | tr -d ' ')"

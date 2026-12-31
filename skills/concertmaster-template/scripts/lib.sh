@@ -580,7 +580,7 @@ cm_page_allow_ok() {
 # that holds a space stays ONE entry (it matches nothing). A value that is no array is an empty list. Only a test run
 # (CM_TEST=1) may replace it with the space-separated env CM_OWNER_PAGE_ALLOW; outside one the env is ignored, so it cannot widen the list.
 cm_page_allow_list() {
-  if [ "${CM_TEST:-}" = 1 ] && [ "${CM_OWNER_PAGE_ALLOW+set}" = set ]; then printf '%s\n' $CM_OWNER_PAGE_ALLOW; return 0; fi
+  if [ "${CM_TEST:-}" = 1 ] && [ "${CM_OWNER_PAGE_ALLOW+set}" = set ]; then (set -f; printf '%s\n' $CM_OWNER_PAGE_ALLOW); return 0; fi
   printf '%s' "$CM_CFG_JSON" | jq -r 'if (.owner.page_allow | type) == "array" then .owner.page_allow[] | select(type == "string") else empty end' 2>/dev/null || true
 }
 
