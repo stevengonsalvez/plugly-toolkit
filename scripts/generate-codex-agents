@@ -72,6 +72,10 @@ def render(path):
         raise GenerateError(str(e))
     if not EDIT_TOOLS & set(tools):
         return name, None  # read-only in its Claude source: not shipped to Codex
+    absent = [a for a in NOT_SHIPPED if re.search(rf"(?<![\w-]){re.escape(a)}(?![\w-])", body)]
+    if absent:
+        body = (f"Codex note: {', '.join(absent)} {'is' if len(absent) == 1 else 'are'} not available in Codex. "
+                "Where these instructions send a step to one of them, do that step in the main session instead.\n\n") + body
     # JSON strings are valid TOML basic strings (ensure_ascii off: TOML has no surrogate escapes)
     q = lambda v: json.dumps(v, ensure_ascii=False)
     rest = "\n".join([
@@ -83,6 +87,7 @@ def render(path):
     return name, head + "\n" + rest
 
 
+NOT_SHIPPED = ("code-reviewer", "code-archaeologist", "deep-reasoner", "web-search-researcher")  # read-only in their Claude source
 SKIPPED = []
 
 
@@ -99,6 +104,8 @@ def generate():
         files[name + ".toml"] = content
     if not files:
         raise GenerateError(f"no agents found under {SRC}")
+    if set(SKIPPED) != set(NOT_SHIPPED):
+        raise GenerateError(f"the read-only agents are {sorted(SKIPPED)} but NOT_SHIPPED lists {sorted(NOT_SHIPPED)}: keep them equal, the notes name them")
     return files
 
 
