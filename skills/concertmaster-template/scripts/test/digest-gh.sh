@@ -605,7 +605,7 @@ deploy_reset
 jq -nc '[range(0; 3300) | {path: "src/generated/module-\(.)/index.tsx", additions: 1, deletions: 0}]' \
   | jq -c --arg at "$(ago 2)" \
   '[{number: 771, title: "feat(app): big merged", mergedAt: $at, author: {login: "alice"}, url: "https://github.com/AcmeOrg/acme-app/pull/771", files: .}]' > "$STUB/merged.json"
-jq -nc '[range(0; 900) | {number: (8000 + .), title: ("feat(app): open pr " + (. | tostring) + " " + ("x" * 220)),
+jq -nc '[range(0; 900) | {number: (8000 + .), title: ("feat(app): open pr " + (. | tostring) + " " + ("x " * 110)),
     files: [{path: "src/a.tsx", additions: 1, deletions: 0}]}]
   | .[0:3] |= map(.title = "feat(concertmaster): open tooling" | .files = [{path: ".agents/skills/concertmaster/SKILL.md", additions: 1, deletions: 0}])' > "$STUB/open.json"
 { runrec 970 v9.0.1 success 3 1.5; } | jq -s -c . > "$STUB/runs.json"

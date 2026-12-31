@@ -151,6 +151,14 @@ for body in '{"workers":{},"freeze":{"state":"on"},"freeze":{"state":"off"}}' '{
   OUT="$("$F" write 2>&1)"; RC=$?
   [ "$RC" = 0 ] && grep -q '^cm:state freeze=on ' "$CMF" && ! grep -q 'freeze=off' "$CMF" && pass "repeated freeze key: freeze=on, not the last value" || fail "repeated freeze key" "rc=$RC $(cat "$CMF") / $OUT"
 done
+# a tag written twice in one deployWindows entry: jq keeps the last, which may not be the one deployed; the ledger tag is not used (#239)
+setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
+aled '{"workers":{},"freeze":{"state":"off"},"deployWindows":[{"state":"done","tag":"v9.9.9","tag":"v1.4.58"}]}'
+OUT="$("$F" write 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q ' prod=v1.4.57 ' "$CMF" && ! grep -q 'prod=v1.4.58' "$CMF" && grep -q 'deployWindows' <<<"$OUT" && pass "a repeated tag key: the ledger tag is not published, the comment value stays, the warning names deployWindows" || fail "repeated tag key" "rc=$RC $(cat "$CMF") / $OUT"
+aled '{"workers":{},"freeze":{"state":"off"},"deployWindows":[{"state":"done","tag":"v1.4.58"}]}'
+OUT="$("$F" write 2>&1)"; RC=$?
+[ "$RC" = 0 ] && grep -q ' prod=v1.4.58 ' "$CMF" && pass "a single tag key is published as before" || fail "single tag key" "rc=$RC $(cat "$CMF") / $OUT"
 # a ledger the repeated-key scan cannot read (a UTF-8 BOM): freeze=on, with the scan named in the warning
 setcm "$(st off 2026-11-01T15:00Z v1.4.57 2026-11-01T09:55:00Z)"
 printf '\357\273\277{"workers":{},"freeze":{"state":"off"}}\n' > "$CM_HOME/ledger.json"
