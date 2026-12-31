@@ -259,7 +259,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 for c in apm yq jq git; do command -v "$c" >/dev/null || die "$c is required"; done
-[ "$DRY" = 1 ] || command -v flock >/dev/null || die "flock is required (util-linux; brew install flock on macOS)"
+command -v flock >/dev/null || die "flock is required (util-linux; brew install flock on macOS)"
 HAVE_CLAUDE=0; command -v claude >/dev/null && HAVE_CLAUDE=1
 
 # --- the selected ref: validate it, then read every manifest from that commit ---------------------------------

@@ -50,8 +50,8 @@ OUT="$("$W" acme-app 5 2>&1)"; RC=$?
 check "exit 0" '[ "$RC" = 0 ]'
 check "the lane comments are emitted oldest first, first line only" '[ "$(printf "%s\n" "$OUT" | sed -n 1p)" = "30 lane-a gates green at 1234567" ] && [ "$(printf "%s\n" "$OUT" | sed -n 2p)" = "50 lane-b mentions [cm] mid-sentence: still a lane comment" ]'
 check "a third party that starts its comment with the prefix IS emitted (marker alone proves nothing, the author login is required too)" '[ "$(printf "%s\n" "$OUT" | sed -n 3p)" = "55 lane-c [cm] a third party who starts with the prefix is not the concertmaster" ]'
-check "the own posts (the prefix AND the configured login, any case, plain and indented) are not in the output" '! printf "%s" "$OUT" | grep -q "ready gate passed\|indented own post"'
-check "a null body and user are a row, not a crash; a non-numeric id is dropped" 'printf "%s" "$OUT" | grep -q "^60 unknown $" && ! printf "%s" "$OUT" | grep -q "no numeric id"'
+check "the own posts (the prefix AND the configured login, any case, plain and indented) are not in the output" '! grep -q "ready gate passed\|indented own post" <<<"$OUT"'
+check "a null body and user are a row, not a crash; a non-numeric id is dropped" 'grep -q "^60 unknown $" <<<"$OUT" && ! grep -q "no numeric id" <<<"$OUT"'
 check "the newest id is remembered" '[ "$(cat "$CM_HOME/comment-watch/acme-app-5.last")" = 60 ]'
 
 echo "--- the mark"

@@ -70,38 +70,38 @@ check() { if (eval "$2"); then ok "$1"; else bad "$1"; fi; }
 
 run plugly ok
 check "plugly: terminal created, then dead tabs closed"  '[ "$(verbs)" = "create close " ]'
-check "close targets the worktree id with --dead --json"     'printf "%s\n" "$CALLS" | grep -qx "terminal close --worktree id:wt-dead --dead --json"'
-check "close result is logged"                               'printf "%s\n" "$ERR" | grep -q "closed 2 dead tab(s).*kept 1"'
-check "the lane is still resumed and nudged"                 'printf "%s\n" "$OUT" | grep -Eq "dead-lane +dead +claude --continue --model sonnet, nudged"'
+check "close targets the worktree id with --dead --json"     'grep -qx "terminal close --worktree id:wt-dead --dead --json" <<<"$CALLS"'
+check "close result is logged"                               'grep -q "closed 2 dead tab(s).*kept 1" <<<"$ERR"'
+check "the lane is still resumed and nudged"                 'grep -Eq "dead-lane +dead +claude --continue --model sonnet, nudged" <<<"$OUT"'
 
 run plugly old
-check "old CLI (unknown flag): logged, still resumed"        '[ "$(verbs)" = "create close " ] && printf "%s\n" "$ERR" | grep -q "close --dead failed" && printf "%s\n" "$OUT" | grep -q "nudged"'
+check "old CLI (unknown flag): logged, still resumed"        '[ "$(verbs)" = "create close " ] && grep -q "close --dead failed" <<<"$ERR" && grep -q "nudged" <<<"$OUT"'
 
 run plugly garbage
-check "garbage output: logged, still resumed"                '[ "$(verbs)" = "create close " ] && printf "%s\n" "$ERR" | grep -q "close --dead gave no usable result" && printf "%s\n" "$OUT" | grep -q "nudged"'
+check "garbage output: logged, still resumed"                '[ "$(verbs)" = "create close " ] && grep -q "close --dead gave no usable result" <<<"$ERR" && grep -q "nudged" <<<"$OUT"'
 
 T0=$SECONDS
 run plugly hang
-check "hung close is cut off, still resumed"                 '[ "$(verbs)" = "create close " ] && printf "%s\n" "$OUT" | grep -q "nudged" && [ $((SECONDS - T0)) -lt 20 ]'
+check "hung close is cut off, still resumed"                 '[ "$(verbs)" = "create close " ] && grep -q "nudged" <<<"$OUT" && [ $((SECONDS - T0)) -lt 20 ]'
 
 run plugly ok remote-1
-check "remote host: close carries the same --environment"    'printf "%s\n" "$CALLS" | grep -q "^terminal close --worktree id:wt-dead --dead --environment remote-1 --json$" && [ "$(verbs)" = "create close " ]'
+check "remote host: close carries the same --environment"    'grep -q "^terminal close --worktree id:wt-dead --dead --environment remote-1 --json$" <<<"$CALLS" && [ "$(verbs)" = "create close " ]'
 
 run plugly noisy
-check "stderr noise does not hide a good close result"       'printf "%s\n" "$ERR" | grep -q "closed 2 dead tab" && ! printf "%s\n" "$ERR" | grep -q "no usable result"'
+check "stderr noise does not hide a good close result"       'grep -q "closed 2 dead tab" <<<"$ERR" && ! grep -q "no usable result" <<<"$ERR"'
 
 run plugly asleep
-check "skippedAsleep is logged as such, not as closed 0"     'printf "%s\n" "$ERR" | grep -q "close --dead skipped.*asleep.*kept 3" && ! printf "%s\n" "$ERR" | grep -q "closed 0"'
+check "skippedAsleep is logged as such, not as closed 0"     'grep -q "close --dead skipped.*asleep.*kept 3" <<<"$ERR" && ! grep -q "closed 0" <<<"$ERR"'
 
 RUN_ENV=(STUB_FAIL_CREATE=1)
 run plugly ok
-check "failed create: no close, the dead tab stays for the retry" '[ "$(verbs)" = "create " ] && printf "%s\n" "$OUT" | grep -q "failed"'
+check "failed create: no close, the dead tab stays for the retry" '[ "$(verbs)" = "create " ] && grep -q "failed" <<<"$OUT"'
 RUN_ENV=()
 
 # ROW_MAX: a row also needs room for the close (20 s here): 385 + 20 > 400 defers it
 RUN_ENV=(CM_RESUME_BUDGET_S=400 CM_CLOSE_DEAD_TIMEOUT_S=20)
 run plugly ok
-check "plugly row with no room for the close step is deferred" '[ -z "$(verbs)" ] && printf "%s\n" "$OUT" | grep -q "deferred"'
+check "plugly row with no room for the close step is deferred" '[ -z "$(verbs)" ] && grep -q "deferred" <<<"$OUT"'
 RUN_ENV=()
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"

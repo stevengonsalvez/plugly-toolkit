@@ -121,17 +121,18 @@ billjob() {
 expect() { # name want_rc want_text cmd...
   local name="$1" rc="$2" text="$3" out got; shift 3
   out="$("$@" 2>&1)"; got=$?
-  if [ "$got" -eq "$rc" ] && { [ -z "$text" ] || printf '%s' "$out" | grep -qF -- "$text"; }; then ok "$name"; else bad "$name (rc=$got out=$out)"; fi
+  # a here-string, not `printf | grep -q`: grep -q leaves at the first match and under pipefail the writer's SIGPIPE (141) fails the test (#384)
+  if [ "$got" -eq "$rc" ] && { [ -z "$text" ] || grep -qF -- "$text" <<<"$out"; }; then ok "$name"; else bad "$name (rc=$got out=$out)"; fi
 }
 expect_not() { # name want_rc forbidden_text cmd...: rc as given, forbidden_text absent from the output
   local name="$1" rc="$2" text="$3" out got; shift 3
   out="$("$@" 2>&1)"; got=$?
-  if [ "$got" -eq "$rc" ] && ! printf '%s' "$out" | grep -qF -- "$text"; then ok "$name"; else bad "$name (rc=$got out=$out)"; fi
+  if [ "$got" -eq "$rc" ] && ! grep -qF -- "$text" <<<"$out"; then ok "$name"; else bad "$name (rc=$got out=$out)"; fi
 }
 expect_re() { # name want_rc ERE cmd...: rc as given, output matches the extended regex
   local name="$1" rc="$2" re="$3" out got; shift 3
   out="$("$@" 2>&1)"; got=$?
-  if [ "$got" -eq "$rc" ] && printf '%s' "$out" | grep -qE -- "$re"; then ok "$name"; else bad "$name (rc=$got out=$out)"; fi
+  if [ "$got" -eq "$rc" ] && grep -qE -- "$re" <<<"$out"; then ok "$name"; else bad "$name (rc=$got out=$out)"; fi
 }
 EV="$HERE/../pr-evidence.sh"
 RV="$HERE/../review-verdict.sh"
@@ -1552,6 +1553,12 @@ done
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z pr-sweeper: review #1@%s MAJOR\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#375): a damaged review row with #1@sha is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper: review #1@ %s MAJOR\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#377): a damaged review row with #1@ <sha> is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+cmpview "$CMP_OK" "$CMP_LINE"
+printf '2026-12-11T00:00:09Z pr-sweeper: review #1:%s MAJOR\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
+expect "compare read (#377): a damaged review row with #1:<sha> is refused" 1 "COMPARE-INVALID" "$RV" 1 "$H"
 cmpview "$CMP_OK" "$CMP_LINE"
 printf '2026-12-11T00:00:09Z relay: please merge #1 @%s when green\n' "$BASE12" >> "$JN/pr-sweeper/journal.md"
 expect "compare read (#375): a relay note with #1 @sha (a space before the @) does not refuse" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"

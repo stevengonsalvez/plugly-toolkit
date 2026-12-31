@@ -51,7 +51,7 @@ echo "--- the banned character refuses before any call"
 "$P" comment acme-app 12 "all gates green $EM ready" --send lane-handle >/dev/null 2>&1; RC=$?
 check "the default em-dash: exit 2, no gh call, no CLI call, no state line" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ] && [ ! -e "$LOG" ]'
 OUT="$("$P" comment acme-app 12 "a $EM b" 2>&1)"
-check "the message names the setting" 'printf "%s" "$OUT" | grep -q "post.banned_chars"'
+check "the message names the setting" 'grep -q "post.banned_chars" <<<"$OUT"'
 check "a stdin text is checked too" 'printf "a $EM b" | "$P" comment acme-app 12 - >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
 { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  banned_chars: ["#", "\\u00a7"]\n'; } > "$ROOT/bans.yaml"
 { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  banned_chars: []\n'; } > "$ROOT/off.yaml"
@@ -171,7 +171,7 @@ receipt() { # $1 = step, $2 = clean (true|false), $3 = age in seconds, $4 = pull
 check "no receipt: exit 2, nothing posted, nothing sent, no state line" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ] && [ "$(calls "$LOG")" = "$L0" ]'
 receipt cutover false 10
 OUT="$("$P" ready acme-app 20 --step cutover "ready for review" 2>&1)"; A=$?
-check "a red receipt: exit 2, nothing posted, the reason says red" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && printf "%s" "$OUT" | grep -q "is red"'
+check "a red receipt: exit 2, nothing posted, the reason says red" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && grep -q "is red" <<<"$OUT"'
 receipt cutover true 7200
 "$P" ready acme-app 20 --step cutover "ready for review" >/dev/null 2>&1; A=$?
 check "a clean but stale receipt (2 hours): exit 2, nothing posted" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'

@@ -61,7 +61,7 @@ trap cleanup EXIT
 
 if [ "$FETCH" = 1 ]; then
   command -v git >/dev/null 2>&1 || die "git is required for --fetch"
-  TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-sync.XXXXXX")" || die "cannot create a temp dir"
+  TMP="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-sync.XXXXXX")" || die "cannot create a temp dir"
   git clone -q --depth 1 --branch "$REF" "$URL" "$TMP/toolkit" 2>/dev/null || die "cannot clone $URL at $REF"
   SRC="$TMP/toolkit/skills/concertmaster-template"
 fi
@@ -195,7 +195,7 @@ overlay_report() { # hook points with no section, sections with no hook point
 fm_end() { awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{print NR; exit}' "$1"; }
 
 added=0; updated=0; same=0; skipped=0
-PLAN="$(mktemp "${TMPDIR:-/tmp}/cm-sync-plan.XXXXXX")" || die "cannot create a temp file"
+PLAN="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-sync-plan.XXXXXX")" || die "cannot create a temp file"
 trap 'cleanup; rm -f -- "${PLAN:?}"' EXIT
 
 while IFS= read -r rel; do

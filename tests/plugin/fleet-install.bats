@@ -650,6 +650,29 @@ SKILL_ONLY="illustration@plugly-toolkit beads@beads-marketplace debug-bridge@age
   [ -z "$(ls "$HOME/.claude/plugins" | grep bak)" ]
 }
 
+@test "--dry-run says flock is missing and exits non-zero, like the real run, and changes nothing (issue 352)" {
+  # a PATH with every tool of the host except flock
+  NOFLOCK="$BATS_TEST_TMPDIR/noflock"; mkdir -p "$NOFLOCK"
+  local d f
+  IFS=: read -ra dirs <<<"$PATH"
+  for d in "${dirs[@]}"; do
+    [ -d "$d" ] || continue
+    for f in "$d"/*; do
+      [ -x "$f" ] && [ "${f##*/}" != flock ] && [ ! -e "$NOFLOCK/${f##*/}" ] && ln -s "$f" "$NOFLOCK/${f##*/}"
+    done
+  done
+  PATH="$NOFLOCK" run command -v flock
+  [ "$status" -ne 0 ]
+  for flags in "--dry-run" ""; do
+    PATH="$NOFLOCK" run "$FI" --ref $SHA $flags
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"flock is required"* ]]
+  done
+  absent "^apm"
+  absent "claude plugin"
+  [ ! -e "$HOME/.apm/.fleet-install.lock" ]
+}
+
 @test "a symlinked installed_plugins.json is refused before anything is uninstalled" {
   mkdir -p "$HOME/.claude/plugins"; echo '{}' >"$BATS_TEST_TMPDIR/real.json"; ln -s "$BATS_TEST_TMPDIR/real.json" "$HOME/.claude/plugins/installed_plugins.json"
   add_native cloudflare@cloudflare user 0

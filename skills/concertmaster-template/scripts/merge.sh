@@ -42,6 +42,7 @@
 # taken out of a merge queue, one `disarm:` line each, or the PR's new state named, or the failed attempt said); 4 merged but not verified on the default branch: look
 # now; 2 usage.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

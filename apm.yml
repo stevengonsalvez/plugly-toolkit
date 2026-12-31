@@ -5,8 +5,9 @@
 #   MCP     : context7 lives in apm/apm.yml, not here: a package that declares MCP makes apm exit 1 for
 #             targets with no MCP client (opencode, agent-skills) when they are the only target
 #   scripts : shared bash libs live inside the skills that source them (see skills/*/scripts/)
-# Every entry is pinned to a commit. Own plugins and packages (plugins/*, packages/*) are pinned to the last commit that touched them, so the
-# pinned content equals the content CI tests; CI runs scripts/apm-pin.py --check. scripts/apm-pin.py refreshes the pins.
+# Every entry is pinned to a commit. Own plugins and packages (plugins/*, packages/*) are pinned to the last commit that touched them, or to
+# another commit whose folder content is identical (a squash merge replaces the pull request's commit); CI runs scripts/apm-pin.py --check.
+# scripts/apm-pin.py refreshes the pins.
 # Not resolvable by apm, installed natively: plugly-memory (plugly-memory marketplace), mcporter, graphify, claude-peers; caveman-stats (hook-only) also stays native. scripts/fleet-install.sh installs the Claude plugins apm does not cover (caveman, ponytail, egm, plugly-memory, ainb-fleet, codex, caveman-stats) through `claude plugin install`.
 # Left out on purpose: egm (apm leaves its resources/ behind, which its skills read at run time), and ponytail and caveman (their hooks use ${CLAUDE_PLUGIN_ROOT}, which Claude Code rejects once apm merges them into settings.json).
 # opencode is a default target. apm copies agent files as they are, and OpenCode refuses to load an agent whose tools is
@@ -189,7 +190,7 @@ dependencies:
     - stevengonsalvez/plugly-toolkit/plugins/orchestrate#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/illustration#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/demo#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
-    - stevengonsalvez/plugly-toolkit/plugins/agytoggle#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
+    - stevengonsalvez/plugly-toolkit/plugins/agytoggle#b69d25b511543fe7db3beec60475f0858bc03055
     # agents: one package per format, each declaring the targets that can load it
     - stevengonsalvez/plugly-toolkit/packages/toolkit-agents#6057aea64bd84ac5dcf6ab9d5d82bae693ec7007
     - stevengonsalvez/plugly-toolkit/packages/toolkit-agents-opencode#3f52c4316e4705bcfe9768980d7a67940de8dfd2

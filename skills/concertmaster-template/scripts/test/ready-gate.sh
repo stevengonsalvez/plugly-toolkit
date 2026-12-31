@@ -60,40 +60,40 @@ YAML
 echo "--- clean"
 cfg "$ROOT/a.env" "$ROOT/b.env"
 OUT="$(CM_NOW=$T0 "$G" good "${SUBJ[@]}")"; RC=$?
-check "a clean pre-flight and a clean parity: exit 0" '[ "$RC" = 0 ] && printf "%s" "$OUT" | grep -q "clean: receipt written"'
+check "a clean pre-flight and a clean parity: exit 0" '[ "$RC" = 0 ] && grep -q "clean: receipt written" <<<"$OUT"'
 GF="$(rc_file good 12)"
 check "the receipt is clean and holds the key, the head, each check by name and the parity lines" 'jq -e ".clean == true and .version == 1 and .step == \"good\" and .key == \"acmeorg/acme-app#12\" and .head == \"$H1\" and .at == 1800000000 and (.checks | map(.name) == [\"exact\", \"regex\"]) and .parity.ok == true" "$GF" >/dev/null'
 check "--check passes inside the age limit" 'CM_NOW=$((T0 + 3000)) "$G" --check good "${SUBJ[@]}" >/dev/null'
-check "--check refuses a stale receipt (61 minutes)" 'O="$(CM_NOW=$((T0 + 3660)) "$G" --check good "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "older than 60 minutes"'
-check "--check refuses a step with no receipt" 'O="$("$G" --check never "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "no receipt"'
+check "--check refuses a stale receipt (61 minutes)" 'O="$(CM_NOW=$((T0 + 3660)) "$G" --check good "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "older than 60 minutes" <<<"$O"'
+check "--check refuses a step with no receipt" 'O="$("$G" --check never "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "no receipt" <<<"$O"'
 
 echo "--- the receipt belongs to its subject"
-check "another pull request (#13) has no receipt: refused" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-app --pr 13)"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "no receipt"'
-check "another repo (acme-web#12) has no receipt: refused" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-web --pr 12)"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "no receipt"'
+check "another pull request (#13) has no receipt: refused" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-app --pr 13)"; [ "$?" = 1 ] && grep -q "no receipt" <<<"$O"'
+check "another repo (acme-web#12) has no receipt: refused" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-web --pr 12)"; [ "$?" = 1 ] && grep -q "no receipt" <<<"$O"'
 cp "$GF" "$(rc_file good 13)"
-check "a copy of #12's receipt put under #13's name is refused: the key inside is for #12" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-app --pr 13)"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "another pull request"'
+check "a copy of #12's receipt put under #13's name is refused: the key inside is for #12" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-app --pr 13)"; [ "$?" = 1 ] && grep -q "another pull request" <<<"$O"'
 rm -f "$(rc_file good 13)"
 printf '%s\n' "$H2" > "$ROOT/head.acme-app.12"
-check "the head moved after the run: the receipt is for an older head, refused" 'O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "older head"'
+check "the head moved after the run: the receipt is for an older head, refused" 'O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "older head" <<<"$O"'
 printf '%s\n' "$H1" > "$ROOT/head.acme-app.12"
 check "...and passes again when the head is the one the receipt names" 'CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" >/dev/null'
 rm -f "$ROOT/head.acme-app.99"
-check "--check with a head that cannot be read is refused, not passed" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-app --pr 99)"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "could not be read"'
+check "--check with a head that cannot be read is refused, not passed" 'O="$(CM_NOW=$T0 "$G" --check good --repo acme-app --pr 99)"; [ "$?" = 1 ] && grep -q "could not be read" <<<"$O"'
 
 echo "--- a receipt that was not written by a clean run is refused"
 mk() { # $1 = jq filter applied to the good receipt
   jq -c "$1" "$GF" > "$GF.new" && mv "$GF.new" "$GF.edit" && cp "$GF" "$GF.orig" && cp "$GF.edit" "$GF"
   O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}")"; RCX=$?; cp "$GF.orig" "$GF"; rm -f "$GF.edit" "$GF.orig"; [ "$RCX" = 1 ]
 }
-check "a hand-written receipt of {step, at, clean: true} is refused" 'printf "{\"step\":\"good\",\"at\":1800000000,\"clean\":true}" > "$GF"; O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "unreadable or not of the expected shape"'
+check "a hand-written receipt of {step, at, clean: true} is refused" 'printf "{\"step\":\"good\",\"at\":1800000000,\"clean\":true}" > "$GF"; O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "unreadable or not of the expected shape" <<<"$O"'
 CM_NOW=$T0 "$G" good "${SUBJ[@]}" >/dev/null
-check "clean: true beside a failed check is refused" 'mk ".checks[0].ok = false" && printf "%s" "$O" | grep -q "not all ok"'
-check "clean: true with parity.ok false is refused" 'mk ".parity.ok = false" && printf "%s" "$O" | grep -q "not all ok"'
-check "clean: true with an empty checks list is refused" 'mk ".checks = []" && printf "%s" "$O" | grep -q "not all ok"'
-check "a check that is ok but has no name is refused" 'mk ".checks[0].name = \"\"" && printf "%s" "$O" | grep -q "not all ok"'
-check "an extra key in the receipt is refused" 'mk ". + {extra: 1}" && printf "%s" "$O" | grep -q "unreadable or not of the expected shape"'
-check "a missing key (no head) is refused" 'mk "del(.head)" && printf "%s" "$O" | grep -q "unreadable or not of the expected shape"'
-check "a wrong version is refused" 'mk ".version = 2" && printf "%s" "$O" | grep -q "unreadable or not of the expected shape"'
+check "clean: true beside a failed check is refused" 'mk ".checks[0].ok = false" && grep -q "not all ok" <<<"$O"'
+check "clean: true with parity.ok false is refused" 'mk ".parity.ok = false" && grep -q "not all ok" <<<"$O"'
+check "clean: true with an empty checks list is refused" 'mk ".checks = []" && grep -q "not all ok" <<<"$O"'
+check "a check that is ok but has no name is refused" 'mk ".checks[0].name = \"\"" && grep -q "not all ok" <<<"$O"'
+check "an extra key in the receipt is refused" 'mk ". + {extra: 1}" && grep -q "unreadable or not of the expected shape" <<<"$O"'
+check "a missing key (no head) is refused" 'mk "del(.head)" && grep -q "unreadable or not of the expected shape" <<<"$O"'
+check "a wrong version is refused" 'mk ".version = 2" && grep -q "unreadable or not of the expected shape" <<<"$O"'
 check "the real receipt still passes after all that" 'CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" >/dev/null'
 
 echo "--- red"
@@ -102,13 +102,13 @@ checks:
   - { name: wrong-output, cmd: "echo nope", expect: "ready" }
 YAML
 OUT="$(CM_NOW=$((T0 + 10)) "$G" wrong "${SUBJ[@]}")"; RC=$?
-check "a wrong output: exit 1, a red receipt, --check refuses with red" '[ "$RC" = 1 ] && jq -e ".clean == false" "$(rc_file wrong 12)" >/dev/null && O="$(CM_NOW=$((T0 + 11)) "$G" --check wrong "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "is red"'
+check "a wrong output: exit 1, a red receipt, --check refuses with red" '[ "$RC" = 1 ] && jq -e ".clean == false" "$(rc_file wrong 12)" >/dev/null && O="$(CM_NOW=$((T0 + 11)) "$G" --check wrong "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "is red" <<<"$O"'
 cat > "$ROOT/pre/failcmd.yaml" <<'YAML'
 checks:
   - { name: good-one, cmd: "echo ok", expect: "ok" }
   - { name: failing, cmd: "echo ok; exit 4", expect: "ok" }
 YAML
-check "a command that exits non-zero is red even with the right output" 'O="$("$G" failcmd "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "red: failing (the command exited 4)" && jq -e "(.checks | map(.ok) == [true, false]) and .clean == false" "$(rc_file failcmd 12)" >/dev/null'
+check "a command that exits non-zero is red even with the right output" 'O="$("$G" failcmd "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "red: failing (the command exited 4)" <<<"$O" && jq -e "(.checks | map(.ok) == [true, false]) and .clean == false" "$(rc_file failcmd 12)" >/dev/null'
 cat > "$ROOT/pre/slow.yaml" <<'YAML'
 checks:
   - { name: too-slow, cmd: "sleep 5; echo ok", expect: "ok" }
@@ -118,10 +118,10 @@ cat > "$ROOT/pre/noexpect.yaml" <<'YAML'
 checks:
   - { name: no-expectation, cmd: "echo ok" }
 YAML
-check "a check with no expect or expect_re is red" 'O="$("$G" noexpect "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "needs a name, a cmd and an expect"'
+check "a check with no expect or expect_re is red" 'O="$("$G" noexpect "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "needs a name, a cmd and an expect" <<<"$O"'
 printf 'checks: []\n' > "$ROOT/pre/empty.yaml"
 check "no checks is red" '"$G" empty "${SUBJ[@]}" >/dev/null; [ "$?" = 1 ]'
-check "a missing preflight file is red and still writes a red receipt" 'O="$("$G" absent "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "no preflight file" && jq -e ".clean == false" "$(rc_file absent 12)" >/dev/null'
+check "a missing preflight file is red and still writes a red receipt" 'O="$("$G" absent "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "no preflight file" <<<"$O" && jq -e ".clean == false" "$(rc_file absent 12)" >/dev/null'
 cat > "$ROOT/pre/multi.yaml" <<'YAML'
 checks:
   - { name: first, cmd: "echo ok", expect: "ok" }
@@ -129,7 +129,7 @@ checks:
 checks:
   - { name: second, cmd: "echo nope", expect: "ok" }
 YAML
-check "a pre-flight file of more than one YAML document is red (its checks are not silently skipped)" 'O="$("$G" multi "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "not exactly one YAML document" && jq -e ".clean == false" "$(rc_file multi 12)" >/dev/null'
+check "a pre-flight file of more than one YAML document is red (its checks are not silently skipped)" 'O="$("$G" multi "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "not exactly one YAML document" <<<"$O" && jq -e ".clean == false" "$(rc_file multi 12)" >/dev/null'
 
 echo "--- a failed rerun never leaves the earlier green receipt in place"
 CM_NOW=$T0 "$G" good "${SUBJ[@]}" >/dev/null; [ -f "$GF" ] || echo "setup: no green receipt"
@@ -141,7 +141,7 @@ check "the head cannot be read on the rerun: it fails (exit 1) and the earlier g
 mv "$ROOT/head.keep" "$ROOT/head.acme-app.12"
 CM_NOW=$T0 "$G" good "${SUBJ[@]}" >/dev/null
 printf '%s\n%s\n' "$H1" "$H2" > "$ROOT/seq.acme-app.12"
-check "the head moves while the checks run (H1 then H2): refused, exit 1, no receipt written, the earlier green one gone" 'O="$("$G" good "${SUBJ[@]}")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "moved from" && [ ! -e "$GF" ]'
+check "the head moves while the checks run (H1 then H2): refused, exit 1, no receipt written, the earlier green one gone" 'O="$("$G" good "${SUBJ[@]}")"; [ "$?" = 1 ] && grep -q "moved from" <<<"$O" && [ ! -e "$GF" ]'
 rm -f "$ROOT/seq.acme-app.12"
 
 echo "--- parity decides too"
@@ -151,7 +151,7 @@ checks:
 YAML
 cfg "$ROOT/a.env" "$ROOT/short.env"
 OUT="$("$G" good "${SUBJ[@]}")"; RC=$?
-check "a key in A and not in B: pre-flight green, parity red, exit 1" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "parity: parity p: A sets, B does not: B" && printf "%s" "$OUT" | grep -q "red: parity" && jq -e ".clean == false and .parity.ok == false" "$GF" >/dev/null'
+check "a key in A and not in B: pre-flight green, parity red, exit 1" '[ "$RC" = 1 ] && grep -q "parity: parity p: A sets, B does not: B" <<<"$OUT" && grep -q "red: parity" <<<"$OUT" && jq -e ".clean == false and .parity.ok == false" "$GF" >/dev/null'
 cfg ""
 check "no parity pair configured is red, never clean" '"$G" good "${SUBJ[@]}" >/dev/null; [ "$?" = 1 ] && jq -e ".clean == false" "$GF" >/dev/null'
 
@@ -173,7 +173,7 @@ check "...and a run with such a head exits 1 and writes no receipt" '[ "$A" = 1 
 CM_NOW=$T0 "$G" good "${SUBJ[@]}" >/dev/null
 printf '#!/usr/bin/env bash\nexit 9\n' > "$ROOT/bin/gh.off"; mkdir -p "$ROOT/nogh"; ln -sf "$(command -v jq)" "$ROOT/nogh/jq"
 check "--check with --head <the sha the caller read> passes without calling gh at all (gh that always fails)" 'cp "$ROOT/bin/gh" "$ROOT/bin/gh.real"; cp "$ROOT/bin/gh.off" "$ROOT/bin/gh"; CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" --head "$H1" >/dev/null; A=$?; cp "$ROOT/bin/gh.real" "$ROOT/bin/gh"; [ "$A" = 0 ]'
-check "--check --head with another sha refuses (the receipt names H1)" 'O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" --head "$H2")"; [ "$?" = 1 ] && printf "%s" "$O" | grep -q "older head"'
+check "--check --head with another sha refuses (the receipt names H1)" 'O="$(CM_NOW=$T0 "$G" --check good "${SUBJ[@]}" --head "$H2")"; [ "$?" = 1 ] && grep -q "older head" <<<"$O"'
 "$G" good "${SUBJ[@]}" --head "$H1" >/dev/null 2>&1; A=$?; "$G" --check good "${SUBJ[@]}" --head short >/dev/null 2>&1; B=$?
 check "--head is refused for a run, and a malformed --head is refused (exit 2)" '[ "$A" = 2 ] && [ "$B" = 2 ]'
 

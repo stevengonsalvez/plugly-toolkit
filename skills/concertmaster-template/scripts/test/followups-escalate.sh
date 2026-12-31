@@ -136,6 +136,24 @@ has "gh failure: says it left the item unmarked" "$out" "left unmarked"
 rm -f "$STUB/create.rc"; : > "$STUB/gh.log"
 "$FU" escalate --create --all-candidates >/dev/null 2>&1
 [ "$(creates)" = 3 ] && ok "after the failure: the next run creates them" || bad "retry" "$(creates)"
+# 4e. under umask 0400 the --create lock folder is 0700 and its pid, written by the run, is readable by it (#403)
+seed
+cat > "$ROOT/lock-mode.sh" <<MODE
+#!/usr/bin/env bash
+umask 077   # this hook runs under the 0400 of the test: its own output file must be readable
+{ ls -ld -- "\$CM_HOME/.followups-escalate.lock" | cut -c1-10; cat "\$CM_HOME/.followups-escalate.lock/pid"; } > "$ROOT/lock-mode.out" 2>&1
+MODE
+chmod +x "$ROOT/lock-mode.sh"; echo "$ROOT/lock-mode.sh" > "$STUB/rate.hook"; rm -f "$ROOT/lock-mode.out"
+( umask 0400; "$FU" escalate --create --all-candidates >/dev/null 2>&1 )
+rm -f "$STUB/rate.hook"
+[ "$(head -n 1 "$ROOT/lock-mode.out" 2>/dev/null)" = "drwx------" ] && [ "$(sed -n 2p "$ROOT/lock-mode.out" 2>/dev/null)" -gt 0 ] 2>/dev/null && ok "umask 0400: the --create lock is 0700 and its pid is readable by its owner" || bad "umask 0400 create lock" "$(cat "$ROOT/lock-mode.out" 2>/dev/null)"
+[ ! -e "$CM_HOME/.followups-escalate.lock" ] && ok "umask 0400: the --create lock is released" || bad "umask 0400 create lock left" ""
+seed
+# 4f. a lock pid that cannot be written (full disk) leaves no lock folder, and the run says so (#403)
+out="$( trap '' XFSZ; ulimit -f 0; "$FU" escalate --create --all-candidates 2>&1 )"
+has "a pid write that fails: the run skips and says the lock could not be written" "$out" "the lock could not be written"
+[ ! -e "$CM_HOME/.followups-escalate.lock" ] && ok "a pid write that fails: no lock folder is left" || bad "full-disk create lock left" ""
+seed
 # 4d. reconcile changes the follow-up between the candidate read and the claim: no issue is made from the old text
 seed
 cat > "$ROOT/edit-ledger.sh" <<EDIT
@@ -456,6 +474,10 @@ mkdir "$CM_HOME/.followups-escalate.lock"; echo "$LIVE" > "$CM_HOME/.followups-e
 out="$("$FU" escalate --create --only "lane-a/old-same@$(fpof old-same)" 2>&1)"; rc=$?
 has "another --create run holds the lock: skipped" "$out" "another --create run is in progress"
 [ "$(creates)" = 0 ] && ok "locked: nothing created" || bad "locked create" "$(creates)"
+# the same lock when kill -0 fails for that pid (a process of another user, EPERM): it is still a live run
+out="$(kill() { return 1; }; export -f kill; "$FU" escalate --create --only "lane-a/old-same@$(fpof old-same)" 2>&1)"
+has "EPERM: a live run's lock is still held: skipped" "$out" "another --create run is in progress (pid $LIVE)"
+[ "$(creates)" = 0 ] && ok "EPERM: locked: nothing created" || bad "EPERM locked create" "$(creates)"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 seed; rm -rf -- "${CM_HOME:?}/.followups-escalate.lock"; mkdir "$CM_HOME/.followups-escalate.lock"
 out="$("$FU" escalate --create --only "lane-a/old-same@$(fpof old-same)" 2>&1)"
@@ -483,6 +505,10 @@ out="$("$FU" escalate --resolve lane-a/old-same release 2>&1)"; rc=$?
 [ "$rc" = 1 ] && [ "$(claimed old-same)" != none ] && has "release on a live claim: refused, claim kept" "$out" "still alive (pid $LIVE)" || bad "release live" "rc=$rc claim=$(claimed old-same) $out"
 "$FU" escalate --resolve lane-a/old-same 612 >/dev/null 2>&1
 [ "$(fu_issue old-same)" = 612 ] && ok "a number can still be recorded on a live claim" || bad "number on live claim" "$(fu_issue old-same)"
+# the same claim when kill -0 fails for that pid (EPERM): the run is still alive, release is refused
+seed; claim old-same "$(date -u +%FT%TZ)-$LIVE"
+out="$(kill() { return 1; }; export -f kill; "$FU" escalate --resolve lane-a/old-same release 2>&1)"; rc=$?
+[ "$rc" = 1 ] && [ "$(claimed old-same)" != none ] && has "EPERM: release on a live claim: refused, claim kept" "$out" "still alive (pid $LIVE)" || bad "EPERM release live" "rc=$rc claim=$(claimed old-same) $out"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
 seed; claim old-same "2026-11-02T00:00:00Z-$LIVE"
 "$FU" escalate --resolve lane-a/old-same release >/dev/null 2>&1
@@ -554,6 +580,20 @@ out="$("$FU" escalate --create --only "$only" 2>&1)"
 rm -f "$ROOT/bin/cat"
 has "a fresh run took the lock between the two reads: this run stands down" "$out" "another --create run is in progress (pid $LIVE)"
 [ "$(creates)" = 0 ] && [ "$(/bin/cat "$LOCK/pid" 2>/dev/null)" = "$LIVE" ] && ok "and the fresh run's lock is still its own" || bad "fresh lock" "creates=$(creates) pid=$(/bin/cat "$LOCK/pid" 2>&1)"
+# and the same window when kill -0 fails for the fresh run's pid (EPERM)
+seed; rm -rf -- "$LOCK" "$LOCK.takeover" "$STUB/cat.done"; mkdir "$LOCK"; echo 999999 > "$LOCK/pid"
+cat > "$ROOT/bin/cat" <<S
+#!/bin/sh
+if [ "\$1" = "$LOCK/pid" ] && [ ! -e "$STUB/cat.done" ]; then
+  : > "$STUB/cat.done"; /bin/cat "\$1"; rm -rf "$LOCK"; mkdir "$LOCK"; echo $LIVE > "$LOCK/pid"; exit 0
+fi
+exec /bin/cat "\$@"
+S
+chmod +x "$ROOT/bin/cat"
+out="$(kill() { return 1; }; export -f kill; "$FU" escalate --create --only "$only" 2>&1)"
+rm -f "$ROOT/bin/cat"
+has "EPERM: a fresh run took the lock between the two reads: this run stands down" "$out" "another --create run is in progress (pid $LIVE)"
+[ "$(creates)" = 0 ] && ok "EPERM: and nothing is created" || bad "EPERM fresh" "creates=$(creates)"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null; rm -rf -- "$LOCK" "$LOCK.takeover"
 # a live pid on a lock older than an hour is a reused pid, not a run
 seed; sleep 60 & LIVE=$!; mkdir "$LOCK"; echo "$LIVE" > "$LOCK/pid"; touch -t 202001010000 "$LOCK"

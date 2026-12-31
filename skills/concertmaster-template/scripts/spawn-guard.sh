@@ -19,6 +19,7 @@
 #
 # Repo: --repo, else CM_SPAWN_REPO, else $CM_ORG/$CM_REPO from config. Env: CM_GH_TIMEOUT (default 20 s per gh call).
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

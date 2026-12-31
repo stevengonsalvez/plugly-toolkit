@@ -25,7 +25,7 @@ fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 doctor() {
   local out rc=0
   out="$("$DOCTOR" --config "$2" 2>&1)" || rc=$?
-  if [ "$rc" = "$3" ] && { [ -z "${4:-}" ] || printf '%s' "$out" | grep -q -- "$4"; }; then pass "$1"
+  if [ "$rc" = "$3" ] && { [ -z "${4:-}" ] || grep -q -- "$4" <<<"$out"; }; then pass "$1"
   else fail "$1" "rc=$rc $(printf '%s' "$out" | grep -E '^FAIL|failed' | head -3 | tr '\n' ';')"; fi
 }
 # variant <name> <sed expression>: the example config with one edit

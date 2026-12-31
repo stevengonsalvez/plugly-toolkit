@@ -14,13 +14,17 @@ if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1;
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 export CM_HOME="$ROOT"
 export CM_CONFIG="$HERE/fixtures/ownership/config.yaml"
+# CM_CONFIG=<a missing file> falls through to the project config.yaml next to scripts/ (lib.sh cm_config_file), which names a project; the ledger
+# below sits outside that project's state dir. So the test names its own project and stamps the ledger with it, whatever config.yaml says.
+export CM_PROJECT_ID=ownership-test
+unset CM_PLUGLY_REPO CM_STUCK_MIN CM_CRED_CURL
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 # the config is YAML: lib.sh reads it with yq (mikefarah v4)
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 cfgjson() { yq -o=json -I=0 '.' "$1"; }
 
 cat > "$ROOT/ledger.json" <<'J'
-{"lanes": {"lane-a-ledger": {"lead": "w-dev"}, "only-in-ledger-lane": {"lead": "w-lo"}, "lane-b": {"lead": "w-ops"}},
+{"project": "ownership-test", "lanes": {"lane-a-ledger": {"lead": "w-dev"}, "only-in-ledger-lane": {"lead": "w-lo"}, "lane-b": {"lead": "w-ops"}},
  "workers": {
   "w-dev": {"host": "local", "path": "/w/lead-a", "standing": true},
   "w-lo": {"host": "local", "path": "/w/only-in-ledger-lead", "standing": true},
@@ -155,7 +159,7 @@ eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "got \"$2\" ${4:-}"; f
 expect_owner() { # expect_owner <label> <name> <owner> <source-pattern>
   local got
   got="$(row_field "$2" '"\(.owner)\t\(.ownerSource)"')"
-  if [ "${got%%	*}" = "$3" ] && printf '%s' "${got#*	}" | grep -Eq -- "$4"; then pass "$1"; else fail "$1" "got \"$got\""; fi
+  if [ "${got%%	*}" = "$3" ] && grep -Eq -- "$4" <<<"${got#*	}"; then pass "$1"; else fail "$1" "got \"$got\""; fi
 }
 expect_flag() { # expect_flag <label> <name> <flag> <yes|no>
   local has
@@ -349,8 +353,8 @@ eq "no config: ownership skipped, no ORPHAN guessed" "$got" "false 0"
 
 # --- table output carries the owner column and the flags ---
 TABLE="$("$HERE/../classify.sh" --table < "$ROOT/discover.json" 2>/dev/null)"
-if printf '%s' "$TABLE" | grep -q '^ownership: orphans=23 lead-dead=1'; then pass "--table prints the ownership line"; else fail "--table prints the ownership line" ""; fi
-if printf '%s' "$TABLE" | grep -E 'zzz-gamma' | grep -q 'ORPHAN'; then pass "--table shows the ORPHAN flag on the row"; else fail "--table shows the ORPHAN flag on the row" ""; fi
+if grep -q '^ownership: orphans=23 lead-dead=1' <<<"$TABLE"; then pass "--table prints the ownership line"; else fail "--table prints the ownership line" ""; fi
+if grep -q 'ORPHAN' <<<"$(printf '%s' "$TABLE" | grep -E 'zzz-gamma')"; then pass "--table shows the ORPHAN flag on the row"; else fail "--table shows the ORPHAN flag on the row" ""; fi
 
 if [ -n "${OWNERSHIP_SAMPLE:-}" ]; then printf '%s\n' "$TABLE" > "$OWNERSHIP_SAMPLE"; fi
 echo "passed=$PASS failed=$FAIL"

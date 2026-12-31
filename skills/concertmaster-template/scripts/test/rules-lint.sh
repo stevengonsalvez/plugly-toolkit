@@ -40,9 +40,9 @@ cat > "$ROOT/rules.md" <<'MD'
 1. **Not read.** No provenance, but in another section.
 MD
 OUT="$("$L" "$ROOT/rules.md")"; RC=$?
-check "the warnings list each lacking rule by number with what it lacks" '[ "$(printf "%s\n" "$OUT" | grep -c "^rule ")" = 4 ] && printf "%s" "$OUT" | grep -qx "rule 2: missing who, when, link" && printf "%s" "$OUT" | grep -qx "rule 3: missing link" && printf "%s" "$OUT" | grep -qx "rule 4: missing when" && printf "%s" "$OUT" | grep -qx "rule 5: missing who, when"'
-check "complete rules (a block form and the same-line form) are not listed" '! printf "%s" "$OUT" | grep -q "^rule 1:\|^rule 6:"'
-check "the count line says 4 of 6 and only the named section was read" 'printf "%s" "$OUT" | grep -qx "rules-lint: 4 of 6 rules lack provenance (who, when, link)"'
+check "the warnings list each lacking rule by number with what it lacks" '[ "$(printf "%s\n" "$OUT" | grep -c "^rule ")" = 4 ] && grep -qx "rule 2: missing who, when, link" <<<"$OUT" && grep -qx "rule 3: missing link" <<<"$OUT" && grep -qx "rule 4: missing when" <<<"$OUT" && grep -qx "rule 5: missing who, when" <<<"$OUT"'
+check "complete rules (a block form and the same-line form) are not listed" '! grep -q "^rule 1:\|^rule 6:" <<<"$OUT"'
+check "the count line says 4 of 6 and only the named section was read" 'grep -qx "rules-lint: 4 of 6 rules lack provenance (who, when, link)" <<<"$OUT"'
 check "it warns and exits 0 by default" '[ "$RC" = 0 ]'
 "$L" --strict "$ROOT/rules.md" >/dev/null; check "--strict exits 1 with warnings" '[ "$?" = 1 ]'
 check "--section reads another section" '"$L" --section "Other section" "$ROOT/rules.md" | grep -qx "rules-lint: 1 of 1 rules lack provenance (who, when, link)"'
@@ -77,17 +77,17 @@ cat > "$ROOT/strict.md" <<'MD'
 13. **January the first.** Text. Provenance: who: owner; when: 2026-01-01; link: #1
 MD
 OUT="$("$L" "$ROOT/strict.md")"
-check "provenance fields scattered across lines fail (rules 1 and 2)" 'printf "%s" "$OUT" | grep -qx "rule 1: missing when, link" && printf "%s" "$OUT" | grep -qx "rule 2: missing when, link"'
-check "an empty who (glued to when:, or before a semicolon) is not a who" 'printf "%s" "$OUT" | grep -qx "rule 3: missing who" && printf "%s" "$OUT" | grep -qx "rule 4: missing who"'
-check "months 13 to 19 and days 00 or beyond 31 are not dates" 'for r in 5 6 7 8 9; do printf "%s" "$OUT" | grep -qx "rule $r: missing when" || exit 1; done'
-check "a link that is only another field label is empty" 'printf "%s" "$OUT" | grep -qx "rule 10: missing link"'
-check "two Provenance lines pass when one is complete; edge dates 12-31 and 01-01 pass" '! printf "%s" "$OUT" | grep -q "^rule 11:\|^rule 12:\|^rule 13:" && printf "%s" "$OUT" | grep -qx "rules-lint: 10 of 13 rules lack provenance (who, when, link)"'
+check "provenance fields scattered across lines fail (rules 1 and 2)" 'grep -qx "rule 1: missing when, link" <<<"$OUT" && grep -qx "rule 2: missing when, link" <<<"$OUT"'
+check "an empty who (glued to when:, or before a semicolon) is not a who" 'grep -qx "rule 3: missing who" <<<"$OUT" && grep -qx "rule 4: missing who" <<<"$OUT"'
+check "months 13 to 19 and days 00 or beyond 31 are not dates" 'for r in 5 6 7 8 9; do grep -qx "rule $r: missing when" <<<"$OUT" || exit 1; done'
+check "a link that is only another field label is empty" 'grep -qx "rule 10: missing link" <<<"$OUT"'
+check "two Provenance lines pass when one is complete; edge dates 12-31 and 01-01 pass" '! grep -q "^rule 11:\|^rule 12:\|^rule 13:" <<<"$OUT" && grep -qx "rules-lint: 10 of 13 rules lack provenance (who, when, link)" <<<"$OUT"'
 "$L" --strict "$ROOT/clean.md" >/dev/null; check "a clean file passes --strict" '[ "$?" = 0 ]'
 "$L" "$ROOT/missing.md" >/dev/null 2>&1; check "an unreadable file exits 2" '[ "$?" = 2 ]'
 printf '## Something else\n\n1. text\n' > "$ROOT/nosec.md"
 "$L" "$ROOT/nosec.md" >/dev/null 2>&1; check "a file with no rules in the section exits 2" '[ "$?" = 2 ]'
 "$L" --frobnicate >/dev/null 2>&1; check "an unknown flag exits 2" '[ "$?" = 2 ]'
-check "the real SKILL.md has a Hard rules section that is read" 'O="$("$L")"; RC=$?; [ "$RC" = 0 ] && printf "%s" "$O" | grep -Eq "^rules-lint: [0-9]+ of [0-9]+ rules lack"'
+check "the real SKILL.md has a Hard rules section that is read" 'O="$("$L")"; RC=$?; [ "$RC" = 0 ] && grep -Eq "^rules-lint: [0-9]+ of [0-9]+ rules lack" <<<"$O"'
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

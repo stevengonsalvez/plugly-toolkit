@@ -96,17 +96,21 @@ case "$1 $2" in
   # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
   # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
   # STUB_HOSTS2=1: a second environment host, remote-2 (id e2); its worktree list is STUB_XSTORE_PS2, unreadable with STUB_XSTORE_READ_FAIL2=1
-  "host list") if [ "${STUB_HOSTS2:-0}" = 1 ]; then echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"},{"kind":"environment","id":"e2","name":"remote-2"}]}}'
-    else echo '{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}]}}'; fi ;;
+  "host list") [ -n "${STUB_HL_BODY_SET:-}" ] && { printf '%b' "${STUB_HL_BODY:-}"; exit 0; }
+    R1="${STUB_R1:-remote-1}"   # STUB_R1: the name of the first environment host (a hostile name in a test)
+    if [ "${STUB_HOSTS2:-0}" = 1 ]; then jq -cn --arg r "$R1" '{ok:true,result:{hosts:[{kind:"local",id:"local",name:"this machine"},{kind:"environment",id:"e1",name:$r},{kind:"environment",id:"e2",name:"remote-2"}]}}'
+    else jq -cn --arg r "$R1" '{ok:true,result:{hosts:[{kind:"local",id:"local",name:"this machine"},{kind:"environment",id:"e1",name:$r}]}}'; fi ;;
   "worktree show") printf 'show %s\n' "$*" >> "${STUB_SHOW_LOG:-/dev/null}"
     [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
     # STUB_XSTORE_UNRELATED=1: the remote worktree has no cross-store parent at all
     [ "${STUB_XSTORE_UNRELATED:-0}" = 1 ] && { echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":null}}}'; exit 0; }
     jq -cn --arg i "${STUB_XSTORE:-}" '{ok:true,result:{worktree:{parentWorktreeId:null,crossStoreLineage:{parent:{installationId:"inst-local",instanceId:$i}}}}}' ;;
   "worktree ps") [ "${STUB_PLUGLY_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
+    # STUB_PS_BODY_SET=1: print STUB_PS_BODY as it is (empty, not JSON, two documents, a malformed flag), exit 0
+    [ -n "${STUB_PS_BODY_SET:-}" ] && { printf '%b' "${STUB_PS_BODY:-}"; exit 0; }
     case " $* " in *" --environment remote-2 "*) [ "${STUB_XSTORE_READ_FAIL2:-0}" = 1 ] && exit 1
       printf '{"result":%s}\n' "${STUB_XSTORE_PS2:-{\"worktrees\":[]\}}"; exit 0 ;; esac
-    case " $* " in *" --environment remote-1 "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
+    case " $* " in *" --environment ${STUB_R1:-remote-1} "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
       [ "${STUB_XSTORE_READ_FAIL:-0}" = 1 ] && exit 1
       # STUB_XSTORE_PS: the whole result object of the remote list (a truncated or host-omitting reply)
       # STUB_XSTORE_PSFILE: the same, from a file (a reply too big for an environment variable)
@@ -117,7 +121,8 @@ case "$1 $2" in
     '{result:{installationId:"inst-local",worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0} + (if $x != "" then {worktreeInstanceId:$x} else {} end)]}}' ;;
   # STUB_TERM_FILE present = one live claude terminal; close removes it
   # unless STUB_TERM_STICKY=1. Closes are logged to STUB_BD_LOG for ordering.
-  "terminal list") if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
+  "terminal list") [ -n "${STUB_TERM_BODY_SET:-}" ] && { printf '%b' "${STUB_TERM_BODY:-}"; exit 0; }
+    if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
       echo '{"result":{"terminals":[{"handle":"term_a","agentIdentity":"claude"}]}}'
     else echo '{"result":{"terminals":[]}}'; fi ;;
   "terminal close") printf 'plugly|terminal close %s\n' "$4" >> "${STUB_BD_LOG:-/dev/null}"
@@ -223,6 +228,19 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "an unrelated remote worktree 
 # a partial remote list never clears the gate, even with no rows
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"truncated":true}' run "remote list truncated, no rows: refused (state unknown)" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"totalCount":3}' run "remote list shorter than its totalCount: refused" 3 'could not read every other host' "$W1"
+# a flag or count of the wrong type is a malformed list, never a clear one (a string is not false, and not a count)
+for tr in '"true"' '"false"' 1 0 null '[]'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"truncated\":$tr}" run "remote list with truncated $tr (not a boolean): refused" 3 'could not read every other host' "$W1"
+done
+for tc in '"3"' '"0"' true null '[]'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"totalCount\":$tc}" run "remote list with totalCount $tc (not a number): refused" 3 'could not read every other host' "$W1"
+done
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"truncated":false,"totalCount":0}' run "remote list with a false flag and a zero count: clear" 0 'no cross-store children' "$W1"
+# the host list is read whole too: a cut-off one leaves hosts unread, so the scan cannot call itself clear
+for extra in '"truncated":true' '"totalCount":9'; do
+  STUB_HL_BODY_SET=1 STUB_HL_BODY='{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}],'"$extra"'}}' \
+    STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"truncated":false,"totalCount":0}' run "host list with $extra: refused (state unknown)" 3 'could not read every other host' "$W1"
+done
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":["e2"]}}' run "remote list omits a host: refused" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' STUB_XSTORE_UNRELATED=1 run "remote list complete and empty: clear" 0 'no cross-store children' "$W1"
 # a remote lists the control planes it paired with as runtime:<env id>. One passes only when it is the env id of a host this
@@ -248,6 +266,23 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"h
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:E1"]}}' run "runtime id of a listed host in another case: clear" 0 'no cross-store children' "$W1"
 { cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1]\n'; } > "$ROOT/config-ign.yaml"
 CM_CONFIG="$ROOT/config-ign.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "omitted runtime id named in health.ignore_hosts: clear" 0 'no cross-store children' "$W1"
+# the clear line says how many servers were left out through health.ignore_hosts (#384); none left out adds nothing
+{ cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, ENV-gone-2]\n'; } > "$ROOT/config-ign2.yaml"
+CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1","runtime:env-gone-2","runtime:env-gone-1"]}}' run "two ignored servers left out: count printed" 0 'no cross-store children; 2 server ids a remote list left out and health.ignore_hosts names' "$W1"
+CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "one ignored server left out: singular" 0 'no cross-store children; 1 server id a remote list left out and health.ignore_hosts names' "$W1"
+out="$(CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":[]}}' STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"
+if grep -q 'left out and health.ignore_hosts names' <<<"$out"; then FAIL=$((FAIL + 1)); printf 'FAIL %-58s\n%s\n' "nothing left out: no count line" "$out"; else PASS=$((PASS + 1)); printf 'PASS %-58s\n' "nothing left out: no count line"; fi
+# ids are counted in the forms the runtime: check accepts: URI-encoded and any case, each distinct entry once
+{ cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, "env/x"]\n'; } > "$ROOT/config-ign3.yaml"
+CM_CONFIG="$ROOT/config-ign3.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env%2Fx","runtime:ENV%2fX","runtime:env-gone-1"]}}' run "encoded and upper-case forms of one id: counted once" 0 'no cross-store children; 2 server ids a remote list left out and health.ignore_hosts names' "$W1"
+# one omitted id that two entries match (raw and encoded form of the same id both in the config) is counted once
+{ cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, "env/x", "env%%2Fx"]\n'; } > "$ROOT/config-ign4.yaml"
+CM_CONFIG="$ROOT/config-ign4.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env%2Fx"]}}' run "one id matching two entries: counted once" 0 'no cross-store children; 1 server id a remote list left out and health.ignore_hosts names' "$W1"
+# a child whose environment is named like the count marker still refuses and is named (the marker is matched whole)
+STUB_R1='#left-out 3' STUB_XSTORE=inst-wt-1 run "a child on an environment named like the count marker: refused" 3 'has cross-store child worktrees' "$W1"
+STUB_R1='#left-out staging' STUB_XSTORE=inst-wt-1 run "a child on an environment named '#left-out staging': names the child" 3 'xchild' "$W1"
+# a child and an ignored server together: the child still refuses and is named
+CM_CONFIG="$ROOT/config-ign2.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[{"worktreeId":"r2::/r1/xchild","parentWorktreeId":null,"isMainWorktree":false,"crossStoreParent":{"parent":{"instanceId":"inst-wt-1","installationId":"inst-local"}}}],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-gone-1"]}}' run "a child and an ignored server together: refused, child named" 3 'xchild' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":"runtime:x"}' run "hostScope a string: refused" 3 'could not read every other host' "$W1"
 # cross-store children from the worktree ps rows (#372): crossStoreParent.parent carries the parent's instance and installation id,
 # so no worktree show per row; a host whose rows never carry the field falls back to show, with its own limit text
@@ -334,6 +369,8 @@ if [ "$RC6" = 3 ] && grep -q 'could not read every other host' <<<"$OUT6"; then 
 cat > "$ROOT/xs-harness.sh" <<HARNESS
 set -uo pipefail
 . "$HERE/../lib.sh"
+. "$HERE/../fleet-read.sh"
+$(grep '^CENSUS_JQ=' "$TD")
 PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
 $(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
 printf() { local me=\$BASHPID; case "\$(readlink /proc/\$me/fd/1 2>/dev/null)" in *.kids) return 1 ;; esac; builtin printf "\$@"; }
@@ -348,12 +385,24 @@ for KIND in kids cand; do
   cat > "$ROOT/xs-harness-$KIND.sh" <<HARNESS
 set -uo pipefail
 . "$HERE/../lib.sh"
+. "$HERE/../fleet-read.sh"
+$(grep '^CENSUS_JQ=' "$TD")
 PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
 $(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
 cat() { case "\$1" in *.$KIND) return 1 ;; esac; command cat "\$@"; }
 xstore_children inst-wt-1 inst-local; echo "rc=\$?"
 HARNESS
 done
+# controls: the same harnesses without the injected fault must not return rc=2 (an unbound variable would), so the rc=2 below is the fault's
+sed '/^printf() /d' "$ROOT/xs-harness.sh" > "$ROOT/xs-harness-ctl.sh"
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-ctl.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=0" ]; then PASS=$((PASS + 1)); echo "PASS control: the harness without the fault reads the lists (rc=0, not the rc=2 of an unbound variable)"; else FAIL=$((FAIL + 1)); echo "FAIL control harness: $XRES (want rc=0)"; fi
+sed '/^cat() /d' "$ROOT/xs-harness-kids.sh" > "$ROOT/xs-harness-kids-ctl.sh"
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-kids-ctl.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=0" ]; then PASS=$((PASS + 1)); echo "PASS control: the kids harness without the fault reads the lists (rc=0)"; else FAIL=$((FAIL + 1)); echo "FAIL control kids harness: $XRES (want rc=0)"; fi
+sed '/^cat() /d' "$ROOT/xs-harness-cand.sh" > "$ROOT/xs-harness-cand-ctl.sh"
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand-ctl.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=0" ]; then PASS=$((PASS + 1)); echo "PASS control: the candidates harness without the fault is clear (rc=0)"; else FAIL=$((FAIL + 1)); echo "FAIL control candidates harness: $XRES (want rc=0)"; fi
 XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-kids.sh" 2>/dev/null | tail -1)"
 if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the kids file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the kids file that fails: $XRES (want rc=2)"; fi
 XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand.sh" 2>/dev/null | tail -1)"
@@ -532,7 +581,7 @@ if [ "$(cat "$ROOT/bd.log")" = "/|-C $W9 --readonly --sandbox list --all --limit
 else
   FAIL=$((FAIL + 1)); echo "FAIL bd invocation: $(cat "$ROOT/bd.log")"
 fi
-if ! git -C "$W9" status --porcelain --ignored -- .beads | grep -v '^!! .beads/redirect$' | grep -q .; then
+if ! grep -q . <<<"$(git -C "$W9" status --porcelain --ignored -- .beads | grep -v '^!! .beads/redirect$')"; then
   PASS=$((PASS + 1)); echo "PASS dry run left the worktree .beads untouched"
 else
   FAIL=$((FAIL + 1)); echo "FAIL dry run changed $W9/.beads"
@@ -690,6 +739,16 @@ fi
 SALV16="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-m-*/.beads/embeddeddolt' 2>/dev/null | head -n 1)"
 exists "agent terminal case: store salvaged" "${SALV16:-$ROOT/none}" yes
 bdrt "$W17"; one "$W17" '"standing":false'
+# the terminal list is read whole too: a flag or count of the wrong type, an empty body, garbage and two documents never read as "none open"
+for body in '{"result":{"terminals":["term_a"]}}' '{"result":{"terminals":[{"handle":""}]}}' '{"result":{"terminals":[{"agentIdentity":"claude"}]}}' '{"ok":false,"result":{"terminals":[]}}' '{"result":{"terminals":[],"truncated":true}}' '{"result":{"terminals":[],"truncated":"true"}}' '{"result":{"terminals":[],"totalCount":"2"}}' '' 'not json' '{"result":{"terminals":[]}}\n{"result":{"terminals":[]}}'; do
+  STUB_TERM_BODY_SET=1 STUB_TERM_BODY="$body" run "terminal list body [$body]: refused, state unknown" 3 'could not list terminals' "$W1"
+done
+# a worktree with no Plugly row is "no comment" only when the census was one whole document (site: parent-of-children check)
+for body in '' 'not json' '{"result":{"worktrees":[]}}\n{"result":{"worktrees":[]}}' '{"result":{"worktrees":[],"truncated":"true"}}' '{"result":{"worktrees":[],"totalCount":"3"}}' '{"result":{"worktrees":[],"truncated":null}}'; do
+  STUB_PS_BODY_SET=1 STUB_PS_BODY="$body" run "no row, census body [$body]: refused, children unknown" 3 'Plugly census incomplete' "$W17"
+done
+OUT="$(STUB_PS_BODY_SET=1 STUB_PS_BODY='{"result":{"worktrees":[],"truncated":false,"totalCount":0}}' STUB_PATH="$W17" "$TD" local "$W17" 2>&1)"
+if ! grep -q 'Plugly census incomplete' <<<"$OUT"; then PASS=$((PASS + 1)); echo "PASS no row, whole census: not refused for the census"; else FAIL=$((FAIL + 1)); echo "FAIL no row, whole census refused for the census"; fi
 STUB_PLUGLY_NONE=1 run "git-only, store kept: --apply --salvage removes it" 0 'removed untracked bd runtime files' "$W17" --apply --salvage
 exists "git-only salvaged: worktree gone" "$W17" no
 SALV="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-n-*/.beads/embeddeddolt/beads/.dolt/config.json' 2>/dev/null | head -n 1)"
@@ -713,7 +772,7 @@ if [ "$AS_ROOT" = 0 ]; then
   chmod 555 "$W19/.beads/backup"; sleep 1
   STUB_PLUGLY_NONE=1 run "partial bd runtime delete: stops, salvage kept" 4 '' "$W19" --apply --salvage
   sleep 1; OUT19="$(STUB_PATH="$W19" STUB_PLUGLY_NONE=1 "$TD" local "$W19" --apply --salvage 2>&1)"
-  if printf '%s' "$OUT19" | grep -q 'only partly removed (still present: .*\.beads/backup.*salvage kept at'; then
+  if grep -q 'only partly removed (still present: .*\.beads/backup.*salvage kept at' <<<"$OUT19"; then
     PASS=$((PASS + 1)); echo "PASS partial delete names what is left and the salvage"
   else
     FAIL=$((FAIL + 1)); echo "FAIL partial delete message: $OUT19"
@@ -904,7 +963,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV" \
 # The one sanctioned exception is the copy-read the --beads-unreadable-ok cases make: a migrate and a list
 # on a COPY under $CM_HOME/tmp/beads-copy.* (never the worktree).
 LIVE_LOG="$(grep -v '/tmp/beads-copy\.' "$ROOT/bd-schema.log" || true)"
-if [ -n "$LIVE_LOG" ] && ! printf '%s\n' "$LIVE_LOG" | grep -v -e '--readonly --sandbox' | grep -q .; then
+if [ -n "$LIVE_LOG" ] && ! grep -q . <<<"$(printf '%s\n' "$LIVE_LOG" | grep -v -e '--readonly --sandbox')"; then
   PASS=$((PASS + 1)); echo "PASS live-store bd calls only ran with --readonly --sandbox (no migrate, no write)"
 else
   FAIL=$((FAIL + 1)); echo "FAIL live-store bd invocations not all read-only: $LIVE_LOG"
@@ -915,13 +974,13 @@ if printf '%s\n' "$LIVE_LOG" | sed -e 's/^[^|]*|//' -e 's/-C [^ ]* //' | grep -q
 else
   PASS=$((PASS + 1)); echo "PASS no bd write-ish verb was run on the live store"
 fi
-if ! grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -v -F -e "-C $(cd "$CM_HOME" && pwd -P)/tmp/beads-copy." | grep -q .; then
+if ! grep -q . <<<"$(grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -v -F -e "-C $(cd "$CM_HOME" && pwd -P)/tmp/beads-copy.")"; then
   PASS=$((PASS + 1)); echo "PASS every copy-read bd call targets -C \$CM_HOME/tmp/beads-copy.*"
 else
   FAIL=$((FAIL + 1)); echo "FAIL a copy-read bd call is not aimed at the copy: $(grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log")"
 fi
 # bd hides gates, infra beads, wisps and templates unless asked: the copy list must ask for all four
-if grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -F -e ' list ' | grep -q .; then
+if grep -q . <<<"$(grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -F -e ' list ')"; then
   if grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -F -e ' list ' | awk '!(/--include-gates/ && /--include-infra/ && /--include-ephemeral/ && /--include-templates/) {bad=1} END {exit bad}'; then
     PASS=$((PASS + 1)); echo "PASS every copy list asks for gates, infra beads, wisps and templates"
   else
@@ -1187,7 +1246,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR='Error: cannot reach the schema registry: connecti
 CM_BD_CMD=bd-stub STUB_BD_FAIL=1 \
   run "a bd failure with no Error line is not excused"     3 'bd:failed' "$W27"
 # The live store is never migrated or written: only calls aimed at a copy under $CM_HOME/tmp/beads-copy.* may.
-if ! grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG" | grep -qE ' (migrate|init|create|update|close|sync|import|export|dolt)( |$)'; then echo "PASS bd was never asked to migrate or write the live store"; PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL a bd write/migrate command ran on the live store"; fi
+if ! grep -qE ' (migrate|init|create|update|close|sync|import|export|dolt)( |$)' <<<"$(grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG")"; then echo "PASS bd was never asked to migrate or write the live store"; PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL a bd write/migrate command ran on the live store"; fi
 
 # the ssh TARGET (lib.sh cm_ssh_target): a stub ssh records it. CM_SSH_TARGET, else the ledger's hosts.<h>.sshTarget, else a
 # ledger hostname that is an address, else the host name; a dotless hostname is the identity (hostname -s), not a target
@@ -1258,7 +1317,7 @@ if [ -z "$(find "$CM_HOME/tmp" -maxdepth 1 -name 'beads-copy.*' 2>/dev/null)" ];
 else
   FAIL=$((FAIL + 1)); echo "FAIL a copy was left behind: $(ls "$CM_HOME/tmp")"
 fi
-if grep -q ' migrate schema' "$STUB_BD_LOG" && ! grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG" | grep -qE ' (migrate|dolt)( |$)'; then
+if grep -q ' migrate schema' "$STUB_BD_LOG" && ! grep -qE ' (migrate|dolt)( |$)' <<<"$(grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG")"; then
   PASS=$((PASS + 1)); echo "PASS migrate ran on the copy and never on the live store"
 else
   FAIL=$((FAIL + 1)); echo "FAIL migrate did not run on a copy, or ran on the live store"
@@ -1328,7 +1387,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_IMPORT=1 \
 : > "$ROOT/copy-home.log"
 HOME="$ROOT/real-home" XDG_CONFIG_HOME="$ROOT/real-home/.config" CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_HOME_LOG="$ROOT/copy-home.log" \
   run "user-level bd config is out of reach: excused"       0 'lists 0 open beads' "$C7" --salvage
-if [ -s "$ROOT/copy-home.log" ] && ! grep -v -E "^HOME=.*/tmp/beads-copy\.[^/]+/home XDG_CONFIG_HOME=unset$" "$ROOT/copy-home.log" | grep -q .; then
+if [ -s "$ROOT/copy-home.log" ] && ! grep -q . <<<"$(grep -v -E "^HOME=.*/tmp/beads-copy\.[^/]+/home XDG_CONFIG_HOME=unset$" "$ROOT/copy-home.log")"; then
   PASS=$((PASS + 1)); echo "PASS the copy's bd runs with its own HOME and no XDG_CONFIG_HOME"
 else
   FAIL=$((FAIL + 1)); echo "FAIL copy bd HOME not isolated: $(cat "$ROOT/copy-home.log")"
@@ -1338,7 +1397,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_WHERE_OUTSIDE="$ROOT/elsewhere/.
 : > "$ROOT/copy-env.log"
 BEADS_DOLT_DATA_DIR="$ROOT/elsewhere" BEADS_DIR="$ROOT/elsewhere/.beads" CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_ENV_LOG="$ROOT/copy-env.log" \
   run "leaked BEADS_* env: the copy-read still excuses"     0 'lists 0 open beads' "$C7" --salvage
-if [ -s "$ROOT/copy-env.log" ] && ! grep -v -x 'BEADS_DOLT_DATA_DIR=unset BEADS_DIR=unset' "$ROOT/copy-env.log" | grep -q .; then
+if [ -s "$ROOT/copy-env.log" ] && ! grep -q . <<<"$(grep -v -x 'BEADS_DOLT_DATA_DIR=unset BEADS_DIR=unset' "$ROOT/copy-env.log")"; then
   PASS=$((PASS + 1)); echo "PASS no BEADS_* env reaches the copy's bd"
 else
   FAIL=$((FAIL + 1)); echo "FAIL BEADS_* env leaked into the copy's bd: $(cat "$ROOT/copy-env.log")"
@@ -1454,7 +1513,7 @@ STUB_COMMENT="$DGOOD" run "accepted: no operation in progress, own line"        
 STUB_COMMENT="$DGOOD" run "accepted: reported as no PR (detached) on the nopr line" 0 'nopr .*no PR (detached)' "$DT1"
 STUB_COMMENT="$DGOOD" STUB_GH=none run "no PR lookup is needed: the branch has none to find" 0 'dry-run: nothing changed' "$DT1"
 OUT="$(STUB_PATH="$DT1" STUB_COMMENT="$DGOOD" "$TD" local "$DT1" 2>&1)"
-if ! printf '%s' "$OUT" | grep -q 'MERGED'; then PASS=$((PASS + 1)); echo "PASS a merged-PR lookup never counts as the proof for a detached HEAD"; else FAIL=$((FAIL + 1)); echo "FAIL detached HEAD reported a merged PR"; echo "$OUT"; fi
+if ! grep -q 'MERGED' <<<"$OUT"; then PASS=$((PASS + 1)); echo "PASS a merged-PR lookup never counts as the proof for a detached HEAD"; else FAIL=$((FAIL + 1)); echo "FAIL detached HEAD reported a merged PR"; echo "$OUT"; fi
 # one refusal per rule, each on its own
 dtled "$DT2"
 STUB_COMMENT=$'cm:done review finished' run "no cm:retire: refused"                  3 'detach-retire .*NO cm:retire request' "$DT2"

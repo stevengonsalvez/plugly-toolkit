@@ -226,12 +226,22 @@
 #
 # Exit: 0 plan ok / done, 2 usage, 3 refused, 4 an apply step failed.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
 # shellcheck source=SCRIPTDIR/fleet-read.sh
 . "$HERE/fleet-read.sh"
+
+# CENSUS_JQ: jq definitions shared by every read of a `worktree ps` or `worktree list` answer. A census counts as whole only when its
+# rows are an array, `truncated` is absent or the boolean false, and `totalCount` is absent or a number that the rows reach. A
+# flag or count of any other type (the string "true", "3", null, 1) is a malformed answer: never whole, always cut. Callers
+# use census_ok below, never a bare jq call, so that a failed read counts as cut.
+CENSUS_JQ="$CM_LIST_JQ"'def census_whole: list_whole("worktrees"); '
+# census_ok <body>: 0 only when the body is exactly one JSON document whose .result is a whole census. An empty body, garbage,
+# two documents, or any jq failure returns 1, so every caller refuses on `! census_ok`.
+census_ok() { cm_list_ok worktrees "$1"; }
 
 # ledger_guard: the ledger at $CM_HOME/ledger.json must be this project's (cm_ledger_guard, lib.sh).
 # Asked before EVERY ledger read below, once (memoised); a foreign ledger is never read: the
@@ -513,7 +523,7 @@ xstore_scan() {
   case "$max" in ''|*[!0-9]*) return 2 ;; esac
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
-  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
+  cm_list_ok hosts "$hl" || return 2
   # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
   # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
   rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
@@ -539,14 +549,16 @@ xstore_scan() {
     # exactly one JSON document: two (or none) leave the rows ambiguous
     printf '%s' "$ps" | jq -s -e 'length == 1' >/dev/null 2>&1 || return 2
     # a partial list must never clear the gate: no rows, a truncated list or an omitted non-runtime host leaves a child unseen
-    printf '%s' "$ps" | jq -e --argjson ok "$rtok" '
-      (.result.worktrees | type == "array") and (.result.truncated != true)
-      and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
+    printf '%s' "$ps" | jq -e --argjson ok "$rtok" "$CENSUS_JQ"'
+      (.result | census_whole)
       and (if (.result | has("hostScope")) then
              (.result.hostScope | type == "object" and (if has("omittedHostIds")
                then (.omittedHostIds | type == "array" and all(type == "string" and test("\\Aruntime:[A-Za-z0-9._~%-]+\\z") and ((ltrimstr("runtime:") | ascii_downcase) as $e | $ok | index($e)) != null))
                else true end))
            else true end)' >/dev/null 2>&1 || return 2
+    # the server ids this host's list left out that health.ignore_hosts names, one line per id (the entry, lower case), matched in the
+    # same forms as rtok: any case, raw or URI-encoded, the first matching entry only. The caller counts the distinct ones when the scan is clear.
+    printf '%s' "$ps" | jq -r --argjson ign "$ign" '($ign | map(strings | ascii_downcase | {k: ., f: [., (@uri | ascii_downcase)]})) as $g | (.result.hostScope.omittedHostIds // [])[] | strings | ltrimstr("runtime:") | ascii_downcase as $e | first($g[] | select(.f | index($e) != null)) | .k' >> "$d/left-out.ids" 2>/dev/null || return 2
     # positive evidence that this host's CLI has the field: at least one row carries the key (null counts)
     evid="$(printf '%s' "$ps" | jq -r '[.result.worktrees[] | has("crossStoreParent")] | any' 2>/dev/null)" || return 2
     case "$evid" in true|false) ;; *) return 2 ;; esac
@@ -603,6 +615,9 @@ xstore_scan() {
       fi
     done <<< "$cand" || return 2
   done
+  # a trailing "#left-out <n>" line (n distinct ids, only when n > 0); the caller matches it whole, ^#left-out [0-9]+$: a child line
+  # always holds a colon ("<host>:<worktree id>"), so no environment name can pass for it
+  if [ -s "$d/left-out.ids" ]; then printf '#left-out %s\n' "$(sort -u "$d/left-out.ids" | grep -c . || true)"; fi
   return 0
 }
 
@@ -915,6 +930,13 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
       check xstore "skipped (row has no instance id)"
     else
       XKIDS="$(xstore_children "$XINST" "$(printf '%s' "$PS" | jq -r '.result.installationId // empty')")"; XRC=$?
+      XLEFT=""
+      if [ "$XRC" = 0 ]; then
+        XLEFT="$(printf '%s\n' "$XKIDS" | sed -n 's/^#left-out \([0-9][0-9]*\)$/\1/p')"
+        XKIDS="$(printf '%s\n' "$XKIDS" | grep -v -E '^#left-out [0-9]+$' || true)"
+        XKIDS="$(printf '%s' "$XKIDS" | sed '/^$/d')"
+        if [ -n "$XLEFT" ]; then XLEFT="; $XLEFT server id$([ "$XLEFT" = 1 ] || printf s) a remote list left out and health.ignore_hosts names"; fi
+      fi
       if [ "$XRC" = 3 ]; then
         check xstore "UNKNOWN (over the limit: $XKIDS show calls needed, XSTORE_MAX ${XSTORE_MAX:-300})"
         refuse "the cross-store check needs $XKIDS worktree show calls (hosts whose worktree list has no crossStoreParent field), over the limit of ${XSTORE_MAX:-300}: state unknown; every host's list was read, no show call was made"
@@ -922,15 +944,16 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
         check xstore "UNKNOWN (another host could not be read)"
         refuse "could not read every other host for cross-store children: state unknown"
       elif [ -n "$XKIDS" ]; then
-        check children "cross-store child worktree(s): $(printf '%s' "$XKIDS" | tr '\n' ' ')"
+        check children "cross-store child worktree(s): $(printf '%s' "$XKIDS" | tr '\n' ' ')${XLEFT:-}"
         refuse "has cross-store child worktrees: tear those down first"
       else
-        check xstore "no cross-store children"
+        check xstore "no cross-store children${XLEFT:-}"
       fi
     fi
     # Per-terminal: an agent terminal closes only when named via --close-handle.
     TLIST="$(plugly_cmd terminal list --worktree "id:$WID" --json 2>/dev/null)" || TLIST=""
-    if [ -z "$TLIST" ] || ! printf '%s' "$TLIST" | jq -e '.result.terminals | type == "array"' >/dev/null 2>&1; then
+    if ! cm_list_ok terminals "$TLIST" \
+       || ! jq -e '(.ok != false) and (.result.terminals | all(type == "object" and (.handle | type == "string" and length > 0)))' <<<"$TLIST" >/dev/null 2>&1; then
       check terminals "UNKNOWN (terminal list failed)"
       refuse "could not list terminals: state unknown"
       HANDLES=""
@@ -1257,7 +1280,7 @@ if [ -n "$WT" ] && [ "$RETIRE_CHECK" -eq 0 ]; then
                  printf '%s\n' "$SB_GITLIST" | sed -n 's/^worktree //p'; } \
                | canon_paths 2>/dev/null | CM_WT="$WT" awk -F '\t' '$2 != "" && $2 != ENVIRON["CM_WT"] { print $2 }' | sort -u)"
   [ -n "${PS:-}" ] || SB_PARTIAL=1   # no Plugly list (the call failed): the other Plugly worktrees are unknown
-  [ -z "${PS:-}" ] || ! printf '%s' "$PS" | jq -e '(.result.truncated == true) or ((.result.totalCount // 0) > ((.result.worktrees // []) | length))' >/dev/null 2>&1 || SB_PARTIAL=1
+  census_ok "${PS:-}" || SB_PARTIAL=1
   # This worktree is a linked one, so `git worktree list` always names at least the main checkout: an empty
   # list of OTHER worktrees means a source failed (ssh timeout, git error), and "nobody else has this id" can
   # not be proved from it.
@@ -1442,7 +1465,7 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
      || ! printf '%s' "$OL" | jq -e '.result.worktrees | type == "array"' >/dev/null 2>&1; then
     check owner "UNREACHABLE: cannot read the lead's comment on $OWNER_HOST"
     refuse "owner host $OWNER_HOST unreachable or its worktree list unreadable: ownership unproven, nothing torn down"
-  elif printf '%s' "$OL" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
+  elif ! census_ok "$OL"; then
     check owner "INCOMPLETE: the worktree list on $OWNER_HOST was cut off"
     refuse "the worktree list on $OWNER_HOST was truncated: the lead and the child's name cannot be proven unique, ownership unproven"
   else
@@ -1451,7 +1474,7 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
       listed) check owner "listed in the comment of $OWNER on $OWNER_HOST"
             # The listing names a child, not a path: if two worktrees on the CHILD's host carry that name,
             # the lead has not said which it owns, so nothing is torn down (the lead host was checked above).
-            if printf '%s' "${PS:-}" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
+            if ! census_ok "${PS:-}"; then
               check owner "INCOMPLETE: the worktree census on $HOST was cut off"
               refuse "the worktree census on $HOST was truncated: the child's name cannot be proven unique there, ownership unproven"
             fi
@@ -2280,8 +2303,7 @@ if [ "$OWNER_MODE" -eq 0 ] && [ -n "$WT" ]; then
       check descendants "the worktree's comment declares children: $GK"
       refuse "the worktree's comment declares its own children ($GK): tear those down and remove their cm:child lines first"
     fi
-  elif ! printf '%s' "${PS:-}" | jq -e '(.result.worktrees | type) == "array" and .result.truncated != true
-         and ((.result.totalCount // 0) <= (.result.worktrees | length))' >/dev/null 2>&1; then
+  elif ! census_ok "${PS:-}"; then
     # No row means "no comment" only when the census was read whole.
     KIDS_SEEN=1
     check descendants "UNKNOWN (the Plugly census has no row for this worktree and is unreadable or cut off)"
@@ -2334,7 +2356,7 @@ if [ "$OWNER_MODE" -eq 1 ]; then
   elif [ -n "$WT" ]; then
     # No row is "git-only, no comment" only when the census was complete; a census cut off at the limit
     # proves nothing about this worktree, and its comment may hold an open follow-up.
-    if printf '%s' "${PS:-}" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
+    if ! census_ok "${PS:-}"; then
       check followups "UNKNOWN (the Plugly census was cut off and has no row for this worktree: comment unread)"
       gate "Plugly census truncated and this worktree's row is missing: open follow-up state unknown"
     else

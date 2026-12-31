@@ -48,58 +48,58 @@ TEAM='{"type":"Team","reviewer":{"slug":"release-team","name":"Release team"}}'
 echo "--- the answer the owner wants: a human reviews, the agent cannot approve"
 mkenv "[$OWNER]"
 OUT="$("$E")"; RC=$?
-check "exit 0 and verdict ok" '[ "$RC" = 0 ] && printf "%s" "$OUT" | grep -qx "verdict: ok"'
-check "it reports the reviewers, the human, the agent login and could approve: no" 'printf "%s" "$OUT" | grep -qx "required reviewers: yes (1): user:owner-person" && printf "%s" "$OUT" | grep -qx "human required reviewer: yes" && printf "%s" "$OUT" | grep -qx "agent token login: agent-account" && printf "%s" "$OUT" | grep -q "^agent token could approve: no "'
+check "exit 0 and verdict ok" '[ "$RC" = 0 ] && grep -qx "verdict: ok" <<<"$OUT"'
+check "it reports the reviewers, the human, the agent login and could approve: no" 'grep -qx "required reviewers: yes (1): user:owner-person" <<<"$OUT" && grep -qx "human required reviewer: yes" <<<"$OUT" && grep -qx "agent token login: agent-account" <<<"$OUT" && grep -q "^agent token could approve: no " <<<"$OUT"'
 check "a team the agent is not in (a clean 404), next to the human, is still ok" 'mkenv "[$OWNER, $TEAM]"; STUB_MEMBER=someone-else "$E" >/dev/null; [ "$?" = 0 ]'
 
 echo "--- the answer to fix: the agent could approve, or no human reviews"
 mkenv "[$OWNER, $AGENT]"
 OUT="$("$E")"; RC=$?
-check "the agent's own login is a required reviewer: exit 1, could approve yes" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "^agent token could approve: yes " && printf "%s" "$OUT" | grep -q "NOT ok: the agent.s token could approve a run"'
+check "the agent's own login is a required reviewer: exit 1, could approve yes" '[ "$RC" = 1 ] && grep -q "^agent token could approve: yes " <<<"$OUT" && grep -q "NOT ok: the agent.s token could approve a run" <<<"$OUT"'
 mkenv "[$OWNER, $TEAM]"
 OUT="$(STUB_MEMBER=agent-account "$E")"; RC=$?
-check "the agent is in a required team: exit 1, the team is named" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "member of the required team release-team"'
+check "the agent is in a required team: exit 1, the team is named" '[ "$RC" = 1 ] && grep -q "member of the required team release-team" <<<"$OUT"'
 mkenv "[$OWNER]"
 OUT="$(STUB_NO_LOGIN=1 "$E")"; RC=$?
-check "an unreadable token login is unknown and fails closed: exit 1" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -qx "agent token login: unknown" && printf "%s" "$OUT" | grep -q "could not rule out"'
+check "an unreadable token login is unknown and fails closed: exit 1" '[ "$RC" = 1 ] && grep -qx "agent token login: unknown" <<<"$OUT" && grep -q "could not rule out" <<<"$OUT"'
 mkenv "[$BOT]"
 OUT="$("$E")"; RC=$?
-check "only a bot as reviewer is not a human reviewer: exit 1" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -qx "human required reviewer: no" && printf "%s" "$OUT" | grep -q "no human is a required reviewer"'
+check "only a bot as reviewer is not a human reviewer: exit 1" '[ "$RC" = 1 ] && grep -qx "human required reviewer: no" <<<"$OUT" && grep -q "no human is a required reviewer" <<<"$OUT"'
 mkenv "[]"
 OUT="$("$E")"; RC=$?
-check "no required reviewer at all: exit 1 and it says so" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -qx "required reviewers: none" && printf "%s" "$OUT" | grep -q "no required reviewer is set"'
+check "no required reviewer at all: exit 1 and it says so" '[ "$RC" = 1 ] && grep -qx "required reviewers: none" <<<"$OUT" && grep -q "no required reviewer is set" <<<"$OUT"'
 
 echo "--- unreadable data fails closed: never ok, exit 3"
 mkenv "[$OWNER, $TEAM]"
 OUT="$(STUB_MEMBER=someone-else STUB_MEMBER_ERR='HTTP 403: Resource not accessible by integration' "$E")"; RC=$?
-check "a team membership lookup that is a 403 is unreadable: exit 3, NOT ok, names the team" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -q "^verdict: NOT ok: .*membership of team release-team could not be read" && printf "%s" "$OUT" | grep -q "^agent token could approve: unknown"'
+check "a team membership lookup that is a 403 is unreadable: exit 3, NOT ok, names the team" '[ "$RC" = 3 ] && grep -q "^verdict: NOT ok: .*membership of team release-team could not be read" <<<"$OUT" && grep -q "^agent token could approve: unknown" <<<"$OUT"'
 OUT="$(STUB_MEMBER=someone-else STUB_MEMBER_ERR='HTTP 404: Not Found' "$E")"; RC=$?
-check "the same lookup as a clean 404 is not a member: exit 0" '[ "$RC" = 0 ] && printf "%s" "$OUT" | grep -qx "verdict: ok"'
+check "the same lookup as a clean 404 is not a member: exit 0" '[ "$RC" = 0 ] && grep -qx "verdict: ok" <<<"$OUT"'
 OUT="$(STUB_MEMBER=agent-account STUB_MEMBER_ERR='HTTP 403: Forbidden' "$E")"; RC=$?
-check "a member answer still wins: exit 1, could approve yes" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "member of the required team"'
+check "a member answer still wins: exit 1, could approve yes" '[ "$RC" = 1 ] && grep -q "member of the required team" <<<"$OUT"'
 mkreq() { jq -n --argjson revs "$1" '{name: "production", protection_rules: [{type: "required_reviewers", reviewers: $revs}]}' > "$ROOT/env.json"; }
 for bad in '[{"reviewer":{"login":"owner-person"}}]' '[{"type":"User"}]' '[{"type":"User","reviewer":"owner-person"}]' '[{"type":"Robot","reviewer":{"login":"x"}}]' '[null]' '"owner-person"'; do
   mkreq "$bad"
   OUT="$("$E")"; RC=$?
-  check "malformed reviewers $bad: exit 3, unreadable, never ok" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -qx "required reviewers: unreadable" && printf "%s" "$OUT" | grep -q "^verdict: NOT ok: " && ! printf "%s" "$OUT" | grep -qx "verdict: ok"'
+  check "malformed reviewers $bad: exit 3, unreadable, never ok" '[ "$RC" = 3 ] && grep -qx "required reviewers: unreadable" <<<"$OUT" && grep -q "^verdict: NOT ok: " <<<"$OUT" && ! grep -qx "verdict: ok" <<<"$OUT"'
 done
 printf '%s' '{"name":"production","protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"login":"owner-person"}}]},"oops"]}' > "$ROOT/env.json"
 OUT="$("$E")"; RC=$?
-check "a protection_rules entry of the wrong type: exit 3, unreadable" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -qx "required reviewers: unreadable" && ! printf "%s" "$OUT" | grep -qx "verdict: ok"'
+check "a protection_rules entry of the wrong type: exit 3, unreadable" '[ "$RC" = 3 ] && grep -qx "required reviewers: unreadable" <<<"$OUT" && ! grep -qx "verdict: ok" <<<"$OUT"'
 printf '%s' '{"name":"production"}' > "$ROOT/env.json"
 OUT="$("$E")"; RC=$?
-check "no protection_rules key is not none: unreadable, NOT ok, exit 3" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -qx "required reviewers: unreadable" && ! printf "%s" "$OUT" | grep -qx "required reviewers: none" && printf "%s" "$OUT" | grep -q "^verdict: NOT ok: "'
+check "no protection_rules key is not none: unreadable, NOT ok, exit 3" '[ "$RC" = 3 ] && grep -qx "required reviewers: unreadable" <<<"$OUT" && ! grep -qx "required reviewers: none" <<<"$OUT" && grep -q "^verdict: NOT ok: " <<<"$OUT"'
 printf '%s' '{"name":"production","protection_rules":"none"}' > "$ROOT/env.json"
 OUT="$("$E")"; RC=$?
-check "protection_rules a string is unreadable too: exit 3" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -qx "required reviewers: unreadable"'
+check "protection_rules a string is unreadable too: exit 3" '[ "$RC" = 3 ] && grep -qx "required reviewers: unreadable" <<<"$OUT"'
 printf '%s' '{"name":"production","protection_rules":[{"type":"wait_timer","wait_timer":0}]}' > "$ROOT/env.json"
 OUT="$("$E")"; RC=$?
-check "a protection_rules list with no required_reviewers rule is still none: exit 1" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -qx "required reviewers: none"'
+check "a protection_rules list with no required_reviewers rule is still none: exit 1" '[ "$RC" = 1 ] && grep -qx "required reviewers: none" <<<"$OUT"'
 
 echo "--- unreadable environment, usage, read only"
 rm -f "$ROOT/env.json"
 OUT="$("$E")"; RC=$?
-check "an environment that cannot be read: exit 3, nothing assumed" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -q "could not be read"'
+check "an environment that cannot be read: exit 3, nothing assumed" '[ "$RC" = 3 ] && grep -q "could not be read" <<<"$OUT"'
 "$E" --env 'bad;env' >/dev/null 2>&1; A=$?; "$E" --repo 'a/b' >/dev/null 2>&1; B=$?; "$E" --frobnicate >/dev/null 2>&1; C=$?
 check "a bad environment name, a bad repo and an unknown flag exit 2" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ]'
 mkenv "[$OWNER, $TEAM]"

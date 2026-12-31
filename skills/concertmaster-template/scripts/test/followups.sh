@@ -114,7 +114,7 @@ check "a parent cycle is refused"                        '[.workers[] | select(.
 seed
 OUT="$(census "lead-a:cm:child no-such-worktree" | "$FU" reconcile 2>&1)"
 check "cm:child naming no ledger worker sets nothing"    '[.workers[] | select(.parent != null)] | length == 0'
-if printf '%s\n' "$OUT" | grep -q 'followups: unmatched-child w-lead no-such-worktree'; then ok "and is reported as unmatched-child"; else bad "no unmatched-child line" "$OUT"; fi
+if grep -q 'followups: unmatched-child w-lead no-such-worktree' <<<"$OUT"; then ok "and is reported as unmatched-child"; else bad "no unmatched-child line" "$OUT"; fi
 
 echo "== reassign: another live worker posts the same id"
 seed
@@ -199,9 +199,9 @@ cm:child
 cm:followup ok-id owner=lane-a fine" "nobody:cm:followup lost-one owner=x t
 cm:child kid" | "$FU" reconcile 2>&1)"
 for want in 'followups: malformed w-lead cm:followup Bad_Id owner=x t' 'followups: malformed w-lead cm:followup noowner some text' 'followups: malformed w-lead cm:followup-done' 'followups: malformed w-lead cm:child$' 'followups: unmatched local:/w/nobody lost-one,child:kid'; do
-  if printf '%s\n' "$OUT" | grep -q -- "$want"; then ok "reconcile prints: ${want:0:50}"; else bad "missing line: $want" "$OUT"; fi
+  if grep -q -- "$want" <<<"$OUT"; then ok "reconcile prints: ${want:0:50}"; else bad "missing line: $want" "$OUT"; fi
 done
-if printf '%s\n' "$OUT" | grep -q 'ok-id\|malformed w-lead cm:followup ok-id'; then bad "a good line was reported" "$OUT"; else ok "a good line is not reported"; fi
+if grep -q 'ok-id\|malformed w-lead cm:followup ok-id' <<<"$OUT"; then bad "a good line was reported" "$OUT"; else ok "a good line is not reported"; fi
 OUT="$(census "lead-a:cm:running
 - cm:followup prefixed owner=owner t
 cm:Followup upper owner=owner t" | "$FU" reconcile 2>&1)"
@@ -226,7 +226,7 @@ rec "lead-a:cm:running
 cm:child child-a" "lead-b:cm:child child-a"
 check "two cm:child claimants: nothing set"              '.workers["w-iso"].parent == null'
 OUT="$(census "lead-a:cm:child child-a" "lead-b:cm:child child-a" | "$FU" reconcile 2>&1)"
-if printf '%s\n' "$OUT" | grep -q 'parent-conflict w-iso w-lead,w-other'; then ok "conflict is printed"; else bad "no conflict line" "$OUT"; fi
+if grep -q 'parent-conflict w-iso w-lead,w-other' <<<"$OUT"; then ok "conflict is printed"; else bad "no conflict line" "$OUT"; fi
 printf '{"worktrees":[{"host":"local","path":"/w/lead-a","worktreeId":"r::lead","parentWorktreeId":"r::iso","comment":"cm:running"},{"host":"local","path":"/w/child-a","worktreeId":"r::iso","parentWorktreeId":"r::lead","comment":"cm:running"}]}' > "$ROOT/dc.json"
 seed; jq '.workers["w-lead"].worktreeId = "r::lead" | .workers["w-iso"].worktreeId = "r::iso"' "$L" > "$ROOT/p.json" && mv "$ROOT/p.json" "$L"
 "$FU" reconcile --discover "$ROOT/dc.json" >/dev/null 2>&1
@@ -235,7 +235,7 @@ seed
 rec "lead-a:cm:running
 cm:followup a1 owner=lane-a one" "lead-b:cm:followup b1 owner=lane-b two"
 OUT="$("$FU" open --lane lane-a)"
-if printf '%s\n' "$OUT" | grep -q '^a1	w-lead	lane-a	lane-a	' && ! printf '%s\n' "$OUT" | grep -q 'b1'; then ok "open --lane filters to the lane"; else bad "open --lane" "$OUT"; fi
+if grep -q '^a1	w-lead	lane-a	lane-a	' <<<"$OUT" && ! grep -q 'b1' <<<"$OUT"; then ok "open --lane filters to the lane"; else bad "open --lane" "$OUT"; fi
 if [ "$("$FU" open | wc -l | tr -d ' ')" = 2 ]; then ok "open lists every lane"; else bad "open without --lane"; fi
 
 echo "== comment-open"
@@ -253,7 +253,7 @@ cm:followup v owner=ops first
 cm:followup-done v"
 OUT="$(census "lead-a:cm:running
 cm:followup v owner=ops second pass, new item" | "$FU" reconcile 2>&1)"
-if printf '%s\n' "$OUT" | grep -q 'followups: reused-id w-lead v'; then ok "a closed id posted with new text is reported as reused-id"; else bad "no reused-id line" "$OUT"; fi
+if grep -q 'followups: reused-id w-lead v' <<<"$OUT"; then ok "a closed id posted with new text is reported as reused-id"; else bad "no reused-id line" "$OUT"; fi
 check "and the closed row is not reopened" '.followUps[0].state == "done"'
 OUT="$(census "lead-a:cm:running
 cm:follow-up x owner=owner t
@@ -318,9 +318,9 @@ check "close answers the owner ask"                     '.asks[] | select(.id ==
 
 echo "== digest --full lists open follow-ups"
 OUT="$(CM_DIGEST_GH_TIMEOUT=1 "$HERE/../digest.sh" --full --ledger "$L" 2>/dev/null)"
-if printf '%s' "$OUT" | grep -q 'Open follow-ups (1)' && printf '%s' "$OUT" | grep -q 'lane-a/a-one'; then ok "--full has the section"; else bad "--full lacks the section" "$OUT"; fi
+if grep -q 'Open follow-ups (1)' <<<"$OUT" && grep -q 'lane-a/a-one' <<<"$OUT"; then ok "--full has the section"; else bad "--full lacks the section" "$OUT"; fi
 OUT="$(CM_DIGEST_GH_TIMEOUT=1 "$HERE/../digest.sh" --ledger "$L" 2>/dev/null)"
-if ! printf '%s' "$OUT" | grep -q 'follow-up'; then ok "the group digest omits follow-ups"; else bad "group digest shows follow-ups" "$OUT"; fi
+if ! grep -q 'follow-up' <<<"$OUT"; then ok "the group digest omits follow-ups"; else bad "group digest shows follow-ups" "$OUT"; fi
 
 echo "== bad input"
 seed
@@ -405,7 +405,7 @@ cp "$L" "$ROOT/keep.json"
 for w in 'path: false' 'path: 7' 'path: ["/w/nowhere"]' 'host: false' 'host: {}' 'worktreeId: 7'; do
   jq --argjson x "$(jq -cn "{state: \"running\", lane: \"ops-sweeper\", host: \"local\", path: \"/w/ops-wild\"} + {$w}")" '.workers["w-wild"] = $x' "$ROOT/keep.json" > "$L"
   out="$("$FU" for-worktree /w/nowhere 2>&1)"; rc=$?
-  if [ "$rc" = 1 ] && printf '%s' "$out" | grep -q 'w-wild'; then ok "typed boundary: for-worktree with a live row ($w) is exit 1 and names the row, not 3 (untracked)"; else bad "typed boundary for-worktree ($w)" "rc=$rc $out"; fi
+  if [ "$rc" = 1 ] && grep -q 'w-wild' <<<"$out"; then ok "typed boundary: for-worktree with a live row ($w) is exit 1 and names the row, not 3 (untracked)"; else bad "typed boundary for-worktree ($w)" "rc=$rc $out"; fi
   "$FU" for-worktree /w/ops-p >/dev/null 2>&1; rc=$?
   [ "$rc" = 1 ] && ok "typed boundary: for-worktree on a tracked worktree is held too while a row ($w) cannot be read" || bad "typed boundary for-worktree tracked ($w)" "rc=$rc"
 done
@@ -413,7 +413,7 @@ jq '.workers["w-wild"] = {state: "gone", lane: "ops-sweeper", host: "local", pat
 "$FU" for-worktree /w/nowhere >/dev/null 2>&1; rc=$?
 [ "$rc" = 3 ] && ok "typed boundary control: a DEAD row with a path that is not text does not hold the answer (untracked, exit 3)" || bad "typed boundary dead wild row" "rc=$rc"
 out="$("$FU" for-worktree /w/ops-p 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && ! printf '%s' "$out" | grep -qi 'error'; then ok "typed boundary control: a dead odd row does not break the walk for a tracked worktree (no jq error)"; else bad "typed boundary dead wild row, tracked" "rc=$rc $out"; fi
+if [ "$rc" = 0 ] && ! grep -qi 'error' <<<"$out"; then ok "typed boundary control: a dead odd row does not break the walk for a tracked worktree (no jq error)"; else bad "typed boundary dead wild row, tracked" "rc=$rc $out"; fi
 cp "$ROOT/keep.json" "$L"
 # mutant: without the hold the live odd row reads as "nothing owns it"
 MFU="$ROOT/mut-fu"; rm -rf "${MFU:?}"; mkdir -p "$MFU"; cp -R "$HERE/.."/. "$MFU"/ 2>/dev/null
@@ -456,9 +456,9 @@ check "lastComment holds the child first line"          '.workers["kid-run"].las
 check "an existing ledger worker is never overwritten"  '.workers.kept | .marker == "mine" and .standing == true and .beadsEpic == "ep-1" and .state == "running" and .host == "local" and .path == "/w/kept" and .lane == "lane-a"'
 check "a dead row holding the id is not replaced"       '.workers["old-gone"].state == "gone" and (.workers["old-gone"] | has("adopted") | not)'
 check "a child with no census row adds nothing"         '.workers | has("nowhere") | not'
-if printf '%s' "$OUT" | grep -q 'followups: adopted kid-run (child of lane-a, standing false, state running)'; then ok "reports the adoption"; else bad "no adopted line" "$OUT"; fi
-if printf '%s' "$OUT" | grep -q 'followups: adopt-skipped old-gone'; then ok "reports the skipped dead id"; else bad "no adopt-skipped line" "$OUT"; fi
-if printf '%s' "$OUT" | grep -q 'followups: unmatched-child lane-a nowhere'; then ok "still reports a child with no worktree"; else bad "no unmatched-child line" "$OUT"; fi
+if grep -q 'followups: adopted kid-run (child of lane-a, standing false, state running)' <<<"$OUT"; then ok "reports the adoption"; else bad "no adopted line" "$OUT"; fi
+if grep -q 'followups: adopt-skipped old-gone' <<<"$OUT"; then ok "reports the skipped dead id"; else bad "no adopt-skipped line" "$OUT"; fi
+if grep -q 'followups: unmatched-child lane-a nowhere' <<<"$OUT"; then ok "still reports a child with no worktree"; else bad "no unmatched-child line" "$OUT"; fi
 echo "-- second run writes nothing"
 B1="$(baks)"; M1="$(jq -c . "$L")"
 "$FU" reconcile --discover "$ROOT/ad1.json" >/dev/null 2>&1
@@ -489,7 +489,7 @@ cm:child kid-run" "lane-b:cm:running
 cm:child kid-run" "kid-run:cm:running" > "$ROOT/ad4.json"
 OUT="$("$FU" reconcile --discover "$ROOT/ad4.json" 2>&1)"
 check "adopted once with no parent chosen"              '.workers["kid-run"] | .standing == false and .parent == null'
-if printf '%s' "$OUT" | grep -q 'followups: parent-conflict kid-run lane-a,lane-b'; then ok "reports the parent conflict"; else bad "no parent-conflict line" "$OUT"; fi
+if grep -q 'followups: parent-conflict kid-run lane-a,lane-b' <<<"$OUT"; then ok "reports the parent conflict"; else bad "no parent-conflict line" "$OUT"; fi
 echo "-- the adopted child passes the standing gate teardown reads"
 adoptseed
 "$FU" reconcile --discover "$ROOT/ad1.json" >/dev/null 2>&1
@@ -538,7 +538,7 @@ cm:child kid-late2 epic=ep-8" "kid-late2:cm:running" > "$ROOT/ad5d.json"
 OUT="$("$FU" reconcile --discover "$ROOT/ad5d.json" 2>&1)"
 check "two different epics added later: none is filled in"  '.workers["kid-late2"].beadsEpic == null'
 check "the late conflict is recorded on the worker"         '.workers["kid-late2"].epicConflict == ["ep-1","ep-8"]'
-if printf '%s' "$OUT" | grep -q 'followups: epic-conflict kid-late2'; then ok "reports the late epic-conflict"; else bad "no epic-conflict line" "$OUT"; fi
+if grep -q 'followups: epic-conflict kid-late2' <<<"$OUT"; then ok "reports the late epic-conflict"; else bad "no epic-conflict line" "$OUT"; fi
 census "lane-a:cm:running
 cm:child kid-late2 epic=ep-1" "kid-late2:cm:running" > "$ROOT/ad5g.json"
 "$FU" reconcile --discover "$ROOT/ad5g.json" >/dev/null 2>&1
@@ -574,7 +574,7 @@ jq '.workers["lane-b"] = {"host":"local","path":"/w/lane-b","lane":"lane-b","sta
 printf '{"worktrees":[{"host":"local","path":"/w/lane-a","comment":"cm:running\\ncm:child pretty-child"},{"host":"local","path":"/w/lane-b","comment":"cm:running\\ncm:child folder-child"},{"host":"local","path":"/w/folder-child","displayName":"pretty-child","comment":"cm:running"}]}' > "$ROOT/ad13.json"
 OUT="$("$FU" reconcile --discover "$ROOT/ad13.json" 2>&1)"
 check "adopted once under the folder name, no parent chosen"  '.workers["folder-child"] | .adopted == true and .parent == null'
-if printf '%s' "$OUT" | grep -q 'followups: parent-conflict folder-child lane-a,lane-b'; then ok "reports the parent conflict across the two names"; else bad "alias claimant dropped" "$OUT"; fi
+if grep -q 'followups: parent-conflict folder-child lane-a,lane-b' <<<"$OUT"; then ok "reports the parent conflict across the two names"; else bad "alias claimant dropped" "$OUT"; fi
 
 echo "-- a stale cm:child line never adopts a same-named worktree of another repo"
 adoptseed
@@ -612,7 +612,7 @@ check "a release-sweeper-style name is not adopted"         '.workers | has("rel
 check "sweep-<pr> is a single-task name and is adopted"     '.workers["sweep-77"].standing == false'
 check "research-<slug> is a single-task name and is adopted" '.workers["research-cost-model"].standing == false'
 check "an ordinary child beside them is still adopted"      '.workers["plain-kid"] | .adopted == true and .standing == false'
-if printf '%s' "$OUT" | grep -q 'followups: adopt-skipped pr-sweeper (lane-shaped name'; then ok "the lane-shaped claim is reported as adopt-skipped"; else bad "no adopt-skipped line" "$OUT"; fi
+if grep -q 'followups: adopt-skipped pr-sweeper (lane-shaped name' <<<"$OUT"; then ok "the lane-shaped claim is reported as adopt-skipped"; else bad "no adopt-skipped line" "$OUT"; fi
 { cat "$HERE/fixtures/config.test.yaml"; printf 'lanes:\n  - { name: triage, standing: true }\nownership:\n  leads:\n    demo-weird-name: demo-lane\n'; } > "$ROOT/config-lanes.yaml"
 adoptseed
 printf '{"worktrees":[{"host":"local","path":"/w/lane-a","comment":"cm:running\\ncm:child triage\\ncm:child demo-weird-name"},{"host":"local","path":"/w/triage","comment":"cm:running"},{"host":"local","path":"/w/demo-weird-name","comment":"cm:running"}]}' > "$ROOT/ad19.json"
@@ -625,7 +625,7 @@ adoptseed
 printf '{"worktrees":[{"host":"local","path":"/w/lane-a","comment":"cm:running\\ncm:child twin"},{"host":"local","path":"/w/a/twin","comment":"cm:running"},{"host":"local","path":"/w/b/twin","comment":"cm:running"}]}' > "$ROOT/ad20.json"
 OUT="$("$FU" reconcile --discover "$ROOT/ad20.json" 2>&1)"
 check "neither twin is adopted"                             '.workers | has("twin") | not'
-if printf '%s' "$OUT" | grep -q 'followups: adopt-ambiguous twin'; then ok "the ambiguous name is reported"; else bad "no adopt-ambiguous line" "$OUT"; fi
+if grep -q 'followups: adopt-ambiguous twin' <<<"$OUT"; then ok "the ambiguous name is reported"; else bad "no adopt-ambiguous line" "$OUT"; fi
 
 echo "-- an epic declared under the display name of an adopted child"
 adoptseed
@@ -657,7 +657,7 @@ cm:child kid-ep3 epic=ep-1" "lane-b:cm:running
 cm:child kid-ep3 epic=ep-8" "kid-ep3:cm:running" > "$ROOT/ad7.json"
 OUT="$("$FU" reconcile --discover "$ROOT/ad7.json" 2>&1)"
 check "two different epics: not adopted"                    '.workers | has("kid-ep3") | not'
-if printf '%s' "$OUT" | grep -q 'followups: adopt-conflict kid-ep3'; then ok "reports the adopt-conflict"; else bad "no adopt-conflict line" "$OUT"; fi
+if grep -q 'followups: adopt-conflict kid-ep3' <<<"$OUT"; then ok "reports the adopt-conflict"; else bad "no adopt-conflict line" "$OUT"; fi
 
 echo "-- two epic= tokens on one cm:child line are a conflict, not the first one"
 adoptseed
@@ -665,7 +665,7 @@ census "lane-a:cm:running
 cm:child kid-twice epic=ep-closed epic=ep-open" "kid-twice:cm:running" > "$ROOT/ad12.json"
 OUT="$("$FU" reconcile --discover "$ROOT/ad12.json" 2>&1)"
 check "a child declaring two different epics is not adopted" '.workers | has("kid-twice") | not'
-if printf '%s' "$OUT" | grep -q 'followups: adopt-conflict kid-twice'; then ok "reports the adopt-conflict for two tokens"; else bad "no adopt-conflict for two tokens" "$OUT"; fi
+if grep -q 'followups: adopt-conflict kid-twice' <<<"$OUT"; then ok "reports the adopt-conflict for two tokens"; else bad "no adopt-conflict for two tokens" "$OUT"; fi
 
 echo "-- a host-qualified cm:child (name@host) adopts the child on that host"
 adoptseed

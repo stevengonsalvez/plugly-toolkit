@@ -46,6 +46,7 @@
 # Writes nothing except the org-repo cache. Exit 0 whenever a document was
 # printed; 1 only when even the host list could not be read and no doc built.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); a terminal it creates is started by the Plugly server, not by this shell, so it does not inherit this umask
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh

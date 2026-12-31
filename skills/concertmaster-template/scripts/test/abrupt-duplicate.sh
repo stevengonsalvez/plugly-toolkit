@@ -326,7 +326,7 @@ fresh; A="$FX/wt/acme/a/app"; B="$FX/wt/acme/b/app"; mkdir -p "$A" "$B"
 mkproc 101 "$A" claude; mkproc 102 "$A" claude; mkproc 103 "$B" claude; mkproc 104 "$B" claude
 samples "101 102 103 104" "101 102 103 104"
 OUT="$(run)"; FULL="$(full)"
-check "two worktrees with one leaf name: each detail row ends with its own full path" 'grep "pid=101 " <<<"$FULL" | grep -qF "wt=[$A]" && grep "pid=104 " <<<"$FULL" | grep -qF "wt=[$B]"' "$FULL"
+check "two worktrees with one leaf name: each detail row ends with its own full path" 'grep -qF "wt=[$A]" <<<"$(grep "pid=101 " <<<"$FULL")" && grep -qF "wt=[$B]" <<<"$(grep "pid=104 " <<<"$FULL")"' "$FULL"
 
 echo "--- evidence: a pid gone by flag time keeps its first-sample evidence"
 # fake paste (called between the second sample and the detail read) moves pid 102 out of the fake /proc once
@@ -342,7 +342,7 @@ mkmeta 101 300 0 claude; mkmeta 102 300 0 claude; mkmeta 300 1 0 node
 printf '9\n' > "$FX/etimes.102"
 samples "101 102" "101 102"; : > "$FX/vanish"
 OUT="$(run)"; FULL="$(full)"
-check "pid 102 exits after the second sample: still in the DUPLICATE row, detail from the first sample, marked exited-before-flag=1" '[ "$(dups "$OUT")" = 1 ] && grep "pid=102 " <<<"$FULL" | grep -qF "ppid=300 age=9s" && grep "pid=102 " <<<"$FULL" | grep -qF "parent=[300:node:node spawn.js]" && grep "pid=102 " <<<"$FULL" | grep -qF "exited-before-flag=1"' "$FULL"
+check "pid 102 exits after the second sample: still in the DUPLICATE row, detail from the first sample, marked exited-before-flag=1" '[ "$(dups "$OUT")" = 1 ] && grep -qF "ppid=300 age=9s" <<<"$(grep "pid=102 " <<<"$FULL")" && grep -qF "parent=[300:node:node spawn.js]" <<<"$(grep "pid=102 " <<<"$FULL")" && grep -qF "exited-before-flag=1" <<<"$(grep "pid=102 " <<<"$FULL")"' "$FULL"
 check "the snapshot detail is logged too" 'grep -qF "exited-before-flag=1" "$CM_HOME/abrupt-duplicates.log"'
 fresh; W="$FX/wt/acme/one"
 mkproc 101 "$W" claude; mkproc 102 "$W" claude --resume

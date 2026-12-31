@@ -112,7 +112,7 @@ B 'gh pr ready 12 -R www.github.com/AcmeOrg/acme-app'     | want deny-json  "-R 
 B 'gh pr ready https://www.github.com/AcmeOrg/acme-app/pull/12' | want deny-json "the URL form on www.github.com" "$P"
 B 'gh pr ready 12 -R ghe.example.com/AcmeOrg/acme-app'    | want allow "a different host is still another repository" "$P"
 err="$(B 'echo "gh pr ready 12"' | CM_CONFIG="$P" "$HOOK" 2>&1 >/dev/null)"
-printf '%s' "$err" | grep -q 'git commit -F' && echo "ok   the message for a first word that is not gh names git commit -F" || { echo "FAIL commit -F hint"; fail=1; : > "$ROOT/failed"; }
+grep -q 'git commit -F' <<<"$err" && echo "ok   the message for a first word that is not gh names git commit -F" || { echo "FAIL commit -F hint"; fail=1; : > "$ROOT/failed"; }
 echo "--- one head read for the whole call, whatever the number of receipts"
 noreceipts; for s in a b c d; do receipt "$s" false 10 12; done
 rm -f "$ROOT/gh.calls"

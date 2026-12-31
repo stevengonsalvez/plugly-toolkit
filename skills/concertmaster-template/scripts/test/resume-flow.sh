@@ -197,7 +197,7 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 check() { if (eval "$2"); then ok "$1"; else bad "$1"; fi; }
-has_line() { printf '%s\n' "$OUT" | grep -Eq "$1"; }
+has_line() { grep -Eq -- "$1" <<<"$OUT"; }
 creates() { printf '%s\n' "$CALLS" | grep -c '^terminal create'; }
 sends() { printf '%s\n' "$CALLS" | grep -c '^terminal send'; }
 
@@ -225,8 +225,8 @@ check "bare shell after claude --continue: failed, nothing typed" 'has_line "she
 check "no agent in the ledger: manual"              'has_line "noagent-lane +manual +agent unknown"'
 check "remote row with a working agent and no count: live" 'has_line "remote-nocount +live"'
 check "remote row with no count and no agent: unknown"     'has_line "remote-nofield +unknown"'
-check "model flag passed to claude --continue"      'printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper" | grep -q -- "--command claude --continue --model sonnet"'
-check "cm:idle lane: nudge says restore the status, not carry on" 'idle_h="$(grep -l idle-lane "$STUB"/handle-* | sed "s#.*handle-##")"; printf "%s\n" "$CALLS" | grep "^terminal send" | grep -- "--terminal $idle_h" | grep -q "restore that status"'
+check "model flag passed to claude --continue"      'grep -q -- "--command claude --continue --model sonnet" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper")"'
+check "cm:idle lane: nudge says restore the status, not carry on" 'idle_h="$(grep -l idle-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "restore that status" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep -- "--terminal $idle_h")"'
 check "needs-attention rows: exit 3"                  '[ "$RC" = 3 ]'
 check "menu only in the replayed transcript, Claude at the bottom: nudged" 'has_line "replay-lane +dead +.*nudged \(#4719\)"'
 check "live agent appeared since the census: re-check stops the create" 'has_line "late-lane +live +live agent appeared since the census"'
@@ -235,7 +235,7 @@ check "matched by worktreeId when the roster path differs"          'has_line "b
 check "matched by id with a stale roster path: the process check uses Plugly's path" 'has_line "byid-live +live +left alone"'
 check "claude process inside a subdirectory counts as live"         'has_line "sub-lane +live +left alone"'
 check "every resume nudge points back to the brief's DONE lines (rule 31)" 'n="$(printf "%s\n" "$CALLS" | grep -c "^terminal send")"; [ "$n" -ge 1 ] && [ "$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep -cF "DONE and NOT DONE: as in your brief.")" = "$n" ]'
-check "nudge text has no shell metacharacter, quote or backtick"    'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "migrate a")"; [ -n "$line" ] && tail=" DONE and NOT DONE: as in your brief. --enter --json"; [ "${line%"$tail"}" != "$line" ] && line="${line%"$tail"}" && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]" && ! printf "%s" "$line" | grep -q "[$(printf "\047")]"'
+check "nudge text has no shell metacharacter, quote or backtick"    'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "migrate a")"; [ -n "$line" ] && tail=" DONE and NOT DONE: as in your brief. --enter --json"; [ "${line%"$tail"}" != "$line" ] && line="${line%"$tail"}" && ! grep -q "[;|&<>\`$\"]" <<<"$line" && ! grep -q "[$(printf "\047")]" <<<"$line"'
 check "one worktree id, two roster paths: duplicate, none acted" 'has_line "idshared-a +duplicate +roster rows resolve to one worktree" && has_line "idshared-b +duplicate +roster rows resolve to one worktree"'
 check "path variants of one worktree (/x/./variant/): duplicate"  'has_line "variant-a +duplicate" && has_line "variant-b +duplicate"'
 check "remote census lag, rows differing by path, one id: duplicate" 'has_line "lag-a +duplicate +roster rows resolve to one worktree" && has_line "lag-b +duplicate +roster rows resolve to one worktree"'
@@ -246,15 +246,15 @@ echo "--- calls"
 check "terminal create only for the 12 resumable dead rows (dev, menu, fail, remote, stale, blind, slow, shell, idle, inject, replay, byid)" '[ "$(creates)" = 12 ]'
 check "nudge sent to exactly 7 (dev, remote, stale, idle, inject, replay, byid; never menu, fail, blind, slow, shell)" '[ "$(sends)" = 7 ]'
 for forbidden in idshared variant wt-lag byid-live shared late-lane sub-lane pr-sweep ops-dup epic-pid research ghost offline codex-lane bad-lane remote-bare twin noagent-lane remote-nocount remote-nofield; do
-  check "no create or send touching $forbidden"    '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "$forbidden"'
+  check "no create or send touching $forbidden"    '! grep -q "$forbidden" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 done
-check "remote resume targets its environment"      'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--environment remote-1"'
-check "local resume has no --environment"          '! printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper" | grep -q -- "--environment"'
-check "resume uses the worktree id, same worktree" 'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--worktree id:wt-dev-sweeper"'
-check "no send to the blind or slow terminals"      'for l in blind-lane slow-lane shell-lane; do h="$(grep -l "$l" "$STUB"/handle-* | sed "s#.*handle-##")"; ! printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q -- "--terminal $h" || exit 1; done'
-check "nudge names current (#4612 calendar export)" 'printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q "#4612 calendar export"'
-check "the menu terminal got a read but no send"   'menu_h="$(grep -l menu-lane "$STUB"/handle-* | sed "s#.*handle-##")"; printf "%s\n" "$CALLS" | grep -q "^terminal read --terminal $menu_h" && ! printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q -- "--terminal $menu_h"'
-check "claude --continue is the command"           'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--command claude --continue"'
+check "remote resume targets its environment"      'grep -q -- "--environment remote-1" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
+check "local resume has no --environment"          '! grep -q -- "--environment" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper")"'
+check "resume uses the worktree id, same worktree" 'grep -q -- "--worktree id:wt-dev-sweeper" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
+check "no send to the blind or slow terminals"      'for l in blind-lane slow-lane shell-lane; do h="$(grep -l "$l" "$STUB"/handle-* | sed "s#.*handle-##")"; ! grep -q -- "--terminal $h" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")" || exit 1; done'
+check "nudge names current (#4612 calendar export)" 'grep -q "#4612 calendar export" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")"'
+check "the menu terminal got a read but no send"   'menu_h="$(grep -l menu-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "^terminal read --terminal $menu_h" <<<"$CALLS" && ! grep -q -- "--terminal $menu_h" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")"'
+check "claude --continue is the command"           'grep -q -- "--command claude --continue" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
 
 echo "--- a failed resume is not repeated every tick"
 : > "$STUB/calls.log"
@@ -266,7 +266,7 @@ echo "--- dry run"
 OUT="$("$SCRIPTS/resume.sh" --dry-run 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "dry run: no create, no send"                '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
 check "dry run: dead row reported as would resume" 'has_line "dev-sweeper +dead +would claude --continue --model sonnet, nudge \(#4612\)"'
-check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -q -- "--environment remote-1 --limit 500" && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -vq -- "--environment"'
+check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && grep -q -- "--environment remote-1 --limit 500" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal list")" && grep -vq -- "--environment" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal list")"'
 
 echo "--- roster.sh"
 FAKE_TOK="ghp""_abcdefghijkl1234"   # built at run time from two pieces: no token-shaped literal in this file
@@ -328,7 +328,7 @@ touch -d '2 hours ago' "$R" 2>/dev/null || touch -t 202610130600 "$R"
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "stale roster rewritten: retired worker left out" '! has_line "ghost-retired" && has_line "dev-sweeper +dead"'
-check "retired worker's tree got no create or send"   '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "blind-lane"'
+check "retired worker's tree got no create or send"   '! grep -q "blind-lane" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 
 echo "--- roster.sh: a row with a field of the wrong type is left out and named"
 # a host or an agent that is a list is not text: roster.sh must not pass the row on (a reader further on would join the list into text and read it as a plain host or agent)
@@ -340,9 +340,9 @@ cat > "$CM_HOME/ledger.json" <<J
 J
 RO="$("$SCRIPTS/roster.sh" --stdout 2>"$ROOT/roster.err")"
 if [ "$FRAG" = '"host":"local","agent":"claude"' ]; then
-  check "roster control (plain host and agent): the row is listed and nothing is named" 'printf "%s\n" "$RO" | grep -q "bad-lane" && printf "%s\n" "$RO" | grep -q "ok-lane" && ! grep -q "wrong type" "$ROOT/roster.err"'
+  check "roster control (plain host and agent): the row is listed and nothing is named" 'grep -q "bad-lane" <<<"$RO" && grep -q "ok-lane" <<<"$RO" && ! grep -q "wrong type" "$ROOT/roster.err"'
 else
-  check "roster: a row with $FRAG is left out, its neighbour is listed, the row is named" '! printf "%s\n" "$RO" | grep -q "bad-lane" && printf "%s\n" "$RO" | grep -q "ok-lane" && grep -q "left out of the roster.*w-bad" "$ROOT/roster.err"'
+  check "roster: a row with $FRAG is left out, its neighbour is listed, the row is named" '! grep -q "bad-lane" <<<"$RO" && grep -q "ok-lane" <<<"$RO" && grep -q "left out of the roster.*w-bad" "$ROOT/roster.err"'
 fi
 done
 
@@ -401,18 +401,18 @@ jrun() { # jrun <path>: one resume run for that worktree, clean stub state
   OUT="$("$SCRIPTS/resume.sh" --path "$1" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 }
 jrun /x/dev-sweeper
-check "standing lane agent: the nudge carries the journal tail, oldest first, joined by //" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && printf "%s" "$line" | grep -q "relayed #12 to merge-ready" && printf "%s" "$line" | grep -q "decided to keep the report export behind a flag" && printf "%s" "$line" | grep -q " // "'
-check "the DONE pointer comes before the journal tail, which is data" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && printf "%s" "$line" | grep -qF "DONE and NOT DONE: as in your brief. Your lane journal"'
-check "journal text in the nudge is allow-listed: no metacharacter, quote, backtick or dollar" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q "[;|&<>\`$\"]"'
+check "standing lane agent: the nudge carries the journal tail, oldest first, joined by //" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && grep -q "relayed #12 to merge-ready" <<<"$line" && grep -q "decided to keep the report export behind a flag" <<<"$line" && grep -q " // " <<<"$line"'
+check "the DONE pointer comes before the journal tail, which is data" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && grep -qF "DONE and NOT DONE: as in your brief. Your lane journal" <<<"$line"'
+check "journal text in the nudge is allow-listed: no metacharacter, quote, backtick or dollar" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep "Your lane journal")"; [ -n "$line" ] && ! grep -q "[;|&<>\`$\"]" <<<"$line"'
 jrun /x/idle-lane
-check "a worker the lane spawned (same lane name, not standing) gets no journal" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'
+check "a worker the lane spawned (same lane name, not standing) gets no journal" '[ "$(sends)" = 1 ] && ! grep -q "Your lane journal" <<<"$CALLS"'
 "$SCRIPTS/lane-journal.sh" append lane-a "OLDMARK $(printf 'filler %.0s' $(seq 1 140))"
 "$SCRIPTS/lane-journal.sh" append lane-a "$(printf 'filler %.0s' $(seq 1 140)) NEWMARK"
 jrun /x/dev-sweeper
-check "a long journal: only the newest 1200 characters ride in the nudge (NEWMARK in, OLDMARK out)" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep NEWMARK)"; [ -n "$line" ] && ! printf "%s" "$line" | grep -q OLDMARK && [ "$(printf "%s" "$line" | sed "s/.*Your lane journal//" | wc -c)" -le 1400 ]'
+check "a long journal: only the newest 1200 characters ride in the nudge (NEWMARK in, OLDMARK out)" 'line="$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep NEWMARK)"; [ -n "$line" ] && ! grep -q OLDMARK <<<"$line" && [ "$(printf "%s" "$line" | sed "s/.*Your lane journal//" | wc -c)" -le 1400 ]'
 rm -rf -- "${CM_HOME:?}/lanes"
 jrun /x/dev-sweeper
-check "no journal: the nudge is unchanged" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'
+check "no journal: the nudge is unchanged" '[ "$(sends)" = 1 ] && ! grep -q "Your lane journal" <<<"$CALLS"'
 # a retired standing lane left a record at a path that is now another lane's worker: its journal is not that worker's
 cat > "$CM_HOME/ledger.json" <<'J'
 {"updatedAt": "2026-10-13T09:00:00Z",
@@ -421,14 +421,14 @@ cat > "$CM_HOME/ledger.json" <<'J'
 J
 "$SCRIPTS/lane-journal.sh" append lane-a 'PRIVATE note of the retired lane'
 jrun /x/idle-lane
-check "a gone standing record at a reused path: the new tenant gets no journal" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "PRIVATE note"'
+check "a gone standing record at a reused path: the new tenant gets no journal" '[ "$(sends)" = 1 ] && ! grep -q "PRIVATE note" <<<"$CALLS"'
 # AT-B: the same record with its state damaged ("Gone", "gone ", false: not a known state): two rows answer at this path and one of them is
 # unknown, so nothing is sent to the new tenant at all (fail closed, and so no journal either); a standing that is the text "true" still counts
 # as standing for a running lane (control)
 for bad in '"Gone"' '"gone "' false 7; do
   jq --argjson v "$bad" '.workers["w-old"].state = $v' "$CM_HOME/ledger.json" > "$CM_HOME/ledger.t" && mv "$CM_HOME/ledger.t" "$CM_HOME/ledger.json"
   jrun /x/idle-lane
-  check "AT-B old record state $bad at a reused path: left alone (unknown state, or an unreadable row), nothing sent, no journal" 'has_line "lane-b +(unknown|held) +(the ledger state of this worktree is not a known state|the ledger cannot say which worker owns this worktree)" && [ "$(sends)" = 0 ] && ! printf "%s\n" "$CALLS" | grep -q "PRIVATE lane note"'
+  check "AT-B old record state $bad at a reused path: left alone (unknown state, or an unreadable row), nothing sent, no journal" 'has_line "lane-b +(unknown|held) +(the ledger state of this worktree is not a known state|the ledger cannot say which worker owns this worktree)" && [ "$(sends)" = 0 ] && ! grep -q "PRIVATE lane note" <<<"$CALLS"'
 done
 cat > "$CM_HOME/ledger.json" <<'J'
 {"updatedAt": "2026-10-13T09:00:00Z",
@@ -437,7 +437,7 @@ J
 jrun /x/dev-sweeper
 # a standing of the wrong type (the text "true") is a row field of the wrong type: roster.sh leaves the row out of the resume list and names it, so nothing is created or sent
 # (the typed boundary holds it; it is never read as "not standing" and never resumed on a guess)
-check "AT-B a standing that is the text true is held with the row named, never resumed as a non-standing lane" '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'
+check "AT-B a standing that is the text true is held with the row named, never resumed as a non-standing lane" '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && ! grep -q "Your lane journal" <<<"$CALLS"'
 "$SCRIPTS/lane-journal.sh" append lane-a 'PRIVATE note of the retired lane'
 cat > "$CM_HOME/ledger.json" <<'J'
 {"updatedAt": "2026-10-13T09:00:00Z",
@@ -452,7 +452,7 @@ cat > "$CM_HOME/ledger.json" <<'J'
 J
 "$SCRIPTS/lane-journal.sh" append w-nolane 'note under the worker id'
 jrun /x/idle-lane
-check "a standing row with no lane name gets no journal (no fallback to the worker id)" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "note under the worker id"'
+check "a standing row with no lane name gets no journal (no fallback to the worker id)" '[ "$(sends)" = 1 ] && ! grep -q "note under the worker id" <<<"$CALLS"'
 rm -rf -- "${CM_HOME:?}/lanes"
 cat > "$CM_HOME/ledger.json" <<'J'
 {"updatedAt": "2026-10-13T09:00:00Z",
@@ -460,7 +460,7 @@ cat > "$CM_HOME/ledger.json" <<'J'
 J
 "$SCRIPTS/lane-journal.sh" append remote-lane 'a note written on this host'
 jrun /y/remote-dead
-check "a standing agent on another host is nudged but gets no journal (its journal lives on that host)" '[ "$(sends)" = 1 ] && ! printf "%s\n" "$CALLS" | grep -q "Your lane journal"'
+check "a standing agent on another host is nudged but gets no journal (its journal lives on that host)" '[ "$(sends)" = 1 ] && ! grep -q "Your lane journal" <<<"$CALLS"'
 rm -rf -- "${CM_HOME:?}/lanes"
 
 # a lead put to sleep after the census is not revived: the re-check reads the ledger row again
@@ -567,16 +567,16 @@ cat > "$CM_HOME/ledger.json" <<'J'
 J
 : > "$STUB/calls.log"; rm -rf -- "${CM_HOME:?}/resume.attempts"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?; CALLS="$(cat "$STUB/calls.log")"
-check "O3 an unknown-state lead, the tick filter: exit 5, names the unknown state, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "not a known state" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
+check "O3 an unknown-state lead, the tick filter: exit 5, names the unknown state, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && grep -q "not a known state" <<<"$O3OUT" && ! grep -q "respawn by hand" <<<"$O3OUT" && [ "$(creates)" = 0 ]'
 sed -i.bak 's/"state": "Asleep"/"state": "asleep"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
-check "O3 a lead put to sleep, the tick filter: exit 5, says asleep, no respawn advice" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "put to sleep" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand"'
+check "O3 a lead put to sleep, the tick filter: exit 5, says asleep, no respawn advice" '[ "$O3RC" = 5 ] && grep -q "put to sleep" <<<"$O3OUT" && ! grep -q "respawn by hand" <<<"$O3OUT"'
 sed -i.bak 's/"state": "asleep"/"state": "parked"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /x/dev-sweeper 2>&1)"; O3RC=$?
-check "O3 a parked lead, the tick filter: exit 5, says parked, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "parked on purpose" && ! printf "%s" "$O3OUT" | grep -q "respawn by hand" && [ "$(creates)" = 0 ]'
+check "O3 a parked lead, the tick filter: exit 5, says parked, no respawn advice, nothing created" '[ "$O3RC" = 5 ] && grep -q "parked on purpose" <<<"$O3OUT" && ! grep -q "respawn by hand" <<<"$O3OUT" && [ "$(creates)" = 0 ]'
 sed -i.bak 's/"state": "parked"/"state": "running"/' "$CM_HOME/ledger.json"
 O3OUT="$("$SCRIPTS/resume.sh" --host local --path /nowhere/else 2>&1)"; O3RC=$?
-check "O3 control: a filter that matches no ledger row keeps the old line" '[ "$O3RC" = 5 ] && printf "%s" "$O3OUT" | grep -q "respawn by hand"'
+check "O3 control: a filter that matches no ledger row keeps the old line" '[ "$O3RC" = 5 ] && grep -q "respawn by hand" <<<"$O3OUT"'
 
 
 echo "--- lock ownership is checked again right before a create"
@@ -721,6 +721,6 @@ cm_cli_host_into() { case "${2-}" in refused-host) eval "$1=()"; return 2 ;; esa
 L
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/pscount-* "${STUB:?}"/tlcount-*; rm -rf -- "${CM_HOME:?}/resume.attempts" "${CM_HOME:?}/resume.lock"
 OUT="$("$REF/resume.sh" --lane refused 2>/dev/null)"; RC=$?; CALLS="$(cat "$STUB/calls.log")"
-check "(11) refused host selector: unknown, no worktree ps, no terminal list, no terminal create" 'has_line "refused +unknown +host selector refused for refused-host, left alone" && ! printf "%s\n" "$CALLS" | grep -q "^worktree ps" && ! printf "%s\n" "$CALLS" | grep -q "^terminal" && [ "$RC" = 3 ]'
+check "(11) refused host selector: unknown, no worktree ps, no terminal list, no terminal create" 'has_line "refused +unknown +host selector refused for refused-host, left alone" && ! grep -q "^worktree ps" <<<"$CALLS" && ! grep -q "^terminal" <<<"$CALLS" && [ "$RC" = 3 ]'
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

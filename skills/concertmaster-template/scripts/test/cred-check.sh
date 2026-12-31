@@ -12,7 +12,10 @@ SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/cred-check.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-cred-test.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
-export CM_CONFIG=/nonexistent CM_BWS_PROJECT=fleet CM_HOME="$ROOT/home" HOME="$ROOT/home" STUB_DIR="$ROOT/stub"; mkdir -p "$ROOT/bin" "$CM_HOME/.secrets" "$STUB_DIR"
+# an empty config of the test's own: a path that may or may not exist on the host would read another config or none
+unset CM_PLUGLY_REPO CM_STUCK_MIN CM_CRED_CURL
+: > "$ROOT/config.yaml"
+export CM_CONFIG="$ROOT/config.yaml" CM_BWS_PROJECT=fleet CM_HOME="$ROOT/home" HOME="$ROOT/home" STUB_DIR="$ROOT/stub"; mkdir -p "$ROOT/bin" "$CM_HOME/.secrets" "$STUB_DIR"
 rep() { local c="$1" n="$2"; printf "%${n}s" '' | tr ' ' "$c"; }
 CF2="$(rep d 40)"; HX1="$(rep a 64)"; HX2="$(rep b 64)"; SB="sbp_$(rep A 30)"; CF="$(rep c 40)"; ST="sk_test_$(rep S 30)"; GH="ghp_$(rep G 36)"; VC="$(rep v 24)"
 printf '%s' "$ST" > "$CM_HOME/.secrets/stripe"
@@ -67,14 +70,15 @@ cat > "$ROOT/index.json" <<EOF2
  {"name":"Sentry two hex","source":"bws:hex2-key","kind":"sentry","owner":"alex"},
  {"name":"Stripe test","source":"file:$CM_HOME/.secrets/stripe","kind":"stripe-test","owner":"alex"},
  {"name":"Transcrypt","source":"file:$CM_HOME/.secrets/stripe","kind":"manual","owner":"alex"},
- {"name":"Gone file","source":"file:/nonexistent","kind":"manual","owner":"alex"},
+ {"name":"Gone file","source":"file:$CM_HOME/.secrets/gone","kind":"manual","owner":"alex"},
+ {"name":"Dir file","source":"file:$CM_HOME/.secrets","kind":"manual","owner":"alex"},
  {"name":"Missing","source":"bws:not-there","kind":"github","owner":"alex"}
 ]}
 EOF2
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: want '$3' got '$2'"; fail=1; fi; }
 leaks() { # prints yes when any token appears in the text given on stdin
-  local t txt; txt="$(cat)"; for t in "$SB" "$CF" "$ST" "$GH" "$VC" "$CF2" "$HX1" "$HX2"; do printf '%s' "$txt" | grep -qF -- "$t" && { echo yes; return; }; done; echo no; }
+  local t txt; txt="$(cat)"; for t in "$SB" "$CF" "$ST" "$GH" "$VC" "$CF2" "$HX1" "$HX2"; do grep -qF -- "$t" <<<"$txt" && { echo yes; return; }; done; echo no; }
 check "leak check has a working negative control" "$(printf 'x %s y' "$SB" | leaks)" "yes"
 
 OUT="$("$SCRIPT" --index "$ROOT/index.json")"; RC=$?
@@ -92,6 +96,7 @@ check "github entry without a token is UNKNOWN" "$(st 'GitHub empty')" "UNKNOWN"
 check "network failure is UNKNOWN" "$(st 'Stripe test')" "UNKNOWN"
 check "manual entry is UNKNOWN" "$(st 'Transcrypt')" "UNKNOWN"
 check "a missing file is MISSING even for a manual entry" "$(st 'Gone file')" "MISSING"
+check "a file source that is a directory is MISSING, not present" "$(st 'Dir file')" "MISSING"
 check "missing secret is MISSING" "$(st 'Missing')" "MISSING"
 check "a Vercel entry holding other providers' keys is UNKNOWN" "$(st 'Mixed value as Vercel')" "UNKNOWN"
 check "exit 1 when a credential is INVALID or MISSING" "$RC" "1"
