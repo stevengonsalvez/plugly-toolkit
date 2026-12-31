@@ -58,8 +58,8 @@ printf '%s\n' "c6 $W3/supabase" "c7 ${W3}-bar/supabase" > "$STUB_SB_DIR/mounts"
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
-has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: missing '$3' in: $2"; fi; }
-hasnot() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: unexpected '$3' in: $2"; else ok "$1"; fi; }
+has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1: missing '$3' in: $2"; fi; }
+hasnot() { if grep -qF -- "$3" <<<"$2"; then bad "$1: unexpected '$3' in: $2"; else ok "$1"; fi; }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2' want '$3'"; fi; }
 # doc <hosts-json> <supabaseScope hosts json | null>: a minimal discover document
 doc() { jq -cn --argjson h "$1" --argjson s "$2" '{generatedAtMs: 1791600000000, generatedAt: "t", hosts: $h, worktrees: [],

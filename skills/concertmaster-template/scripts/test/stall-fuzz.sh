@@ -77,7 +77,7 @@ runone() { # runone <dir>: stall.sh --json on <dir>: "<exit> <laddered rows: kin
   printf '%s' "$out" > "$d/out.json"
   if info="$(printf '%s' "$out" | jq -r '[([.rows[] | "\(.kind):\(.name)@\(.host // "-")"] | sort | join(",") | if . == "" then "-" else . end), "g\(.gaps | length)", "u\(.unverified)", "ok"] | join(" ")' 2>/dev/null)" && [ -n "$info" ]; then
     printf '%s %s\n' "$rc" "$info"
-  elif printf '%s' "$out" | grep -q '^STALE-INPUT'; then printf '%s - g0 u0 stale\n' "$rc"
+  elif grep -q '^STALE-INPUT' <<<"$out"; then printf '%s - g0 u0 stale\n' "$rc"
   else printf '%s - g0 u0 none\n' "$rc"; fi
 }
 

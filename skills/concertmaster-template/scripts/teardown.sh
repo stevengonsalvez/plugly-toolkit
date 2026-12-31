@@ -547,6 +547,9 @@ xstore_scan() {
                then (.omittedHostIds | type == "array" and all(type == "string" and test("\\Aruntime:[A-Za-z0-9._~%-]+\\z") and ((ltrimstr("runtime:") | ascii_downcase) as $e | $ok | index($e)) != null))
                else true end))
            else true end)' >/dev/null 2>&1 || return 2
+    # the server ids this host's list left out that health.ignore_hosts names, one line per id (the entry, lower case), matched in the
+    # same forms as rtok: any case, raw or URI-encoded, the first matching entry only. The caller counts the distinct ones when the scan is clear.
+    printf '%s' "$ps" | jq -r --argjson ign "$ign" '($ign | map(strings | ascii_downcase | {k: ., f: [., (@uri | ascii_downcase)]})) as $g | (.result.hostScope.omittedHostIds // [])[] | strings | ltrimstr("runtime:") | ascii_downcase as $e | first($g[] | select(.f | index($e) != null)) | .k' >> "$d/left-out.ids" 2>/dev/null || return 2
     # positive evidence that this host's CLI has the field: at least one row carries the key (null counts)
     evid="$(printf '%s' "$ps" | jq -r '[.result.worktrees[] | has("crossStoreParent")] | any' 2>/dev/null)" || return 2
     case "$evid" in true|false) ;; *) return 2 ;; esac
@@ -603,6 +606,9 @@ xstore_scan() {
       fi
     done <<< "$cand" || return 2
   done
+  # a trailing "#left-out <n>" line (n distinct ids, only when n > 0); the caller matches it whole, ^#left-out [0-9]+$: a child line
+  # always holds a colon ("<host>:<worktree id>"), so no environment name can pass for it
+  if [ -s "$d/left-out.ids" ]; then printf '#left-out %s\n' "$(sort -u "$d/left-out.ids" | grep -c . || true)"; fi
   return 0
 }
 
@@ -915,6 +921,13 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
       check xstore "skipped (row has no instance id)"
     else
       XKIDS="$(xstore_children "$XINST" "$(printf '%s' "$PS" | jq -r '.result.installationId // empty')")"; XRC=$?
+      XLEFT=""
+      if [ "$XRC" = 0 ]; then
+        XLEFT="$(printf '%s\n' "$XKIDS" | sed -n 's/^#left-out \([0-9][0-9]*\)$/\1/p')"
+        XKIDS="$(printf '%s\n' "$XKIDS" | grep -v -E '^#left-out [0-9]+$' || true)"
+        XKIDS="$(printf '%s' "$XKIDS" | sed '/^$/d')"
+        if [ -n "$XLEFT" ]; then XLEFT="; $XLEFT server id$([ "$XLEFT" = 1 ] || printf s) a remote list left out and health.ignore_hosts names"; fi
+      fi
       if [ "$XRC" = 3 ]; then
         check xstore "UNKNOWN (over the limit: $XKIDS show calls needed, XSTORE_MAX ${XSTORE_MAX:-300})"
         refuse "the cross-store check needs $XKIDS worktree show calls (hosts whose worktree list has no crossStoreParent field), over the limit of ${XSTORE_MAX:-300}: state unknown; every host's list was read, no show call was made"
@@ -922,10 +935,10 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
         check xstore "UNKNOWN (another host could not be read)"
         refuse "could not read every other host for cross-store children: state unknown"
       elif [ -n "$XKIDS" ]; then
-        check children "cross-store child worktree(s): $(printf '%s' "$XKIDS" | tr '\n' ' ')"
+        check children "cross-store child worktree(s): $(printf '%s' "$XKIDS" | tr '\n' ' ')${XLEFT:-}"
         refuse "has cross-store child worktrees: tear those down first"
       else
-        check xstore "no cross-store children"
+        check xstore "no cross-store children${XLEFT:-}"
       fi
     fi
     # Per-terminal: an agent terminal closes only when named via --close-handle.

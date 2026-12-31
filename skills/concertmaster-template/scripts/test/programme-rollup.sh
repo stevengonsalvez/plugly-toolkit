@@ -109,7 +109,7 @@ if [ "$rc" = 0 ]; then ok "unreadable classify file: warning, no crash"; else ba
 has "the table still prints" "$OUT" "$HEADER"
 printf 'not json' > "$ROOT/garbage.json"
 OUT="$("$PR" --classify "$ROOT/garbage.json" 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -qF "$HEADER"; then ok "garbage classify document: warning, table prints"; else bad "garbage classify exit $rc" "$OUT"; fi
+if [ "$rc" = 0 ] && grep -qF "$HEADER" <<<"$OUT"; then ok "garbage classify document: warning, table prints"; else bad "garbage classify exit $rc" "$OUT"; fi
 
 echo "== waiting on: followup, waiting-owner, order, done followups"
 jq '.workers["w-lead-b"].lastComment = "cm:idle 1 open bead\ncm:followup v1 owner=owner-a decide the flag\ncm:waiting-owner interview Q4"' "$L" > "$ROOT/p.json" && mv "$ROOT/p.json" "$L"
@@ -196,10 +196,10 @@ if [ "$("$PR" --json 2>/dev/null)" = "[]" ]; then ok "unreadable ledger: --json 
 seed
 printf '%s\n%s\n' '{"items":[{"host":"host-a","path":"/w/worker-a2","repo":"o/a","pr":{"number":88,"state":"OPEN"}}]}' '{"items":[]}' > "$ROOT/two.json"
 OUT="$("$PR" --classify "$ROOT/two.json" 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$(row "$OUT" lane-a)" | grep -qF '#88'; then ok "two classify documents are merged"; else bad "two documents exit $rc" "$OUT"; fi
+if [ "$rc" = 0 ] && grep -qF '#88' <<<"$(row "$OUT" lane-a)"; then ok "two classify documents are merged"; else bad "two documents exit $rc" "$OUT"; fi
 : > "$ROOT/empty.json"
 OUT="$("$PR" --classify "$ROOT/empty.json" 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'classify input is empty'; then ok "empty classify input: a warning, not silence"; else bad "empty classify exit $rc" "$OUT"; fi
+if [ "$rc" = 0 ] && grep -q 'classify input is empty' <<<"$OUT"; then ok "empty classify input: a warning, not silence"; else bad "empty classify exit $rc" "$OUT"; fi
 # M3: this tick's classify state beats the ledger
 printf '%s' '{"items":[{"host":"host-a","path":"/w/worker-a1","pr":{"number":7,"state":"MERGED"}}]}' > "$ROOT/c.json"
 OUT="$("$PR" --classify "$ROOT/c.json" 2>&1)"
@@ -342,10 +342,10 @@ printf '%s' '{"hosts":[{"name":"host-b","reachable":false,"truncated":null}]}' >
 OUT="$("$PR" --discover "$ROOT/d.json" 2>&1)"
 has "an unreachable host in discover marks its programme" "$(row "$OUT" lane-b)" "(last tick)"
 OUT="$("$PR" --discover "$ROOT/none.json" 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'discover file .* not readable'; then ok "unreadable discover input: a warning, the table still prints"; else bad "discover missing exit $rc" "$OUT"; fi
+if [ "$rc" = 0 ] && grep -q 'discover file .* not readable' <<<"$OUT"; then ok "unreadable discover input: a warning, the table still prints"; else bad "discover missing exit $rc" "$OUT"; fi
 printf 'not json' > "$ROOT/d.json"
 OUT="$("$PR" --discover "$ROOT/d.json" 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && printf '%s' "$OUT" | grep -q 'discover input is not JSON'; then ok "garbage discover input: a warning, the table still prints"; else bad "discover garbage exit $rc" "$OUT"; fi
+if [ "$rc" = 0 ] && grep -q 'discover input is not JSON' <<<"$OUT"; then ok "garbage discover input: a warning, the table still prints"; else bad "discover garbage exit $rc" "$OUT"; fi
 OUT="$("$PR" --discover "$ROOT/d.json" 2>/dev/null)"
 has "garbage discover input marks the state cell" "$(row "$OUT" lane-a)" "| cm:running 2 workers (last tick) |"
 has "and the PR cell" "$(row "$OUT" lane-a)" "#5 #7 (2) (last tick)"

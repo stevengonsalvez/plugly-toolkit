@@ -36,10 +36,10 @@ OUT1="$("$R" acme-app 7 "$(h 1)" --round 1)"; RC1=$?
 OUT2="$("$R" acme-app 7 "$(h 2)" --round 2)"; RC2=$?
 OUT3="$("$R" acme-app 7 "$(h 3)" --round 3)"; RC3=$?
 OUT4="$("$R" acme-app 7 "$(h 4)" --round 4)"; RC4=$?
-check "round 1 passes and says threat model and full acceptance list" '[ "$RC1" = 0 ] && printf "%s" "$OUT1" | grep -q "round 1 of 3 for acmeorg/acme-app#7" && printf "%s" "$OUT1" | grep -q "threat model and the full acceptance list"'
-check "round 2 passes and says delta only" '[ "$RC2" = 0 ] && printf "%s" "$OUT2" | grep -q "round 2 of 3" && printf "%s" "$OUT2" | grep -q "delta"'
-check "round 3 passes and says it is the last round" '[ "$RC3" = 0 ] && printf "%s" "$OUT3" | grep -q "round 3 of 3" && printf "%s" "$OUT3" | grep -q "last round"'
-check "round 4 is refused with the cap line, exit 1" '[ "$RC4" = 1 ] && printf "%s" "$OUT4" | grep -q "cap reached: rule the residual risk or stop"'
+check "round 1 passes and says threat model and full acceptance list" '[ "$RC1" = 0 ] && grep -q "round 1 of 3 for acmeorg/acme-app#7" <<<"$OUT1" && grep -q "threat model and the full acceptance list" <<<"$OUT1"'
+check "round 2 passes and says delta only" '[ "$RC2" = 0 ] && grep -q "round 2 of 3" <<<"$OUT2" && grep -q "delta" <<<"$OUT2"'
+check "round 3 passes and says it is the last round" '[ "$RC3" = 0 ] && grep -q "round 3 of 3" <<<"$OUT3" && grep -q "last round" <<<"$OUT3"'
+check "round 4 is refused with the cap line, exit 1" '[ "$RC4" = 1 ] && grep -q "cap reached: rule the residual risk or stop" <<<"$OUT4"'
 check "the refused round is not recorded; the state is keyed on org/repo#number" '[ "$(lines)" = 3 ] && [ "$(jq -r .key "$F" | sort -u)" = "acmeorg/acme-app#7" ]'
 
 echo "--- the head is the full 40 characters, and one head is one round"
@@ -47,12 +47,12 @@ H1="$(h 1)"
 "$R" acme-app 7 "${H1:0:7}" --round 1 >/dev/null 2>&1; A=$?; "$R" acme-app 7 "${H1:0:12}" --round 1 >/dev/null 2>&1; B=$?; "$R" acme-app 7 "$(printf 'A%.0s' $(seq 1 40))" --round 1 >/dev/null 2>&1; C=$?
 check "a 7 or 12 character head and an upper case head are refused (exit 2), recording nothing" '[ "$A" = 2 ] && [ "$B" = 2 ] && [ "$C" = 2 ] && [ "$(lines)" = 3 ]'
 check "the full head again is the same round: exit 0 at the cap, no new line" '"$R" acme-app 7 "$H1" --round 1 >/dev/null; [ "$?" = 0 ] && [ "$(lines)" = 3 ]'
-check "the bare count says rounds 3 of 3 and cap reached" 'O="$("$R" acme-app 7)"; printf "%s" "$O" | grep -q "rounds 3 of 3" && printf "%s" "$O" | grep -q "cap reached: rule the residual risk or stop"'
+check "the bare count says rounds 3 of 3 and cap reached" 'O="$("$R" acme-app 7)"; grep -q "rounds 3 of 3" <<<"$O" && grep -q "cap reached: rule the residual risk or stop" <<<"$O"'
 
 echo "--- scope: pr, repo, org"
-check "another PR has its own count" 'O="$("$R" acme-app 8 "$(h 1)" --round 1)"; printf "%s" "$O" | grep -q "round 1 of 3"'
-check "another repo has its own count" 'O="$("$R" acme-web 7 "$(h 1)" --round 1)"; printf "%s" "$O" | grep -q "round 1 of 3"'
-check "another org has its own count for the same repo and number" 'O="$(CM_ORG=OtherOrg "$R" acme-app 7 "$(h 1)" --round 1)"; printf "%s" "$O" | grep -q "round 1 of 3 for otherorg/acme-app#7"'
+check "another PR has its own count" 'O="$("$R" acme-app 8 "$(h 1)" --round 1)"; grep -q "round 1 of 3" <<<"$O"'
+check "another repo has its own count" 'O="$("$R" acme-web 7 "$(h 1)" --round 1)"; grep -q "round 1 of 3" <<<"$O"'
+check "another org has its own count for the same repo and number" 'O="$(CM_ORG=OtherOrg "$R" acme-app 7 "$(h 1)" --round 1)"; grep -q "round 1 of 3 for otherorg/acme-app#7" <<<"$O"'
 check "below the cap the bare count prints no cap line" '! "$R" acme-app 8 | grep -q "cap reached"'
 check "no github.org: refused (exit 2), nothing keyed on an empty org" 'N="$(lines)"; CM_ORG= CM_CONFIG=/nonexistent "$R" acme-app 9 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
 
@@ -100,7 +100,7 @@ mkdir "$F.lock"; printf '%s\n' "$LIVE" > "$F.lock/pid"
 N7="$(lines)"
 OUT="$(CM_REVIEW_LOCK_TRIES=3 "$R" acme-app 63 "$(h 1)" --round 1 2>&1)"; A=$?
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
-check "a lock held by a running pid is waited for, then refused (exit 1) with the lock path and the pid named, nothing recorded" '[ "$A" = 1 ] && [ "$(lines)" = "$N7" ] && printf "%s" "$OUT" | grep -q "$F.lock" && printf "%s" "$OUT" | grep -q "pid $LIVE" && [ -e "$F.lock" ]'
+check "a lock held by a running pid is waited for, then refused (exit 1) with the lock path and the pid named, nothing recorded" '[ "$A" = 1 ] && [ "$(lines)" = "$N7" ] && grep -q "$F.lock" <<<"$OUT" && grep -q "pid $LIVE" <<<"$OUT" && [ -e "$F.lock" ]'
 rm -f "$F.lock/pid"; rmdir "$F.lock"
 check "a normal start writes its pid while it runs and leaves no lock behind" '"$R" acme-app 64 "$(h 1)" --round 1 >/dev/null && [ ! -e "$F.lock" ]'
 

@@ -129,7 +129,7 @@ while IFS="$US" read -r name source kind owner probe; do
            if r="$(bws_find "$src_ref")" && [ -n "$r" ]; then rev="$(cut -f2 <<<"$r")"; [ -n "$sp" ] && raw="$(bws_value "$(cut -f1 <<<"$r")")"
            else status=MISSING; why="not found in Bitwarden: renamed or deleted?"; fi
          else why="Bitwarden not reachable"; fi ;;
-    file) p="${src_ref/#\~/$HOME}"; if [ -r "$p" ]; then rev="$(date -u -r "$p" +%F 2>/dev/null || echo -)"; [ -n "$sp" ] && raw="$(cat "$p")"; else status=MISSING; why="file missing"; fi ;;
+    file) p="${src_ref/#\~/$HOME}"; if [ -f "$p" ] && [ -r "$p" ]; then rev="$(date -u -r "$p" +%F 2>/dev/null || echo -)"; [ -n "$sp" ] && raw="$(cat "$p")"; else status=MISSING; why="file missing"; fi ;;
     *) why="unknown source" ;;
   esac
   if [ "$status" = MISSING ]; then :

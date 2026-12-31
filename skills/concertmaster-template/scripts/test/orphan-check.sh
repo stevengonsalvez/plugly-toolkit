@@ -109,6 +109,8 @@ FX1="$ROOT/fx1"; mkdir -p "$FX1"
 cat > "$FX1/hosts.json" <<'JSON'
 {"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","id":"env-mac-1","name":"mac-1"},{"kind":"environment","id":"env-dup","name":"dup-host"}]}}
 JSON
+# the same host list without the ignored host: the missing-parent checks below must not meet a server that health.ignore_hosts left out
+jq 'del(.result.hosts[] | select(.name == "dup-host"))' "$FX1/hosts.json" > "$ROOT/hosts-noign.json"
 cat > "$FX1/repos-local.json" <<'JSON'
 {"ok":true,"result":{"repos":[
   {"id":"r1","displayName":"alpha","path":"/home/u/code/alpha","gitRemoteIdentity":{"canonicalKey":"github.com/acme/alpha","remoteUrl":"https://github.com/acme/alpha.git"}},
@@ -152,7 +154,7 @@ OUT="$(run_check "$FX1")"; rc=$?
 
 echo "--- 2. orphans, UNKNOWN-WT on show failure/ok:false, never_touch exact vs prefix, root resolution, metadata + live PTY"
 FX2="$ROOT/fx2"; mkdir -p "$FX2"
-cp "$FX1/hosts.json" "$FX2/hosts.json"
+cp "$ROOT/hosts-noign.json" "$FX2/hosts.json"
 cp "$FX1/repos-local.json" "$FX2/repos-local.json"
 cp "$FX1/repos-mac-1.json" "$FX2/repos-mac-1.json"
 cat > "$FX2/wl-local.json" <<'JSON'
@@ -409,7 +411,7 @@ hasnt "excluded repo not flagged ORPHAN-WT" "excl-wt"
 
 echo "--- 9. P1: cross-store parent matching requires unique (installationId, instanceId)"
 FX9="$ROOT/fx9"; mkdir -p "$FX9"
-cp "$FX1/hosts.json" "$FX9/hosts.json"
+cp "$ROOT/hosts-noign.json" "$FX9/hosts.json"
 cp "$FX1/repos-local.json" "$FX9/repos-local.json"
 cp "$FX1/repos-mac-1.json" "$FX9/repos-mac-1.json"
 cp "$FX1/tl-local.json" "$FX9/tl-local.json"
@@ -423,7 +425,7 @@ OUT="$(run_check "$FX9")"; rc=$?
 
 # Same instanceId on a host with a DIFFERENT installationId must also fail.
 FX9B="$ROOT/fx9b"; mkdir -p "$FX9B"
-cp "$FX1/hosts.json" "$FX9B/hosts.json"
+cp "$ROOT/hosts-noign.json" "$FX9B/hosts.json"
 cp "$FX1/repos-local.json" "$FX9B/repos-local.json"
 cp "$FX1/repos-mac-1.json" "$FX9B/repos-mac-1.json"
 cp "$FX1/tl-local.json" "$FX9B/tl-local.json"
@@ -483,6 +485,59 @@ cp "$FX1/show-"* "$FX11B/"
 sed 's/"installationId":"inst-local",/"installationId":"inst-local","hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env-mac-1"]},/' "$FX1/wl-local.json" > "$FX11B/wl-local.json"
 OUT="$(run_check "$FX11B")"; rc=$?
 [ "$rc" -eq 0 ] && ok "runtime:<known-env-id> in hostScope.omittedHostIds does not false-fail" || bad "omittedHostIds runtime" "rc=$rc out=$OUT"
+
+# A cross-store parent that no host answers to, while a server was left out through health.ignore_hosts, is parent-unverified,
+# not a missing parent: the row must not ask for a new parent, and each such worktree gets its own line with its host and label,
+# never a server id named as if it were known (#384).
+FX11C="$ROOT/fx11c"; mkdir -p "$FX11C"
+cp "$ROOT/hosts-noign.json" "$FX11C/hosts.json"
+cp "$FX1/repos-local.json" "$FX11C/repos-local.json"
+cp "$FX1/repos-mac-1.json" "$FX11C/repos-mac-1.json"
+cat > "$FX11C/wl-mac-1.json" <<'JSON'
+{"ok":true,"result":{"installationId":"inst-mac-1","worktrees":[
+  {"id":"r2::/Users/u/plugly/workspaces/beta/worker-1","instanceId":"inst-w-1","repoId":"r2","path":"/Users/u/plugly/workspaces/beta/worker-1","isMainWorktree":false},
+  {"id":"r2::/Users/u/plugly/workspaces/beta/worker-2","instanceId":"inst-w-2","repoId":"r2","path":"/Users/u/plugly/workspaces/beta/worker-2","isMainWorktree":false}
+]}}
+JSON
+cp "$FX1/tl-local.json" "$FX11C/tl-local.json"
+cp "$FX1/tl-mac-1.json" "$FX11C/tl-mac-1.json"
+cp "$FX1/show-"* "$FX11C/"
+cp "$FX1/show-r2___Users_u_plugly_workspaces_beta_worker-1.json" "$FX11C/show-r2___Users_u_plugly_workspaces_beta_worker-2.json"
+sed -e 's/"inst-local"/"inst-local-reinstalled"/' -e 's/"installationId":"inst-local-reinstalled",/"installationId":"inst-local-reinstalled","hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:0a1b2c3d-0000-4000-8000-000000000001"]},/' "$FX1/wl-local.json" > "$FX11C/wl-local.json"
+sed 's/ignore_hosts: \[dup-host\]/ignore_hosts: [dup-host, "0a1b2c3d-0000-4000-8000-000000000001"]/' "$ROOT/config.yaml" > "$ROOT/config-ign.yaml"
+OUT="$(TEST_CFG="$ROOT/config-ign.yaml" run_check "$FX11C")"; rc=$?
+hasnt "unknown cross parent with an ignored server left out is not MISSING-PARENT" "acme/beta/worker-1 (MISSING-PARENT)"
+has "unknown cross parent with an ignored server left out: one line with host and label" "UNVERIFIED-WT mac-1 acme/beta/worker-1 (parent-unverified)"
+has "a second worktree with an unverifiable parent gets its own line" "UNVERIFIED-WT mac-1 acme/beta/worker-2 (parent-unverified)"
+hasnt "no server id is named as if it were known" "0a1b2c3d-0000-4000-8000-000000000001"
+[ "$rc" -eq 3 ] && ok "parent-unverified on an ignored server still exits 3 (unknown, never clean)" || bad "ignored parent rc" "rc=$rc out=$OUT"
+# Same tree, nothing left out and no ignored host listed: still a missing parent.
+OUT="$(TEST_CFG="$ROOT/config-ign.yaml" run_check "$FX9B")"; rc=$?
+[ "$rc" -eq 1 ] && has "no ignored server and no ignored host: still MISSING-PARENT" "ORPHAN-WT mac-1 acme/beta/worker-1 (MISSING-PARENT)" || bad "control missing parent" "rc=$rc out=$OUT"
+# A server that IS in the host list and is ignored (dup-host) is read as left out too: the parent may sit there.
+FX11D="$ROOT/fx11d"; mkdir -p "$FX11D"
+cp "$FX9B/"* "$FX11D/"
+cp "$FX1/hosts.json" "$FX11D/hosts.json"
+cp "$FX1/wl-dup-host.json" "$FX11D/wl-dup-host.json" 2>/dev/null || true
+OUT="$(run_check "$FX11D")"; rc=$?
+hasnt "ignored listed host: not MISSING-PARENT" "acme/beta/worker-1 (MISSING-PARENT)"
+has "ignored listed host: parent-unverified line with host and label" "UNVERIFIED-WT mac-1 acme/beta/worker-1 (parent-unverified)"
+[ "$rc" -eq 3 ] && ok "ignored listed host: exit 3" || bad "ignored listed host rc" "rc=$rc out=$OUT"
+# An ignored server left out of only the TERMINAL list, or only the REPO list, hides no worktree: the missing parent is still a
+# missing parent (ORPHAN-WT, exit 1), never UNVERIFIED-WT. Only a gap in the worktree list may turn it unverified (#384).
+OMIT='{"hostIds":["local"],"omittedHostIds":["runtime:0a1b2c3d-0000-4000-8000-000000000001"]}'
+FX11E="$ROOT/fx11e"; mkdir -p "$FX11E"; cp "$FX11C/"* "$FX11E/"
+sed -e 's/"inst-local"/"inst-local-reinstalled"/' "$FX1/wl-local.json" > "$FX11E/wl-local.json"
+jq --argjson hs "$OMIT" '.result.hostScope = $hs' "$FX1/tl-local.json" > "$FX11E/tl-local.json"
+OUT="$(TEST_CFG="$ROOT/config-ign.yaml" run_check "$FX11E")"; rc=$?
+hasnt "ignored server left out of the terminal list only: not parent-unverified" "UNVERIFIED-WT"
+[ "$rc" -eq 1 ] && has "terminal list gap only: still a missing parent" "ORPHAN-WT mac-1 acme/beta/worker-1 (MISSING-PARENT)" || bad "terminal-list gap rc" "rc=$rc out=$OUT"
+FX11F="$ROOT/fx11f"; mkdir -p "$FX11F"; cp "$FX11C/"* "$FX11F/"
+sed -e 's/"inst-local"/"inst-local-reinstalled"/' "$FX1/wl-local.json" > "$FX11F/wl-local.json"
+jq --argjson hs "$OMIT" '.result.hostScope = $hs' "$FX1/repos-local.json" > "$FX11F/repos-local.json"
+OUT="$(TEST_CFG="$ROOT/config-ign.yaml" run_check "$FX11F")"; rc=$?
+hasnt "ignored server left out of the repo list only: not parent-unverified" "UNVERIFIED-WT"
+[ "$rc" -eq 1 ] && has "repo list gap only: still a missing parent" "ORPHAN-WT mac-1 acme/beta/worker-1 (MISSING-PARENT)" || bad "repo-list gap rc" "rc=$rc out=$OUT"
 
 echo "--- 12. P2: folder workspaces (kind:folder / workspaceKind:folder-workspace / mergeRuntimeFolderWorkspace) not flagged"
 FX12="$ROOT/fx12"; mkdir -p "$FX12"

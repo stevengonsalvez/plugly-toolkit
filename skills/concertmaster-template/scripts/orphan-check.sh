@@ -8,6 +8,11 @@
 # Exit 0 if clean, 1 if any ORPHAN-WT/UNKNOWN-WT/ROOT-TERM found, 2 on usage/config
 # error, 3 on failed/truncated/omitted host read, budget exceeded, or unresolved root (fail closed).
 #
+# UNVERIFIED-WT <env> <worktree> (parent-unverified): a worktree whose parent is on no server this run read, while a server that
+# health.ignore_hosts leaves out is missing from the WORKTREE list (a gap in the repo or terminal list does not count). Exit 3.
+# Do NOT re-parent it automatically: the parent may be alive on the ignored server. When that server is gone for good, re-parent
+# the worktree by hand (or retire it) and take the id out of health.ignore_hosts.
+#
 #   scripts/orphan-check.sh        # check every reachable host (env CM_ENVS overrides host discovery)
 #   CM_ENVS="local mbp5" scripts/orphan-check.sh
 set -uo pipefail
@@ -156,6 +161,7 @@ tc = res.get("totalCount")
 if isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc > len(hosts):
     sys.exit(2)
 known_envs = []
+skipped = []
 out = []
 for h in hosts:
     if not isinstance(h, dict):
@@ -176,11 +182,15 @@ for h in hosts:
     if not name:
         continue
     if name in ignore or name.lower() in ignore_low or (hid and (hid in ignore or hid.lower() in ignore_low)):
+        skipped.append(name)
         continue
     if name not in out:
         out.append(name)
 with open(sys.argv[3], "w") as fh:
     json.dump(known_envs, fh)
+# the listed hosts that health.ignore_hosts leaves out: never read, so a cross-store parent may sit on one
+with open(sys.argv[3] + ".skipped", "w") as fh:
+    json.dump(skipped, fh)
 for x in out:
     print(x)
 PY
@@ -273,6 +283,10 @@ try:
     known_envs = set(json.load(open(os.path.join(tmp, "known_envs.json"))))
 except Exception:
     known_envs = set()
+try:
+    skipped_hosts = set(json.load(open(os.path.join(tmp, "known_envs.json.skipped"))))
+except Exception:
+    skipped_hosts = set()
 
 def norm(p):
     return p.rstrip("/") if isinstance(p, str) else ""
@@ -283,7 +297,11 @@ def read_rc(path):
     except Exception:
         return 1
 
-def check_omitted_hosts(scope):
+# Server ids left out of a read on purpose through health.ignore_hosts: a cross-store parent that cannot be named
+# may sit on one of them, so such a row is parent-unverified, not a missing parent.
+ignored_omitted = set(skipped_hosts)
+
+def check_omitted_hosts(scope, record=False):
     if not isinstance(scope, dict):
         return []
     omitted = scope.get("omittedHostIds")
@@ -297,11 +315,15 @@ def check_omitted_hosts(scope):
         if hid.startswith("runtime:"):
             eid = urllib.parse.unquote(hid[len("runtime:"):])
             if cm_envs_set or eid in known_envs or eid.lower() in ignore_hosts_low:
+                if record and eid.lower() in ignore_hosts_low:
+                    ignored_omitted.add(hid)
                 continue
             bad_hosts.append(hid)
         else:
             bare = hid[len("ssh:"):] if hid.startswith("ssh:") else hid
             if hid.lower() in ignore_hosts_low or bare.lower() in ignore_hosts_low:
+                if record:
+                    ignored_omitted.add(hid)
                 continue
             bad_hosts.append(hid)
     return bad_hosts
@@ -325,7 +347,8 @@ def load_list(hdir, stem, key):
     tc = res.get("totalCount")
     if isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc > len(rows):
         trunc = True
-    omitted = check_omitted_hosts(res.get("hostScope"))
+    # only a gap in the worktree list can hide a parent: an ignored server left out of a repo or terminal list is just skipped
+    omitted = check_omitted_hosts(res.get("hostScope"), record=(stem == "ps"))
     return rows, res, None, trunc, omitted
 
 def extract_owner_repo(gri):
@@ -654,6 +677,7 @@ state = {
     "root_terms": root_terms,
     "checked_hosts": sorted(checked_hosts),
     "unreach_wl_hosts": sorted(unreach_wl_hosts),
+    "ignored_omitted": sorted(ignored_omitted),
     "host_inst": host_inst,
     "self_host": self_host,
     "root_key": list(root_key) if root_key else None,
@@ -847,9 +871,11 @@ for e, iid in host_inst.items():
 root_key = tuple(st["root_key"]) if st["root_key"] else None
 checked_hosts = set(st["checked_hosts"])
 unreach_wl_hosts = set(st["unreach_wl_hosts"])
+ignored_omitted = sorted(st.get("ignored_omitted") or [])
 self_host = st["self_host"]
 
 unreach_lines = list(st["unreach"])
+unverified_wt = []
 if os.path.exists(budget_file):
     try:
         benv = open(budget_file).read().strip() or (self_host or "local")
@@ -886,6 +912,11 @@ def resolve_cross(p_cross):
     if unreach_wl_hosts or (self_host and self_host not in checked_hosts):
         host_tag = self_host if (self_host and self_host not in checked_hosts) else sorted(unreach_wl_hosts)[0]
         return None, (host_tag, "parent-unverified")
+    if ignored_omitted:
+        # No host answers to this installationId and a server was left out through health.ignore_hosts: the parent may
+        # sit there. Report the worktree unverified (exit 3), never as a missing parent that asks for a new one, and name no
+        # server: which one holds the parent is not known.
+        return None, ("", "ignored-server")
     return None, None
 
 def get_parent_edge(cur_env, cur_wid):
@@ -945,6 +976,9 @@ if not os.path.exists(budget_file):
                 break
             if kind == "CROSS":
                 nxt, unreach_info = resolve_cross(val)
+                if unreach_info and unreach_info[1] == "ignored-server":
+                    unverified_wt.append((env, label))
+                    break
                 if unreach_info:
                     unreach_lines.append(unreach_info)
                     break
@@ -972,10 +1006,14 @@ if root_unresolved:
     print(f"ROOT-UNRESOLVED {root_unresolved[0]} {root_unresolved[1]}")
     sys.exit(3)
 
+# one line per worktree whose parent may sit on a server that health.ignore_hosts leaves out; exit 3 like any unknown
+for env, label in unverified_wt:
+    print(f"UNVERIFIED-WT {env} {label} (parent-unverified)")
+
 for line in found_lines:
     print(line)
 
-if seen_u:
+if seen_u or unverified_wt:
     sys.exit(3)
 if found_lines:
     sys.exit(1)

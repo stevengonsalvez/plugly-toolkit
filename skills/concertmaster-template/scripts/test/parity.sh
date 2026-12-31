@@ -49,8 +49,8 @@ cfg "    - { name: stg-prod, a: { file: $ROOT/a.env }, b: { file: $ROOT/b.env } 
 OUT="$("$P")"; RC=$?
 check "exit 1 and the keys only in A are named, sorted (a bare word is not a name)" '[ "$RC" = 1 ] && [ "$(printf "%s\n" "$OUT" | sed -n 1p)" = "parity stg-prod: A sets, B does not: INDENTED_KEY ONLY_IN_A" ]'
 check "the keys only in B are reported on a second line" '[ "$(printf "%s\n" "$OUT" | sed -n 2p)" = "parity stg-prod: B sets, A does not: ONLY_IN_B" ] && [ "$(printf "%s\n" "$OUT" | wc -l | tr -d " ")" = 2 ]'
-check "no value reaches the output" '! printf "%s" "$OUT" | grep -q "$SECRET\|staging.example\|spaced"'
-check "a malformed line and a bare word are not reported" '! printf "%s" "$OUT" | grep -q "9BAD\|not a key\|ALSO_ONLY_IN_A"'
+check "no value reaches the output" '! grep -q "$SECRET\|staging.example\|spaced" <<<"$OUT"'
+check "a malformed line and a bare word are not reported" '! grep -q "9BAD\|not a key\|ALSO_ONLY_IN_A" <<<"$OUT"'
 cfg "    - { name: onlyb, a: { cmd: \"printf 'K1=v\n'\" }, b: { cmd: \"printf 'K1=v\nK3=v\n'\" } }"
 check "a name set only in B alone is a difference (exit 1)" 'OUT="$("$P")"; RC=$?; [ "$RC" = 1 ] && [ "$OUT" = "parity onlyb: B sets, A does not: K3" ]'
 
@@ -60,7 +60,7 @@ printf 'REAL_KEY=1\nSECRET_KEY="line one\n%s\nHIDDEN_ASSIGN=bar\nline three"\nAF
 printf 'REAL_KEY=1\n' > "$ROOT/multi-b.env"
 cfg "    - { name: multi, a: { file: $ROOT/multi.env }, b: { file: $ROOT/multi-b.env } }"
 OUT="$("$P")"; RC=$?
-check "a continuation line (bare word or FOO=bar look-alike) never appears as a name" '! printf "%s" "$OUT" | grep -q "$LEAKWORD\|HIDDEN_ASSIGN\|SQ_HIDDEN"'
+check "a continuation line (bare word or FOO=bar look-alike) never appears as a name" '! grep -q "$LEAKWORD\|HIDDEN_ASSIGN\|SQ_HIDDEN" <<<"$OUT"'
 check "the keys around the multi-line values are still named" '[ "$RC" = 1 ] && [ "$OUT" = "parity multi: A sets, B does not: AFTER_KEY LAST_KEY SECRET_KEY SQ_KEY" ]'
 
 echo "--- an empty readable side is an empty set"
@@ -84,13 +84,13 @@ check "two pairs: a clean pair one line, a differing one two lines, exit 1; a na
 echo "--- fail closed"
 cfg "    - { name: gone, a: { file: $ROOT/a.env }, b: { file: $ROOT/missing.env } }"
 OUT="$("$P")"; RC=$?
-check "an unreadable side exits 2 and says which" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "side B could not be read"'
+check "an unreadable side exits 2 and says which" '[ "$RC" = 2 ] && grep -q "side B could not be read" <<<"$OUT"'
 cfg "    - { name: failcmd, a: { file: $ROOT/a.env }, b: { cmd: \"exit 3\" } }"
 "$P" >/dev/null 2>&1; check "a failing command side exits 2" '[ "$?" = 2 ]'
 mkdir -p "$ROOT/shim"; printf '#!/bin/sh\nexit 1\n' > "$ROOT/shim/comm"; chmod +x "$ROOT/shim/comm"
 cfg "    - { name: cmpfail, a: { file: $ROOT/a.env }, b: { file: $ROOT/b.env } }"
 OUT="$(PATH="$ROOT/shim:$PATH" "$P" 2>&1)"; RC=$?
-check "a failed comparison is red (exit 2, a message), never clean" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "comparison failed" && ! printf "%s" "$OUT" | grep -q clean'
+check "a failed comparison is red (exit 2, a message), never clean" '[ "$RC" = 2 ] && grep -q "comparison failed" <<<"$OUT" && ! grep -q clean <<<"$OUT"'
 cfg "    - { name: ok, a: { file: $ROOT/a.env }, b: { file: $ROOT/same.env } }"
 "$P" nothere >/dev/null 2>&1; check "an unknown pair name exits 2" '[ "$?" = 2 ]'
 export CM_CONFIG="$HERE/fixtures/config.test.yaml"

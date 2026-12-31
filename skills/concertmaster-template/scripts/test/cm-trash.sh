@@ -47,7 +47,7 @@ check "with the first 4 candidate names taken the 5th is used: exit 0, the 4 tak
 cm_trash_t "$TD"; mkdir -p "$TD"
 echo keep > "$ROOT/a/z"; seed_names 5; RANDOM=7; CM_TRASH_SEQ=0
 cm_trash "$ROOT/a/z" 2>"$ROOT/err"; R=$?; ERR="$(cat "$ROOT/err")"   # not in a command substitution: bash reseeds RANDOM in a subshell
-check "with all 5 candidate names taken the path stays, exit 1, the message names it and says no free name, no taken file changed" '[ "$R" = 1 ] && [ -e "$ROOT/a/z" ] && printf "%s" "$ERR" | grep -q "no free name" && [ "$(grep -l "^taken" "$TD"/z-* | wc -l | tr -d " ")" = 5 ] && ! grep -q "^keep" "$TD"/z-*'
+check "with all 5 candidate names taken the path stays, exit 1, the message names it and says no free name, no taken file changed" '[ "$R" = 1 ] && [ -e "$ROOT/a/z" ] && grep -q "no free name" <<<"$ERR" && [ "$(grep -l "^taken" "$TD"/z-* | wc -l | tr -d " ")" = 5 ] && ! grep -q "^keep" "$TD"/z-*'
 unset -f date
 
 echo "--- a failing move is reported once, a successful move is final"

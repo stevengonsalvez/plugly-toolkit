@@ -124,7 +124,7 @@ B 'gh api repos/AcmeOrg/acme-app/issues/99/comments -f body=ok --input f.json' |
 B 'gh api repos/AcmeOrg/acme-app/issues/99/comments --input -'          | want deny-exit2 "--input - (stdin)" "$ON"
 echo "--- the denial for a first word that is not gh says how to get through"
 err="$(B 'echo "gh issue comment 99 --body go"' | CM_CONFIG="$ON" "$HOOK" 2>&1 >/dev/null)"
-printf '%s' "$err" | grep -q 'git commit -F' && echo "ok   the message names git commit -F" || { echo "FAIL commit -F hint"; fail=1; : > "$ROOT/failed"; }
+grep -q 'git commit -F' <<<"$err" && echo "ok   the message names git commit -F" || { echo "FAIL commit -F hint"; fail=1; : > "$ROOT/failed"; }
 echo "--- empty override"
 out="$(B 'gh issue comment 99 --body go' | CM_GO_LINE_THREAD= CM_GO_LINE_PATTERN= CM_CONFIG="$ON" "$HOOK" 2>/dev/null)"
 [ -n "$out" ] && echo "ok   deny: an EMPTY CM_GO_LINE_THREAD / CM_GO_LINE_PATTERN falls back to the config and does not switch the hook off" || { echo "FAIL empty override"; fail=1; : > "$ROOT/failed"; }
@@ -173,5 +173,5 @@ echo "--- the refusal points to cm-post.sh"
 out="$(B 'gh issue comment 99 --body go' | CM_CONFIG="$ON" "$HOOK")"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'acme-app#99' && printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'scripts/cm-post.sh comment' && echo "ok   a go line refusal names the thread and cm-post.sh" || { echo "FAIL refusal text"; fail=1; : > "$ROOT/failed"; }
 err="$(B 'gh issue comment 99 --body-file f' | CM_CONFIG="$ON" "$HOOK" 2>&1 >/dev/null)"
-printf '%s' "$err" | grep -q 'scripts/cm-post.sh comment' && echo "ok   an unreadable-body refusal says why and names cm-post.sh" || { echo "FAIL stderr text"; fail=1; : > "$ROOT/failed"; }
+grep -q 'scripts/cm-post.sh comment' <<<"$err" && echo "ok   an unreadable-body refusal says why and names cm-post.sh" || { echo "FAIL stderr text"; fail=1; : > "$ROOT/failed"; }
 [ "$fail" = 0 ] && [ ! -e "$ROOT/failed" ]
