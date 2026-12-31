@@ -10,7 +10,6 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS="$(cd "$HERE/.." && pwd)"
-command -v timeout >/dev/null 2>&1 || { echo "missing dependency: timeout" >&2; exit 1; }
 unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-umask.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
@@ -52,12 +51,12 @@ export CM_STATE_FILE="$ROOT/state.json" CM_STATE_LOG="$ROOT/state.log"
 { cat "$HERE/fixtures/config.test.yaml"; } > "$ROOT/c.yaml"; export CM_CONFIG="$ROOT/c.yaml"
 "$SCRIPTS/state.sh" init >/dev/null 2>&1
 # each run must reach take() and fail on the lock: a control run without the limit succeeds, and the failed one exits non-zero with the lock message
-SOUT="$( trap '' XFSZ; ulimit -f 0; CM_STATE_LOCK_TRIES=2 timeout 60 "$SCRIPTS/state.sh" set pins.full 1 2>&1 )"; SRC=$?
+SOUT="$( trap '' XFSZ; ulimit -f 0; CM_STATE_LOCK_TRIES=2 cm_timeout 60 "$SCRIPTS/state.sh" set pins.full 1 2>&1 )"; SRC=$?
 check "state.sh: a pid write that fails exits non-zero with the lock message (take() was reached)" '[ "$SRC" != 0 ] && case "$SOUT" in *"the state is locked"*) true ;; *) false ;; esac'
 check "state.sh: ...and leaves no prep folder" '[ -z "$(find "$ROOT" -maxdepth 1 -name "state.json.lock*" 2>/dev/null)" ]'
-check "state.sh: the same call without the limit succeeds (control)" 'CM_STATE_LOCK_TRIES=2 timeout 60 "$SCRIPTS/state.sh" set pins.full 1 >/dev/null 2>&1'
+check "state.sh: the same call without the limit succeeds (control)" 'CM_STATE_LOCK_TRIES=2 cm_timeout 60 "$SCRIPTS/state.sh" set pins.full 1 >/dev/null 2>&1'
 H1="$(printf '1%.0s' $(seq 1 40))"
-ROUT="$( trap '' XFSZ; ulimit -f 0; CM_REVIEW_LOCK_TRIES=2 timeout 60 "$SCRIPTS/review-round.sh" acme-app 940 "$H1" --round 1 2>&1 )"; RRC=$?
+ROUT="$( trap '' XFSZ; ulimit -f 0; CM_REVIEW_LOCK_TRIES=2 cm_timeout 60 "$SCRIPTS/review-round.sh" acme-app 940 "$H1" --round 1 2>&1 )"; RRC=$?
 check "review-round.sh: a pid write that fails exits non-zero with the lock message (take() was reached)" '[ "$RRC" != 0 ] && case "$ROUT" in *"review state is locked"*) true ;; *) false ;; esac'
 check "review-round.sh: ...and leaves no prep folder" '[ -z "$(find "$CM_HOME" -maxdepth 1 -name "review-rounds.jsonl.lock*" 2>/dev/null)" ]'
 check "review-round.sh: the same call without the limit succeeds (control)" 'timeout 60 "$SCRIPTS/review-round.sh" acme-app 940 "$H1" --round 1 >/dev/null 2>&1'
