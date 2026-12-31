@@ -21,7 +21,7 @@
 #                 on (a 0 exit can mean gh skipped a PR merged by someone else at another head, or, on a base with a
 #                 merge queue, enqueued the PR or armed auto-merge, so an open PR is read again, 3 times a few seconds
 #                 apart; a failed command can have merged on the server); another state or head, or a read that fails,
-#                 is exit 3 and nothing is journaled, after a disarm attempt for an OPEN or unread PR (below). Then
+#                 is exit 3 and nothing is journaled, after a disarm attempt for a PR that is not MERGED or CLOSED, or unread (below). Then
 #                 cfg.merge.gates.verify_merged, filled (default: scripts/verify-merged.sh {pr}): exit 0.
 #   5. journal    one line `merged #<pr> at <sha> as <merge commit>` in the pr-sweeper lane journal (scripts/lane-journal.sh
 #                 append pr-sweeper ...), the head the read proved. It is the pr-sweeper's own record; no script reads it.
@@ -38,7 +38,7 @@
 # Exit (this script's own codes, 0 to 4, or 130 and 143 when interrupted by INT or TERM; a step's 124, 137 or 142 is that
 # child's status, shown in its FAIL line): 0 merged (or --dry-run passed evidence, review and the ci gate); 1 refused (input,
 # config, lock, evidence, review or ci gate; nothing merged); 3 the PR is not merged at this head after the merge command (or
-# the outcome is unknown: look now; first a disarm is attempted for an OPEN or unread PR: auto-merge turned off and the PR
+# the outcome is unknown: look now; first a disarm is attempted for a PR that is not MERGED or CLOSED, or unread: auto-merge turned off and the PR
 # taken out of a merge queue, one `disarm:` line each, or the PR's new state named, or the failed attempt said); 4 merged but not verified on the default branch: look
 # now; 2 usage.
 set -uo pipefail
@@ -172,8 +172,9 @@ else echo "merge: FAIL $(show "$OUT")"; MERGE_FAILED=1; fi
 # and the queue entry (one JSON document, as read_pr requires); a PR whose state is not OPEN, or not readable, is only
 # reported (look now), else each is undone, one `disarm:` line per step naming the PR's head as GitHub has it, or unknown
 # when it is not 40 hex (an arm, even one our own merge command made, can outlive a push, so it may be for another head than
-# ours). A line that says the query failed, or that its answer was refused or lacked the arm fields, names no head from the
-# query: the unread-path line names our pinned head instead. A refused answer is never printed, only its length. The exit stays 3. The
+# ours). A line that says the query failed, or that its answer was refused, names no head from the query (the unread-path
+# line names our pinned head instead); the line for an arm field the answer lacked names the head the query gave, and a
+# field that is missing is said after the other one is undone. A refused answer is never printed, only its length. The exit stays 3. The
 # state, head and id checks run in the C locale, so [A-Z] never matches an accented letter.
 disarm() {
   local LC_ALL=C
@@ -190,9 +191,13 @@ disarm() {
   state="$(jq -r '.state // ""' <<<"$pr")"; [[ "$state" =~ ^[A-Z_]{1,20}$ ]] || state=unknown
   ph="$(jq -r '.headRefOid // ""' <<<"$pr")"; [[ "$ph" =~ ^[0-9a-f]{40}$ ]] && ph="${ph:0:12}" || ph=unknown
   [ "$state" = OPEN ] || { echo "disarm: the PR is now $state at $ph, nothing disarmed: look now"; return 0; }
-  [ "$(jq -r 'has("autoMergeRequest") or has("mergeQueueEntry")' <<<"$pr")" = true ] \
-    || { echo "disarm: the auto-merge and merge queue fields were not read (PR head $ph): look now"; return 0; }
-  [ "$auto" = true ] || [ "$queued" = true ] || { echo "disarm: nothing armed or queued (PR head $ph)"; return 0; }
+  # a field the answer does not hold was never read: say which, and still undo what the other one shows
+  local note="" ha hq
+  ha="$(jq -r 'has("autoMergeRequest")' <<<"$pr")"; hq="$(jq -r 'has("mergeQueueEntry")' <<<"$pr")"
+  if [ "$ha" != true ] && [ "$hq" != true ]; then note="disarm: the auto-merge and merge queue fields were not read (PR head $ph): look now"; echo "$note"; return 0
+  elif [ "$ha" != true ]; then note="disarm: the auto-merge field was not read (PR head $ph): look now"
+  elif [ "$hq" != true ]; then note="disarm: the merge queue field was not read (PR head $ph): look now"; fi
+  [ "$auto" = true ] || [ "$queued" = true ] || { echo "${note:-disarm: nothing armed or queued (PR head $ph)}"; return 0; }
   if [ "$auto" = true ]; then
     if run "${PREFIX:+$PREFIX }gh pr merge $PR -R $CM_ORG/$CM_REPO --disable-auto"; then echo "disarm: auto-merge turned off (PR head $ph)"
     else echo "disarm: FAIL auto-merge is still armed (PR head $ph): $(show "$OUT"): look now"; fi
@@ -202,6 +207,7 @@ disarm() {
     elif run "${PREFIX:+$PREFIX }gh api graphql -f query='$d' -f id=$id"; then echo "disarm: removed from the merge queue (PR head $ph)"
     else echo "disarm: FAIL the PR is still in the merge queue (PR head $ph): $(show "$OUT"): look now"; fi
   fi
+  [ -z "$note" ] || echo "$note"
 }
 # read_pr: stdout only (a gh notice on stderr never breaks it), exactly one JSON object
 read_pr() { run_out "${PREFIX:+$PREFIX }gh pr view $PR -R $CM_ORG/$CM_REPO --json state,headRefOid,mergeCommit" && jq -e -s 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$OUT"; }
