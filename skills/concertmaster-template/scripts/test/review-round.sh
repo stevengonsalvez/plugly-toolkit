@@ -155,11 +155,11 @@ race() {
   echo $(( $(lines) - before ))
 }
 check "two starts that both find a dead lock, with ONE round left under the cap: exactly one round is recorded" '[ "$(race "$R" 82)" = 1 ]'
+check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
 check "...and both starts ended as they should (P1 refused at the cap, P2 recorded) with every gate reached" '[ "$(cat "$ROOT/race-82.status")" = "1 0 gates-ok" ]'
 printf '#!/bin/sh\n"%s" "$@"; rc=$?; [ "$rc" = 0 ] && exit 9; exit "$rc"\n' "$R" > "$ROOT/rr-exit9.sh"; chmod +x "$ROOT/rr-exit9.sh"
-race "$ROOT/rr-exit9.sh" 84 >/dev/null
-check "that check FAILS on a start that records its round and then exits with a status of its own (the count alone would pass)" '[ "$(cat "$ROOT/race-84.status")" != "1 0 gates-ok" ]'
-check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
+RACE84="$(race "$ROOT/rr-exit9.sh" 84)"
+check "a start that records its round and then exits with a status of its own: one round recorded, statuses exactly 1 9 gates-ok (the count alone would pass)" '[ "$RACE84" = 1 ] && [ "$(cat "$ROOT/race-84.status")" = "1 9 gates-ok" ]'
 MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR/pid" "\$aside" 2>/dev/null \|\| return 1 .*$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
 check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
 rm -rf "${F:?}.lock"; unset CM_TEST
