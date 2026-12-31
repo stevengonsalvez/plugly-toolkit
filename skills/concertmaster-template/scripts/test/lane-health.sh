@@ -778,6 +778,7 @@ check "a headless agent on the session (no terminal) is a copy: not judged, neve
 check "#377 item 1: ...and the row says so in a structured field: headless is true" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
 # a session no ledger row holds, with a headless copy of the same session: the unknown row says headless too (it has no ledger meaning text)
 reset_world
+ledger "{}"
 mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude --resume "$SID_1"
 FAKE_TTY=0 mkproc "$P" 108 1000 "$W/stray-1" "" claude -p --resume "$SID_1" "summarise"
 OUT="$(lhj --all)"

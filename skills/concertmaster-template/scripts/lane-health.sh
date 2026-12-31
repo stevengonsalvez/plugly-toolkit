@@ -1049,6 +1049,7 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
   | ($v + (if $v.w == "stopped" then {m: "\(causetext($epi.cause; $h; $live.runtime)); \(if $why == "ok" then "I will retry once" else $why end)"} else {} end)) as $v
   | { key: $r.id, rowId: $r.id, name: (if $r.path == "" then ($r.id | split("@")[0]) else ($r.path | base) end), host: $r.host, path: $r.path, lane: $r.lane, parent: $r.parent,
       isLead: $r.standing, state: $st, word: $v.w, mark: ($v.w | markof), meaning: ($v.m // null), dup: ($v.dup // false),
+      headless: ($hcount > 0 or ($p != null and $p.sid != null and (($sidDup[$p.sid] // []) | map(endswith(":headless")) | any))),
       stuckKind: ($v.sk // null), task: $task, live: $live, pids: ($mine | map(.pid)),
       cause: ($epi.cause // null), resume: ($why == "ok"), resumeWhy: $why, attempts: $att, paneAge: $paneAge,
       sleep: false, sleepWhy: null,
@@ -1092,7 +1093,9 @@ $ST[0].names as $standingNames | $ST[0].sids as $standingSids
            else "ok" end) as $why
         | { key: "u:\($p.host):\($p.wt)", rowId: null, adoptId: null, name: $name, host: $p.host, path: $p.wt, lane: null, parent: null,
             isLead: false, unknown: true, leadLike: $ll, state: null, word: (if $n >= 2 then "waiting on you" else "unknown" end),
-            mark: (if $n >= 2 then "?" else "·" end), dup: ($n >= 2 or ($p.sid != null and (($sidDup[$p.sid] // []) | length) > 1)),
+            mark: (if $n >= 2 then "?" else "·" end),
+            headless: (($p.sid != null and ((($sidDup[$p.sid] // []) | map(endswith(":headless")) | any))) or ([ $HL[] | select(.host == $p.host and (.cwd | under($p.wt))) ] | length) > 0),
+            dup: ($n >= 2 or ($p.sid != null and (($sidDup[$p.sid] // []) | length) > 1)),
             meaning: (if $n >= 2 then "not in the ledger, and \($why) (pids \($g | map(.pid | tostring) | join(", ")))"
                       elif $why == "ok" then "not in the ledger; branch merged and tree clean: put to sleep"
                       elif $ll then "not in the ledger and \($why)"
