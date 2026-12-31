@@ -240,6 +240,7 @@ while IFS= read -r env <&3; do
   printf '%s' "$ps_raw" | jsan > "$hdir/ps.json"
   # one row per worktree (duplicates share a path): a reply the filter cannot read is a failed read
   if [ "$ps_rc" -eq 0 ]; then
+    # shellcheck disable=SC2119  # cm_wt_dedupe reads stdin; its optional flag is not used here
     if cm_wt_dedupe < "$hdir/ps.json" > "$hdir/ps.dd" 2>/dev/null; then mv -f "$hdir/ps.dd" "$hdir/ps.json"; else ps_rc=1; fi
   fi
   printf '%d\n' "$ps_rc" > "$hdir/ps.rc"
