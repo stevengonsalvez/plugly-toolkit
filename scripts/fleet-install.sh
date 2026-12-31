@@ -9,8 +9,14 @@
 #                     run twice) and skill-only copies where apm installs EVERY skill the copy ships and the copy has no hooks, MCP
 #                     servers or commands. Anything else is printed with the exact command and left alone. Without it, a hooks
 #                     copy aborts the run and skill-only copies warn.
-#   Codex gets skills only (issue #330): toolkit agents an earlier run put in ~/.codex/agents are moved, by exact name, into
-#                     ~/.codex/agents.toolkit-removed-<date>.<id>/ (never deleted); other files in ~/.codex/agents stay.
+#   Codex agents (issue #330): apm cannot give Codex agents that stay read-only (and Codex ignores sandbox_mode in a role file), so
+#                     no read-only agent is shipped to Codex. This script copies the generated
+#                     packages/toolkit-agents-codex/agents/*.toml (read at --ref) to ~/.codex/agents. A file there is the toolkit's own
+#                     only when its first line says scripts/generate-codex-agents wrote it and the sha256 it ends with still matches:
+#                     only those are replaced in place. A file that is not (an earlier apm copy, a foreign agent, a generated file
+#                     you edited) and a generated file the --ref no longer ships are moved, by exact name, into
+#                     ~/.codex/agents.toolkit-removed-<date>.<id>/ (never overwritten, never deleted) and the output names each one and
+#                     why; other files in ~/.codex/agents stay. --dry-run prints what it would write and move.
 #   --accept-drop <name>  a deployed skill or agent that may vanish or break during this run without it counting as a loss (repeat per name).
 #   --plugins none    skip step 2. Other --plugins values are deprecated and ignored (apm always installs its share).
 # One run at a time (flock on ~/.apm/.fleet-install.lock). It must also be the only plugin operation on the host: it does
@@ -253,7 +259,7 @@ while [ $# -gt 0 ]; do
       echo "fleet-install: --plugins is deprecated; apm installs its plugins and the rest are installed natively. Ignoring '$2'$([ "$2" = none ] && echo ' (none still skips native plugins)')." >&2
       [ "$2" = none ] && NATIVE=0
       shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^# One run at a time/{/^# One run at a time/!p;}' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
   shift
@@ -275,6 +281,14 @@ sed "s|^\(    - stevengonsalvez/plugly-toolkit\)\$|\1#$REF|" "$work/apm/apm.yml"
 grep -q "^    - stevengonsalvez/plugly-toolkit#$REF\$" "$work/wrapper.yml" || die "could not pin apm/apm.yml to $REF"
 # The agent files a toolkit install once wrote to ~/.codex/agents (<name>.toml for each agent of packages/toolkit-agents at this ref).
 git -C "$ROOT" ls-tree -r --name-only "$REF" -- packages/toolkit-agents/.apm/agents 2>/dev/null | grep '\.md$' | sed 's|.*/||; s|\.md$|.toml|' | sort -u >"$work/toolkit-codex-agents.txt"
+
+# The Codex agents the toolkit generates (packages/toolkit-agents-codex/agents/<name>.toml at this ref); none at an older ref.
+mkdir -p "$work/codex-gen" || die "cannot create $work/codex-gen"
+git -C "$ROOT" ls-tree -r --name-only "$REF" -- packages/toolkit-agents-codex/agents >"$work/codex-gen.list" 2>/dev/null || die "cannot list the generated Codex agents at $REF"
+while IFS= read -r p; do
+  [[ "$p" = *.toml ]] || continue
+  git -C "$ROOT" show "$REF:$p" >"$work/codex-gen/$(basename "$p")" 2>/dev/null || die "cannot read $p at $REF"
+done <"$work/codex-gen.list"
 
 # What the root manifest installs through apm, lower-cased, refs stripped: owner/repo[/path] per line.
 yq -o=json '.dependencies.apm // []' "$work/apm.yml" >"$work/deps.json" && jq -e 'type=="array"' "$work/deps.json" >/dev/null \
@@ -1180,25 +1194,100 @@ else
   [ "$stopreq" = 0 ] || exit 143   # a stop that came during the commit: the run is committed, and ends here
 fi
 
-# --- 2b. Codex gets skills only (issue #330): move aside the toolkit agents an earlier run left in ~/.codex/agents ------------
-# Only the exact file names of the toolkit's own agents are touched, and they are moved (never deleted) into a dated backup
-# dir beside the agents dir; any other file there is a foreign agent and stays. Nothing is followed through a symlink.
+# --- 2b. Codex agents (issue #330): the generated TOMLs, which apm cannot write ------------------------------------------------
+# A file in ~/.codex/agents is the toolkit's own only when it is a regular file whose first line says scripts/generate-codex-agents
+# wrote it and ends with the sha256 of the rest of the file, and that still matches. Only that kind is ever replaced. Every other
+# file this step has a claim on is moved (never overwritten, never deleted) into a dated backup dir beside the agents dir, and the
+# output names it and why: a file of a name the toolkit writes now or once wrote through apm that is not its own ("not written by
+# the toolkit"), a generated file that was edited ("edited"), and a generated file the chosen --ref no longer ships ("retired").
+# Other files stay, and nothing is followed through a symlink.
 codex_agents="$HOME/.codex/agents"
-if [ -s "$work/toolkit-codex-agents.txt" ]; then
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+# codex_state <path>: own (generated, unedited), edited (generated, since changed) or foreign (anything else, a symlink included)
+codex_state() {
+  local first
+  { [ -f "$1" ] && [ ! -L "$1" ]; } || { echo foreign; return; }
+  first="$(head -n 1 -- "$1" 2>/dev/null)"
+  case "$first" in
+    "# Generated by plugly-toolkit scripts/generate-codex-agents "*" sha256="*) ;;
+    *) echo foreign; return ;;
+  esac
+  if [ "${first##* sha256=}" = "$(tail -n +2 -- "$1" | sha256_of)" ]; then echo own; else echo edited; fi
+}
+# codex_exists <path>: does a lookup of this name find something (a dangling link counts). A test replaces this line to simulate a filesystem that ignores case.
+codex_exists() { [ -e "$1" ] || [ -L "$1" ]; }
+gen_names=(); for f in "$work"/codex-gen/*.toml; do [ -e "$f" ] && gen_names+=("$(basename "$f")"); done
+in_list() { local n="$1"; shift; local x; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
+old_names=(); [ ! -s "$work/toolkit-codex-agents.txt" ] || while IFS= read -r f; do old_names+=("$f"); done <"$work/toolkit-codex-agents.txt"
+if [ "${#gen_names[@]}" -gt 0 ] || [ "${#old_names[@]}" -gt 0 ] || [ -d "$codex_agents" ]; then
   if [ -L "$HOME/.codex" ] || [ -L "$codex_agents" ]; then
-    echo "fleet-install: warning: $codex_agents is behind a symlink; toolkit agents there were not checked" >&2
-  elif [ -d "$codex_agents" ]; then
-    leftover=()
-    while IFS= read -r f; do
-      if [ -e "$codex_agents/$f" ] || [ -L "$codex_agents/$f" ]; then leftover+=("$f"); fi
-    done <"$work/toolkit-codex-agents.txt"
-    if [ "${#leftover[@]}" -gt 0 ]; then
+    echo "fleet-install: warning: $codex_agents is behind a symlink; Codex agents there were not checked or written" >&2
+  else
+    move_names=(); move_why=(); write_names=()
+    if [ -d "$codex_agents" ]; then
+      for e in "$codex_agents"/*.toml; do
+        { [ -e "$e" ] || [ -L "$e" ]; } || continue
+        f="$(basename "$e")"; st="$(codex_state "$e")"
+        if in_list "$f" ${gen_names[@]+"${gen_names[@]}"}; then
+          case "$st" in own) ;; edited) move_names+=("$f"); move_why+=("edited") ;; *) move_names+=("$f"); move_why+=("not written by the toolkit") ;; esac
+        elif [ "$st" = own ] || [ "$st" = edited ]; then
+          move_names+=("$f"); move_why+=("$([ "$st" = own ] && echo retired || echo 'edited, and retired')")
+        elif in_list "$f" ${old_names[@]+"${old_names[@]}"}; then
+          move_names+=("$f"); move_why+=("not written by the toolkit")
+        fi
+      done
+    fi
+    # A filesystem that ignores case (the macOS default) lists a person's Fast-Worker.toml under that name, yet looking up
+    # fast-worker.toml finds it. Names only: an entry e is the same entry as the generated name f when e is not f, e in lower case
+    # is f, the listing holds no exact f, and the lookup of f succeeds. Where case is kept that lookup fails and e stays.
+    # The same for the names an earlier install wrote (old_names); force_names: a generated name whose entry is moved away under another spelling.
+    listing=(); skip_names=(); force_names=()
+    if [ -d "$codex_agents" ]; then
+      for e in "$codex_agents"/*.toml; do { [ -e "$e" ] || [ -L "$e" ]; } && listing+=("$(basename "$e")"); done
+      for f in ${gen_names[@]+"${gen_names[@]}"} ${old_names[@]+"${old_names[@]}"}; do
+        in_list "$f" ${listing[@]+"${listing[@]}"} && continue
+        codex_exists "$codex_agents/$f" || continue
+        matched=0
+        for real in ${listing[@]+"${listing[@]}"}; do
+          [ "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" = "$f" ] || continue
+          matched=1; force_names+=("$f")
+          in_list "$real" ${move_names[@]+"${move_names[@]}"} || { move_names+=("$real"); move_why+=("$([ "$(codex_state "$codex_agents/$real")" = edited ] && echo edited || echo 'not written by the toolkit')"); }
+        done
+        # The lookup finds the name but no listed entry is it (a filesystem may fold names in ways not known here): fail safe.
+        if [ "$matched" = 0 ] && in_list "$f" ${gen_names[@]+"${gen_names[@]}"} && ! in_list "$f" ${skip_names[@]+"${skip_names[@]}"}; then
+          skip_names+=("$f")
+          echo "fleet-install: warning: Codex agent $f was not written: $codex_agents/$f exists but no listed file matches it, so it may be yours" >&2
+        fi
+      done
+    fi
+    for f in ${gen_names[@]+"${gen_names[@]}"}; do
+      in_list "$f" ${skip_names[@]+"${skip_names[@]}"} && continue
+      if in_list "$f" ${move_names[@]+"${move_names[@]}"} ${force_names[@]+"${force_names[@]}"} || ! codex_exists "$codex_agents/$f" || ! cmp -s "$work/codex-gen/$f" "$codex_agents/$f"; then write_names+=("$f"); fi
+    done
+    if [ "${#move_names[@]}" -gt 0 ]; then
       if [ "$DRY" = 1 ]; then
-        echo "+ move ${#leftover[@]} toolkit agent(s) out of $codex_agents into a $HOME/.codex/agents.toolkit-removed-$(date +%Y%m%d).* backup dir: ${leftover[*]}"
+        list=""; i=0; while [ "$i" -lt "${#move_names[@]}" ]; do list="$list${list:+, }${move_names[$i]} (${move_why[$i]})"; i=$((i+1)); done
+        echo "+ move ${#move_names[@]} file(s) out of $codex_agents into a $HOME/.codex/agents.toolkit-removed-$(date +%Y%m%d).* backup dir: $list"
       else
-        moved="$(mktemp -d "$HOME/.codex/agents.toolkit-removed-$(date +%Y%m%d).XXXXXX")" || die "cannot create a backup dir for the Codex toolkit agents"
-        for f in "${leftover[@]}"; do mv -n -- "$codex_agents/$f" "$moved/$f" || die "could not move $codex_agents/$f into $moved"; done
-        echo "fleet-install: Codex gets skills only (issue #330): moved ${#leftover[@]} toolkit agent(s) from $codex_agents to $moved" >&2
+        moved="$(mktemp -d "$HOME/.codex/agents.toolkit-removed-$(date +%Y%m%d).XXXXXX")" || die "cannot create a backup dir for the Codex agents"
+        i=0; while [ "$i" -lt "${#move_names[@]}" ]; do
+          f="${move_names[$i]}"
+          mv -n -- "$codex_agents/$f" "$moved/$f" || die "could not move $codex_agents/$f into $moved"
+          echo "fleet-install: moved aside $codex_agents/$f to $moved/$f (${move_why[$i]}; never overwritten or deleted)" >&2
+          i=$((i+1))
+        done
+      fi
+    fi
+    if [ "${#write_names[@]}" -gt 0 ]; then
+      if [ "$DRY" = 1 ]; then
+        echo "+ write ${#write_names[@]} Codex agent(s) (generated) into $codex_agents: ${write_names[*]}"
+      else
+        mkdir -p "$codex_agents" || die "cannot create $codex_agents"
+        for f in "${write_names[@]}"; do
+          tmp="$(mktemp "$codex_agents/.tmp-$f.XXXXXX")" || die "cannot write next to $codex_agents/$f"
+          cp -- "$work/codex-gen/$f" "$tmp" && chmod 644 "$tmp" && mv -f -- "$tmp" "$codex_agents/$f" || { rm -f -- "$tmp"; die "could not write $codex_agents/$f"; }
+        done
+        echo "fleet-install: wrote ${#write_names[@]} Codex agent(s) to $codex_agents" >&2
       fi
     fi
   fi
