@@ -166,6 +166,19 @@ out="$("$SYNC" "$T4" 2>&1)"; rc=$?
 check "an unparsable config.yaml refused (exit 1)" "$rc" "1"
 case "$out" in *"could not be parsed"*) echo "ok   the refusal says the config could not be parsed" ;; *) echo "FAIL parse msg: $out"; fail=1 ;; esac
 check "an unparsable config.yaml leaves the scripts untouched" "$(cksum < "$T4/scripts/lib.sh")" "$OLD4"
+# a PATH without yq: the repository scope (worktrees.plugly_repo) cannot be verified, so a configured install is refused, scripts untouched (#239)
+NOYQ="$ROOT/noyq-bin"; mkdir -p "$NOYQ"
+for t in bash env awk sed cksum cp mkdir mv rm find cat grep head tail sort tr wc dirname basename ls date chmod ln jq git diff cmp printf uname touch tee xargs readlink mktemp od cut uniq tar stat realpath sleep; do
+  p="$(command -v "$t" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$NOYQ/$t"
+done
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  %s: acme-app\n' "$OLDKEY" > "$T4/config.yaml"
+out="$(PATH="$NOYQ" "$SYNC" "$T4" 2>&1)"; rc=$?
+check "without yq a configured install is refused (exit 1)" "$rc" "1"
+case "$out" in *"cannot be verified"*"yq"*) echo "ok   the refusal names yq and the scope that cannot be verified" ;; *) echo "FAIL noyq msg: $out"; fail=1 ;; esac
+check "without yq the scripts are left untouched" "$(cksum < "$T4/scripts/lib.sh")" "$OLD4"
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T4/config.yaml"
+out="$(PATH="$NOYQ" "$SYNC" "$T4" 2>&1)"; rc=$?
+check "without yq even a good config is refused: the scope is not read (exit 1)" "$rc" "1"
 printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T4/config.yaml"
 "$SYNC" "$T4" >/dev/null 2>&1; check "with worktrees.plugly_repo the sync runs (exit 0)" "$?" "0"
 
