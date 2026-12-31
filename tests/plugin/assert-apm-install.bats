@@ -181,3 +181,15 @@ codex_home() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"OpenCode will reject"* ]]
 }
+
+@test "an apm log wraps its lines at 80 columns: a diagnostic split over two lines still fails the check" {
+  opencode_home
+  printf '%s\n' "  [!] agents/foo.md: OpenCode will reject this" "      agent at load time. tools must be a mapping" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"OpenCode will reject"* ]]
+  printf '%s\n' "  [!] a.md: OpenCode will reject this agent at load time." "  [!] b.md: OpenCode will" "      reject this agent at" "      load time." >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"2 agent(s)"* ]]
+}
