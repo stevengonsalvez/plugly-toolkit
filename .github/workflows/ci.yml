@@ -169,11 +169,14 @@ jobs:
 
       - name: Install the OpenCode CLI
         if: matrix.target == 'opencode'
-        run: npm ci --prefix tools/ci/opencode --no-audit --no-fund
+        run: |
+          mkdir -p "$RUNNER_TEMP/opencode"
+          cp tools/ci/opencode/package.json tools/ci/opencode/package-lock.json "$RUNNER_TEMP/opencode"
+          npm ci --prefix "$RUNNER_TEMP/opencode" --no-audit --no-fund
 
       - name: OpenCode loads every installed agent, read-only ones stay read-only
         if: matrix.target == 'opencode'
-        run: scripts/assert-opencode-agents "$RUNNER_TEMP/home-opencode" "$GITHUB_WORKSPACE/tools/ci/opencode/node_modules/.bin/opencode"
+        run: scripts/assert-opencode-agents "$RUNNER_TEMP/home-opencode" "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
 
       - name: Prove the OpenCode check fails on a Claude-format agent
         if: matrix.target == 'opencode'
@@ -182,7 +185,7 @@ jobs:
           mkdir -p "$bad/.config/opencode"
           cp -R "$RUNNER_TEMP/home-opencode/.config/opencode/agents" "$bad/.config/opencode/agents"
           cp packages/toolkit-agents/.apm/agents/engineering/code-reviewer.md "$bad/.config/opencode/agents/code-reviewer.md"
-          if scripts/assert-opencode-agents "$bad" "$GITHUB_WORKSPACE/tools/ci/opencode/node_modules/.bin/opencode" 2>/dev/null; then
+          if scripts/assert-opencode-agents "$bad" "$RUNNER_TEMP/opencode/node_modules/.bin/opencode" 2>/dev/null; then
             echo "assert-opencode-agents passed a Claude-format agent" >&2
             exit 1
           fi
@@ -190,14 +193,17 @@ jobs:
 
       - name: Prove the OpenCode check rejects Bash or Edit added to a read-only agent, and scoped allows
         if: matrix.target == 'opencode'
-        run: scripts/check-opencode-policy-mutations "$GITHUB_WORKSPACE/tools/ci/opencode/node_modules/.bin/opencode"
+        run: scripts/check-opencode-policy-mutations "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
 
       # Codex needs no sign-in to read its agents: `codex doctor --json` reports a role it cannot read, and
       # `codex debug prompt-input` lists the roles it loaded. This proves the generated agents load; it says nothing about what
       # an agent can write, and none is claimed read-only (Codex ignores sandbox_mode in a role file, issue #330).
       - name: Install the Codex CLI
         if: matrix.target == 'codex'
-        run: npm ci --prefix tools/ci/codex --no-audit --no-fund
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex"
+          cp tools/ci/codex/package.json tools/ci/codex/package-lock.json "$RUNNER_TEMP/codex"
+          npm ci --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund
 
       - name: Codex lists every generated agent
         if: matrix.target == 'codex'
@@ -205,12 +211,12 @@ jobs:
           home="$RUNNER_TEMP/home-codex-agents"
           mkdir -p "$home/.codex/agents"
           cp packages/toolkit-agents-codex/agents/*.toml "$home/.codex/agents/"
-          scripts/assert-codex-agents "$home" "$GITHUB_WORKSPACE/tools/ci/codex/node_modules/.bin/codex"
+          scripts/assert-codex-agents "$home" "$RUNNER_TEMP/codex/node_modules/.bin/codex"
 
       - name: Prove the Codex check fails on a missing, edited or read-only agent and on a role Codex rejects
         if: matrix.target == 'codex'
         run: |
-          codex="$GITHUB_WORKSPACE/tools/ci/codex/node_modules/.bin/codex"
+          codex="$RUNNER_TEMP/codex/node_modules/.bin/codex"
           mk() { d="$(mktemp -d)"; mkdir -p "$d/.codex/agents"; cp packages/toolkit-agents-codex/agents/*.toml "$d/.codex/agents/"; echo "$d"; }
           expect_fail() { # <home> <text the diagnostic must contain>
             if out="$(scripts/assert-codex-agents "$1" "$codex" 2>&1)"; then echo "assert-codex-agents passed: $2" >&2; exit 1; fi
@@ -233,7 +239,7 @@ jobs:
         run: |
           pip install -r tests/requirements-test.txt
           cd tests
-          CODEX_BIN="$GITHUB_WORKSPACE/tools/ci/codex/node_modules/.bin/codex" python -m pytest e2e/test_codex_agents.py -q -k "sandbox_mode_does_not_stop or features_off_leaves"
+          CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex" python -m pytest e2e/test_codex_agents.py -q -k "sandbox_mode_does_not_stop or features_off_leaves"
 
   apm-pins:
     name: APM manifest pins
