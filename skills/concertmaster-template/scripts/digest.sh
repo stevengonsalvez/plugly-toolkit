@@ -45,6 +45,8 @@
 # Waiting on name 1: every cm:ask / cm:blocked / cm:waiting-owner line (a name found in the text moves it to that name),
 # every open ledger ask and every blocked-on-owner lane. Waiting on name 2 also carries the open non-draft PRs that
 # still need review (one line of numbers). An unreachable host or a failed gh read says so; it is never a silent zero.
+# Clock: read once per report (every age and the window share one instant). CM_NOW (epoch seconds) pins it for tests and is honoured
+# only with CM_TEST=1; otherwise it is ignored with a warning. An age is never negative (a file written while gh runs reads 0m).
 # Window: --since-hours <n>, else the time since ledger digests.lastSentAt, else 12h
 # (a lastSentAt that is missing, unparseable or in the future counts as missing). The
 # window starts exactly there: a PR merged before lastSentAt is not listed twice; the header
@@ -161,8 +163,14 @@ fi
 
 # The clock: read once, so every age and the window in one report share one instant (two runs over the same inputs must print
 # the same report, which two reads of the clock cannot promise: an age such as "open 1h4m" flips when the clock crosses a minute
-# between them). CM_NOW (epoch seconds) pins it, as in the other scripts' tests; a value that is not whole seconds is ignored.
-NOW_E="${CM_NOW:-}"; case "$NOW_E" in ''|*[!0-9]*) NOW_E="$(date +%s)" ;; esac
+# between them). CM_NOW (epoch seconds) pins it, only under CM_TEST=1 like every test seam (this script writes the text that is really
+# sent: a leaked value would move the window and list sent PRs again); without CM_TEST=1 it is ignored with a warning. A value that
+# is not whole seconds is ignored.
+NOW_E=""
+if [ -n "${CM_NOW:-}" ]; then
+  if [ "${CM_TEST:-}" = 1 ]; then NOW_E="$CM_NOW"; else cm_warn "digest: CM_NOW is set but CM_TEST is not 1: the real clock is used"; fi
+fi
+case "$NOW_E" in ''|*[!0-9]*) NOW_E="$(date +%s)" ;; esac
 # Window start, an exact epoch: --since-hours (now minus n hours), else digests.lastSentAt, else 12h
 # ago (a lastSentAt that is missing, unparseable or in the future counts as missing). SINCE_H is
 # only the header's hours: as given, else the gap rounded up (at least 1). Every section and the gh
@@ -367,7 +375,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
   def uk: if . == null then "?" else (localtime | strflocaltime("%a %H:%M")) end;
   def recent: (ts) as $t | $t != null and $t >= $since;
   def ago: (ts) as $t | if $t == null then "?" else
-             (($now - $t) / 60 | floor) as $m
+             ([(($now - $t) / 60 | floor), 0] | max) as $m
              | if $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end end;
   def ref: if . == null or . == "" then "?" else "#\(.)" end;
   # a PR row: #N (a row that carries a repo name is shown as Repo#N; the digest reads one repository, so none does today)
@@ -729,7 +737,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
     ( if $full | not then empty else
       def filesec($title; $doc; $what):
         if $doc == null then "\($title): not written yet (\($what))", ""
-        else (($now - ($doc.mtime // 0)) / 60 | floor) as $m
+        else ([(($now - ($doc.mtime // 0)) / 60 | floor), 0] | max) as $m
           | "\($title) (written \(if $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end) ago\(if ($now - ($doc.mtime // 0)) > $healthStaleS then ", stale" else "" end))",
             ($doc.text // "" | tostring | split("\n") | map(gsub("[[:cntrl:]]"; " ") | sub("\\s+$"; "") | select(test("\\S"))) | if length == 0 then ["- empty file"] else . end | .[]),
             "" end;
