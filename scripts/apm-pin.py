@@ -41,10 +41,12 @@ FETCH_TIMEOUT = 30  # seconds: a hung or prompting remote is a failed fetch, nev
 
 
 def fetch_commit(rev):
-    """Fetch one commit by sha from origin, never prompting. Returns None on success, else a short reason."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+    """Fetch one commit by sha from origin, never prompting. Returns None on success, else a short reason. The caller's ssh
+    command (GIT_SSH_COMMAND, core.sshCommand) is kept; ssh cannot prompt because it has no stdin and no controlling terminal."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
-        r = subprocess.run(["git", "fetch", "-q", "origin", rev], capture_output=True, text=True, env=env, timeout=FETCH_TIMEOUT)
+        r = subprocess.run(["git", "fetch", "-q", "origin", rev], capture_output=True, text=True, env=env, timeout=FETCH_TIMEOUT,
+                           stdin=subprocess.DEVNULL, start_new_session=True)
     except subprocess.TimeoutExpired:
         return f"timed out after {FETCH_TIMEOUT}s"
     except OSError as e:

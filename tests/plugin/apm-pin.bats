@@ -133,3 +133,19 @@ squash_repo() {
   [[ "$output" == *"stale own pin"* ]]
   [[ "$output" == *"fetch"* ]]
 }
+
+@test "the fetch runs the ssh command the caller set, GIT_SSH_COMMAND or core.sshCommand, and does not replace it" {
+  squash_repo
+  printf '#!/bin/sh\necho "$0" >> "%s"\nexit 1\n' "$BATS_TEST_TMPDIR/ssh-used" >"$BATS_TEST_TMPDIR/my-ssh"
+  chmod +x "$BATS_TEST_TMPDIR/my-ssh"
+  git remote add origin ssh://nohost.invalid/repo.git
+  PIN "$SHA"
+  GIT_SSH_COMMAND="$BATS_TEST_TMPDIR/my-ssh" run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -ne 0 ]
+  [ -s "$BATS_TEST_TMPDIR/ssh-used" ]
+  : >"$BATS_TEST_TMPDIR/ssh-used"
+  git config core.sshCommand "$BATS_TEST_TMPDIR/my-ssh"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -ne 0 ]
+  [ -s "$BATS_TEST_TMPDIR/ssh-used" ]
+}
