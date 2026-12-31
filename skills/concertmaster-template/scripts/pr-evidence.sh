@@ -83,7 +83,7 @@
 # The review gate is part of this result (issue #130): the script runs review-verdict.sh (its sibling,
 # same CM_REPO) for the pinned head itself, one command for both verdicts. NOT_READY with
 # review=<reason> unless that script exits 0 AND its first line is exactly
-# "CLEAN|MINOR codex=APPROVED|DEGRADED head=<this head>". Fail closed on a missing or non-executable
+# "CLEAN|MINOR codex=APPROVED|DEGRADED|PLANNED head=<this head>" (PLANNED: a planned later round, DEGRADED: a Codex outage). Fail closed on a missing or non-executable
 # script, no output, any other exit code (usage, API error, head-moved, config, scope, timeout after
 # $CM_REVIEW_VERDICT_TIMEOUT seconds, default 60), a different head or any other first line. Its WARNING
 # line, when there is one, is added to a review reason that already fails ("review=<why> [WARNING: ...]"); reason
@@ -474,7 +474,7 @@ else
   # output size (${RVOUT%%$'\n'*} is quadratic on a multi-MB line), and head -c reads from a here-string,
   # not a pipe, so a huge output cannot SIGPIPE a writer into a pipefail abort. rc was read above.
   RVLINE="$(head -c 200 <<<"$RVOUT" | LC_ALL=C tr -c '[:print:]\n' '?')"; RVLINE="${RVLINE%%$'\n'*}"
-  RVRE='^(CLEAN|MINOR) codex=(APPROVED|DEGRADED) head=([0-9a-f]{40})$'
+  RVRE='^(CLEAN|MINOR) codex=(APPROVED|DEGRADED|PLANNED) head=([0-9a-f]{40})$'
   if [ "$rc" -ne 0 ]; then RVWHY="${RVLINE:-no-output} (rc=$rc)${RVHINT:+ [$RVHINT]}"
   elif [ -z "$RVLINE" ]; then RVWHY="no-output (rc=0)"
   elif ! [[ "$RVLINE" =~ $RVRE ]]; then RVWHY="bad-line: $RVLINE"

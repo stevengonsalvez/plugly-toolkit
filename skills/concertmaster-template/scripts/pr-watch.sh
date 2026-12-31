@@ -131,7 +131,7 @@ while :; do
           esac
           if [ -z "$rv" ]; then pending="the gate's reading at $HEAD (it read nothing usable)"
           # "ready" only when the gate passes (exit 0, a passing pair) AND every check passed or was waived
-          elif [ "$rvrc" = 0 ] && case "$rv" in "CLEAN codex=APPROVED "*|"MINOR codex=APPROVED "*|"CLEAN codex=DEGRADED "*|"MINOR codex=DEGRADED "*) true ;; *) false ;; esac; then
+          elif [ "$rvrc" = 0 ] && case "$rv" in "CLEAN codex=APPROVED "*|"MINOR codex=APPROVED "*|"CLEAN codex=DEGRADED "*|"MINOR codex=DEGRADED "*|"CLEAN codex=PLANNED "*|"MINOR codex=PLANNED "*) true ;; *) false ;; esac; then
             # every check passed, or every one that is not a waived never-start run passed
             if [ "$ok" = "$total" ] || { [ "$waived" = 1 ] && [ $((ok + nq)) = "$total" ]; }; then finish "ready checks=$ok/$total review=$rv"
             else finish "checks-red checks=$ok/$total review=$rv"; fi
