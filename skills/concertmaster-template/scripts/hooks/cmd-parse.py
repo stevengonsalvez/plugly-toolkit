@@ -10,7 +10,8 @@ Anything else is `readable: false`, and a hook that finds a guarded command unre
 cm-post.sh counts only by where it resolves to: the hook passes the working directory (--cwd) and the files that are the skill's own
 copy (--allow, repeated). The first word is made absolute against the working directory (a bare cm-post.sh is looked up on PATH), symlinks
 are resolved, and the command is readable only when that file is one of the allowed ones; any other file of that name is not readable.
-Without --allow nothing is allowed.
+Without --allow nothing is allowed. With --config (and --home) the helper is also not readable when it would read a config with other content
+than the hook did.
 
 Output keys:
   readable  true only for a command that meets all of the above
@@ -26,18 +27,48 @@ Output keys:
   body      {kind: inline|file|stdin|var|editor|none, text}: inline only when the text is a plain literal (no $ ` \\ and, unquoted, no glob)
   posts     for gh api: true when the call writes
   query     for gh api graphql: inline | file | stdin | none
+  subs      the text from the first substitution the shell would run to the end ("" when none): the hooks look for a guarded command in it
 """
-import json, os, re, shutil, sys
+import json, os, re, shutil, sys, urllib.parse
 
 cmd = sys.stdin.read()
-ARG_CWD = ""; ARG_ALLOW = []
+ARG_CWD = ""; ARG_ALLOW = []; ARG_CONFIG = None; ARG_HOME = ""
 _a = sys.argv[1:]
 while _a:
     if _a[0] == "--cwd" and len(_a) > 1: ARG_CWD = _a[1]; _a = _a[2:]
     elif _a[0] == "--allow" and len(_a) > 1: ARG_ALLOW.append(_a[1]); _a = _a[2:]
+    elif _a[0] == "--config" and len(_a) > 1: ARG_CONFIG = _a[1]; _a = _a[2:]     # the config file the hook read ("" for none)
+    elif _a[0] == "--home" and len(_a) > 1: ARG_HOME = _a[1]; _a = _a[2:]         # CM_HOME, the last place lib.sh looks for one
     else: _a = _a[1:]
 out = {"readable": False, "why": "", "prog": "other", "kind": "none", "undo": False, "host": "", "owner": "", "repo": "",
-       "number": "", "unknown": False, "body": {"kind": "none", "text": ""}, "posts": False, "query": "none"}
+       "number": "", "numbers": [], "unknown": False, "body": {"kind": "none", "text": ""}, "posts": False, "query": "none", "subs": ""}
+
+def live_subs(text):
+    """The text from the first $( or backtick that the shell would run (not inside single quotes, not escaped); "" when there is none."""
+    q = ""; i = 0
+    while i < len(text):
+        c = text[i]
+        if q == "'": q = "" if c == "'" else q
+        elif c == "\\": i += 1
+        elif c == '"': q = "" if q else '"'
+        elif c == "'" and not q: q = "'"
+        elif c == "`" or text.startswith("$(", i): return text[i:].lstrip("$(`")
+        i += 1
+    return ""
+def join_lines(text):
+    """The text as the shell reads it: a backslash-newline outside single quotes is taken out (a comment is refused below, so it needs no care here)."""
+    q = ""; i = 0; o = []
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and q != "'" and i + 1 < len(text):
+            if text[i + 1] != "\n": o.append(text[i:i + 2])
+            i += 2; continue
+        if q: q = "" if c == q else q
+        elif c in "'\"": q = c
+        o.append(c); i += 1
+    return "".join(o)
+cmd = join_lines(cmd)
+out["subs"] = live_subs(cmd)
 
 def done(why=""):
     if why and not out["why"]:
@@ -46,8 +77,12 @@ def done(why=""):
 
 def unquoted_has(tok, chars):
     """True when tok holds one of chars outside single and double quotes."""
-    q = ""
+    q = ""; esc = False
     for c in tok:
+        if esc: esc = False; continue
+        if c == "\\" and q != "'":      # it takes the character after it out of the reading, a quote too
+            if not q and c in chars: return True
+            esc = True; continue
         if q:
             if c == q: q = ""
         elif c in "'\"": q = c
@@ -87,10 +122,11 @@ if any(re.fullmatch(r"[;&|<>()]", t) for t in toks) or unquoted_has(cmd.strip(),
 def quote_shape_ok(tok):
     """A quote may open at the start of a word or right after an = (key="value", --flag="value") and must close at the END of the
     word. A quote that opens or closes anywhere else makes the shell's word differ from the text, so it is not guessed at."""
-    q = ""; start = -1
+    q = ""; esc = False
     for i, c in enumerate(tok):
+        if esc: esc = False; continue
         if q:
-            if c == "\\" and q == '"': continue
+            if c == "\\" and q == '"': esc = True; continue      # the character after it closes nothing
             if c == q:
                 if i != len(tok) - 1: return False
                 q = ""
@@ -104,6 +140,20 @@ if any(t.startswith("#") for t in toks):
     done("a comment character")
 if any(unquoted_has(t, "*?[~{") for t in toks):
     done("a glob or brace character in an unquoted word (quote it: '{owner}/{repo}' is plain text, {a,b} is not)")
+def many_words(t):
+    """True when a word holds an expansion that can become several words, also inside double quotes: "$@", "${a[@]}", "${!p@}"."""
+    q = ""; i = 0
+    while i < len(t):
+        c = t[i]
+        if q == "'": q = "" if c == "'" else q       # nothing expands inside single quotes
+        elif c == "\\": i += 1
+        elif c == '"': q = "" if q else '"'
+        elif c == "'" and not q: q = "'"
+        elif c == "$" and re.match(r"\$@|\$\{[^}]*@", t[i:]): return True
+        i += 1
+    return False
+if any(many_words(t) for t in toks):
+    done("an expansion that can become several words, a flag among them ($@ or an array)")
 if re.search(r"`|\$\(", cmd):
     pass  # a substitution inside a word makes that value unreadable (below); it does not make the command unreadable by itself
 
@@ -139,7 +189,20 @@ def cm_post_is_own(word):
         if not p: return False
     real = os.path.realpath(p)
     own = {os.path.realpath(a) for a in ARG_ALLOW if a and os.path.isfile(a)}
-    return os.path.isfile(real) and real in own
+    return os.path.isfile(real) and real in own and same_config(real)
+
+def same_config(helper):
+    """The helper reads its own config (lib.sh: CM_CONFIG, the one beside its scripts folder, CM_HOME). The hook steps aside for it, so it
+    must hold the same rules: the same file, or one with the same bytes."""
+    env = os.environ.get("CM_CONFIG", "")
+    if ARG_CONFIG is None or env == "none": return True
+    here = lambda f: f if os.path.isabs(f) or not f else (os.path.join(ARG_CWD, f) if ARG_CWD else "")   # the helper runs in --cwd, this reader does not
+    mine = next((f for f in (here(env), os.path.join(os.path.dirname(helper), "../config.yaml"), here(os.path.join(ARG_HOME, "config.yaml")) if ARG_HOME else "") if f and os.access(f, os.R_OK)), "")
+    if not mine or not ARG_CONFIG: ok = mine == ARG_CONFIG
+    else:
+        with open(mine, "rb") as a, open(ARG_CONFIG, "rb") as b: ok = a.read() == b.read()
+    if not ok: done("cm-post.sh reads another config (%s) than this hook (%s), so its rules can differ: make them the same file" % (mine or "none", ARG_CONFIG or "none"))
+    return True
 
 if out["prog"] == "cm-post":
     if not cm_post_is_own(first):
@@ -192,15 +255,18 @@ REPO_SPEC = {"long": {"repo": "val"}, "short": {"R": "val"}}
 READY_SPEC = {"long": {"repo": "val", "undo": "bool"}, "short": {"R": "val"}}
 COMMENT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "editor": "bool", "web": "bool", "edit-last": "bool",
                          "create-if-none": "bool"}, "short": {"R": "val", "b": "val", "F": "val", "e": "bool", "w": "bool"}}
-REVIEW_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "approve": "bool", "comment": "bool", "request-changes": "bool"},
+REVIEW_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "approve": "bool", "comment": "bool", "request-changes": "bool", "help": "bool"},
                "short": {"R": "val", "b": "val", "F": "val", "a": "bool", "c": "bool", "r": "bool"}}
+# the flags of gh issue|pr edit --help (2.106); --attach is left out on purpose: it puts a file into the body
 EDIT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "title": "val", "add-assignee": "val", "remove-assignee": "val",
                       "add-label": "val", "remove-label": "val", "add-project": "val", "remove-project": "val", "milestone": "val",
-                      "remove-milestone": "bool", "add-reviewer": "val", "remove-reviewer": "val", "base": "val"},
+                      "remove-milestone": "bool", "add-reviewer": "val", "remove-reviewer": "val", "base": "val",
+                      "add-blocked-by": "val", "remove-blocked-by": "val", "add-blocking": "val", "remove-blocking": "val", "add-sub-issue": "val",
+                      "remove-sub-issue": "val", "parent": "val", "remove-parent": "bool", "type": "val", "remove-type": "bool", "help": "bool"},
              "short": {"R": "val", "b": "val", "F": "val", "t": "val", "m": "val", "B": "val"}}
 API_SPEC = {"long": {"method": "val", "field": "val", "raw-field": "val", "input": "val", "jq": "val", "header": "val", "paginate": "bool",
                      "silent": "bool", "include": "bool", "hostname": "val", "cache": "val", "slurp": "bool", "template": "val",
-                     "verbose": "bool"}, "short": {"X": "val", "f": "val", "F": "val", "q": "val", "H": "val", "i": "bool", "t": "val"}}
+                     "verbose": "bool", "preview": "val", "allow-escape-sequences": "bool"}, "short": {"X": "val", "p": "val", "f": "val", "F": "val", "q": "val", "H": "val", "i": "bool", "t": "val"}}
 
 def norm_host(h):
     """github.com and every *.github.com host (www.github.com, api.github.com) are the default host; any other host is another one."""
@@ -320,9 +386,18 @@ elif sub in ("pr review", "issue edit", "pr edit"):
             sources += 1; lit, ok = unquote(v)
             body = {"kind": "stdin" if (ok and lit == "-") else "file", "text": ""}
     if sources > 1: done("more than one body source")
+    # with no flag but the repository, gh asks for the text itself (a prompt or an editor)
+    # An action counts by its last value, and only a plain true selects it (--approve=false, --approve="$A" do not count)
+    acts = {"a": "approve", "approve": "approve", "c": "comment", "comment": "comment", "r": "request-changes", "request-changes": "request-changes", "remove-milestone": "remove-milestone", "remove-parent": "remove-parent", "remove-type": "remove-type"}
+    last = {acts[n]: v for n, v in flags if n in acts}
+    yes = ("true", "True", "TRUE", "t", "T", "1")   # --help=false is no help
+    if not any(v in yes for v in last.values()) and all(n in ("R", "repo") or n in acts or (n in ("h", "help") and v not in yes) for n, v in flags): body = {"kind": "editor", "text": ""}
     out["body"] = body
     if len(pos) > 1 and any("://" in t for t in pos): done("several targets, one of them a URL")
-    if len(pos) > 1 and not review: out["unknown"] = True       # gh issue|pr edit takes several numbers: no single target
+    if len(pos) > 1 and not review:       # gh issue|pr edit takes several numbers: no single target, but the numbers are known when all are literals
+        out["unknown"] = True
+        nums = [unquote(t)[0] for t in pos]
+        if all(re.fullmatch(r"[0-9]+", x) for x in nums): out["numbers"] = [int_str(x) for x in nums]
     elif len(pos) > 1: done("more than one target")
     elif pos: target(pos[0])
     else: out["unknown"] = True
@@ -339,6 +414,9 @@ elif words and words[0] == "api":
         if not mu: done("an API URL this reader cannot parse (https://HOST/repos/OWNER/REPO/... or https://HOST/graphql)")
         if norm_host(mu.group(1)): done("an API URL on a host other than the default one (read only with the default host)")
         path = mu.group(2)
+    # what the server gets: no fragment, and an encoded letter is that letter
+    head, q, tail = path.split("#", 1)[0].partition("?")
+    path = urllib.parse.unquote(head).rstrip("/") + q + tail
     posts = False; method = ""; body = {"kind": "none", "text": ""}; query = "none"; has_input = False; input_val = ""
     badfield = False; msgbody = None
     for n, v in flags:
@@ -375,7 +453,8 @@ elif words and words[0] == "api":
         # --input carries the real body: fields beside it only become query parameters, so they must not decide what the body is
         body = {"kind": "stdin" if input_val == "-" else "file", "text": ""}
         if path == "graphql": query = body["kind"]
-    if method == "GET" and not has_input: posts = False   # the last method wins; with GET the fields are query parameters
+    split = any(unquoted_has(t, "$`") for t in rest)      # an unquoted expansion can hold a later method
+    if method == "GET" and not has_input and not split: posts = False   # the last method wins; with GET the fields are query parameters
     out["posts"] = posts; out["body"] = body
     if posts and unquoted_has(path_tok, "\\"): done("a backslash in the path of a write (the shell removes it, so the path is not the one written)")
     if path == "graphql":
@@ -384,30 +463,35 @@ elif words and words[0] == "api":
     else:
         m = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pulls)/([0-9]+)/comments", path)
         mr = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pulls/([0-9]+)/reviews(?:/[0-9]+(?:/(?:events|dismissals))?)?(?:\?.*)?", path)
-        old_comments = bool(re.search(r"(^|/)comments?(/|$|\?)", path))   # read as a comments path before this reader knew reviews
+        tail = re.sub(r"^/?repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(?=/|$)", "repos", path.split("?", 1)[0])   # no query (it names no endpoint), and a repository can be named reviews or comments itself
+        old_comments = bool(re.search(r"(^|/)comments?(/|$|\?)", tail))   # read as a comments path before this reader knew reviews
         hidden = bool(re.search(r"[$`]", path))      # a part of the path is known only at run time
         if mr and not old_comments and not hidden:
             out["kind"] = "api-review"; out["owner"], out["repo"], out["number"] = mr.group(1), mr.group(2), int_str(mr.group(3))
-        elif re.search(r"(^|/)reviews?(/|$|\?)", path) and not m and not old_comments:
+        elif re.search(r"(^|/)reviews?(/|$|\?)", tail) and not m and not old_comments:
             out["kind"] = "api-review"; out["unknown"] = True
         elif m:
             out["kind"] = "api-comment"; out["owner"], out["repo"], out["number"] = m.group(1), m.group(2), int_str(m.group(3))
-        elif re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path):
+        elif re.search(r"(^|/)comments?(/|$|\?)", tail) or re.search(r"[$`]", path):
             out["kind"] = "api-comment"; out["unknown"] = True
+        elif posts and re.search(r"review|comment", tail, re.I):
+            done("a write to a path that names reviews or comments in a form this reader does not know (a fragment, an encoded character)")
         if out["kind"] == "api-review":
             # an unquoted $, backtick or backslash can become more words, a body field among them
-            if posts and any(unquoted_has(t, "$`\\") for t in rest): done("a word with an unquoted $, backtick or backslash in a write to a reviews path (quote it)")
+            # (in the path of a read it is taken as one word: an accepted limit)
+            if any(unquoted_has(t, "$`\\") for t in rest if posts or t != path_tok): done("a word with an unquoted $, backtick or backslash in a call on a reviews path (quote it)")
             if badfield: out["body"] = {"kind": "var", "text": ""}
             elif msgbody is not None and out["body"]["kind"] in ("none", "inline"):
                 # message is the body of a dismissal; where the path hides whether it is one, both fields together are not read
                 if re.search(r"/dismissals$", path.split("?", 1)[0]): out["body"] = msgbody
-                elif hidden: out["body"] = msgbody if out["body"]["kind"] == "none" else {"kind": "var", "text": ""}
+                elif hidden or not mr: out["body"] = msgbody if out["body"]["kind"] == "none" else {"kind": "var", "text": ""}
         if out["kind"] in ("api-comment", "api-review") and out["posts"] and not (out["owner"] and out["repo"]):
             # a write whose number cannot be read still names its repository in the path; if that cannot be read either, the call is not read
             # (never the repository of the working directory)
             mo = re.match(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/", path)
-            if not mo: done("a write to a comments or reviews path whose repository cannot be read from the path")
-            out["owner"], out["repo"] = mo.group(1), mo.group(2)
+            if mo: out["owner"], out["repo"] = mo.group(1), mo.group(2)
+            elif out["kind"] != "api-review" or out["body"]["kind"] != "none":   # an approval with no body types nothing, on any repository ('{owner}/{repo}')
+                done("a write to a comments or reviews path whose repository cannot be read from the path")
     out["readable"] = True; done()
 else:
     out["readable"] = True; done()

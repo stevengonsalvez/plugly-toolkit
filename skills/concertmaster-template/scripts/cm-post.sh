@@ -43,10 +43,10 @@ umask 077   # owner-only files, folders and temp files: they must stay readable 
 SELF="$0"; _n=0
 while [ -L "$SELF" ]; do
   _n=$((_n + 1)); [ "$_n" -le 40 ] || { printf 'cm-post: too many symlinks in %s\n' "$0" >&2; exit 2; }
-  _d="$(cd "$(dirname "$SELF")" && pwd)"; _l="$(readlink "$SELF")"
+  _d="$(cd -P "$(dirname "$SELF")" && pwd -P)"; _l="$(readlink "$SELF")"
   case "$_l" in /*) SELF="$_l" ;; *) SELF="$_d/$_l" ;; esac
 done
-HERE="$(cd "$(dirname "$SELF")" && pwd)"
+HERE="$(cd -P "$(dirname "$SELF")" && pwd -P)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
 

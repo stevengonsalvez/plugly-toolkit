@@ -217,7 +217,7 @@ is denied. A `~` in an unquoted word was and is refused by the glob rule, so it 
 ### The accepted limit
 
 A hook reads the command line it is given. A script file, an alias, a different HTTP client, a ready call built inside another program,
-or a repository resolved from another remote is outside what it can see. The hooks stop drift and mistakes; they are not a wall. The
+a repository resolved from another remote, or a variable in the path of an API read that holds more than one word, is outside what it can see. The hooks stop drift and mistakes; they are not a wall. The
 guards that do not depend on spelling are inside the helper: the receipt check in `scripts/cm-post.sh ready` and the go-line check in
 `scripts/cm-post.sh comment`. Do not chase another spelling in the hooks; fix the rule or use the helper.
 
@@ -228,6 +228,9 @@ mkdir -p ~/.concertmaster/bin
 cp "$SRC/lib.sh" "$SRC/ready-gate.sh" "$SRC/parity.sh" "$SRC/hooks/go-line-hook.sh" "$SRC/hooks/ready-gate-hook.sh" "$SRC/hooks/cmd-parse.py" ~/.concertmaster/bin/
 chmod +x ~/.concertmaster/bin/*.sh
 ln -sf "$SRC/cm-post.sh" ~/.concertmaster/bin/cm-post.sh   # a link, not a copy: cm-post.sh finds lib.sh and ready-gate.sh from the file it links to
+# one config for the hooks and the helper: a helper that reads another one is denied
+[ -e ~/.concertmaster/config.yaml ] || ln -s "$SRC/../config.yaml" ~/.concertmaster/config.yaml
+cmp "$SRC/../config.yaml" ~/.concertmaster/config.yaml   # no output: the same rules
 SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/settings.json)"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 [ -f "$SETTINGS.bak-gates" ] || cp "$SETTINGS" "$SETTINGS.bak-gates"

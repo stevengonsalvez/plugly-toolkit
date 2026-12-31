@@ -40,7 +40,12 @@ GUARDED_CM() { # cm-post.sh with ready: it passes only when it is the skill's ow
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -q 'cm-post\.sh' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])ready([^A-Za-z0-9_-]|$)'
 }
-GUARDED() { GUARDED_GH "$1" || GUARDED_CM "$1"; }
+# the shell takes a backslash-newline out before it reads the words (re\<newline>ady is ready): the text is read as written and once more joined,
+# with an encoded letter of an API path (rev%69ews) as that letter
+JOINED() { local bn=$'\\\n' t; [ "$RAW" = 1 ] && bn='\\\n'; t="${1//"$bn"/}"
+  case "$t" in *%[4-7][0-9A-Fa-f]*) t="$(printf '%s' "$t" | sed 's/\\/ /g; s/%\([4-7][0-9A-Fa-f]\)/\\x\1/g')"; t="$(printf '%b' "$t")" ;; esac
+  [ "$t" != "$1" ] && printf '%s' "$t"; }
+GUARDED() { GUARDED_GH "$1" || GUARDED_CM "$1" || { local j; j="$(JOINED "$1")" && { GUARDED_GH "$j" || GUARDED_CM "$j"; }; }; }
 # The filter that decides whether a command is this hook's business runs on the command AFTER jq has decoded it (a tab or a newline
 # between words is then a plain separator). The loose read of the raw payload is only the path where jq cannot be used.
 if ! command -v jq >/dev/null 2>&1; then GUARDED "$input" && deny_hard "jq is not installed, so the call cannot be read"; exit 0; fi
@@ -53,10 +58,11 @@ cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 RAW=0
 GUARDED "$cmd" || exit 0
 
-POINT="Use scripts/cm-post.sh ready --step <step> <repo> <number> <text>."
+POINT="Use scripts/cm-post.sh ready <repo> <number> --step <step> <text>."
 here="$(cd "$(dirname "$0")" && pwd)"
 find_one() { local c; for c in "$@"; do [ -r "$c" ] && { printf '%s' "$c"; return 0; }; done; return 1; }
 lib="$(find_one "$here/lib.sh" "$here/../lib.sh" "$HOME/.concertmaster/bin/lib.sh")" || deny_hard "lib.sh was not found next to the hook"
+cfghome="${CM_HOME:-$HOME/.concertmaster}"   # where lib.sh looks for a config, before state_dir moves CM_HOME
 # shellcheck source=SCRIPTDIR/../lib.sh
 . "$lib" >/dev/null 2>&1 || deny_hard "lib.sh did not load"
 type cm_cfg >/dev/null 2>&1 && type cm_org_slug >/dev/null 2>&1 && type cm_pr_head >/dev/null 2>&1 || deny_hard "lib.sh is not the expected one"
@@ -70,9 +76,11 @@ printf '%s' "$cmd" | grep -q 'markPullRequestReadyForReview' && deny_hard "the G
 pcwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 # cm-post.sh counts by the file it resolves to: the skill's own copy next to this hook, or the installed copy
 [ "${here##*/}" = hooks ] && own="$here/../cm-post.sh" || own="$here/cm-post.sh"   # a checkout (scripts/hooks/) or a flat install (bin/)
-parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$own" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
+parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$own" --allow "$HOME/.concertmaster/bin/cm-post.sh" --config "${CM_CONFIG_FILE:-}" --home "$cfghome" 2>/dev/null)" || deny_hard "the command could not be read"
 pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 [ "$(pj '.readable')" = true ] || deny_hard "the command is not one plain gh command this hook can read ($(pj '.why')). $POINT"
+# a substitution runs its own command, also inside double quotes: a ready call in it is not covered by the reading of the outer command
+subs="$(pj '.subs')"; [ -z "$subs" ] || { GUARDED "$subs" && deny_hard "a substitution holds a ready call of its own. $POINT"; }
 # the skill's own helper (the resolved file): it holds the receipt check itself. A command that also holds gh with ready was denied here
 # before the helper was recognised, and stays denied
 [ "$(pj '.prog')" = cm-post ] && ! GUARDED_GH "$cmd" && exit 0
@@ -110,6 +118,6 @@ else
   done
   why="a fresh, clean receipt"
 fi
-reason="No ready call without $why for $CM_ORG/$repo#$num at its current head. Run scripts/ready-gate.sh <step> --repo $repo --pr $num (pre-flight checks plus the staging versus production parity diff); fix what it reports; then call ready through scripts/cm-post.sh ready --step <step> $repo $num <text>. See references/ready-gate.md."
+reason="No ready call without $why for $CM_ORG/$repo#$num at its current head. Run scripts/ready-gate.sh <step> --repo $repo --pr $num (pre-flight checks plus the staging versus production parity diff); fix what it reports; then call ready through scripts/cm-post.sh ready $repo $num --step <step> <text>. See references/ready-gate.md."
 jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}' || deny_hard "$reason"
 exit 0
