@@ -2054,6 +2054,15 @@ reset; W="$ROOT/f24"; LED='{"workers":{}}'; gen "$W"; mkdir -p "$W/cm"
 mkdir "$W/cm/stall-actions.lock.d"; echo "$DEADPID" > "$W/cm/stall-actions.lock.d/pid"; touch -t 202001010000 "$W/cm/stall-actions.lock.d"
 PATH="$NOFLOCK" act "$W" "$T0" lane l60 nudge "nudged: after a killed run"; RCA=$?
 check "F25 a stale lock (old, owner dead) is reclaimed: recorded, lock released" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(find "$W/cm" -maxdepth 1 -name "stall-actions.lock.d*" | wc -l | tr -d ' ')" "0/1/0"
+# the same under umask 0400 (#403): the pid must be readable by its writer and the log by its reader, with and without flock
+reset; W="$ROOT/f25u"; LED='{"workers":{}}'; gen "$W"; mkdir -p "$W/cm"
+( umask 0400; PATH="$NOFLOCK" act "$W" "$T0" lane l61 nudge "nudged: under umask 0400, no flock" ); RCA=$?
+check "F25 umask 0400, no flock: recorded, lock released, log readable" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(find "$W/cm" -maxdepth 1 -name "stall-actions.lock.d*" | wc -l | tr -d ' ')" "0/1/0"
+if command -v flock >/dev/null 2>&1; then
+  ( umask 0400; act "$W" "$T0" lane l62 nudge "nudged: under umask 0400, flock" ); RCA=$?
+  check "F25 umask 0400, flock: recorded and the log is readable" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')" "0/2"
+fi
+W="$ROOT/f24"
 mkdir "$W/cm/stall-actions.lock.d"; echo "$$" > "$W/cm/stall-actions.lock.d/pid"; touch -t 202001010000 "$W/cm/stall-actions.lock.d"
 PATH="$NOFLOCK" act "$W" "$T0" lane l90 nudge "nudged: lock held"; RCA=$?
 check "F25 an old lock whose owner is alive stays busy: nothing recorded, the lock is left" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(cat "$W/cm/stall-actions.lock.d/pid")" "1/1/$$"

@@ -667,7 +667,7 @@ if [ "$MODE" = lead ]; then STORE="$CM_HOME/cache/lane-health-lead-$(printf '%s'
 take_mkdir_lock() {
   local d="$1" re="$2" p moved
   mkdir -p "$(dirname "$d")" 2>/dev/null
-  if ! mkdir "$d" 2>/dev/null; then
+  if ! mkdir -m 700 "$d" 2>/dev/null; then
     p="$(cat "$d/pid" 2>/dev/null || true)"
     if [ -n "$p" ] && cm_pid_alive "$p" && { ! ps -p "$p" -o args= >/dev/null 2>&1 || ps -p "$p" -o args= 2>/dev/null | grep -qE -- "$re"; }; then return 1; fi
     if [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then return 1; fi
@@ -675,9 +675,9 @@ take_mkdir_lock() {
     mv "$d" "$moved" 2>/dev/null || return 1
     if [ "$(cat "$moved/pid" 2>/dev/null || true)" != "$p" ]; then mv "$moved" "$d" 2>/dev/null || rm -rf -- "${moved:?}"; return 1; fi
     rm -rf -- "${moved:?}"
-    mkdir "$d" 2>/dev/null || return 1
+    mkdir -m 700 "$d" 2>/dev/null || return 1
   fi
-  { printf '%s\n' "$$" > "$d/pid.$$" && mv "$d/pid.$$" "$d/pid"; } 2>/dev/null
+  { (umask 077; printf '%s\n' "$$" > "$d/pid.$$") && mv "$d/pid.$$" "$d/pid"; } 2>/dev/null
   [ "$(cat "$d/pid" 2>/dev/null)" = "$$" ]
 }
 RESUME_LOCK="$CM_HOME/resume.lock"; HAVE_RLOCK=0

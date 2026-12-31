@@ -136,6 +136,19 @@ has "gh failure: says it left the item unmarked" "$out" "left unmarked"
 rm -f "$STUB/create.rc"; : > "$STUB/gh.log"
 "$FU" escalate --create --all-candidates >/dev/null 2>&1
 [ "$(creates)" = 3 ] && ok "after the failure: the next run creates them" || bad "retry" "$(creates)"
+# 4e. under umask 0400 the --create lock folder is 0700 and its pid, written by the run, is readable by it (#403)
+seed
+cat > "$ROOT/lock-mode.sh" <<MODE
+#!/usr/bin/env bash
+umask 077   # this hook runs under the 0400 of the test: its own output file must be readable
+{ ls -ld -- "\$CM_HOME/.followups-escalate.lock" | cut -c1-10; cat "\$CM_HOME/.followups-escalate.lock/pid"; } > "$ROOT/lock-mode.out" 2>&1
+MODE
+chmod +x "$ROOT/lock-mode.sh"; echo "$ROOT/lock-mode.sh" > "$STUB/rate.hook"; rm -f "$ROOT/lock-mode.out"
+( umask 0400; "$FU" escalate --create --all-candidates >/dev/null 2>&1 )
+rm -f "$STUB/rate.hook"
+[ "$(head -n 1 "$ROOT/lock-mode.out" 2>/dev/null)" = "drwx------" ] && [ "$(sed -n 2p "$ROOT/lock-mode.out" 2>/dev/null)" -gt 0 ] 2>/dev/null && ok "umask 0400: the --create lock is 0700 and its pid is readable by its owner" || bad "umask 0400 create lock" "$(cat "$ROOT/lock-mode.out" 2>/dev/null)"
+[ ! -e "$CM_HOME/.followups-escalate.lock" ] && ok "umask 0400: the --create lock is released" || bad "umask 0400 create lock left" ""
+seed
 # 4d. reconcile changes the follow-up between the candidate read and the claim: no issue is made from the old text
 seed
 cat > "$ROOT/edit-ledger.sh" <<EDIT

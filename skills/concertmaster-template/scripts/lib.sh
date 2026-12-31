@@ -839,7 +839,9 @@ cm_ledger_lock() {
   lock="$(cm_ledger_path).lock"
   if _cm_ledger_lock_held; then return 0; fi
   if [ ! -d "$(dirname "$lock")" ]; then cm_warn "ledger directory $(dirname "$lock") missing: nothing written"; return 1; fi
-  until mkdir "$lock" 2>/dev/null; do
+  # -m 700 and a private umask for the pid: under umask 0400 a plain mkdir and redirect leave a folder and a pid file the owner cannot read,
+  # and a default ACL on the parent makes the kernel ignore the umask for a new folder
+  until mkdir -m 700 "$lock" 2>/dev/null; do
     if [ -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ] && mv "$lock" "$lock.stale.$$.$RANDOM" 2>/dev/null; then
       rm -rf -- "${lock:?}".stale.*; continue
     fi
@@ -848,7 +850,7 @@ cm_ledger_lock() {
     sleep 0.1
   done
   tok="$$.$RANDOM$RANDOM.$(date +%s)"
-  printf '%s\n' "$tok" > "$lock/pid"
+  (umask 077; printf '%s\n' "$tok" > "$lock/pid")
   _CM_LEDGER_LOCK_TOKEN="$tok"
   _CM_LEDGER_LOCK_SHELL="${BASHPID:-$$}"
 }

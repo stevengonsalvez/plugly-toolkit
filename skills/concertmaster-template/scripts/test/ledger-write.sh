@@ -201,6 +201,13 @@ cm_ledger_lock && cm_ledger_write '.n = 1' 2>/dev/null; rc=$?
 [ "$rc" = 0 ] && [ -d "$L.lock" ] && pass "a write inside the caller's lock does not deadlock or release it" || fail "reentrant" "rc=$rc lock=$([ -d "$L.lock" ] && echo held || echo gone)"
 cm_ledger_unlock
 [ ! -e "$L.lock" ] && pass "the holder's unlock removes the lock" || fail "unlock" "lock still there"
+# under umask 0400 the holder must still read its own pid, or it neither holds nor releases the lock (#403)
+fresh 4
+( umask 0400; cm_ledger_lock && _cm_ledger_lock_held && cm_ledger_unlock ); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$L.lock" ] && pass "umask 0400: the lock is held and released by its owner, none is left behind" || fail "umask 0400 ledger lock" "rc=$rc lock=$([ -e "$L.lock" ] && echo left || echo gone)"
+LMODE="$( umask 0400; cm_ledger_lock; ls -ld -- "$L.lock" | cut -c1-10; cm_ledger_unlock )"
+[ "$LMODE" = "drwx------" ] && pass "umask 0400: the lock folder is 0700" || fail "ledger lock mode" "$LMODE"
+fresh 4
 mkdir "$L.lock" && printf '999999\n' > "$L.lock/pid"
 cm_ledger_unlock
 [ -d "$L.lock" ] && pass "unlock never removes a lock another process holds" || fail "foreign unlock" "removed"

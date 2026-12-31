@@ -518,7 +518,7 @@ case "$cmd" in
       # one --create run at a time: the floor check, the stamp and the per-run cap all live inside this lock, so two
       # runs started together cannot both pass the floor or both spend a cap
       mkdir -p "$CM_HOME"
-      if ! mkdir "$LOCKD" 2>/dev/null; then
+      if ! mkdir -m 700 "$LOCKD" 2>/dev/null; then
         opid="$(cat "$LOCKD/pid" 2>/dev/null || true)"
         if [ -n "$opid" ] && cm_pid_alive "$opid" && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then echo "followups: escalate skipped, another --create run is in progress (pid $opid)"; exit 0; fi
         # no pid yet: its owner is between mkdir and writing it. Give it a minute before calling the lock stale.
@@ -530,7 +530,7 @@ case "$cmd" in
         # only a holder paused that long loses it; two holders are then still kept from a double create by the per-item claims).
         # Known and narrow: a live run that really lasts over an hour is taken over too, for the same reason.
         if [ -d "$TAKEN" ] && [ -n "$(find "$TAKEN" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then rmdir "$TAKEN" 2>/dev/null || true; fi
-        if ! mkdir "$TAKEN" 2>/dev/null; then echo "followups: escalate skipped, another --create run is taking over the stale lock"; exit 0; fi
+        if ! mkdir -m 700 "$TAKEN" 2>/dev/null; then echo "followups: escalate skipped, another --create run is taking over the stale lock"; exit 0; fi
         HAVETAKE=1
         cpid="$(cat "$LOCKD/pid" 2>/dev/null || true)"
         if [ ! -d "$LOCKD" ]; then :   # gone already: just take it below
@@ -541,10 +541,10 @@ case "$cmd" in
         else
           rm -f -- "$LOCKD/pid"; rmdir "$LOCKD" 2>/dev/null || true
         fi
-        mkdir "$LOCKD" 2>/dev/null || { echo "followups: escalate skipped, another --create run is in progress"; exit 0; }
+        mkdir -m 700 "$LOCKD" 2>/dev/null || { echo "followups: escalate skipped, another --create run is in progress"; exit 0; }
         rmdir "$TAKEN" 2>/dev/null || true; HAVETAKE=0
       fi
-      HAVELOCK=1; printf '%s\n' "$$" > "$LOCKD/pid"
+      HAVELOCK=1; (umask 077; printf '%s\n' "$$" > "$LOCKD/pid")
       if [ -e "$STAMP" ]; then
         LASTRUN="$(stat -c %Y "$STAMP" 2>/dev/null || stat -f %m "$STAMP" 2>/dev/null || echo 0)"
         if [ $(( $(date +%s) - LASTRUN )) -lt "$FLOOR" ]; then echo "followups: escalate skipped, the last --create run was under ${FLOOR}s ago (poll floor)"; exit 0; fi
@@ -552,7 +552,7 @@ case "$cmd" in
       REM="$(cm_timeout "$GH_T" gh api rate_limit --jq '[.resources.core.remaining, .resources.graphql.remaining] | min' 2>/dev/null </dev/null || true)"
       case "$REM" in ''|*[!0-9]*) echo "followups: escalate skipped, the GitHub budget could not be read"; exit 0 ;; esac
       [ "$REM" -ge 800 ] || { echo "followups: escalate skipped, GitHub budget low ($REM calls left in the smaller of the core and GraphQL allowances, back off under 800)"; exit 0; }
-      mkdir -p "$CM_HOME" && : > "$STAMP"
+      mkdir -p "$CM_HOME" && (umask 077; : > "$STAMP")
     fi
     # labels, one per element (a label may hold spaces)
     LARGS=(); LNAMES=()
