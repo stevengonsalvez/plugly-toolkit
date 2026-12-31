@@ -101,7 +101,7 @@ def test_a_stale_file_named_like_the_old_shared_temporary_is_left_alone(tmp_path
 
 
 def test_a_replaced_file_keeps_its_mode(tmp_path: Path) -> None:
-    """A tracked script keeps its executable bit: the content goes into the existing file, it is not swapped for the temporary one."""
+    """A tracked script keeps its executable bit: the temporary file takes the mode of the tracked one before it is renamed over it."""
     checkout, home = make(tmp_path, with_helper=True)
     tracked = checkout / "skills" / "some-skill" / "SKILL.md"
     tracked.chmod(0o755)
@@ -125,6 +125,55 @@ def test_a_failing_last_step_leaves_the_tracked_file_with_its_old_content(tmp_pa
     (fake / "mv").chmod(0o755)
 
     result = run_in(checkout, home, fake)
+
+    assert result.returncode != 0
+    assert tracked.read_text() == "tracked content\n"
+    assert tracked.stat().st_mode & 0o777 == 0o755
+    assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
+
+
+def test_a_tracked_symlink_stays_a_link_and_its_target_gets_the_new_content(tmp_path: Path) -> None:
+    """Some baselines (GEMINI.md, two AGENTS.md) are links to one shared file: renaming over the link would split them."""
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    shared = checkout / "shared" / "SKILL.md"
+    shared.parent.mkdir()
+    shared.write_text("shared content\n")
+    shared.chmod(0o755)
+    tracked.unlink()
+    tracked.symlink_to(os.path.relpath(shared, tracked.parent))
+
+    result = run_in(checkout, home)
+
+    assert result.returncode == 0, result.stderr
+    assert tracked.is_symlink()
+    assert os.readlink(tracked) == os.path.relpath(shared, tracked.parent)
+    assert "$AGENT_HOME" in shared.read_text()
+    assert shared.stat().st_mode & 0o777 == 0o755
+    assert [p.name for p in shared.parent.iterdir()] == ["SKILL.md"]
+    assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
+
+
+def test_a_target_that_does_not_exist_yet_is_created(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    tracked.unlink()
+
+    result = run_in(checkout, home)
+
+    assert result.returncode == 0, result.stderr
+    assert "$AGENT_HOME" in tracked.read_text()
+    assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
+
+
+def test_a_failing_helper_leaves_the_tracked_file_and_its_folder_as_they_were(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    tracked.chmod(0o755)
+    helper = checkout / "skills" / "sync-learnings" / "scripts" / "neutralize-home-paths.sh"
+    helper.write_text("#!/bin/bash\necho half of a result\nexit 1\n")
+
+    result = run_in(checkout, home)
 
     assert result.returncode != 0
     assert tracked.read_text() == "tracked content\n"
