@@ -33,7 +33,8 @@
 # run) takes $CM_HOME/tick.lock for its whole run, after committing any ages a killed runner left staged; while a tick holds the
 # lock it is refused at once (exit 4): the tick's commit would overwrite what it wrote. Use --peek to look.
 #
-# Exit: 0 when it ran (unreachable hosts are listed, not an error); 1 the result could not be built or a temp dir not made, and
+# Exit: 0 when it ran (unreachable hosts are listed, not an error); 1 the result could not be built or a temp dir not made, in a live
+# run the destination could not be saved (nothing staged, the result is still printed), and
 # with --commit a staged file that could not be applied (the destination is a directory or cannot be written, the staged file cannot
 # be read, or the rename to .done failed): the staged file stays and the next tick tries again; 2 usage or unknown CLI;
 # 3 a hand run could not apply the ages a killed runner left staged (nothing is written); 4 a tick holds the tick lock (or the lock
@@ -192,13 +193,18 @@ jq -n --slurpfile items "$TMP/items.ndjson" --slurpfile prev "$PREV" --slurpfile
       seen: (([$rows[] | {key: .key, value: {host, worktree, tag, firstSeen, lastSeen: $now, runs}}] + ($kept | map({key, value}))) | from_entries) }
 ' > "$TMP/result.json" || { cm_warn "asks.sh: could not build the result"; exit 1; }
 
+ASKS_RC=0
 if [ "$PEEK" -eq 0 ]; then
   if [ "$LIVE" -eq 1 ]; then
     # inside a tick run: the ages wait in the run directory until the runner publishes the run
     # the resolved destination is saved first, so --commit writes where this run read, whatever its own environment says
     case "$SEEN" in /*) SEENABS="$SEEN" ;; *) SEENABS="$PWD/$SEEN" ;; esac
-    printf '%s' "$SEENABS" > "$CM_TICK_OUT/asks-seen.dest.tmp.$$" 2>/dev/null && mv -f -- "$CM_TICK_OUT/asks-seen.dest.tmp.$$" "$CM_TICK_OUT/asks-seen.dest" 2>/dev/null
-    if jq '.seen' "$TMP/result.json" > "$CM_TICK_OUT/asks-seen.json.tmp.$$" 2>/dev/null; then
+    # When the destination cannot be saved nothing is staged: --commit would fall back to its own path and could overwrite the
+    # age history of another file. The step warns and exits 1 (after it has printed its result).
+    DESTF="$CM_TICK_OUT/asks-seen.dest"
+    if [ -d "$DESTF" ] || ! { printf '%s' "$SEENABS" > "$DESTF.tmp.$$" 2>/dev/null && mv -f -- "$DESTF.tmp.$$" "$DESTF" 2>/dev/null; } || [ ! -s "$DESTF" ]; then
+      rm -f -- "$DESTF.tmp.$$"; cm_warn "asks.sh: could not save the destination in $DESTF: ages not staged"; ASKS_RC=1
+    elif jq '.seen' "$TMP/result.json" > "$CM_TICK_OUT/asks-seen.json.tmp.$$" 2>/dev/null; then
       mv -f -- "$CM_TICK_OUT/asks-seen.json.tmp.$$" "$CM_TICK_OUT/asks-seen.json" || cm_warn "asks.sh: could not write $CM_TICK_OUT/asks-seen.json (ages not saved)"
     else
       rm -f -- "$CM_TICK_OUT/asks-seen.json.tmp.$$"; cm_warn "asks.sh: could not write $CM_TICK_OUT/asks-seen.json (ages not saved)"
@@ -222,11 +228,11 @@ if [ "$JSON" -eq 1 ]; then
         count: ($rows | length),
         olderThanOneTick: ($rows | map(select(.olderThanOneTick)) | length),
         asks: ($rows | map({host, worktree, path, tag, text, firstSeen, runs, olderThanOneTick, ageMinutes})) }'
-  exit 0
+  exit "$ASKS_RC"
 fi
 
 printf 'HOST\tWORKTREE\tTAG\tTEXT\tAGE\n'
 jq -r '.rows[] | [.host, .worktree, .tag, .text, (if .olderThanOneTick then "older-than-1-tick \(.ageMinutes)m" else "new" end)] | @tsv' "$TMP/result.json"
 jq -r '"asks: \(.rows | length) open, \([.rows[] | select(.olderThanOneTick)] | length) older than 1 tick"' "$TMP/result.json"
 jq -r '"unreachable: \(.host // .where) (\(.error))"' "$TMP/unreach.ndjson"
-exit 0
+exit "$ASKS_RC"

@@ -299,6 +299,11 @@ JPK="$(CM_ASKS_SEEN="$PKSEEN" CM_TICK_OUT="$ROOT/runPk" "$S/asks.sh" --peek --js
 [ "$(jq -r '[.asks[].runs] | max' <<<"$JPK")" = 2 ] && [ "$(maxruns "$PKSEEN")" = 1 ] && [ "$(maxruns "$ROOT/runPk/asks-seen.json")" = 2 ] && pass "r1.5: --peek inside a live run shows this run's staged ages and changes nothing" || fail "r1.5 peek in a live run" "peek=$(jq -c '[.asks[].runs]' <<<"$JPK") published=$(maxruns "$PKSEEN")"
 JPK2="$(CM_ASKS_SEEN="$PKSEEN" "$S/asks.sh" --peek --json 2>/dev/null)"
 [ "$(jq -r '[.asks[].runs] | max' <<<"$JPK2")" = 1 ] && pass "r1.5: --peek outside a run still reads the published file" || fail "r1.5 peek outside" "$(jq -c '[.asks[].runs]' <<<"$JPK2")"
+# review round 2: the destination cannot be saved (a directory at asks-seen.dest): nothing is staged, a warning, exit 1, result printed
+mkdir -p "$ROOT/runDD/asks-seen.dest"; : > "$ROOT/runDD/rc"
+JDD="$(CM_ASKS_SEEN="$ROOT/seen-dd.json" CM_TICK_OUT="$ROOT/runDD" "$S/asks.sh" --json 2>"$ROOT/errDD")"; rcDD=$?
+[ "$rcDD" != 0 ] && [ ! -e "$ROOT/runDD/asks-seen.json" ] && [ ! -e "$ROOT/seen-dd.json" ] && grep -q 'could not save the destination' "$ROOT/errDD" && [ "$(jq -r '.count' <<<"$JDD" 2>/dev/null)" -ge 1 ] \
+  && pass "r2.1: a destination that cannot be saved stages nothing, warns and exits non-zero (result still printed)" || fail "r2.1 destination not saved" "rc=$rcDD staged=$([ -e "$ROOT/runDD/asks-seen.json" ] && echo yes || echo no) $(head -c 150 "$ROOT/errDD")"
 # 4. a hand run: fd 8 (the tick lock) is not inherited by the CLI, and a CLI that ignores TERM is killed. The stub ignores TERM.
 if command -v flock >/dev/null 2>&1; then
   BIN2="$ROOT/bin2"; mkdir -p "$BIN2"
@@ -310,10 +315,15 @@ case "$1 $2" in
 esac
 STUB2
   chmod +x "$BIN2/plugly"; mkdir -p "$ROOT/home4"; : > "$ROOT/stub.pids"
-  t0=$SECONDS
-  ( unset CM_TIMEOUT_KILL_S; export CM_HOME="$ROOT/home4" CM_HOST_TIMEOUT=1 CM_ASKS_KILL_S=1 PLUGLY_CLI_COMMAND="$BIN2/plugly" STUBPIDS="$ROOT/stub.pids" CM_ASKS_SEEN="$ROOT/seen4.json"; "$S/asks.sh" --json >/dev/null 2>&1 )
-  el4=$((SECONDS - t0))
-  [ "$el4" -le 15 ] && pass "r1.4: a CLI that ignores TERM is killed after the kill time (hand run took ${el4}s, not 25s+)" || fail "r1.4 kill time" "took ${el4}s"
+  # the kill time needs a timeout(1) with -k (the Perl alarm fallback cannot stop a child that holds the pipe): checked only there
+  if { command -v timeout >/dev/null 2>&1 && timeout -k 1 1 true 2>/dev/null; } || { command -v gtimeout >/dev/null 2>&1 && gtimeout -k 1 1 true 2>/dev/null; }; then
+    t0=$SECONDS
+    ( unset CM_TIMEOUT_KILL_S; export CM_HOME="$ROOT/home4" CM_HOST_TIMEOUT=1 CM_ASKS_KILL_S=1 PLUGLY_CLI_COMMAND="$BIN2/plugly" STUBPIDS="$ROOT/stub.pids" CM_ASKS_SEEN="$ROOT/seen4.json"; "$S/asks.sh" --json >/dev/null 2>&1 )
+    el4=$((SECONDS - t0))
+    [ "$el4" -le 15 ] && pass "r1.4: a CLI that ignores TERM is killed after the kill time (hand run took ${el4}s, not 25s+)" || fail "r1.4 kill time" "took ${el4}s"
+  else
+    echo "SKIP r1.4 kill time: no timeout or gtimeout with -k here (the lock check below still runs)"
+  fi
   # the stub holds the read; the hand run is killed (SIGKILL, no trap): the lock must be free although the stub still runs
   : > "$ROOT/stub.pids"
   ( export CM_HOME="$ROOT/home4" CM_HOST_TIMEOUT=60 PLUGLY_CLI_COMMAND="$BIN2/plugly" STUBPIDS="$ROOT/stub.pids" CM_ASKS_SEEN="$ROOT/seen4b.json"; exec "$S/asks.sh" --json >/dev/null 2>&1 ) &
