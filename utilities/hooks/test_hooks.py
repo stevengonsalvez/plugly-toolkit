@@ -538,15 +538,31 @@ class TestBoundedEventLog:
 
         log = tmp_path / "e.jsonl"
         big = "x" * (32 * 1024 * 1024)
-        tracemalloc.start()
+        was_tracing = tracemalloc.is_tracing()     # PYTHONTRACEMALLOC may already be tracing: keep that state, measure from here
+        if was_tracing:
+            tracemalloc.reset_peak()
+        else:
+            tracemalloc.start()
         try:
+            baseline, _ = tracemalloc.get_traced_memory()
             append_event(log, {"session_id": "s", "blob": big}, max_bytes=100_000, max_record_bytes=100_000)
             _, peak = tracemalloc.get_traced_memory()
         finally:
-            tracemalloc.stop()
+            if not was_tracing:
+                tracemalloc.stop()
 
         assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 100_000}]
-        assert peak < 4 * 1024 * 1024    # the 32 MiB value is never copied into an encoded string
+        assert peak - baseline < 4 * 1024 * 1024    # the 32 MiB value is never copied into an encoded string
+
+    def test_a_marker_that_does_not_fit_the_cap_is_not_written(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        append_event(log, {"a": "x" * 100}, max_bytes=30)
+        assert not log.exists() or log.stat().st_size == 0
+
+        append_event(log, {"a": 1}, max_bytes=30)       # a record that fits is still written
+        assert read_jsonl(log) == [{"a": 1}]
 
     def test_a_record_that_holds_itself_is_marked_not_crashed(self, tmp_path):
         from utils.bounded_event_log import append_event
@@ -561,8 +577,15 @@ class TestBoundedEventLog:
     def test_a_huge_container_is_refused_without_walking_all_of_it(self, tmp_path):
         from utils.bounded_event_log import append_event
 
+        class Endless(list):
+            """A list whose iterator fails once it has been walked past 5000 values: a full walk fails the test."""
+            def __iter__(self):
+                for n in range(5000):
+                    yield n
+                raise AssertionError("the whole container was walked")
+
         log = tmp_path / "e.jsonl"
-        append_event(log, {"items": list(range(2_000_000))}, max_bytes=1000, max_record_bytes=1000)
+        append_event(log, {"items": Endless([0])}, max_bytes=1000, max_record_bytes=1000)
 
         assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000}]
 
