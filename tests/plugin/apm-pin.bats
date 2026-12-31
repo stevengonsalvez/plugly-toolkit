@@ -34,7 +34,7 @@ manifest() { printf 'dependencies:\n  apm:\n    - %s\n' "$1" >"$BATS_TEST_TMPDIR
   [ "$status" -ne 0 ]
 }
 
-@test "an own package pin must be the last commit that touched the package" {
+@test "an own package pin that is neither the last commit that touched the package nor content-identical to it is stale" {
   cd "$ROOT"
   [ "$(git rev-parse --is-shallow-repository)" = false ] || skip "shallow clone"
   last="$(git log -1 --format=%H -- packages/qe-agent-pack)"
