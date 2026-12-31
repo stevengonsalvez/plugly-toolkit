@@ -7,8 +7,8 @@
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
 #    only CLEAN or MINOR with at least 12 hex passes. The word ends at a space, "(", ":" or the line end (LF, CRLF or
 #    the end of the body): a word run on into other characters (`CLEAN-ish`, `MINOR-but-BLOCK`, `CLEAN.`, `**CLEAN**`), or
-#    any bare CR on the line (one that is not the CR of the line's CRLF: `CLEAN<CR>BLOCKER`, `CLEAN <CR>BLOCKER`, a CR as the
-#    last character of the body), is MALFORMED, never a pass, and as the newest line it blocks; a
+#    any bare CR on the line (one that is not the CR of the line's CRLF: `CLEAN<CR>BLOCKER`, `CLEAN <CR>BLOCKER`, a CR before the
+#    word, a CR as the last character of the body), is MALFORMED, never a pass, and as the newest line it blocks; a
 #    "hint: " line on stderr says how to repost it.
 # 2. Codex review: the ONE comment the journal entry's line= names (rule 3), whose whole body is
 #    "in-session review: <tool> <APPROVED|CHANGES_REQUESTED> at <sha>" for this head (APPROVED needs
@@ -126,6 +126,18 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
   include "fence-lines";
   def ulines: split("\n") | map(sub("\r$"; "")) | unfenced;
   def first1(f): [f] | .[0];
+  # the ONE validation of a verdict line, used for the review of this head and for the reviewed head of a compare read: the first
+  # "Review verdict @<sha>:" line of a body as {s, v, rest, nl, bad}, or null when it has no word. bad is true when the word is
+  # not letters only (it runs on into other characters) or the line holds a bare CR, one that is not the CR of its own CRLF
+  # (before the word, inside the line, or as the last character of the body)
+  def vparse:
+    first1(capture($vre + " *(?<v>[^ (:\r\n]*)(?<rest>[^\n]*)(?<nl>\n?)")?)
+    | if . == null then null
+      else . as $c
+        | ($c.rest | (if $c.nl == "\n" then sub("\r$"; "") else . end) | contains("\r")) as $cr
+        | if $c.v == "" and ($cr | not) then null
+          else $c + {bad: (($c.v | test("^[A-Za-z]+$") | not) or $cr)} end
+      end;
   .headRefOid as $head | ($head[0:12]) as $h
   | ($authors | map(ascii_downcase)) as $who
   # a fleet comment with its journal id; an edited one never counts
@@ -138,7 +150,7 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
   | [$all[] | select(.cid as $n | $fids | index($n))] as $fv
   | [$all[] | select(.cid as $n | $lids | index($n))] as $lv
   | [$all[] | select(.cid as $n | $uids | index($n))] as $uv
-  | ([$fv[] | . as $cm | (.body | capture($vre + " *(?<v>[^ (:\r\n]+)(?<rest>[^\n]*)(?<nl>\n?)")?) | . + {b: $cm.body}
+  | ([$fv[] | . as $cm | (.body | vparse) | select(. != null) | . + {b: $cm.body}
       | select(.s as $s | $head | startswith($s | ascii_downcase))] | last) as $ov
   | [$lv[] | .body | capture("\\Ain-session review: (?<tool>/codex:review|/review|compare-read) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
       | select(.s as $s | if .v == "APPROVED" then $s == $head else ($head | startswith($s)) end)] as $ins
@@ -171,9 +183,9 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
               # at least 12 hex of that head), its receipt APPROVED at the full head, and a /review receipt only beside the
               # unavailable note that entry names
               and any($all[]; .cid == $e.f
-                  and (first1(.body | split("\n") | .[0] | sub("\r$"; "") | capture($vre + " *(?<v>[^ (:]+)")?) as $bv
+                  and ((.body | vparse) as $bv
                        | $bv != null and ($bv.s | length) >= 12 and ($ca | startswith($bv.s | ascii_downcase))
-                         and ($bv.v | test("^[A-Za-z]+$")) and (($bv.v | ascii_upcase) | IN("CLEAN", "MINOR")))
+                         and ($bv.bad | not) and (($bv.v | ascii_upcase) | IN("CLEAN", "MINOR")))
                   and ((.body | ulines | any(test("^reviewer: compare-read[ \t]*$"; "i"))) | not))
               and any($all[]; .cid == $e.l
                   and (first1(.body | capture("\\Ain-session review: (?<t>/codex:review|/review) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?) as $bl
@@ -182,7 +194,7 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
                               or any($all[]; .cid == $e.u and (.body | test("^Codex review unavailable @" + $ca[0:12] + ":")))))))
      end) as $cmpok
   | (if $ov == null then "NONE"
-     elif ($ov.v | test("^[A-Za-z]+$") | not) or ((($ov.rest // "") | if ($ov.nl // "") == "\n" then sub("\r$"; "") else . end) | contains("\r")) then "MALFORMED"
+     elif $ov.bad then "MALFORMED"
      else ($ov.v | ascii_upcase) as $v
        | if $cmpok == false then "COMPARE-INVALID"
          elif ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
@@ -198,7 +210,7 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
      elif $opus == "COMPARE-INVALID"
      then "\nhint: a compare read needs the word CLEAN, one line reviewer: compare-read, one line compared: <reviewed head, 40 hex>..<this head>, the machine line in-session review: compare-read APPROVED at <this head>, and a reviewed head with a journal entry, a real review and its receipt (not a compare read); repost it, or take a review."
      elif $opus == "MALFORMED"
-     then "\nhint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end; repost it with the word CLEAN (no findings) or MINOR (nits only)."
+     then "\nhint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end, and the line must hold no bare carriage return; repost it with the word CLEAN (no findings) or MINOR (nits only)."
      else "" end) as $hint
   | "\($opus) codex=\($codex) head=\($head)\($hint)"' <<<"$VIEW" 2>/dev/null || true)"
 # The verdict is the first line on stdout (callers parse it). A hint, when there is one, goes to stderr:
