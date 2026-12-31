@@ -195,12 +195,13 @@ jobs:
         run: scripts/check-opencode-policy-mutations "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
 
       # Codex needs no sign-in to read its agents: `codex doctor --json` reports a role it cannot read, and
-      # `codex debug prompt-input` lists the roles it loaded. The generated agents are put where fleet-install puts them.
+      # `codex debug prompt-input` lists the roles it loaded. This proves the generated agents load; it says nothing about what
+      # an agent can write, and none is claimed read-only (Codex ignores sandbox_mode in a role file, issue #330).
       - name: Install the Codex CLI
         if: matrix.target == 'codex'
         run: npm install --prefix "$RUNNER_TEMP/codex" "@openai/codex@${CODEX_VERSION}" --no-audit --no-fund
 
-      - name: Codex lists every generated agent, read-only ones stay read-only
+      - name: Codex lists every generated agent
         if: matrix.target == 'codex'
         run: |
           home="$RUNNER_TEMP/home-codex-agents"
@@ -208,7 +209,7 @@ jobs:
           cp packages/toolkit-agents-codex/agents/*.toml "$home/.codex/agents/"
           scripts/assert-codex-agents "$home" "$RUNNER_TEMP/codex/node_modules/.bin/codex"
 
-      - name: Prove the Codex check fails on a missing agent, a read-only agent without sandbox_mode, and a role Codex rejects
+      - name: Prove the Codex check fails on a missing, edited or read-only agent and on a role Codex rejects
         if: matrix.target == 'codex'
         run: |
           codex="$RUNNER_TEMP/codex/node_modules/.bin/codex"
@@ -217,13 +218,24 @@ jobs:
             if out="$(scripts/assert-codex-agents "$1" "$codex" 2>&1)"; then echo "assert-codex-agents passed: $2" >&2; exit 1; fi
             grep -q -- "$2" <<<"$out" || { echo "diagnostic lacks '$2': $out" >&2; exit 1; }
           }
-          bad="$(mk)"; rm "$bad/.codex/agents/deep-reasoner.toml"
-          expect_fail "$bad" "deep-reasoner: codex does not list it as an available role"
-          bad="$(mk)"; sed -i '/^sandbox_mode/d' "$bad/.codex/agents/code-reviewer.toml"
-          expect_fail "$bad" "code-reviewer: sandbox_mode is missing"
-          bad="$(mk)"; sed -i 's/^sandbox_mode = "read-only"/sandbox_mode = "nonsense"/' "$bad/.codex/agents/code-reviewer.toml"
+          bad="$(mk)"; rm "$bad/.codex/agents/fast-worker.toml"
+          expect_fail "$bad" "fast-worker: codex does not list it as an available role"
+          bad="$(mk)"; echo '# my addition' >>"$bad/.codex/agents/backend-developer.toml"
+          expect_fail "$bad" "backend-developer: .* was edited after it was generated"
+          bad="$(mk)"; cp "$bad/.codex/agents/backend-developer.toml" "$bad/.codex/agents/code-reviewer.toml"
+          expect_fail "$bad" "code-reviewer: a read-only agent must not be installed for Codex"
+          bad="$(mk)"; echo 'this is = = not toml' >>"$bad/.codex/agents/backend-developer.toml"
           expect_fail "$bad" "malformed agent role"
-          echo "assert-codex-agents rejected a missing agent, a read-only agent without sandbox_mode and a role Codex rejects"
+          echo "assert-codex-agents rejected a missing agent, an edited one, an installed read-only one and a role Codex rejects"
+
+      # Why no read-only agent is shipped: with the real CLI and a mock model that tries to write, sandbox_mode in a role file
+      # changes nothing, and a role with its features off can still write through the apply_patch tool.
+      - name: Codex ignores sandbox_mode, and a role with its features off can still write
+        if: matrix.target == 'codex'
+        run: |
+          pip install "pytest>=7.0"
+          cd tests
+          CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex" python -m pytest e2e/test_codex_agents.py -q -k "sandbox_mode_does_not_stop or features_off_leaves"
 
   apm-pins:
     name: APM manifest pins

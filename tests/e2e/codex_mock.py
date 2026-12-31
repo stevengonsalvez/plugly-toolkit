@@ -1,7 +1,7 @@
 """A mock Responses API for the real Codex CLI: runs a role that tries to write, and reports which files exist afterwards.
 
 No sign-in and no real home: every run has its own HOME and CODEX_HOME and a model provider that points at 127.0.0.1.
-The parent session runs `codex exec -s workspace-write` with approval policy never, spawns the role, and the role's turns try
+The parent session runs `codex exec` without a sandbox (a session that may write, and independent of what the host's sandbox allows), spawns the role, and the role's turns try
 each write path in `attempts`: "shell" (exec_command with a redirect) and "apply_patch" (the apply_patch tool, which the model
 metadata of gpt-5.5 offers).
 """
@@ -120,7 +120,7 @@ def try_to_write(codex: str, role_toml: str, attempts: tuple[str, ...] = ("shell
         f'base_url = "http://127.0.0.1:{srv.server_address[1]}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n', encoding="utf-8")
     env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"), OPENAI_API_KEY="x")
     try:
-        subprocess.run([codex, "exec", "--skip-git-repo-check", "-s", "workspace-write", "-C", str(work), "go"], env=env,
+        subprocess.run([codex, "exec", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-C", str(work), "go"], env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     finally:
         srv.shutdown()
