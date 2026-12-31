@@ -12,12 +12,14 @@
 # How it works: the file is read by a real TOML parser (python3 tomllib), never
 # sliced as text. A trailing comment, a double key, a multiline string, a quoted
 # or escaped key all mean what the TOML spec says they mean, so none of them can
-# step around the filter. Only the allowed top-level keys and sections are taken;
-# each value is checked (see render() below) and the result is written fresh,
-# with no comment from the source. A key inside an allowed section must also be
-# on the named list for that section. Anything that fails is dropped: a top-level
-# key is named on stderr by its KEY, a key inside a section is only counted, and
-# a value is never printed.
+# step around the filter. Only the allowed top-level keys and sections are taken,
+# and inside a section only the keys named for it. A value is a boolean, a whole
+# number, or a text from a fixed set of exact values for its key (no pattern takes
+# a text: free text can carry a host, an account name or a secret). The result is
+# written fresh, with no comment from the source. A known key with a value that is
+# not allowed is dropped and named on stderr by its KEY, never by its value; a key
+# that is not on the list, an unknown top-level key and an unknown table are only
+# counted, because their names can hold private text.
 #
 # Fail closed: no python3 with tomllib on the host (Python 3.11 or newer), a file
 # that does not parse, or a double key => REFUSING, exit 2, and the --out file is
@@ -62,109 +64,123 @@ shareable() {
         return 2
     }
     "$py" -I - "$1" <<'PYEOF'
-import math
 import re
 import sys
 import tomllib
 
-# Sections safe to publish, each with the NAMES of the keys that may stand in it and the type(s) each may have.
-# A key name can itself hold a path, a host or an address, so a key passes only when its name is on the list for
-# its section and its value has the expected type. Add deliberately, after checking the key holds no endpoint,
-# path, credential or machine identifier.
+# HOW TO ADD A VALUE: a value is never matched by a pattern, because free text can carry a host, an account name or
+# a secret. To export a new value, put its exact text in the set of the key it belongs to below (copy it from the
+# Codex reference or from a config that works), then add a case for it in tests/e2e/test_codex_config_shareable.py.
+# A value that is not in its set is dropped and its (known) key is named on stderr, never the value.
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+MODELS = (
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna",
+    "gpt-6-sol", "gpt-5.6-terra", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.2",
+)  # fmt: skip
+# the filenames in the baseline in the repo, and the ones Codex and its neighbours read
+FILENAMES = ("CLAUDE.md", "AGENTS.md", "AGENTS.override.md", "CLAUDE.local.md", "GEMINI.md", "TEAM_GUIDE.md", ".agents.md")
+STATUS_LINE_ITEMS = (
+    "model", "model-with-reasoning", "reasoning", "current-dir", "project-name", "hostname", "git-branch",
+    "pull-request-number", "branch-changes", "run-state", "permissions", "approval-mode", "context-remaining",
+    "context-used", "five-hour-limit", "weekly-limit", "codex-version", "context-window-size", "used-tokens",
+    "total-input-tokens", "total-output-tokens", "thread-credits", "estimated-thread-cost", "thread-id", "fast-mode",
+    "daybreak", "raw-output", "thread-name", "thread-title", "workspace-headline", "task-progress", "profile", "provider",
+)  # fmt: skip
+TERMINAL_TITLE_ITEMS = ("activity", "thread-name", "project-name", "spinner", "project")
+NOTIFICATION_EVENTS = ("agent-turn-complete", "approval-requested")
+
+BOOL = (("bool", None),)
+INT = (("int", None),)
+
+
+def one_of(*values):
+    return (("str", frozenset(values)),)
+
+
+def list_of(*values):
+    return (("strings", frozenset(values)),)
+
+
+# Top-level keys safe to publish, each with the value it may have: a type, or a set of exact values.
+ALLOW_TOP = {
+    "project_doc_fallback_filenames": list_of(*FILENAMES),
+    "project_doc_max_bytes": INT,
+    "model": one_of(*MODELS),
+    "model_reasoning_effort": one_of(*EFFORTS),
+    "model_verbosity": one_of("low", "medium", "high"),
+    "model_reasoning_summary": one_of("auto", "concise", "detailed", "none"),
+    "hide_agent_reasoning": BOOL,
+    "personality": one_of("none", "friendly", "pragmatic"),
+    "approvals_reviewer": one_of("user", "auto_review"),
+    "plan_mode_reasoning_effort": one_of(*EFFORTS),
+    "check_for_update_on_startup": BOOL,
+}
+# Sections safe to publish, each with the NAMES of the keys that may stand in it and the value each may have. A key
+# name can itself hold a path, a host or an address, so a key passes only when its name is on the list for its
+# section and its value is allowed for it. Add deliberately, after checking the key holds no endpoint, path,
+# credential or machine identifier.
 ALLOW_SECTIONS = {
     "tui": {
-        "raw_output_mode": ("bool",),
-        "animations": ("bool",),
-        "show_tooltips": ("bool",),
-        "status_line": ("strings",),
-        "terminal_title": ("strings",),
-        "notifications": ("bool", "strings"),
-        "status_line_use_colors": ("bool",),
+        "raw_output_mode": BOOL,
+        "animations": BOOL,
+        "show_tooltips": BOOL,
+        "status_line": list_of(*STATUS_LINE_ITEMS),
+        "terminal_title": list_of(*TERMINAL_TITLE_ITEMS),
+        "notifications": BOOL + list_of(*NOTIFICATION_EVENTS),
+        "status_line_use_colors": BOOL,
     },
     "notice": {
-        "hide_full_access_warning": ("bool",),
-        "hide_rate_limit_model_nudge": ("bool",),
-        "hide_gpt5_1_migration_prompt": ("bool",),
+        "hide_full_access_warning": BOOL,
+        "hide_rate_limit_model_nudge": BOOL,
+        "hide_gpt5_1_migration_prompt": BOOL,
     },
-    # Feature flags are many and new ones appear often: any plain lowercase name passes, but only as a boolean.
+    # Feature flags are many and new ones appear often: a plain lowercase name passes, but only as a boolean.
     "features": None,
     "desktop": {
-        "preventSleepWhileRunning": ("bool",),
-        "keepRemoteControlAwakeWhilePluggedIn": ("bool",),
-        "followUpQueueMode": ("str",),
-        "dock-icon-preference": ("str",),
-        "conversationDetailMode": ("str",),
-        "realtimeVoiceScreenContextEnabled": ("bool",),
+        "preventSleepWhileRunning": BOOL,
+        "keepRemoteControlAwakeWhilePluggedIn": BOOL,
+        "followUpQueueMode": one_of("queue"),
+        "dock-icon-preference": one_of("codex-system"),
+        "conversationDetailMode": one_of("STEPS_COMMANDS"),
+        "realtimeVoiceScreenContextEnabled": BOOL,
     },
 }
+# A feature name is free text as well: besides the plain-name pattern it must not name a credential or look like a token.
 FEATURE_FLAG = re.compile(r"[a-z][a-z0-9_]{0,63}")
-# Top-level keys safe to publish, with the one type each may have.
-ALLOW_TOP = {
-    "project_doc_fallback_filenames": "strings",
-    "project_doc_max_bytes": "int",
-    "model": "str",
-    "model_reasoning_effort": "str",
-    "model_verbosity": "str",
-    "model_reasoning_summary": "str",
-    "hide_agent_reasoning": "bool",
-    "personality": "str",
-    "approvals_reviewer": "str",
-    "plan_mode_reasoning_effort": "str",
-    "check_for_update_on_startup": "bool",
-}
-
-# A string passes only when it is short, one line, plain ASCII, and has no path (/ \ ~), URL, @ or secret-looking text.
-PLAIN = re.compile(r"[A-Za-z0-9 ._-]{1,64}")
-CREDENTIAL_WORDS = r"api[ _-]?key|secret|passw|bearer|authoriz|credential|private[ _-]?key"
-SECRET_SHAPES = (
-    r"(?<![A-Za-z0-9])(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}"
-    r"|(?<![A-Za-z0-9])(?:gh[pousr]|github_pat|glpat|xox[abprs])[_-][A-Za-z0-9_-]{8,}"
-    r"|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}"
-    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-)
-SECRET_TEXT = re.compile(CREDENTIAL_WORDS + r"|[A-Za-z0-9]{24,}|" + SECRET_SHAPES, re.I)
-HOST_OR_ADDRESS = re.compile(r"(?:[A-Za-z0-9-]+\.){2,}[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}")
-# A feature flag name must not be a credential name either, so the output guard below can never fire.
-CREDENTIAL_KEY = re.compile(CREDENTIAL_WORDS + r"|env_key|token", re.I)
-# A table name as it may be named on stderr: a plain name, never a path or a secret-shaped string.
-BARE_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
-KEY_SHAPES = re.compile(SECRET_SHAPES, re.I)
+CREDENTIAL_NAME = re.compile(r"api_?key|secret|passw|bearer|authoriz|credential|private_?key|env_key|token")
+TOKEN_SHAPE = re.compile(r"(?:gh[pousr]|github_pat|glpat)_[a-z0-9_]{8,}|[a-z0-9]{24,}")
+# Section names that may be NAMED on stderr when dropped; any other name can hold a path or an account name, so it is counted.
+KNOWN_SECTIONS = frozenset((
+    "agents", "apps", "history", "hooks", "marketplaces", "mcp_servers", "model_providers", "otel", "permissions",
+    "plugins", "profiles", "projects", "sandbox_workspace_write", "shell_environment_policy", "skills", "tools",
+))  # fmt: skip
 
 
-def plain_string(s):
-    return (
-        PLAIN.fullmatch(s) is not None
-        and re.search(r"[A-Za-z0-9]", s) is not None
-        and SECRET_TEXT.search(s) is None
-        and HOST_OR_ADDRESS.search(s) is None
-    )
+def render(v, kind, allowed):
+    """TOML text for a value that passes its check, or None."""
+    if kind == "bool":
+        return ("true" if v else "false") if isinstance(v, bool) else None
+    if kind == "int":
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) and abs(v) <= 2**31 else None
+    # the texts of a set hold no quote, backslash or control character, so no escaping is needed
+    if kind == "str":
+        return '"%s"' % v if isinstance(v, str) and v in allowed else None
+    if kind == "strings":
+        if isinstance(v, list) and len(v) <= 32 and all(isinstance(x, str) and x in allowed for x in v):
+            return "[" + ", ".join('"%s"' % x for x in v) + "]"
+    return None
 
 
-def render(v, kind=None):
-    """TOML text for a value that passes its check, or None. kind: the one type a top-level key may have."""
-    if isinstance(v, bool):
-        return ("true" if v else "false") if kind in (None, "bool") else None
-    if isinstance(v, int):
-        return str(v) if kind in (None, "int") and abs(v) <= 2**31 else None
-    if isinstance(v, float):
-        return repr(v) if kind is None and math.isfinite(v) else None
-    if isinstance(v, str):
-        # plain_string() leaves no quote, backslash or control character, so no escaping is needed
-        return '"%s"' % v if kind in (None, "str") and plain_string(v) else None
-    if isinstance(v, list) and kind in (None, "strings") and len(v) <= 32 and not any(isinstance(x, list) for x in v):
-        items = [render(x, "str" if kind == "strings" else None) for x in v]
-        if all(i is not None for i in items):
-            return "[" + ", ".join(items) + "]"
+def render_any(v, alternatives):
+    for kind, allowed in alternatives:
+        text = render(v, kind, allowed)
+        if text is not None:
+            return text
     return None
 
 
 def is_table(v):
     return isinstance(v, dict) or (isinstance(v, list) and len(v) > 0 and all(isinstance(x, dict) for x in v))
-
-
-def label(key):
-    """A top-level table name as it may be named on stderr."""
-    return key if BARE_KEY.fullmatch(key) and KEY_SHAPES.search(key) is None else "(unnamed)"
 
 
 def refuse(why):
@@ -186,12 +202,14 @@ except (OSError, ValueError, RecursionError):
 
 top = []
 sections = []
-dropped_values = []
-dropped_keys = {}
-dropped_sections = set()
+dropped_values = []  # known keys whose value is not allowed: named, they are constants of this script
+dropped_keys = {}  # unknown keys inside an allowed section: counted per section
+dropped_sections = set()  # known section names
+other_sections = 0
+other_top_keys = 0
 for key, value in data.items():
     if key in ALLOW_TOP:
-        text = render(value, ALLOW_TOP[key])
+        text = render_any(value, ALLOW_TOP[key])
         if text is None:
             dropped_values.append(key)
         else:
@@ -202,30 +220,38 @@ for key, value in data.items():
             continue
         lines = []
         for name, item in value.items():
-            text = None
-            if ALLOW_SECTIONS[key] is None:
-                if FEATURE_FLAG.fullmatch(name) and CREDENTIAL_KEY.search(name) is None:
-                    text = render(item, "bool")
+            known = ALLOW_SECTIONS[key]
+            if known is None:
+                ok = FEATURE_FLAG.fullmatch(name) and not CREDENTIAL_NAME.search(name) and not TOKEN_SHAPE.search(name)
+                text = render(item, "bool", None) if ok else None
             else:
-                for kind in ALLOW_SECTIONS[key].get(name, ()):
-                    text = render(item, kind)
-                    if text is not None:
-                        break
-            if text is None:
-                # only the number is reported: the name of a key outside the list can hold a path, a host or an address
-                dropped_keys[key] = dropped_keys.get(key, 0) + 1
-            else:
+                text = render_any(item, known[name]) if name in known else None
+            if text is not None:
                 lines.append("%s = %s" % (name, text))
+            elif known is not None and name in known:
+                dropped_values.append("%s.%s" % (key, name))
+            else:
+                # only the number is reported: the name of a key off the list can hold a path, a host or an address
+                dropped_keys[key] = dropped_keys.get(key, 0) + 1
         if lines:
             sections.append("[%s]\n%s" % (key, "\n".join(lines)))
     elif is_table(value):
-        dropped_sections.add(label(key))
+        if key in KNOWN_SECTIONS:
+            dropped_sections.add(key)
+        else:
+            other_sections += 1
+    else:
+        other_top_keys += 1
 
 blocks = ["\n".join(top)] if top else []
 blocks.extend(sections)
 sys.stdout.write("\n\n".join(blocks) + ("\n" if blocks else ""))
 # Name what was dropped so a silent over-filter, or a new shareable preference sitting in an un-vetted section, is visible.
 sys.stderr.write("  dropped sections: %s\n" % ", ".join(sorted(dropped_sections)))
+if other_sections:
+    sys.stderr.write("  dropped sections not named: %d\n" % other_sections)
+if other_top_keys:
+    sys.stderr.write("  dropped top-level keys: %d\n" % other_top_keys)
 if dropped_values:
     sys.stderr.write("  dropped values: %s\n" % ", ".join(dropped_values))
 for section, count in dropped_keys.items():
