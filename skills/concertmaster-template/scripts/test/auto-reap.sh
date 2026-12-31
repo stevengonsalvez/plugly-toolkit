@@ -723,7 +723,7 @@ check "control: the same two rows with pids [11] are one session (teardown ran)"
 # process in .meaning (host:headless), the session rows hold only interactive processes
 reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
 HLM='two copies of session sid-1 are running (local:11, local:headless): pick the one that keeps going; nothing was touched'
-mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$HLM" '.meaning = $m | .headless = true')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$HLM" '.meaning = $m | .headless = true')"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$HLM" '.meaning = $m')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$HLM" '.meaning = $m')"
 run --apply --health "$H"
 has "two alias rows of one process plus a headless copy of the session: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
 check "...and teardown never ran for it" "$(tdcalls w-ship)" "0"

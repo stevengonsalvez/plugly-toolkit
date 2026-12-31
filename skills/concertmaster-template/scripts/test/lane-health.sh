@@ -783,6 +783,23 @@ mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude --resum
 FAKE_TTY=0 mkproc "$P" 108 1000 "$W/stray-1" "" claude -p --resume "$SID_1" "summarise"
 OUT="$(lhj --all)"
 check "#377 item 1: an unknown session with a headless copy: headless is true on its row" '[ "$(jq -r ".sessions[] | select(.name == \"stray-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
+# a headless copy of the same session in ANOTHER directory (the session id half of the field): the row is headless too; a headless agent
+# of another session there is not a copy
+reset_world
+ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
+transcript "$T1" "$SID_1" $((NOW - 1800))
+mkdir -p "$W/elsewhere"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
+FAKE_TTY=0 mkproc "$P" 108 1000 "$W/elsewhere" "" claude -p --resume "$SID_1" "summarise"
+OUT="$(lhj --all)"
+check "#377 round 1: a headless copy of the same session in another directory: headless is true on the row" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
+reset_world
+ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
+transcript "$T1" "$SID_1" $((NOW - 1800))
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
+FAKE_TTY=0 mkproc "$P" 108 1000 "$W/elsewhere" "" claude -p --resume "bbbbbbbb-0000-4000-8000-0000000000ff" "summarise"
+OUT="$(lhj --all)"
+check "#377 round 1: control, a headless agent of ANOTHER session in another directory: headless is false" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = false ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}'),\"w-lead-b\":$(row "$T3" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
