@@ -250,7 +250,25 @@ redact_titles() {
     i=$((i + 1))
   done < <(printf '%s' "$j" | jq -r '.[] | if type == "object" then (.title // "" | tostring | gsub("[[:cntrl:]]+"; " ")) else "" end' 2>/dev/null)
   [ -n "$bad" ] || { printf '%s' "$j"; return 0; }
-  printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --argjson b "[${bad#,}]" 'to_entries | map(if (.key | IN($b[])) and (.value | type) == "object" then .value + {title: $wh} else .value end)'
+  # the "type(scope): " prefix stays (the tooling test reads the scope); only the rest of the title is withheld
+  printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --argjson b "[${bad#,}]" 'to_entries | map(if (.key | IN($b[])) and (.value | type) == "object" then .value + {title: (((.value.title // "" | tostring | capture("^(?<p>[A-Za-z]+(\\([^)]*\\))?!?:\\s*)")? | .p) // "") + $wh)} else .value end)'
+}
+# redact_ledger_fields: the ledger texts the report cuts to 40 characters (a violation title, a queued item's summary and title) get the same
+# whole-text check before the cut. Prints the path of the ledger to read: the original when nothing changed, else a redacted copy.
+# One helper for the two cuts fixed in #239; the other free-text cuts of the report are a separate issue.
+redact_ledger_fields() {
+  local out="${DTMP:-}/ledger.redacted.json" p v bad=0
+  [ -n "${DTMP:-}" ] && [ -d "$DTMP" ] || { printf '%s' "$LEDGER"; return 0; }
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    v="$(jq -r --argjson p "$p" 'getpath($p) | tostring | gsub("[[:cntrl:]]+"; " ")' "$LEDGER" 2>/dev/null)" || continue
+    if [ -n "$v" ] && line_secret_fast "$v"; then
+      [ "$bad" = 1 ] || cp "$LEDGER" "$out"
+      bad=1
+      jq -c --argjson p "$p" --arg wh "$DIGEST_WH" 'setpath($p; $wh)' "$out" > "$out.n" && mv "$out.n" "$out"
+    fi
+  done < <(jq -c '[paths(type == "string") | select((.[0] == "violations" and .[-1] == "title") or (.[0] == "queue" and .[1] == "items" and (.[-1] == "summary" or .[-1] == "title")))] | .[]' "$LEDGER" 2>/dev/null)
+  if [ "$bad" = 1 ]; then printf '%s' "$out"; else printf '%s' "$LEDGER"; fi
 }
 OPEN_JSON="$(redact_titles "$OPEN_JSON")"
 MERGED_JSON="$(redact_titles "$MERGED_JSON")"
@@ -776,7 +794,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
         else "Next: \(.[0:3] | map(def c: tostring | gsub("[[:cntrl:]]+"; " "); ((if (.summary // "") != "" then .summary else (.title // "") end) | c | .[0:40]) as $sum
             | "\(if .issue != null and .issue != "" then (.issue | ref) else "\(.id // "item" | c)\(if $sum != "" then " " + $sum else "" end)" end) \(.lane // "-" | c) \(.priority // "normal" | c)") | join(", ")) (\(length) queued)" end end )
   ) | d_line
-' "$LEDGER" 2>"$REPORT_ERR")" || REPORT_RC=$?
+' "$(redact_ledger_fields)" 2>"$REPORT_ERR")" || REPORT_RC=$?
 if [ "$REPORT_RC" -ne 0 ]; then
   why="$( { head -n 1 "$REPORT_ERR" 2>/dev/null || true; } | tr -d '[:cntrl:]' | cut -c1-200)"
   if [ -n "$why" ] && line_looks_secret "$why"; then why="$DIGEST_WH"; fi
