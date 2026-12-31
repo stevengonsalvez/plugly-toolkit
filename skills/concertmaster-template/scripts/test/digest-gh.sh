@@ -662,5 +662,27 @@ lacks "a title with a credential past the open-PR cut prints none of it" "$OUT" 
 lacks "a title with a credential past the merged cut prints none of it" "$OUT" "Zq7Kd2"
 has "the open PR line is withheld whole" "$OUT" "[withheld: looks like a credential]"
 
+# 100. round 1 (#239): the two ledger titles the report cuts to 40 characters (a violation title and a queued item's summary or title) are scanned whole first;
+# a long path, a 40-hex sha and a URL still print
+reset; ledger
+printf '[]' > "$STUB/merged.json"; printf '[]' > "$STUB/open.json"
+jq -n --arg tok "$TOK" --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {},
+  violations: [{agent: "ag1", host: "h1", worktree: "wt1", handle: "t1", title: ("short lead in text then " + $tok)},
+               {agent: "ag2", host: "h2", worktree: "wt2", handle: "t2", title: "0123456789abcdef0123456789abcdef01234567"},
+               {agent: "ag3", host: "h3", worktree: "wt3", handle: "t3", title: "https://example.test/some/long/path/name"},
+               {agent: "ag4", host: "h4", worktree: "wt4", handle: "t4", title: "/srv/data/releases/current/shared/config"}],
+  queue: {items: [{state: "queued", id: "q1", lane: "L9", addedAt: $at, summary: ("prefix words for the queue item " + $tok)}]}}' > "$L"
+OUT="$(run --full)"
+lacks "a violation title with a credential past the cut prints none of it" "$OUT" "Zq7Kd2"
+lacks "a queued summary with a credential past the cut prints none of it" "$OUT" "Zq7Kd2"
+has "a 40-hex sha in a violation title still prints" "$OUT" "0123456789abcdef0123456789abcdef01234567"
+has "a URL in a violation title still prints" "$OUT" "https://example.test/some/long/path/name"
+has "a long path in a violation title still prints" "$OUT" "/srv/data/releases/current/shared/config"
+# a tooling title keeps its scope when the token is withheld: it stays in the tooling count, not the product list
+jq -nc --arg t "docs(concertmaster): update the roster ${TOK} notes" '[{number: 8198, title: $t, isDraft: false, reviewDecision: "REVIEW_REQUIRED"}]' > "$STUB/open.json"
+has "a tooling-scope title with a token stays counted as tooling (the scope prefix is kept)" "$(run)" "Tooling: 0 concertmaster PRs merged, 1 open"
+lacks "and none of the token prints" "$(run --full)" "Zq7Kd2"
+has "and the scope prefix is kept in the line" "$(run --full)" "[withheld: looks like a credential]"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
