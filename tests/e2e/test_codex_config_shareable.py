@@ -7,6 +7,7 @@ the output (or stderr); a real config is never used here.
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -44,6 +45,16 @@ def listed(result: subprocess.CompletedProcess, label: str) -> set[str]:
         if line.startswith(f"  dropped {label}:"):
             return {n.strip() for n in line.split(":", 1)[1].split(",") if n.strip()}
     return set()
+
+
+def dropped_keys(result: subprocess.CompletedProcess) -> dict[str, int]:
+    """Section -> number of dropped keys, from the stderr lines `  dropped keys in [section]: N` (never a name)."""
+    found = {}
+    for line in result.stderr.splitlines():
+        m = re.fullmatch(r"  dropped keys in \[([a-z]+)\]: (\d+)", line)
+        if m:
+            found[m.group(1)] = int(m.group(2))
+    return found
 
 
 def assert_never_seen(result: subprocess.CompletedProcess, *needles: str) -> None:
@@ -284,15 +295,8 @@ def test_a_path_url_or_address_in_an_allowed_section_is_dropped_and_named_by_key
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "[tui]\nanimations = false\n\n[features]\nmemories = true\n"
-    assert listed(r, "values") == {
-        "tui.status_line",
-        "tui.terminal_title",
-        "notice.hide_example",
-        "features.endpoint",
-        "features.contact",
-        "features.host",
-        "features.address",
-    }
+    assert dropped_keys(r) == {"tui": 2, "notice": 1, "features": 4}
+    assert listed(r, "values") == set()
     assert_never_seen(r, *PRIVATE, "10.20.30.40")
 
 
@@ -333,12 +337,12 @@ def test_secret_looking_text_is_dropped_not_printed(tmp_path, config):
     r = run(tmp_path, config)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == ""
-    assert listed(r, "values")
+    assert listed(r, "values") or dropped_keys(r)
     assert_never_seen(r, "livesecretvalue", "abcdefghijklmnopqrstuvwx", "blue-widget", "short", "sk-", "Bearer")
 
 
 @pytest.mark.parametrize(
-    "config,name",
+    "config,expect",
     [
         pytest.param(cfg("model = 5"), "model", id="number-for-a-string"),
         pytest.param(cfg('hide_agent_reasoning = "yes"'), "hide_agent_reasoning", id="string-for-a-bool"),
@@ -348,17 +352,22 @@ def test_secret_looking_text_is_dropped_not_printed(tmp_path, config):
         pytest.param(cfg('check_for_update_on_startup = "false"'), "check_for_update_on_startup", id="update-key-as-a-string"),
         pytest.param(cfg("check_for_update_on_startup = 1"), "check_for_update_on_startup", id="update-key-as-a-number"),
         pytest.param(cfg("model = 1979-05-27T07:32:00Z"), "model", id="date-for-a-string"),
-        pytest.param(cfg("[tui]", 'extra = { path = "/Users/jdoe-example/x" }'), "tui.extra", id="inline-table-in-a-section"),
-        pytest.param(cfg("[tui]", 'extra = [["a"], ["b"]]'), "tui.extra", id="nested-list-in-a-section"),
-        pytest.param(cfg("[tui]", 'extra = [1, "a", true, [2]]'), "tui.extra", id="list-with-a-nested-list"),
+        pytest.param(cfg("[tui]", 'animations = { path = "/Users/jdoe-example/x" }'), ("tui", 1), id="inline-table-in-a-section"),
+        pytest.param(cfg("[tui]", 'status_line = [["a"], ["b"]]'), ("tui", 1), id="nested-list-in-a-section"),
+        pytest.param(cfg("[tui]", 'status_line = [1, "a", true, [2]]'), ("tui", 1), id="list-with-a-nested-list"),
+        pytest.param(cfg("[tui]", 'animations = "no"'), ("tui", 1), id="string-for-a-bool-in-a-section"),
+        pytest.param(cfg("[desktop]", "followUpQueueMode = true"), ("desktop", 1), id="bool-for-a-string-in-a-section"),
+        pytest.param(cfg("[notice]", "hide_full_access_warning = 1"), ("notice", 1), id="number-for-a-bool-in-a-section"),
     ],
 )
-def test_a_value_of_the_wrong_type_is_dropped_and_named(tmp_path, config, name):
+def test_a_value_of_the_wrong_type_is_dropped_and_named(tmp_path, config, expect):
     r = run(tmp_path, config)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == ""
-    # a value is named under values, a table under sections; either way by its key only
-    assert name in listed(r, "values") | listed(r, "sections")
+    if isinstance(expect, str):
+        assert expect in listed(r, "values")
+    else:
+        assert dropped_keys(r) == {expect[0]: expect[1]}
     assert_never_seen(r, "jdoe-example", "1979")
 
 
@@ -402,7 +411,7 @@ def test_numbers_are_kept_only_when_small(tmp_path):
 def test_a_list_with_one_bad_item_is_dropped_whole(tmp_path):
     r = run(tmp_path, cfg("[tui]", 'status_line = ["model-with-reasoning", "/Users/jdoe-example/x"]', "animations = false"))
     assert r.stdout == "[tui]\nanimations = false\n"
-    assert listed(r, "values") == {"tui.status_line"}
+    assert dropped_keys(r) == {"tui": 1}
     assert_never_seen(r, "jdoe-example")
 
 
@@ -416,7 +425,7 @@ def test_a_private_value_in_an_inline_section_is_dropped(tmp_path):
     r = run(tmp_path, cfg('tui = { animations = false, status_line = ["/Users/jdoe-example/x"] }'))
     assert r.returncode == 0, r.stderr
     assert r.stdout == "[tui]\nanimations = false\n"
-    assert listed(r, "values") == {"tui.status_line"}
+    assert dropped_keys(r) == {"tui": 1}
     assert_never_seen(r, "jdoe-example")
 
 
@@ -427,7 +436,8 @@ def test_a_table_inside_an_allowed_section_is_dropped_and_named(tmp_path):
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "[tui]\nanimations = false\n"
-    assert listed(r, "sections") >= {"tui.model_availability_nux", "notice.model_migrations"}
+    assert dropped_keys(r) == {"tui": 1, "notice": 1}
+    assert listed(r, "sections") == set()
 
 
 def test_sections_that_are_not_allowed_are_named_by_their_bare_name_only(tmp_path):
@@ -458,6 +468,130 @@ def test_an_array_of_tables_is_named_by_its_bare_name(tmp_path):
     assert r.returncode == 0, r.stderr
     assert listed(r, "sections") == {"hooks"}
     assert_never_seen(r, "jdoe-example")
+
+
+# The names of the keys that may stand in each allowed section, with the type each may have. In [features] any
+# key matching ^[a-z][a-z0-9_]*$ passes when its value is a boolean. Every other key is dropped and only counted.
+ALL_NAMED_KEYS = cfg(
+    "[tui]",
+    "raw_output_mode = false",
+    "animations = false",
+    "show_tooltips = false",
+    'status_line = ["model-with-reasoning", "project-name"]',
+    "terminal_title = []",
+    "notifications = false",
+    "status_line_use_colors = true",
+    "",
+    "[notice]",
+    "hide_full_access_warning = true",
+    "hide_rate_limit_model_nudge = true",
+    "hide_gpt5_1_migration_prompt = true",
+    "",
+    "[features]",
+    "memories = true",
+    "js_repl = false",
+    "brand_new_flag_2 = true",
+    "",
+    "[desktop]",
+    "preventSleepWhileRunning = false",
+    "keepRemoteControlAwakeWhilePluggedIn = true",
+    'followUpQueueMode = "queue"',
+    'dock-icon-preference = "codex-system"',
+    'conversationDetailMode = "STEPS_COMMANDS"',
+    "realtimeVoiceScreenContextEnabled = true",
+)
+
+
+def test_every_named_key_passes_with_its_type_and_a_features_flag_needs_no_name(tmp_path):
+    r = run(tmp_path, ALL_NAMED_KEYS)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == ALL_NAMED_KEYS
+    assert dropped_keys(r) == {}
+
+
+def test_an_unknown_string_key_in_an_allowed_section_is_dropped_and_only_counted(tmp_path):
+    r = run(
+        tmp_path,
+        cfg("[tui]", "animations = false", 'blue_widget_note = "plain text"', 'another_note = "more plain text"', "[notice]", 'nickname = "plain"'),
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "[tui]\nanimations = false\n"
+    assert dropped_keys(r) == {"tui": 2, "notice": 1}
+    assert_never_seen(r, "blue_widget_note", "another_note", "nickname", "plain text")
+
+
+def test_an_unknown_key_of_any_type_is_dropped(tmp_path):
+    r = run(tmp_path, cfg("[tui]", "unknown_bool = true", "unknown_number = 3", 'unknown_list = ["a"]', "animations = false"))
+    assert r.stdout == "[tui]\nanimations = false\n"
+    assert dropped_keys(r) == {"tui": 3}
+    assert_never_seen(r, "unknown_bool", "unknown_number", "unknown_list")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param('"/Users/jdoe-example/work/blue-widget"', id="absolute-path"),
+        pytest.param('"~/blue-widget"', id="home-path"),
+        pytest.param('"C:\\\\Users\\\\jdoe-example"', id="windows-path"),
+        pytest.param('"llm.internal.example.test"', id="host"),
+        pytest.param('"10.20.30.40"', id="address"),
+        pytest.param('"jdoe-example@example.test"', id="mail-address"),
+        pytest.param('"https://llm.internal.example.test"', id="url"),
+        pytest.param("jdoe-example", id="bare-private-name"),
+    ],
+)
+@pytest.mark.parametrize("section", ["tui", "notice", "features", "desktop"])
+def test_a_key_named_like_a_path_host_or_address_is_dropped_and_never_named(tmp_path, section, key):
+    r = run(tmp_path, cfg(f"[{section}]", f"{key} = true"))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == ""
+    assert dropped_keys(r) == {section: 1}
+    assert_never_seen(r, *PRIVATE, "10.20.30.40", "Users", "~/")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param('memories = "yes"', id="string"),
+        pytest.param("memories = 1", id="number"),
+        pytest.param('memories = ["a"]', id="list"),
+        pytest.param('some_flag = "blue-widget"', id="new-key-with-a-string"),
+        pytest.param("Some_Flag = true", id="upper-case-name"),
+        pytest.param("some-flag = true", id="hyphen-in-name"),
+        pytest.param("9lives = true", id="digit-first"),
+        pytest.param('"some flag" = true', id="space-in-name"),
+        pytest.param("_flag = true", id="underscore-first"),
+        pytest.param("a" * 65 + " = true", id="name-over-64"),
+    ],
+)
+def test_a_features_key_passes_only_as_a_plain_lowercase_name_with_a_boolean(tmp_path, line):
+    r = run(tmp_path, cfg("[features]", line, "js_repl = false"))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "[features]\njs_repl = false\n"
+    assert dropped_keys(r) == {"features": 1}
+    assert_never_seen(r, "blue-widget", "some_flag", "Some_Flag", "memories")
+
+
+@pytest.mark.parametrize(
+    "section,line",
+    [
+        pytest.param("notice", "animations = false", id="tui-key-in-notice"),
+        pytest.param("desktop", "animations = false", id="tui-key-in-desktop"),
+        pytest.param("tui", 'followUpQueueMode = "queue"', id="desktop-key-in-tui"),
+        pytest.param("features", 'followUpQueueMode = "queue"', id="desktop-key-in-features"),
+    ],
+)
+def test_a_key_that_is_named_for_another_section_is_dropped(tmp_path, section, line):
+    r = run(tmp_path, cfg(f"[{section}]", line))
+    assert r.stdout.strip() == ""
+    assert dropped_keys(r) == {section: 1}
+
+
+def test_the_dropped_keys_line_gives_the_section_and_a_number_only(tmp_path):
+    r = run(tmp_path, cfg("[tui]", 'a_note = "x"', 'b_note = "y"', "[desktop]", 'c_note = "z"', "followUpQueueMode = true"))
+    lines = [ln for ln in r.stderr.splitlines() if ln.startswith("  dropped keys")]
+    assert sorted(lines) == ["  dropped keys in [desktop]: 2", "  dropped keys in [tui]: 2"]
+    assert_never_seen(r, "a_note", "b_note", "c_note", "followUpQueueMode")
 
 
 def test_a_section_with_nothing_left_is_not_written(tmp_path):
