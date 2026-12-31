@@ -181,6 +181,7 @@ reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"live-
 ( kill() { return 1; }; export -f kill; "$EMIT" worker.done fresh >/dev/null 2>> "$STUB/stderr" )
 check "EPERM: an orphan of a live pid is not adopted (file kept, not sent)" "$(jq -r '.type' "$STUB/bodies.jsonl" | paste -sd' ' -) $(find "$CM_HOME" -name 'outbox.flushing.*' | wc -l | tr -d ' ')" "worker.done 1"
 check "EPERM: ...and the skip is said on stderr" "$(grep -c "outbox.flushing.$LIVEP.*alive" "$STUB/stderr")" "1"
+check "EPERM: ...and the warning never advises removing the file, and says it is kept and merged back" "$(grep "outbox.flushing.$LIVEP.*alive" "$STUB/stderr" | head -1 | grep -ciE "remove|delete")/$(grep "outbox.flushing.$LIVEP.*alive" "$STUB/stderr" | head -1 | grep -c "kept")/$(grep "outbox.flushing.$LIVEP.*alive" "$STUB/stderr" | head -1 | grep -c "merged back")" "0/1/1"
 # where ps cannot see the process either (hidepid, BusyBox ps): the C-locale EPERM message still says it runs
 reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"live-orphan"},"queuedAt":1}' > "$CM_HOME/outbox.flushing.$LIVEP"
 ( kill() { [ "${LC_ALL:-}" = C ] && echo "kill: ($2) - Operation not permitted" >&2; return 1; }; ps() { return 1; }; export -f kill ps; "$EMIT" worker.done fresh >/dev/null 2>> "$STUB/stderr" )

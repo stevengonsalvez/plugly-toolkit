@@ -477,6 +477,7 @@ check "lock released after a run" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo he
 # a lock whose owner is alive but kill -0 fails for it (EPERM): not taken over. Run in the background; after a few seconds the owner file
 # must still name that process, and the run is then stopped.
 sleep 120 & LIVEO=$!
+mkdir -p "$ROOT/livetmp"
 for mode in eperm blind; do
   rm -rf -- "${CM_RESEARCH_CLONE:?}.lock"; mkdir "$CM_RESEARCH_CLONE.lock"; printf '%s %s exact\n' "$LIVEO" "$(hostname)" > "$CM_RESEARCH_CLONE.lock/owner"
   V="$ROOT/livelane-$mode"; mklane "$V"; printf '# Live lock\n\nx\n' > "$V/.agents/research/live.md"
@@ -490,6 +491,7 @@ for mode in eperm blind; do
   check "EPERM ($mode): the lock of a live owner is not taken over" "$(cut -d' ' -f1 "$CM_RESEARCH_CLONE.lock/owner" 2>/dev/null)" "$LIVEO"
   kill "$RSB" 2>/dev/null; wait "$RSB" 2>/dev/null
 done
+check "EPERM: the stopped workers keep their staging dirs inside the test dir, not the system temp dir" "$([ "$(find "$ROOT/livetmp" -maxdepth 1 -name 'cm-research.*' | wc -l)" -ge 1 ] && echo inside)" "inside"
 kill "$LIVEO" 2>/dev/null; wait "$LIVEO" 2>/dev/null
 rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
 
