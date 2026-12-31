@@ -88,6 +88,15 @@ ALLOK='[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]'
 pr OPEN "$H" "$ALLOK" "in-session review: /codex:review APPROVED at $H"
 OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
 [ "$RC/$OUT" = "0/ready checks=1/1 review=CLEAN codex=APPROVED head=$H" ] && pass "every check passed and a passing reading at the head is ready" || fail "ready" "$RC/$OUT"
+for w in DEGRADED PLANNED; do
+  printf '#!/usr/bin/env bash\necho "CLEAN codex=%s head=%s"\nexit 0\n' "$w" "$H" > "$FAKE/review-verdict.sh"
+  OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+  [ "$RC/$OUT" = "0/ready checks=1/1 review=CLEAN codex=$w head=$H" ] && pass "a passing reading with codex=$w is ready (#319)" || fail "ready $w" "$RC/$OUT"
+done
+printf '#!/usr/bin/env bash\necho "CLEAN codex=PLANNED head=%s"\nexit 1\n' "$H" > "$FAKE/review-verdict.sh"
+OUT="$("$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 2>/dev/null)"; RC=$?
+[ "$RC/$OUT" = "0/review-posted checks=1/1 review=CLEAN codex=PLANNED head=$H" ] && pass "codex=PLANNED with a failing exit is review-posted, never ready (#319)" || fail "planned rc" "$RC/$OUT"
+printf '#!/usr/bin/env bash\necho "CLEAN codex=APPROVED head=%s"\nexit 0\n' "$H" > "$FAKE/review-verdict.sh"
 "$FAKE/pr-watch.sh" 7 "$H" --interval 0 --max 0 >/dev/full 2>/dev/null; RC=$?
 [ "$RC" = 1 ] && [ -s "$CM_HOME/watch/pr-7.alive" ] && pass "a terminal line that cannot be printed exits 1 and keeps the stamp (watch-check still sees the watch)" || fail "full stdout" "rc=$RC"
 rm -f -- "$CM_HOME/watch/pr-7.alive"

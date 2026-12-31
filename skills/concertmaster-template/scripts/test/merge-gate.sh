@@ -207,6 +207,54 @@ view "$GUARD" "$OPUS_CLEAN,$(c OWNER acme-fleet-bot "in-session review: /review 
 expect "codex: /review without the unavailable note blocks" 1 "codex=UNNOTED" "$RV" 1 "$H"
 view "$GUARD" "$OPUS_CLEAN,$(c OWNER acme-fleet-bot "Codex review unavailable @$H12: weekly quota out, single Opus review"),$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")" ''
 expect "codex: quota out degrades to the single Opus review" 0 "CLEAN codex=DEGRADED" "$RV" 1 "$H"
+# a PLANNED later round (#319): the unavailable note's reason is "round 2 is one review"; it has its own word, and passes and blocks exactly as DEGRADED does
+PN() { c OWNER acme-fleet-bot "Codex review unavailable @$H12: $1"; }
+RVL="$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): a /review receipt beside the note for a planned round 2 is PLANNED, and passes" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$LOCAL_GATES,$OPUS_CLEAN,$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): pr-evidence calls the whole PR MERGE_READY, as it does for DEGRADED" 0 "MERGE_READY" "$EV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review: docs only, Sonnet"),$RVL" ''
+expect "planned (#319): the reason may carry more text after a colon" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one reviewer short"),$RVL" ''
+expect "planned (#319): a reason that only starts with the same words is an outage (DEGRADED)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "quota out"),$RVL" ''
+expect "planned (#319): an ordinary outage reason stays DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$(PN "quota out"),$RVL" ''
+expect "planned (#319): a planned note beside an outage note is DEGRADED, the outage is not hidden" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+# the order of the notes does not matter, and the journal's unavailable= id does not hide an outage note: every fleet note for the head is read
+JIDS="findings=9000 line=9003 unavailable=9002" view "$GUARD" "$OPUS_CLEAN,$(PN "weekly quota out"),$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): an outage note first and the journaled planned note second is DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+JIDS="findings=9000 line=9003 unavailable=9001" view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$(PN "weekly quota out"),$RVL" ''
+expect "planned (#319): the journaled planned note first and an unjournaled outage note second is DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+JIDS="findings=9000 line=9002 unavailable=9001" view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): the journaled planned note alone is PLANNED (control)" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+# the reason ends there, or goes on as ": detail" on one line: any other text after it is not a planned round
+for rt in "round 2 is one review short because quota ran out" "round 2 is one review, quota also out" "round 2 is one review
+quota also out" "round 2 is one review:no space" "round 2 is one review:"; do
+  view "$GUARD" "$OPUS_CLEAN,$(PN "$rt"),$RVL" ''
+  expect "planned (#319): the reason '${rt//$'\n'/<NL>}' is an outage (DEGRADED)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+done
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review
+"),$RVL" ''
+expect "planned (#319): the reason with a trailing newline is PLANNED" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review: docs only (Sonnet), no code"),$RVL" ''
+expect "planned (#319): ': detail' on one line is PLANNED" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$(c OWNER acme-fleet-bot "in-session review: /review CHANGES_REQUESTED at $H12")" ''
+expect "planned (#319): a CHANGES_REQUESTED receipt still blocks" 1 "CHANGES_REQUESTED" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR"),$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): a MAJOR verdict still blocks" 1 "MAJOR codex=PLANNED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(c OWNER acme-fleet-bot "Codex review unavailable @aaaaaaaaaaaa: round 2 is one review"),$RVL" ''
+expect "planned (#319): a note for another head is UNNOTED, as before" 1 "codex=UNNOTED" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$RVL" ''
+expect "planned (#319): no note at all is UNNOTED, as before" 1 "codex=UNNOTED" "$RV" 1 "$H"
+# entries and comments written before the change are read as they were: the journal names the note by id, and the note text is unchanged
+JIDS="findings=9000 line=9002 unavailable=9001" view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): a journal entry written before the change (unavailable= names the note) reads as PLANNED" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+JIDS="findings=9000 line=9002 unavailable=9001" view "$GUARD" "$OPUS_CLEAN,$(PN "weekly quota out, single Opus review"),$RVL" ''
+expect "planned (#319): a journal entry with an old outage reason still reads as DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+JIDS="findings=9000 line=9002" view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): a journal entry that does not name the note leaves the line UNNOTED, as before" 1 "codex=UNNOTED" "$RV" 1 "$H"
 view "$GUARD" "$OPUS_CLEAN,$(c OWNER acme-fleet-bot "Codex review unavailable @aaaaaaaaaaaa: quota"),$(c OWNER acme-fleet-bot "in-session review: /review APPROVED at $H")" ''
 expect "codex: an unavailable note for another head does not degrade" 1 "codex=UNNOTED" "$RV" 1 "$H"
 NOTE="$(c OWNER acme-fleet-bot "Codex review unavailable @$H12: quota")"
@@ -1046,6 +1094,11 @@ NOEXEC_EV="$(mkstub noexec "echo '$PASSL'")"; chmod -x "$(dirname "$NOEXEC_EV")/
 expect "review (c): review-verdict.sh not executable is NOT_READY" 1 "review=script-missing" "$NOEXEC_EV" 1 "$H"
 rvcase "passing line and rc 0 is ready" 0 "MERGE_READY" "echo '$PASSL'"
 rvcase "MINOR plus DEGRADED is ready" 0 "MERGE_READY" "echo 'MINOR codex=DEGRADED head=$H'"
+rvcase "CLEAN plus PLANNED is ready (#319)" 0 "MERGE_READY" "echo 'CLEAN codex=PLANNED head=$H'"
+rvcase "MINOR plus PLANNED is ready (#319)" 0 "MERGE_READY" "echo 'MINOR codex=PLANNED head=$H'"
+rvcase "MAJOR plus PLANNED is not ready (#319)" 1 "review=" "echo 'MAJOR codex=PLANNED head=$H'; exit 1"
+rvcase "CLEAN plus PLANNED with a failing exit is not ready (#319)" 1 "review=" "echo 'CLEAN codex=PLANNED head=$H'; exit 1"
+rvcase "a word that is neither APPROVED, DEGRADED nor PLANNED is not ready (#319)" 1 "bad-line" "echo 'CLEAN codex=PLAN head=$H'"
 rvcase "lines after the passing line are ignored" 0 "MERGE_READY" "echo '$PASSL'; echo 'hint: anything'"
 rvcase "stderr noise beside the passing line is ignored" 0 "MERGE_READY" "echo noise >&2; echo '$PASSL'"
 rvcase "empty output and rc 0" 1 "review=no-output (rc=0)" "exit 0"

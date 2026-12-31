@@ -58,7 +58,7 @@ export CM_MERGE_REREAD_S=0
 # merge.sh runs from a copy of the scripts folder whose review-verdict.sh and pr-evidence.sh are recording stubs: the review
 # step passes unless RV_RC says otherwise, and the default evidence command prints ready JSON
 CP="$ROOT/copy"; mkdir -p "$CP"; cp -R "$S/." "$CP/"
-printf '#!/usr/bin/env bash\nprintf "%%s|" "$@" > %s\nsleep "${RV_SLEEP:-0}"\necho "CLEAN codex=APPROVED head=$2"\nexit "${RV_RC:-0}"\n' "$ROOT/rv.args" > "$CP/review-verdict.sh"
+printf '#!/usr/bin/env bash\nprintf "%%s|" "$@" > %s\nsleep "${RV_SLEEP:-0}"\necho "CLEAN codex=${RV_WORD:-APPROVED} head=$2"\nexit "${RV_RC:-0}"\n' "$ROOT/rv.args" > "$CP/review-verdict.sh"
 printf '#!/usr/bin/env bash\nprintf "%%s|" "$@" > %s\necho "{\\"result\\":\\"MERGE_READY\\"}"\n' "$ROOT/pe.args" > "$CP/pr-evidence.sh"
 chmod +x "$CP/review-verdict.sh" "$CP/pr-evidence.sh"
 M="$CP/merge.sh"
@@ -285,6 +285,15 @@ cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(RV_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q '^REFUSED #12: review' <<<"$OUT" && ! grep -q '^pr merge' "$L" && [ "$(cat "$ROOT/rv.args")" = "12|$H|" ] \
   && pass "a custom evidence command that says ready, with a failing review of record: refused at review, nothing merged" || fail "review step" "rc=$RC args=$(cat "$ROOT/rv.args") $OUT"
+# the review step reads the exit code of review-verdict.sh, never its codex word: DEGRADED and PLANNED (#319) merge as APPROVED does, and the line is shown
+for w in DEGRADED PLANNED; do
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+  OUT="$(RV_WORD=$w "$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 0 ] && grep -q "^review: ok CLEAN codex=$w head=" <<<"$OUT" && grep -q '^pr merge' "$L" && pass "codex=$w from the review of record merges, and the line is shown (#319)" || fail "review word $w" "rc=$RC $OUT"
+done
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$(RV_WORD=PLANNED RV_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && grep -q '^REFUSED #12: review' <<<"$OUT" && ! grep -q '^pr merge' "$L" && pass "codex=PLANNED with a failing exit refuses at review, nothing merged (#319)" || fail "review word planned rc" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "gh pr merge {pr} --repo {org}/{repo}" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && pass "the repo named as --repo {org}/{repo} is accepted" || fail "--repo form" "rc=$RC $OUT"
