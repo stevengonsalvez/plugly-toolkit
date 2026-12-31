@@ -97,6 +97,7 @@
 # when the policy asks for it, the review gate above.
 # Exit 0 only for MERGE_READY.
 set -euo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

@@ -22,6 +22,9 @@
 # its owner died: a person removes it.
 # Exit: 0 done; 1 refused or failed (the reason on stderr, or on stdout for `check`); 2 usage.
 set -uo pipefail
+# every file this writes (the state, its temp file, the log, the lock and its pid) is the owner's alone, and readable by it, whatever the caller's umask:
+# under 0400 they would come out write-only and could not be read back (#350). Set before lib.sh is sourced: its credential check reads through temp files.
+umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
@@ -53,8 +56,9 @@ gate() {
 # step, so it is never empty while held (during a stale break its pid sits aside in it); `mv -T` fails onto a non-empty folder. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
-  mkdir "$prep" 2>/dev/null || return 1
-  printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
+  # -m 700 on top of the script-wide umask 077: a default ACL on the parent folder makes the kernel ignore the umask for a new folder
+  mkdir -m 700 "$prep" 2>/dev/null || return 1
+  printf '%s\n' "$$" > "$prep/pid" || { rm -f "$prep/pid" 2>/dev/null; rmdir "$prep" 2>/dev/null; return 1; }   # a full disk leaves an empty pid file behind: remove it, or the prep folder stays
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
   else

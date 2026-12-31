@@ -80,7 +80,7 @@ LINE="*/$EVERY * * * * umask 077; PATH=$(printf %q "$TPATH") CM_HOME=$(printf %q
 
 # crontab -l exits 1 with "no crontab for <user>" when there is none: that is an empty crontab, not a failure.
 # stderr goes to its own file: a warning on a good read must not become crontab text.
-ERRF="$(mktemp "${TMPDIR:-/tmp}/tick-install.XXXXXX")" || { cm_warn "cannot create a temp file"; exit 1; }
+ERRF="$(umask 077; mktemp "${TMPDIR:-/tmp}/tick-install.XXXXXX")" || { cm_warn "cannot create a temp file"; exit 1; }
 CURF=""; NEWF=""
 trap 'rm -f -- "$ERRF" "$CURF" "$NEWF"' EXIT
 cur="$(crontab -l 2>"$ERRF")" || { err="$(cat "$ERRF")"; case "$err" in *"no crontab"*) cur="" ;; *) cm_warn "cannot read the crontab: $err"; exit 1 ;; esac; }
@@ -88,7 +88,7 @@ cur="$(crontab -l 2>"$ERRF")" || { err="$(cat "$ERRF")"; case "$err" in *"no cro
 # the line is appended only when none matched. LINE goes through the environment: awk -v would eat the backslashes.
 # The rewrite is built in temp files and checked before anything reaches `crontab -`: every stage must succeed, the
 # result must hold our line once, and every line that is not ours must still be there, in order.
-CURF="$(mktemp "${TMPDIR:-/tmp}/tick-install.XXXXXX")" && NEWF="$(mktemp "${TMPDIR:-/tmp}/tick-install.XXXXXX")" \
+CURF="$(umask 077; mktemp "${TMPDIR:-/tmp}/tick-install.XXXXXX")" && NEWF="$(umask 077; mktemp "${TMPDIR:-/tmp}/tick-install.XXXXXX")" \
   || { cm_warn "cannot create a temp file"; exit 1; }
 refuse() { cm_warn "refusing to write the crontab: $1 (nothing written)"; exit 1; }
 printf '%s\n' "$cur" | sed '/./,$!d' > "$CURF" || refuse "cannot stage the current crontab"

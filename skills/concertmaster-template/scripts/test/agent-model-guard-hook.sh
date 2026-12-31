@@ -149,6 +149,11 @@ want deny  "review PR 96 repeat denied"            code-reviewer opus "Review PR
 want allow "outside the project"                   general-purpose opus "survey" /home/user/other-project
 [ -z "$(jq -n --arg w "$CWD" '{tool_name:"Bash",cwd:$w,tool_input:{command:"ls"}}' | "$HOOK")" ] && echo "ok   allow: other tool" || { echo "FAIL other tool"; fail=1; }
 [ -z "$(printf 'not json' | "$HOOK")" ] && echo "ok   allow: garbage input" || { echo "FAIL garbage input"; fail=1; }
+# under umask 0400 the ledger and the lock epoch must stay readable, or the repeat guard lets a second review through (#403)
+CM_HOME="$TMP/cm-umask"; mkdir -p "$CM_HOME"; export CM_HOME
+[ -z "$( umask 0400; run code-reviewer opus 'Review PR #98 at fff1234' )" ] && echo "ok   umask 0400: first review of PR 98 allowed" || { echo "FAIL umask 0400 first review"; fail=1; }
+[ -n "$( umask 0400; run code-reviewer opus 'Review PR #98 at fff1234' )" ] && echo "ok   umask 0400: the repeat is denied (the ledger is readable)" || { echo "FAIL umask 0400 repeat let through"; fail=1; }
+[ ! -e "$CM_HOME/opus-reviews.tsv.lock.d" ] && echo "ok   umask 0400: no lock left behind" || { echo "FAIL umask 0400 lock left"; fail=1; }
 # the deny output names the fix
 out="$(run general-purpose opus 'survey')"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'model sonnet' && echo "ok   deny reason names the fix" || { echo "FAIL deny reason"; fail=1; }

@@ -37,6 +37,7 @@
 # scripts/stall.sh: read that hold before nudging a flagged lane.
 # Exit: 0 nothing flagged; 1 a lane flagged; 3 nothing flagged but a host was not read; 2 usage or an unreadable ledger.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

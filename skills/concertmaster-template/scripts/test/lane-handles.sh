@@ -183,7 +183,7 @@ mv "$CM_HOME/ledger.off" "$CM_HOME/ledger.json"
 rm -rf -- "${CM_HOME:?}/lanes"
 jq --arg a "$WT2" '.workers["W-ONE"] = {host: "local", path: $a, state: "running"}' "$CM_HOME/ledger.json" > "$ROOT/l.json" && mv "$ROOT/l.json" "$CM_HOME/ledger.json"
 OUT="$(lh)"
-check "two worker ids that differ only by case (one directory on a case-insensitive file system): ambiguous, both marked dead" 'printf "%s\n" "$OUT" | grep -Ec "	ambiguous	" | grep -qx 2 && [ "$(field w-one 1)" = "-" ]'
+check "two worker ids that differ only by case (one directory on a case-insensitive file system): ambiguous, both marked dead" 'grep -qx 2 <<<"$(printf "%s\n" "$OUT" | grep -Ec "	ambiguous	")" && [ "$(field w-one 1)" = "-" ]'
 
 echo "--- real-ledger shapes: a lane is a group of workers; colons in lane names; dead records"
 mkledger; rm -rf -- "${CM_HOME:?}/lanes"; reset_proc

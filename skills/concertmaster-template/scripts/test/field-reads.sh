@@ -27,6 +27,8 @@
 #
 #   scripts/test/field-reads.sh     # exit 0 when every case passes
 set -uo pipefail
+# one locale for the whole test: several sort and set comparisons below rely on one byte order (the order of zz-twice.sh and zz-twice2.sh differs under en_US.UTF-8)
+export LC_ALL=C
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STALL="${CM_FIELD_STALL:-$HERE/../stall.sh}"
 DIGEST="${CM_FIELD_DIGEST:-$HERE/../digest.sh}"

@@ -226,6 +226,7 @@
 #
 # Exit: 0 plan ok / done, 2 usage, 3 refused, 4 an apply step failed.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -237,10 +238,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # rows are an array, `truncated` is absent or the boolean false, and `totalCount` is absent or a number that the rows reach. A
 # flag or count of any other type (the string "true", "3", null, 1) is a malformed answer: never whole, always cut. Callers
 # use census_ok below, never a bare jq call, so that a failed read counts as cut.
-CENSUS_JQ='def census_whole: ((.worktrees | type) == "array") and ((has("truncated") | not) or .truncated == false) and ((has("totalCount") | not) or (((.totalCount | type) == "number") and .totalCount <= (.worktrees | length))); '
+CENSUS_JQ="$CM_LIST_JQ"'def census_whole: list_whole("worktrees"); '
 # census_ok <body>: 0 only when the body is exactly one JSON document whose .result is a whole census. An empty body, garbage,
 # two documents, or any jq failure returns 1, so every caller refuses on `! census_ok`.
-census_ok() { printf '%s' "$1" | jq -s -e "$CENSUS_JQ"'length == 1 and (.[0].result | census_whole)' >/dev/null 2>&1; }
+census_ok() { cm_list_ok worktrees "$1"; }
 
 # ledger_guard: the ledger at $CM_HOME/ledger.json must be this project's (cm_ledger_guard, lib.sh).
 # Asked before EVERY ledger read below, once (memoised); a foreign ledger is never read: the
@@ -522,7 +523,7 @@ xstore_scan() {
   case "$max" in ''|*[!0-9]*) return 2 ;; esac
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
-  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
+  cm_list_ok hosts "$hl" || return 2
   # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
   # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
   rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
@@ -951,7 +952,8 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
     fi
     # Per-terminal: an agent terminal closes only when named via --close-handle.
     TLIST="$(plugly_cmd terminal list --worktree "id:$WID" --json 2>/dev/null)" || TLIST=""
-    if [ -z "$TLIST" ] || ! printf '%s' "$TLIST" | jq -e '.result.terminals | type == "array"' >/dev/null 2>&1; then
+    if ! cm_list_ok terminals "$TLIST" \
+       || ! jq -e '(.ok != false) and (.result.terminals | all(type == "object" and (.handle | type == "string" and length > 0)))' <<<"$TLIST" >/dev/null 2>&1; then
       check terminals "UNKNOWN (terminal list failed)"
       refuse "could not list terminals: state unknown"
       HANDLES=""

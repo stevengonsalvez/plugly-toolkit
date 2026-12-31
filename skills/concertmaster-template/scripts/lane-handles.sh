@@ -57,6 +57,7 @@
 # --get exits as cm_lane_handle does: 0 handle printed, 1 no live agent, 2 usage, 3 not verifiable.
 # CM_HOME, CM_LEDGER, CM_LIVE_AGENT (tests: needs CM_TEST=1), CM_PROC_ROOT (tests, via live-agent.sh).
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

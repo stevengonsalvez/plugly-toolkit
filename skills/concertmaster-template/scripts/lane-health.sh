@@ -63,6 +63,7 @@
 # Tests only (CM_TEST=1): CM_PROC_ROOT, CM_HEALTH_REMOTE_PROC_ROOT (the word `ps` forces the no-/proc scan),
 # CM_HEALTH_KILL_CMD.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); a terminal it creates is started by the Plugly server, not by this shell, so it does not inherit this umask
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
@@ -144,7 +145,7 @@ ADOPTED="$(printf '%s' "$CM_CFG_JSON" | jq -c '[(.ownership.adopted // {}) | to_
   | {host: (if ($k | length) > 1 then $k[0] else null end), name: ($k | last | ascii_downcase | gsub("[ _]"; "-")), by: (.value | tostring)}]' 2>/dev/null || true)"
 [ -n "$ADOPTED" ] || ADOPTED='[]'
 LEDGER="$(cm_ledger_path)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-health.XXXXXX")" || { cm_warn "lane-health.sh: cannot create a temp dir"; exit 1; }
+TMP="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-lane-health.XXXXXX")" || { cm_warn "lane-health.sh: cannot create a temp dir"; exit 1; }
 LOCK=""; HAVE_LOCK=0   # set once the record is known: one lock per record (--all, or one lead)
 # shellcheck disable=SC2329  # invoked by the EXIT trap
 cleanup() {
@@ -667,7 +668,7 @@ if [ "$MODE" = lead ]; then STORE="$CM_HOME/cache/lane-health-lead-$(printf '%s'
 take_mkdir_lock() {
   local d="$1" re="$2" p moved
   mkdir -p "$(dirname "$d")" 2>/dev/null
-  if ! mkdir "$d" 2>/dev/null; then
+  if ! mkdir -m 700 "$d" 2>/dev/null; then
     p="$(cat "$d/pid" 2>/dev/null || true)"
     if [ -n "$p" ] && cm_pid_alive "$p" && { ! ps -p "$p" -o args= >/dev/null 2>&1 || ps -p "$p" -o args= 2>/dev/null | grep -qE -- "$re"; }; then return 1; fi
     if [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then return 1; fi
@@ -675,9 +676,9 @@ take_mkdir_lock() {
     mv "$d" "$moved" 2>/dev/null || return 1
     if [ "$(cat "$moved/pid" 2>/dev/null || true)" != "$p" ]; then mv "$moved" "$d" 2>/dev/null || rm -rf -- "${moved:?}"; return 1; fi
     rm -rf -- "${moved:?}"
-    mkdir "$d" 2>/dev/null || return 1
+    mkdir -m 700 "$d" 2>/dev/null || return 1
   fi
-  { printf '%s\n' "$$" > "$d/pid.$$" && mv "$d/pid.$$" "$d/pid"; } 2>/dev/null
+  { (umask 077; printf '%s\n' "$$" > "$d/pid.$$") && mv "$d/pid.$$" "$d/pid"; } 2>/dev/null
   [ "$(cat "$d/pid" 2>/dev/null)" = "$$" ]
 }
 RESUME_LOCK="$CM_HOME/resume.lock"; HAVE_RLOCK=0
@@ -1182,7 +1183,7 @@ mark_attempt() { # <session key>: written BEFORE the create is checked, so a kil
   local f
   mkdir -p "$MARKS" 2>/dev/null || return 0
   f="$MARKS/$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"
-  printf '%s\n%s\n' "$1" "$NOW" > "$f" 2>/dev/null || true
+  (umask 077; printf '%s\n%s\n' "$1" "$NOW" > "$f") 2>/dev/null || true
 }
 # lane_model <worker key>: lanes[].model of the lane that worker belongs to: its own ledger lane, else its parent's lane, else
 # the parent or the key itself without the "w-" prefix (a lane lead is keyed w-<lane>). Empty when no lane names one.

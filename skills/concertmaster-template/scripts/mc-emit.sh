@@ -106,6 +106,7 @@
 #
 # Always exits 0: a hook or tick must never fail because of telemetry.
 set -u
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ -f "$HERE/lib.sh" ]; then

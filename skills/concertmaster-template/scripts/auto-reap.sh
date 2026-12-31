@@ -49,9 +49,10 @@
 #   not-single-task main-checkout teardown other repeat dup-tie.
 # State: $CM_HOME/auto-reap-seen.json (repeats, last run time), $CM_HOME/auto-reap-last.json (the verdicts), both written by --apply only.
 # Exit: 0 done (BLOCKED rows are outcomes, not failures); 2 usage; 3 CHECK INCOMPLETE (an input could not be read or is stale: nothing
-#   acted); 4 another --apply run holds the lock (flock; never taken from a live holder); 5 a repeated row, or the repeat state could not
+#   acted; the one exception is an UNREAD line of the saved wake check, which is dropped, printed to stderr and held as above); 4 another --apply run holds the lock (flock; never taken from a live holder); 5 a repeated row, or the repeat state could not
 #   be saved. Test hooks (CM_TEST=1 only): CM_TEARDOWN, CM_REAP_NOFLOCK, CM_NOW, CM_NOW_FILE (a file holding the clock).
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
@@ -114,7 +115,19 @@ fi
 # the wake flags come from a saved lane-wake-check output (the tick writes $CM_HOME/last-wake.txt); none saved is none flagged.
 # This script reads files only: it never runs the fleet CLI through the sweep.
 if [ -z "$WAKE" ]; then WAKE="$CM_HOME/last-wake.txt"; [ -r "$WAKE" ] || { WAKE="$TMP/no-wake.txt"; : > "$WAKE"; }; fi
-SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE")
+# A wake flag only turns an idle lane into a nudge; a done lane keeps reap or adopt. So an UNREAD line in the saved output must not stop
+# every other lane: it is dropped from the sweep input and printed to stderr. What it says is still honoured below: a line that names a host
+# holds that host's lanes (one BLOCKED row each), and a ledger row with no path holds every adoption. An unreadable --wake file is still left
+# to the sweep to report; a file that cannot be filtered is CHECK INCOMPLETE (exit 3).
+WAKE_IN="$TMP/wake.in"; : > "$TMP/wake.unread"
+if [ -r "$WAKE" ]; then
+  grep -v '^UNREAD' -- "$WAKE" > "$WAKE_IN" 2>/dev/null; grc=$?
+  [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
+  grep '^UNREAD' -- "$WAKE" > "$TMP/wake.unread" 2>/dev/null; grc=$?
+  [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
+  [ ! -s "$TMP/wake.unread" ] || sed 's/^/auto-reap: wake check line not judged here: /' "$TMP/wake.unread" >&2
+else WAKE_IN="$WAKE"; fi
+SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE_IN")
 "$HERE/lane-sweep.sh" "${SW_ARGS[@]}" > "$TMP/sweep.txt" 2>"$TMP/sweep.err"; SRC=$?
 if [ "$SRC" -ne 0 ]; then
   grep -E '^(UNREAD|lane-sweep:)' "$TMP/sweep.txt" | head -5
@@ -189,6 +202,28 @@ fi
 # hosts whose discovery was not whole: their lanes are not judged
 jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | select(.reachable != true or .truncated == true) | .name | canon' "$DISC" | sort -u > "$TMP/badhosts.txt"
 jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | select(.reachable == true and .truncated != true) | .name | canon' "$DISC" | sort -u > "$TMP/goodhosts.txt"
+# hosts an UNREAD wake line names: a first word that is a host of any input (not a ledger id) holds every lane of that host this run
+cat "$TMP/badhosts.txt" "$TMP/goodhosts.txt" > "$TMP/knownhosts.txt"
+printf '%s\n' "$NAMES" | while IFS= read -r nm; do [ -n "$nm" ] && canon_host "$nm"; done >> "$TMP/knownhosts.txt"
+: > "$TMP/unreadhosts.txt"
+while IFS= read -r ln; do
+  tok="${ln#UNREAD }"; tok="${tok%%:*}"; [ -n "$tok" ] || continue
+  # the reasons lane-wake-check.sh prints for a LEDGER ROW are the closed list below; any other reason is a host line and holds, so a
+  # reason this script does not know is never taken as a row. A worker whose id is a host name is therefore not that host.
+  why="${ln#UNREAD "$tok":}"; why="${why# }"
+  case "$why" in
+    "standing not boolean"|"host not a string"|"empty host"|"host not a plain name"|"lane not a string"|"empty lane"|"terminal not a string"|"empty terminal"|"no path"|"terminal "*" claimed by two rows") continue ;;
+  esac
+  c="$(canon_host "$tok")"; if grep -qxF -- "$c" "$TMP/knownhosts.txt"; then printf '%s\n' "$c" >> "$TMP/unreadhosts.txt"; fi
+done < "$TMP/wake.unread"
+# a live ledger row with no usable path, worktree or worktreePath: no folder can be matched against it, so nothing is adopted this run.
+# Trailing slashes are stripped before the empty test, as lane-wake-check.sh and the path join do ("/" and "///" are no path). The same
+# definition is used again inside the locked adoption write.
+# shellcheck disable=SC2016  # jq program
+NOPATH_DEF='def nopath_rows: [ (.workers // {})[] | select((type == "object" | not) or ((.state | cm_state_dead) | not))
+    | select((if type == "object" then (.path // .worktree // .worktreePath // "") else "" end | if type == "string" then . else "" end | sub("/+$"; "") | length) == 0) ] | length;'
+NOPATH_ROWS="$(jq -n -r -L "$HERE" --slurpfile l "$LEDGER" "$CM_JQ_STATE_DEFS $NOPATH_DEF"' $l[0] | nopath_rows' 2>/dev/null)" \
+  || { echo "auto-reap: CHECK INCOMPLETE: the ledger rows could not be checked for a path; nothing acted on"; exit 3; }
 
 jq -R -s -c '[ split("\n")[] | capture("^IDLE (?<n>[^ ]+) (?<h>[^ ]+) (?<why>[^ ]+) (?<o>nudge|reap|adopt|keep|ask) (?<r>.*)$")? ]' "$TMP/sweep.txt" > "$TMP/idle.json"
 # candidates: a reap or adopt row joined to its classify item, ledger rows and discovery row
@@ -376,6 +411,7 @@ lane() { # <json>
   dups="$(awk -F '\t' -v h="$(jq -r .chost <<<"$j")" -v p="$(jq -r '.path | sub("/+$"; "")' <<<"$j")" -v n="$name" '$1 == h && ($2 == p || $3 == n) { print $4; exit }' "$TMP/duplanes.tsv")"
   [ -z "$dups" ] || { blk dup-tie "copies of one session ($dups); the lane is left out, stopping a copy is not done here, the owner picks"; return; }
   standing="$(jq -r '.standing' <<<"$j")"
+  if grep -qxF -- "$(jq -r .chost <<<"$j")" "$TMP/unreadhosts.txt" 2>/dev/null; then blk other "the wake check could not read this host (UNREAD line); nothing is closed or removed there this run"; return; fi
   if grep -qx "$(jq -r .chost <<<"$j")" "$TMP/badhosts.txt" 2>/dev/null || ! grep -qx "$(jq -r .chost <<<"$j")" "$TMP/goodhosts.txt" 2>/dev/null; then row "WAIT $name $host this host is not in the discovery, or its discovery was incomplete or it did not answer; nothing done"; return; fi
   if [ "$(now)" -ge "$DEADLINE" ]; then row "DEFERRED $name $host the ${BUDGET}s deadline is used up; next run"; return; fi
   if [ "$(jq -r '.wn' <<<"$j")" -gt 1 ]; then blk no-ledger-row "more than one live ledger row answers to this path"; return; fi
@@ -401,6 +437,7 @@ lane() { # <json>
     fi
     # "none" is proof of no owner only when every host's discovery was whole (a lead's comment on an unread host could claim this lane);
     # an empty value means ownership was not computed at all
+    [ "${NOPATH_ROWS:-0}" = 0 ] || { blk no-ledger-row "a live ledger row has no path, worktree or worktreePath, so it cannot be told apart from this lane; nothing is adopted"; return; }
     [ ! -s "$TMP/badhosts.txt" ] || { blk no-ledger-row "ownership cannot be proven: a host's discovery was incomplete or a host did not answer; nothing is adopted"; return; }
     case "$own" in none) ;; *) blk not-single-task "the lane is claimed ($own); only an unowned lane of a known kind is adopted, its owner adopts the rest"; return ;; esac
     [ "$(jq -r .anyrow <<<"$j")" = 0 ] || { blk no-ledger-row "the ledger holds a row for this path (any state, any name of this machine); reconcile it, nothing is adopted over it"; return; }
@@ -416,8 +453,8 @@ lane() { # <json>
       blk no-ledger-row "the ledger already has a row named $newid (another path); it is never overwritten, adopt this lane by hand"; return
     fi
     if [ "$APPLY" = 1 ]; then
-      # the check is made again inside the locked write: no row with this id, and none for the folder under either path
-      cm_ledger_write 'if (.workers | has($id)) or ([ .workers[] | select(type == "object") | (.path // .worktree // .worktreePath // "") | sub("/+$"; "") ] | any(. == ($p | sub("/+$"; "")) or . == ($rp | sub("/+$"; "")))) then error("worker id or folder taken") else .workers[$id] = {host: $h, path: $p, standing: false, adopted: true, state: "done", agent: null, beadsEpic: null, lane: null, adoptedAt: $t, updatedAt: $t} end' \
+      # the checks are made again inside the locked write: no live row without a path, no row with this id, none for the folder under either path
+      cm_ledger_write "$CM_JQ_STATE_DEFS $NOPATH_DEF"'if nopath_rows > 0 then error("a live row has no path") elif (.workers | has($id)) or ([ .workers[] | select(type == "object") | (.path // .worktree // .worktreePath // "") | sub("/+$"; "") ] | any(. == ($p | sub("/+$"; "")) or . == ($rp | sub("/+$"; "")))) then error("worker id or folder taken") else .workers[$id] = {host: $h, path: $p, standing: false, adopted: true, state: "done", agent: null, beadsEpic: null, lane: null, adoptedAt: $t, updatedAt: $t} end' \
         --arg id "$newid" --arg h "$host" --arg p "$path" --arg rp "$rpath" --arg t "$(iso "$(now)")" >/dev/null 2>&1 \
         || { blk no-ledger-row "the ledger write that adopts this lane failed (nothing was overwritten)"; return; }
       wid="$newid"; row "ADOPTED $name $host as $wid, standing false"
@@ -518,6 +555,8 @@ lead() { # <host> <json>
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
   # a lead with a second copy of its session is left out (the duplicate report names it): never LEAD-DONE for it
   awk -F '\t' -v h="$host" -v p="${path%/}" -v n="${path##*/}" -v i="$id" '$1 == h && ($2 == p || $3 == n || $3 == i) { found = 1 } END { exit found ? 0 : 1 }' "$TMP/duplanes.tsv" && return 0
+  # the same hold as a lane: an unread host is unknown, so no retire check runs there and no LEAD-DONE is said
+  if grep -qxF -- "$host" "$TMP/unreadhosts.txt" 2>/dev/null; then row "BLOCKED $id $host other: the wake check could not read this host (UNREAD line); nothing is closed or removed there this run"; return 0; fi
   out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
   [ "$rc" != 124 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline ran out during the retire check; next run"; return; }
   [ "$rc" = 3 ] || return 0
@@ -597,7 +636,7 @@ fi
 # ---- --verdicts: one line per lane for /cm-status --------------------------------------------------------------------
 LAST='{}'; [ ! -r "$CM_HOME/auto-reap-last.json" ] || LAST="$(jq -c '.lanes // {}' "$CM_HOME/auto-reap-last.json" 2>/dev/null || echo '{}')"
 # shellcheck disable=SC2016  # jq program
-jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson last "$LAST" --slurpfile idle "$TMP/idle.json" --rawfile sw "$TMP/sweep.txt" "$CANON"'
+jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson last "$LAST" --slurpfile idle "$TMP/idle.json" --rawfile sw "$TMP/sweep.txt" --rawfile uh "$TMP/unreadhosts.txt" "$CANON"'
   def dur: if . == null then "?" else (. | floor) as $m | if $m >= 1440 then "\($m / 1440 | floor)d\(($m % 1440) / 60 | floor)h" elif $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end end;
   ([ $sw | split("\n")[] | capture("^IDLE (?<n>[^ ]+) (?<h>[^ ]+) (?<why>[^ ]+) (?<o>[a-z]+) (?<r>.*)$")? ]) as $rows
   | .items[]? | select(.class | IN("main-checkout", "other-project", "host-offline") | not)
@@ -608,6 +647,7 @@ jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson last "$LAST" --s
      elif $r.o == "keep" then "keep: \($r.r)"
      elif $r.o == "ask" then "keep: needs the owner"
      elif $r.o == "nudge" then "keep: nudge it first"
+     elif (($uh | split("\n")) | index($h)) != null then "keep: the wake check could not read this host"
      elif $lb != null then "keep: \($lb)"
      elif ($i.pr.state // "") != "MERGED" then "keep: no merged PR (only a merged lane is removed)"
      else "reap now" end) as $v

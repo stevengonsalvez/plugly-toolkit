@@ -32,41 +32,6 @@ Spawn a Claude Code agent in a separate tmux session with optional handover cont
 ```bash
 #!/bin/bash
 
-# Function: Wait for Claude Code to be ready for input
-wait_for_claude_ready() {
-    local SESSION=$1
-    local TIMEOUT=30
-    local START=$(date +%s)
-
-    echo "Waiting for Claude to initialize..."
-
-    while true; do
-        # Capture pane output (suppress errors if session not ready)
-        PANE_OUTPUT=$(tmux capture-pane -t "$SESSION" -p 2>/dev/null)
-
-        # Check for Claude prompt/splash (any of these indicates readiness)
-        if echo "$PANE_OUTPUT" | grep -qE "Claude Code|Welcome back|------|Style:|bypass permissions"; then
-            # Verify not in error state
-            if ! echo "$PANE_OUTPUT" | grep -qiE "error|crash|failed|command not found"; then
-                echo "Claude initialized successfully"
-                return 0
-            fi
-        fi
-
-        # Timeout check
-        local ELAPSED=$(($(date +%s) - START))
-        if [ $ELAPSED -gt $TIMEOUT ]; then
-            echo "Timeout: Claude did not initialize within ${TIMEOUT}s"
-            echo "Capturing debug output..."
-            tmux capture-pane -t "$SESSION" -p > "/tmp/spawn-agent-${SESSION}-failure.log" 2>&1
-            echo "Debug output saved to /tmp/spawn-agent-${SESSION}-failure.log"
-            return 1
-        fi
-
-        sleep 0.2
-    done
-}
-
 # Parse arguments
 TASK="$1"
 WITH_HANDOVER=false
@@ -96,6 +61,18 @@ if [ -z "$TASK" ]; then
     exit 1
 fi
 
+# Resolve and load the installed spawn-agent helpers once, before anything is created (fail loud: no silent fallback)
+# Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
+AGENT_HOME_ENV="${AGENT_HOME:-}"; AGENT_HOME="$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${AGY_SESSION:-}" ]; then h="${AGY_HOME:-$HOME/.gemini/antigravity-cli}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="${GEMINI_CLI_HOME:-$HOME/.gemini}"; elif [ -n "${COPILOT_CLI:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; elif [ -n "${OPENCODE:-}" ]; then h="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"; fi; case "${h:-$HOME/.agents}" in /*) echo "${h:-$HOME/.agents}";; esac)"
+case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac; [ -z "$AGENT_HOME_ENV" ] || [ "$AGENT_HOME_ENV" = "$AGENT_HOME" ] || { echo "AGENT_HOME ($AGENT_HOME_ENV) is not the active harness dir ($AGENT_HOME): refusing" >&2; return 1 2>/dev/null || exit 1; }; case "$(cd "$AGENT_HOME" 2>/dev/null && pwd -P)/" in "$(pwd -P)"/*) [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ] || { echo "AGENT_HOME is inside the working directory: refusing to run skill code from the workspace" >&2; return 1 2>/dev/null || exit 1; };; esac
+SPAWN_SCRIPTS=$(for r in "$AGENT_HOME/skills" "$HOME/.agents/skills"; do f=$(readlink -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" 2>/dev/null) && rr=$(readlink -f "$r" 2>/dev/null) && [ -f "$f" ] && case "$f" in "$rr"/*) echo "${f%/*}"; break;; esac; done)
+[ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
+SPAWN_ROOT=$(for r in "$AGENT_HOME/skills" "$HOME/.agents/skills"; do rr=$(readlink -f "$r" 2>/dev/null) && case "$SPAWN_SCRIPTS" in "$rr"/*) echo "$rr"; break;; esac; done)
+[ -n "$SPAWN_ROOT" ] || { echo "spawn-agent helpers are outside the skills folders: $SPAWN_SCRIPTS" >&2; exit 1; }
+for f in git-worktree-utils.sh spawn-agent-lib.sh; do h=$(readlink -f "$SPAWN_SCRIPTS/$f" 2>/dev/null); case "$h" in "$SPAWN_ROOT"/*) [ -f "$h" ] ;; *) false ;; esac || { echo "spawn-agent helper $f is missing or leaves the skills folder: $SPAWN_SCRIPTS (apm install -g stevengonsalvez/plugly-toolkit)" >&2; exit 1; }; done
+source "$SPAWN_SCRIPTS/git-worktree-utils.sh"
+source "$SPAWN_SCRIPTS/spawn-agent-lib.sh"
+
 # Generate session info
 TASK_ID=$(date +%s)
 SESSION="agent-${TASK_ID}"
@@ -113,14 +90,6 @@ if [ "$WITH_WORKTREE" = true ]; then
 
     # Generate task slug from task description
     TASK_SLUG=$(echo "$TASK" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9 -]//g' | tr -s ' ' '-' | cut -c1-40 | sed 's/-$//')
-
-    # Source worktree utilities
-    # Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
-    AGENT_HOME_ENV="${AGENT_HOME:-}"; AGENT_HOME="$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${AGY_SESSION:-}" ]; then h="${AGY_HOME:-$HOME/.gemini/antigravity-cli}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="${GEMINI_CLI_HOME:-$HOME/.gemini}"; elif [ -n "${COPILOT_CLI:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; elif [ -n "${OPENCODE:-}" ]; then h="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"; fi; case "${h:-$HOME/.agents}" in /*) echo "${h:-$HOME/.agents}";; esac)"
-    case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac; [ -z "$AGENT_HOME_ENV" ] || [ "$AGENT_HOME_ENV" = "$AGENT_HOME" ] || { echo "AGENT_HOME ($AGENT_HOME_ENV) is not the active harness dir ($AGENT_HOME): refusing" >&2; return 1 2>/dev/null || exit 1; }; case "$(cd "$AGENT_HOME" 2>/dev/null && pwd -P)/" in "$(pwd -P)"/*) [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ] || { echo "AGENT_HOME is inside the working directory: refusing to run skill code from the workspace" >&2; return 1 2>/dev/null || exit 1; };; esac
-    SPAWN_SCRIPTS=$(for r in "$AGENT_HOME/skills" "$HOME/.agents/skills"; do f=$(readlink -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" 2>/dev/null) && rr=$(readlink -f "$r" 2>/dev/null) && [ -f "$f" ] && case "$f" in "$rr"/*) echo "${f%/*}"; break;; esac; done)
-    [ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
-    source "$SPAWN_SCRIPTS/git-worktree-utils.sh"
 
     # Create worktree with task slug
     echo "Creating isolated git worktree..."
@@ -210,7 +179,7 @@ if [ "$WITH_HANDOVER" = true ]; then
     # Send line-by-line to handle multi-line content properly
     echo "$HANDOVER_CONTENT" | while IFS= read -r LINE || [ -n "$LINE" ]; do
         # Use -l flag to send literal text (handles special characters)
-        tmux send-keys -t "$SESSION" -l "$LINE"
+        tmux send-keys -t "$SESSION" -l -- "$LINE"
         tmux send-keys -t "$SESSION" C-m
         sleep 0.05  # Small delay between lines
     done
@@ -222,7 +191,7 @@ fi
 
 # Send the task (use literal mode for safety with special characters)
 echo "Sending task to agent..."
-tmux send-keys -t "$SESSION" -l "$TASK"
+tmux send-keys -t "$SESSION" -l -- "$TASK"
 tmux send-keys -t "$SESSION" C-m
 
 # Small delay for Claude to start processing
@@ -258,14 +227,6 @@ echo ""
 echo "To kill session:"
 echo "  tmux kill-session -t $SESSION"
 echo ""
-
-# Source spawn-agent-lib for enhanced metadata functions (fail loud: no silent fallback)
-# Resolve the installed spawn-agent scripts by absolute path; cwd stays the project directory
-AGENT_HOME_ENV="${AGENT_HOME:-}"; AGENT_HOME="$(h=; if [ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]; then h="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; elif [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_COMPANION_SESSION_ID:-}" ]; then h="${CODEX_HOME:-$HOME/.codex}"; elif [ -n "${AGY_SESSION:-}" ]; then h="${AGY_HOME:-$HOME/.gemini/antigravity-cli}"; elif [ -n "${GEMINI_CLI:-}" ]; then h="${GEMINI_CLI_HOME:-$HOME/.gemini}"; elif [ -n "${COPILOT_CLI:-}" ]; then h="${COPILOT_HOME:-$HOME/.copilot}"; elif [ -n "${OPENCODE:-}" ]; then h="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"; fi; case "${h:-$HOME/.agents}" in /*) echo "${h:-$HOME/.agents}";; esac)"
-case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac; [ -z "$AGENT_HOME_ENV" ] || [ "$AGENT_HOME_ENV" = "$AGENT_HOME" ] || { echo "AGENT_HOME ($AGENT_HOME_ENV) is not the active harness dir ($AGENT_HOME): refusing" >&2; return 1 2>/dev/null || exit 1; }; case "$(cd "$AGENT_HOME" 2>/dev/null && pwd -P)/" in "$(pwd -P)"/*) [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ] || { echo "AGENT_HOME is inside the working directory: refusing to run skill code from the workspace" >&2; return 1 2>/dev/null || exit 1; };; esac
-SPAWN_SCRIPTS=$(for r in "$AGENT_HOME/skills" "$HOME/.agents/skills"; do f=$(readlink -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" 2>/dev/null) && rr=$(readlink -f "$r" 2>/dev/null) && [ -f "$f" ] && case "$f" in "$rr"/*) echo "${f%/*}"; break;; esac; done)
-[ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
-source "$SPAWN_SCRIPTS/spawn-agent-lib.sh"
 
 # Save enhanced metadata with transcript path support
 save_agent_metadata "$SESSION" "$TASK" "$WORK_DIR" "$WITH_HANDOVER" "$WITH_WORKTREE" "$AGENT_BRANCH"

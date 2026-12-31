@@ -92,7 +92,7 @@ N4="$(lines)"
 check "a start with no --round is refused (exit 2) and records nothing: the safeguard cannot be skipped by leaving it out" '[ "$A" = 2 ] && [ "$(lines)" = "$N4" ]'
 "$R" acme-app 61 "$(h 1)" --round 1 >/dev/null; N5="$(lines)"
 CM_ORG=ACMEORG "$R" Acme-App 61 "$(h 1)" --round 1 | grep -q "already recorded"; A=$?
-check "AcmeOrg/acme-app and ACMEORG/Acme-App are one thread: the same head is already recorded, no new line" '[ "$A" = 0 ] && [ "$(lines)" = "$N5" ] && [ "$(jq -r .key "$F" | grep -c "#61")" = 1 ] && jq -r .key "$F" | grep "#61" | grep -qx "acmeorg/acme-app#61"'
+check "AcmeOrg/acme-app and ACMEORG/Acme-App are one thread: the same head is already recorded, no new line" '[ "$A" = 0 ] && [ "$(lines)" = "$N5" ] && [ "$(jq -r .key "$F" | grep -c "#61")" = 1 ] && _l="$(jq -r .key "$F" | grep "#61")" && grep -qx "acmeorg/acme-app#61" <<<"$_l"'
 check "the count under another spelling of the name is the same count" 'CM_ORG=ACMEORG "$R" ACME-APP 61 | grep -q "rounds 1 of 3 for acmeorg/acme-app#61"'
 rm -rf "${F:?}.lock"; mkdir "$F.lock"; sh -c 'echo $$' > "$F.lock/pid"
 N6="$(lines)"
@@ -139,22 +139,27 @@ rm -rf "${F:?}.lock"
 # gates, no sleeps), P2 breaks it and holds the lock past its cap check, P1 then tries to break P2's live lock. Prints how many rounds
 # were recorded for the two new heads (the cap allows one).
 race() {
-  local dead before g="$ROOT/race-$2" p1 p2
+  local dead before g="$ROOT/race-$2" p1 p2 s1 s2 gates=gates-ok
   rm -rf "${F:?}.lock"; rm -f "$g".*
   "$1" acme-app "$2" "$(h 1)" --round 1 >/dev/null 2>&1; "$1" acme-app "$2" "$(h 2)" --round 2 >/dev/null 2>&1
   dead="$(sh -c 'echo $$')"; mkdir "$F.lock"; printf '%s\n' "$dead" > "$F.lock/pid"
   before="$(lines)"
   CM_REVIEW_GATE_STALE="$g.s" CM_REVIEW_GATE_BROKEN="$g.b" CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 3)" --round 3 >/dev/null 2>&1 & p1=$!
-  waitfor "$g.s.ready"   # P1 has read the dead owner
+  waitfor "$g.s.ready" || gates=gate-timeout   # P1 has read the dead owner
   CM_REVIEW_GATE_HELD="$g.h" CM_REVIEW_LOCK_TRIES=80 "$1" acme-app "$2" "$(h 4)" --round 3 >/dev/null 2>&1 & p2=$!
-  waitfor "$g.h.ready"   # P2 broke the dead lock, holds it and has passed its cap check
-  : > "$g.s.go"; waitfor "$g.b.ready"   # P1 set P2's pid aside (a copy that deletes the lock never gets here: 10 s, then on)
+  waitfor "$g.h.ready" || gates=gate-timeout   # P2 broke the dead lock, holds it and has passed its cap check
+  : > "$g.s.go"; waitfor "$g.b.ready" || gates=gate-timeout   # P1 set P2's pid aside (a copy that deletes the lock never gets here: 10 s, then on)
   : > "$g.b.go"; : > "$g.h.go"
-  wait "$p1" 2>/dev/null; wait "$p2" 2>/dev/null
+  wait "$p1" 2>/dev/null; s1=$?; wait "$p2" 2>/dev/null; s2=$?
+  echo "$s1 $s2 $gates" > "$g.status"   # the exit statuses of the two starts and whether every gate was reached
   echo $(( $(lines) - before ))
 }
 check "two starts that both find a dead lock, with ONE round left under the cap: exactly one round is recorded" '[ "$(race "$R" 82)" = 1 ]'
 check "...and no lock or renamed-aside lock is left behind" '[ ! -e "$F.lock" ] && [ -z "$(ls -d "$F".lock.* 2>/dev/null)" ]'
+check "...and both starts ended as they should (P1 refused at the cap, P2 recorded) with every gate reached" '[ "$(cat "$ROOT/race-82.status")" = "1 0 gates-ok" ]'
+printf '#!/bin/sh\n"%s" "$@"; rc=$?; [ "$rc" = 0 ] && exit 9; exit "$rc"\n' "$R" > "$ROOT/rr-exit9.sh"; chmod +x "$ROOT/rr-exit9.sh"
+RACE84="$(race "$ROOT/rr-exit9.sh" 84)"
+check "a start that records its round and then exits with a status of its own: one round recorded, statuses exactly 1 9 gates-ok (the count alone would pass)" '[ "$RACE84" = 1 ] && [ "$(cat "$ROOT/race-84.status")" = "1 9 gates-ok" ]'
 MUT_STALE="$(mutant stale 's|^  mv -- "\$LOCKDIR/pid" "\$aside" 2>/dev/null \|\| return 1 .*$|  rm -f "$LOCKDIR/pid"; rmdir "$LOCKDIR" 2>/dev/null; return 0|')"
 check "that test FAILS on a copy that breaks a stale lock by deleting it (the old behaviour): both starts run and the cap is passed" '[ "$(race "$MUT_STALE" 83)" = 2 ]'
 rm -rf "${F:?}.lock"; unset CM_TEST
@@ -223,10 +228,11 @@ N="$(lines)"; BEFORE="$(cat "$F")"
 PATH="$ROOT/badcat:$PATH" "$R" acme-app 37 "$(h 1)" --round 1 >/dev/null 2>&1; A=$?
 check "a read of the old record that fails exits 1, leaves the file byte for byte and no temp file" '[ "$A" = 1 ] && [ "$(cat "$F")" = "$BEFORE" ] && [ "$(lines)" = "$N" ] && [ -z "$(ls -d "$F".?* 2>/dev/null)" ]'
 check "the record is 0600 after a write" '"$R" acme-app 38 "$(h 1)" --round 1 >/dev/null 2>&1 && [ "$(ls -l -- "$F" | cut -c1-10)" = "-rw-------" ]'
-# whatever the umask: under 0400 the temp file comes out write-only and is set to 0600 before the rename. (That umask also leaves
-# the lock's own pid file unreadable, so the lock stays behind; it is cleared here, that is outside this check.)
+# whatever the umask: under 0400 the temp file comes out write-only and is set to 0600 before the rename. The lock's own pid file is
+# written readable too (#350), so the lock is released and no lock is left behind.
 ( umask 0400; "$R" acme-app 940 "$(h 1)" --round 1 >/dev/null 2>&1 ); A=$?
 check "...also under umask 0400" '[ "$A" = 0 ] && [ "$(ls -l -- "$F" | cut -c1-10)" = "-rw-------" ]'
+check "...and the lock is released, none is left behind (the pid file is readable under that umask)" '[ ! -e "$F.lock" ]'
 chmod -R u+rwx "$F.lock" 2>/dev/null; rm -rf "${F:?}.lock"
 # an old last line with no newline gets one before the new line, so no two records share a line
 printf '%s' "$(cat "$F")" > "$F.nonl" && mv -f "$F.nonl" "$F"; N="$(jq -Rn '[inputs | fromjson] | length' "$F")"

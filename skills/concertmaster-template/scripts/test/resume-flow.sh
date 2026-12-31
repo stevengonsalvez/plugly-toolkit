@@ -225,8 +225,8 @@ check "bare shell after claude --continue: failed, nothing typed" 'has_line "she
 check "no agent in the ledger: manual"              'has_line "noagent-lane +manual +agent unknown"'
 check "remote row with a working agent and no count: live" 'has_line "remote-nocount +live"'
 check "remote row with no count and no agent: unknown"     'has_line "remote-nofield +unknown"'
-check "model flag passed to claude --continue"      'printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper" | grep -q -- "--command claude --continue --model sonnet"'
-check "cm:idle lane: nudge says restore the status, not carry on" 'idle_h="$(grep -l idle-lane "$STUB"/handle-* | sed "s#.*handle-##")"; printf "%s\n" "$CALLS" | grep "^terminal send" | grep -- "--terminal $idle_h" | grep -q "restore that status"'
+check "model flag passed to claude --continue"      'grep -q -- "--command claude --continue --model sonnet" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper")"'
+check "cm:idle lane: nudge says restore the status, not carry on" 'idle_h="$(grep -l idle-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "restore that status" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep -- "--terminal $idle_h")"'
 check "needs-attention rows: exit 3"                  '[ "$RC" = 3 ]'
 check "menu only in the replayed transcript, Claude at the bottom: nudged" 'has_line "replay-lane +dead +.*nudged \(#4719\)"'
 check "live agent appeared since the census: re-check stops the create" 'has_line "late-lane +live +live agent appeared since the census"'
@@ -246,15 +246,15 @@ echo "--- calls"
 check "terminal create only for the 12 resumable dead rows (dev, menu, fail, remote, stale, blind, slow, shell, idle, inject, replay, byid)" '[ "$(creates)" = 12 ]'
 check "nudge sent to exactly 7 (dev, remote, stale, idle, inject, replay, byid; never menu, fail, blind, slow, shell)" '[ "$(sends)" = 7 ]'
 for forbidden in idshared variant wt-lag byid-live shared late-lane sub-lane pr-sweep ops-dup epic-pid research ghost offline codex-lane bad-lane remote-bare twin noagent-lane remote-nocount remote-nofield; do
-  check "no create or send touching $forbidden"    '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "$forbidden"'
+  check "no create or send touching $forbidden"    '! grep -q "$forbidden" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 done
-check "remote resume targets its environment"      'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--environment remote-1"'
-check "local resume has no --environment"          '! printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper" | grep -q -- "--environment"'
-check "resume uses the worktree id, same worktree" 'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--worktree id:wt-dev-sweeper"'
-check "no send to the blind or slow terminals"      'for l in blind-lane slow-lane shell-lane; do h="$(grep -l "$l" "$STUB"/handle-* | sed "s#.*handle-##")"; ! printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q -- "--terminal $h" || exit 1; done'
-check "nudge names current (#4612 calendar export)" 'printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q "#4612 calendar export"'
-check "the menu terminal got a read but no send"   'menu_h="$(grep -l menu-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "^terminal read --terminal $menu_h" <<<"$CALLS" && ! printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q -- "--terminal $menu_h"'
-check "claude --continue is the command"           'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--command claude --continue"'
+check "remote resume targets its environment"      'grep -q -- "--environment remote-1" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
+check "local resume has no --environment"          '! grep -q -- "--environment" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper")"'
+check "resume uses the worktree id, same worktree" 'grep -q -- "--worktree id:wt-dev-sweeper" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
+check "no send to the blind or slow terminals"      'for l in blind-lane slow-lane shell-lane; do h="$(grep -l "$l" "$STUB"/handle-* | sed "s#.*handle-##")"; ! grep -q -- "--terminal $h" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")" || exit 1; done'
+check "nudge names current (#4612 calendar export)" 'grep -q "#4612 calendar export" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")"'
+check "the menu terminal got a read but no send"   'menu_h="$(grep -l menu-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "^terminal read --terminal $menu_h" <<<"$CALLS" && ! grep -q -- "--terminal $menu_h" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")"'
+check "claude --continue is the command"           'grep -q -- "--command claude --continue" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
 
 echo "--- a failed resume is not repeated every tick"
 : > "$STUB/calls.log"
@@ -266,7 +266,7 @@ echo "--- dry run"
 OUT="$("$SCRIPTS/resume.sh" --dry-run 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "dry run: no create, no send"                '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
 check "dry run: dead row reported as would resume" 'has_line "dev-sweeper +dead +would claude --continue --model sonnet, nudge \(#4612\)"'
-check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -q -- "--environment remote-1 --limit 500" && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -vq -- "--environment"'
+check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && grep -q -- "--environment remote-1 --limit 500" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal list")" && grep -vq -- "--environment" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal list")"'
 
 echo "--- roster.sh"
 FAKE_TOK="ghp""_abcdefghijkl1234"   # built at run time from two pieces: no token-shaped literal in this file
@@ -328,7 +328,7 @@ touch -d '2 hours ago' "$R" 2>/dev/null || touch -t 202610130600 "$R"
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "stale roster rewritten: retired worker left out" '! has_line "ghost-retired" && has_line "dev-sweeper +dead"'
-check "retired worker's tree got no create or send"   '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "blind-lane"'
+check "retired worker's tree got no create or send"   '! grep -q "blind-lane" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 
 echo "--- roster.sh: a row with a field of the wrong type is left out and named"
 # a host or an agent that is a list is not text: roster.sh must not pass the row on (a reader further on would join the list into text and read it as a plain host or agent)
@@ -621,11 +621,15 @@ trow() { # trow <worktree-path> <handle> <agentIdentity or null>
   lps /z/late-term 1 "$(hist 3 'done')"            # bare shell at the census; an identified terminal shows up before the re-check
   lps /z/no-row 1 "$(hist 3 'done')"               # a terminal is open, but no list row names this worktree
   lps /z/no-row-proc 1 "$(hist 3 'done')"          # the same, and a claude process owns the cwd
+  lps /z/short-cnt 2 "$(hist 3 'done')"            # two terminals open, only one row names this worktree and it is a bare shell
+  lps /z/short-cnt-proc 2 "$(hist 3 'done')"       # the same, and a claude process owns the cwd
   lps /z/refused 0 "$(hist 1 'done')"              # dead if read here: only a lane on another host, whose selector is refused
 } | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-local.json"
 rm -f "$STUB/ps-local.late.json"
 {
   trow /z/shell-only s1 null
+  trow /z/short-cnt s1 null
+  trow /z/short-cnt-proc s1 null
   trow /z/hist-one a1 claude; trow /z/hist-one s1 null
   trow /z/two-term a1 claude; trow /z/two-term a2 claude
   trow /z/nolist s1 null
@@ -636,8 +640,12 @@ rm -f "$STUB/ps-local.late.json"
 } | jq -s '{ok: true, result: {totalCount: length, terminals: .}}' > "$STUB/terms-local.json"
 jq -c --argjson r "$(trow /z/late-term a-late claude)" '.result.terminals += [$r] | .result.totalCount += 1' "$STUB/terms-local.json" > "$STUB/terms-local.late.json"
 # a remote host with the same shape: an open terminal, no list row for the worktree, no process backstop there
-lps /w/no-row-r 1 "$(hist 3 'done')" | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-remote-2.json"
-jq -cn '{ok: true, result: {totalCount: 1, terminals: [{handle: "r2", tabId: "tab-r2", leafId: "leaf0", agentIdentity: null}]}}' > "$STUB/terms-remote-2.json"
+{ lps /w/no-row-r 1 "$(hist 3 'done')"; lps /w/short-cnt-r 2 "$(hist 3 'done')"; lps /w/short-dup 2 "$(hist 3 'done')"
+  lps /w/short-oid 2 "$(hist 3 'done')"; lps /w/short-late 1 "$(hist 3 'done')"; lps /w/late-norow 0 "$(hist 3 'done')"; } | jq -s '{ok: true, result: {worktrees: ., totalCount: length}}' > "$STUB/ps-remote-2.json"
+{ jq -cn '{handle: "r2", tabId: "tab-r2", leafId: "leaf0", agentIdentity: null}'; trow /w/short-cnt-r s3 null
+  trow /w/short-dup s4 null; trow /w/short-dup s4 null; jq -cn '{handle: "r9", tabId: "tab-r9", leafId: "leaf0", agentIdentity: "claude"}'
+  trow /w/short-oid s5 null; jq -cn '{handle: "s6", tabId: "tab-s6", leafId: "leaf0", worktreeId: "wt-elsewhere", worktreePath: "/w/short-oid", agentIdentity: null}'
+  trow /w/short-late s7 null; } | jq -s '{ok: true, result: {totalCount: length, terminals: .}}' > "$STUB/terms-remote-2.json"
 : > "$STUB/cwds.txt"
 cat > "$CM_HOME/ledger.json" <<'J'
 {"updatedAt": "2026-11-19T06:00:00Z",
@@ -654,6 +662,13 @@ cat > "$CM_HOME/ledger.json" <<'J'
   "w-norow":  {"lane": "no-row",     "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/no-row",     "task": "#9010 no row", "lastComment": "cm:running"},
   "w-norowp": {"lane": "no-row-proc", "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/no-row-proc", "task": "#9011 no row proc", "lastComment": "cm:running"},
   "w-norowr": {"lane": "no-row-r",   "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/no-row-r", "task": "#9012 no row remote", "lastComment": "cm:running"},
+  "w-shortc": {"lane": "short-cnt",   "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/short-cnt",   "task": "#9014 short count", "lastComment": "cm:running"},
+  "w-shortp": {"lane": "short-cnt-proc", "host": "local", "agent": "claude", "model": "sonnet", "path": "/z/short-cnt-proc", "task": "#9015 short count proc", "lastComment": "cm:running"},
+  "w-shortr": {"lane": "short-cnt-r", "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/short-cnt-r", "task": "#9016 short count remote", "lastComment": "cm:running"},
+  "w-shortd": {"lane": "short-dup", "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/short-dup", "task": "#9017 short dup", "lastComment": "cm:running"},
+  "w-shorto": {"lane": "short-oid", "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/short-oid", "task": "#9018 short other id", "lastComment": "cm:running"},
+  "w-shortl": {"lane": "short-late", "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/short-late", "task": "#9019 short late", "lastComment": "cm:running"},
+  "w-latenr": {"lane": "late-norow", "host": "remote-2", "agent": "claude", "model": "sonnet", "path": "/w/late-norow", "task": "#9020 late no row", "lastComment": "cm:running"},
   "w-refused": {"lane": "refused",   "host": "refused-host", "agent": "claude", "model": "sonnet", "path": "/z/refused", "task": "#9013 refused", "lastComment": "cm:running"}}}
 J
 rm -f "$CM_HOME/roster.yaml"
@@ -704,6 +719,33 @@ check "(10b) local, no row matched, a claude process in the worktree: live, no c
 : > "$STUB/cwds.txt"
 lrun no-row-r
 check "(10c) remote, no row matched: unknown, terminal count 1 but no listed row (stale count?), an ask, nothing created" 'has_line "no-row-r +unknown +terminal count 1 but no listed row \(stale count\?\), left alone, never resumed on it" && has_line "^ask Owner: no-row-r: unknown: terminal count 1 but no listed row \(stale count\?\) on remote-2; check the lane by hand" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+# liveTerminalCount higher than the rows matched to the worktree, and every matched row a bare shell: the unmatched terminal may be this
+# lane's agent, so "dead" is not trusted. Local: the process backstop decides (no process: dead as before; a process: live). Remote: no
+# backstop, so unknown with its own line and an ask, never resumed. (1) above, count equal to the matched rows, keeps its meaning.
+lrun short-cnt
+check "(12a) local, count 2, one matched bare shell, no claude process: the process backstop says dead, resumed" 'has_line "short-cnt +dead +claude --continue --model sonnet, nudged \(#9014\)" && [ "$(creates)" = 1 ]'
+printf '%s\n' /z/short-cnt-proc > "$STUB/cwds.txt"
+lrun short-cnt-proc
+check "(12b) local, count 2, one matched bare shell, a claude process in the worktree: live, no create" 'has_line "short-cnt-proc +live +left alone" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+: > "$STUB/cwds.txt"
+lrun short-cnt-r
+check "(12c) remote, count 2, one matched bare shell: unknown with its own line, an ask, nothing created" 'has_line "short-cnt-r +unknown +terminal count 2 but only 1 listed row names this worktree and it is no agent \(stale count\?\), left alone, never resumed on it" && has_line "^ask Owner: short-cnt-r: unknown: terminal count 2 but only 1 listed row names this worktree and it is no agent \(stale count\?\) on remote-2; check the lane by hand" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+# remote cases that fail on the first version of the rule (12a and 12b already pass on the code before it, the process check decides on the
+# local host: they stay as guards). 12d: one bare shell listed twice under one handle, the agent in a row that names no worktree: the
+# count must be of distinct handles. 12e: a row matched by path that carries another worktree's id is not this worktree's terminal.
+SHORT_ASK() { printf '^ask Owner: %s: unknown: terminal count %s but only %s listed row names this worktree and it is no agent \\(stale count\\?\\) on remote-2; check the lane by hand' "$1" "$2" "$3"; }
+lrun short-dup
+check "(12d) remote, count 2, one bare shell listed twice under one handle: unknown, an ask, nothing created" 'has_line "short-dup +unknown +terminal count 2 but only 1 listed row names this worktree" && has_line "$(SHORT_ASK short-dup 2 1)" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+lrun short-oid
+check "(12e) remote, count 2, a path-matched row with another worktree id: not this lane's terminal, unknown, an ask, nothing created" 'has_line "short-oid +unknown +terminal count 2 but only 1 listed row names this worktree" && has_line "$(SHORT_ASK short-oid 2 1)" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+# the gap first shows at the check right before the resume (the census read count 1 = one bare shell, the re-check reads count 2): the lane is
+# left alone and the same ask line is written; the same for the no-row rule (census count 0, re-check count 1 and no row)
+jq '.result.worktrees |= map(if .path == "/w/short-late" then .liveTerminalCount = 2 elif .path == "/w/late-norow" then .liveTerminalCount = 1 else . end)' "$STUB/ps-remote-2.json" > "$STUB/ps-remote-2.late.json"
+lrun short-late
+check "(12f) remote, the gap first shows at the re-check: left alone, the ask line is written, nothing created" 'has_line "short-late +unknown +terminal count 2 but only 1 listed row names this worktree" && has_line "$(SHORT_ASK short-late 2 1)" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+lrun late-norow
+check "(12g) remote, no row at the re-check (count 0 at the census): left alone, the no-row ask line is written, nothing created" 'has_line "late-norow +unknown +terminal count 1 but no listed row" && has_line "^ask Owner: late-norow: unknown: terminal count 1 but no listed row \\(stale count\\?\\) on remote-2; check the lane by hand" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ] && [ "$RC" = 3 ]'
+rm -f "$STUB/ps-remote-2.late.json"
 # the fetch is once per host even over a many-row run
 rm -f -- "${STUB:?}"/tlcount-*
 : > "$STUB/calls.log"; rm -rf -- "${CM_HOME:?}/resume.attempts" "${CM_HOME:?}/resume.lock"

@@ -398,3 +398,16 @@ SHIM
   [ "$status" -eq 1 ]
   [ -z "$output" ]
 }
+
+@test "a CLI tool is listed under external-packages, never under agent-skills (issue 62)" {
+  # agent-skills entries are skill repos cloned or pinned for their SKILL.md; an entry with a cli: and an install: line is a tool
+  # that its install line installs, and a clone of its source repo leaves a directory with no SKILL.md.
+  M="$REPO_ROOT/external-dependencies.yaml"
+  run bash -c "yq -o=json '.\"agent-skills\"' '$M' | jq -r '.[] | select(has(\"cli\") or has(\"install\")) | .name'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "CLI tools under agent-skills: $output" >&2; return 1; }
+  for n in mcporter graphify; do
+    [ "$(yq -o=json '."external-packages"' "$M" | jq -r --arg n "$n" '[.[] | select(.name==$n and (.cli|type=="string") and (.install|type=="string"))] | length')" = 1 ] \
+      || { echo "$n is not an external-packages entry with a cli and an install line" >&2; return 1; }
+  done
+}

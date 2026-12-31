@@ -50,6 +50,7 @@
 #      CM_RUNTIME_SWEEP and CM_CODEMODE_RECOVER (stub scripts, tests, CM_TEST=1 only), CM_CODEMODE_BUDGET_S (300), CM_CLAUDE_PROJECTS,
 #      CM_BOOT_CONFIRM_S (via boot-sweep.sh).
 set -uo pipefail
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

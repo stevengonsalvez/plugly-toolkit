@@ -18,6 +18,7 @@
 # default 60, per gh call).
 # Exit: 0 ran (nothing to print is not an error); 1 gh failed or the input was not a comment list; 2 usage.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
