@@ -1213,6 +1213,8 @@ codex_state() {
   esac
   if [ "${first##* sha256=}" = "$(tail -n +2 -- "$1" | sha256_of)" ]; then echo own; else echo edited; fi
 }
+# codex_exists <path>: does a lookup of this name find something (a dangling link counts). A test replaces this line to simulate a filesystem that ignores case.
+codex_exists() { [ -e "$1" ] || [ -L "$1" ]; }
 gen_names=(); for f in "$work"/codex-gen/*.toml; do [ -e "$f" ] && gen_names+=("$(basename "$f")"); done
 in_list() { local n="$1"; shift; local x; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
 old_names=(); [ ! -s "$work/toolkit-codex-agents.txt" ] || while IFS= read -r f; do old_names+=("$f"); done <"$work/toolkit-codex-agents.txt"
@@ -1234,17 +1236,18 @@ if [ "${#gen_names[@]}" -gt 0 ] || [ "${#old_names[@]}" -gt 0 ] || [ -d "$codex_
         fi
       done
     fi
-    # A filesystem that ignores case (the macOS default) lists a person's Fast-Worker.toml under that name, yet it is the very file
-    # fast-worker.toml names. Judge each generated destination path itself, and move aside whatever is there under its real name.
+    # A filesystem that ignores case (the macOS default) lists a person's Fast-Worker.toml under that name, yet looking up
+    # fast-worker.toml finds it. Names only: an entry e is the same entry as the generated name f when e is not f, e in lower case
+    # is f, the listing holds no exact f, and the lookup of f succeeds. Where case is kept that lookup fails and e stays.
+    listing=()
     if [ -d "$codex_agents" ]; then
+      for e in "$codex_agents"/*.toml; do { [ -e "$e" ] || [ -L "$e" ]; } && listing+=("$(basename "$e")"); done
       for f in ${gen_names[@]+"${gen_names[@]}"}; do
-        { [ -e "$codex_agents/$f" ] || [ -L "$codex_agents/$f" ]; } || continue
-        [ "$(codex_state "$codex_agents/$f")" != own ] || continue
-        for e in "$codex_agents"/*.toml; do
-          { [ -e "$e" ] || [ -L "$e" ]; } || continue
-          [ "$e" -ef "$codex_agents/$f" ] || continue
-          real="$(basename "$e")"
-          in_list "$real" ${move_names[@]+"${move_names[@]}"} || { move_names+=("$real"); move_why+=("$([ "$(codex_state "$e")" = edited ] && echo edited || echo 'not written by the toolkit')"); }
+        in_list "$f" ${listing[@]+"${listing[@]}"} && continue
+        codex_exists "$codex_agents/$f" || continue
+        for real in ${listing[@]+"${listing[@]}"}; do
+          [ "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" = "$f" ] || continue
+          in_list "$real" ${move_names[@]+"${move_names[@]}"} || { move_names+=("$real"); move_why+=("$([ "$(codex_state "$codex_agents/$real")" = edited ] && echo edited || echo 'not written by the toolkit')"); }
         done
       done
     fi
