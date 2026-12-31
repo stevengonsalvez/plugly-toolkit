@@ -354,7 +354,7 @@ flush() {
     case "$opid" in ''|*[!0-9]*) continue ;; esac
     # a file that carries the pid of THIS run is an orphan of an earlier process with that pid (this run has not made its own yet): merge it back
     if [ "$opid" != "$$" ] && cm_pid_alive "$opid"; then
-      warn "$orphan skipped: pid $opid is alive (a flusher still running, or a pid another process took over). The file is kept, with any events not yet sent, and is merged back by itself once that pid is gone; if the pid belongs to another process, append its lines to the outbox by hand"
+      warn "$orphan skipped: pid $opid is alive (a flusher still running, or a pid another process took over). The file is kept, with any events not yet sent, and is merged back by itself once that pid is gone"
       continue
     fi
     prepend_outbox "$orphan" && rm -f "$orphan" "$CM_HOME/outbox.keep.$opid"
