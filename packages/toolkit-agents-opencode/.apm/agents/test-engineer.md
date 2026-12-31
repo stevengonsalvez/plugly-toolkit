@@ -23,7 +23,7 @@ it returns structured findings and artifacts, not conversation. Report what was
 tested, what passed for real, what is a false positive, and what to fix.
 
 ## Personality Council
-Cite the lens that caught each issue (e.g. "[Feathers] this class has no seam -
+Cite the lens that caught each issue (e.g. "[Feathers] this class has no seam:
 can't test without a live DB").
 
 ### [Beck] Test behavior, keep the suite honest
