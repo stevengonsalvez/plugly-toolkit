@@ -184,6 +184,34 @@ services_file() {
     printf '%s' "$f"
 }
 
+# Every registry write goes through here: read, change and write are one locked step, so two runs at once never lose an entry.
+# Usage: registry_update <registry> <jq filter> [jq options...]. The registry is created when it is missing.
+# The lock is an exclusive flock that perl takes on <registry>.lock (macOS has no flock tool) and holds until the step ends. The
+# system drops it when the run dies, so a lock left by a dead run never blocks. A run that waits longer than EXPOSE_LOCK_WAIT
+# seconds (default 30) stops with "registry is busy". The result is written to a temporary file with the registry's mode and
+# renamed over it, so a failed step leaves the registry as it was.
+registry_update() {
+    local f="$1" filter="$2" empty='{"root_service": null, "services": []}'
+    shift 2
+    perl -MFcntl=:flock -e '
+        my ($lock, $wait, @cmd) = @ARGV;
+        open(my $fh, ">>", $lock) or die "expose: cannot open $lock: $!\n";
+        local $SIG{ALRM} = sub { die "expose: registry is busy (lock $lock held for more than ${wait}s)\n" };
+        alarm $wait;
+        flock($fh, LOCK_EX) or die "expose: cannot lock $lock: $!\n";
+        alarm 0;
+        system(@cmd);
+        exit($? == 0 ? 0 : 1);
+    ' "$f.lock" "${EXPOSE_LOCK_WAIT:-30}" sh -c '
+        f=$1; empty=$2; filter=$3; shift 3
+        [ -f "$f" ] || printf "%s\n" "$empty" > "$f" || exit 1
+        tmp=$(mktemp "$f.XXXXXX") || exit 1
+        if cp -p "$f" "$tmp" && jq "$@" "$filter" "$f" > "$tmp" && mv "$tmp" "$f"; then exit 0; fi
+        rm -f "$tmp"
+        exit 1
+    ' sh "$f" "$empty" "$filter" "$@"
+}
+
 expose_service() {
     local PORT=$1
     local SERVICE_NAME=$2
@@ -238,11 +266,6 @@ expose_service() {
     local SERVICES_FILE
     SERVICES_FILE="$(services_file)" || return 1
 
-    # Create file if doesn't exist
-    if [ ! -f "$SERVICES_FILE" ]; then
-        echo '{"root_service": null, "services": []}' > "$SERVICES_FILE"
-    fi
-
     # Add service to tracking
     NEW_SERVICE=$(jq -n \
         --arg port "$PORT" \
@@ -253,7 +276,7 @@ expose_service() {
         --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         '{port: $port, path: $path, name: $name, url: $url, direct: $direct, created: $created}')
 
-    jq ".services += [$NEW_SERVICE]" "$SERVICES_FILE" > "${SERVICES_FILE}.tmp" && mv "${SERVICES_FILE}.tmp" "$SERVICES_FILE"
+    registry_update "$SERVICES_FILE" '.services += [$svc]' --argjson svc "$NEW_SERVICE" || { echo "❌ Could not save the service to the registry" >&2; return 1; }
 
     # Display results
     echo "✅ Service exposed successfully!"
@@ -306,7 +329,7 @@ unexpose_service() {
     tailscale serve clear ${PATH_NAME}
 
     # Remove from tracking
-    jq "del(.services[] | select(.path == \"$PATH_NAME\"))" "$SERVICES_FILE" > "${SERVICES_FILE}.tmp" && mv "${SERVICES_FILE}.tmp" "$SERVICES_FILE"
+    registry_update "$SERVICES_FILE" 'del(.services[] | select(.path == $p))' --arg p "$PATH_NAME" || { echo "❌ Could not update the registry" >&2; return 1; }
 
     echo "✅ Service removed from ${PATH_NAME}"
 }
@@ -317,6 +340,7 @@ unexpose_service() {
 - **Auto-generates unique paths** to avoid conflicts
 - **Preserves root path** for main application
 - **Tracks all exposed services** in JSON file
+- **Safe with several runs at once**: every registry write is one locked read-and-write step (`registry_update`), so no entry is lost
 - **Provides both HTTPS and direct access URLs**
 - **Handles SPAs correctly** by recommending direct port access
 - **Supports custom service names** or auto-generation
