@@ -293,7 +293,7 @@ jobs:
       - name: Exact agent sets and formats on the wrapper HOME
         run: |
           for t in claude codex copilot opencode; do
-            scripts/assert-apm-install "$t" "$RUNNER_TEMP/home-wrapper"
+            scripts/assert-apm-install --generated-codex-agents "$t" "$RUNNER_TEMP/home-wrapper"
           done
 
   apm-audit:
