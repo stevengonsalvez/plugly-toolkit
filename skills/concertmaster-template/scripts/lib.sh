@@ -410,18 +410,23 @@ cm_timeout() {
 cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # cm_rail_match <path> <glob>: 0 when a cfg.deploy.rails glob covers the repo path (`**` matches like `*`). The exact form is tried
 # first (nocasematch off, whatever the caller had), then the same case without regard to case (nocasematch on); the caller's setting
-# is put back on the way out. No process is started. So wearableOAuth.ts is railed by **/*auth*, and a bracket glob that matched
+# is put back on the way out. No process is started. So wearableOAuth.ts is railed by **/*auth*, auth.ts at the top of the repo is too
+# (a glob that starts with `**/` is also tried without it), and a bracket glob that matched
 # before (`src/[[:upper:]]*`, `src/[!A-Z]x`) still matches. Use it where a match blocks; where a match permits, compare exactly.
 cm_rail_match() {
-  local r=1 nc=0
+  local r=1 nc=0 g
   shopt -q nocasematch && nc=1
   shopt -u nocasematch
-  # shellcheck disable=SC2254
-  case "$1" in $2) r=0 ;; esac
+  for g in "$2" "${2#\*\*/}"; do   # a glob that starts with **/ also covers a file at the top of the repo (the second form is the glob without it)
+    # shellcheck disable=SC2254
+    case "$1" in $g) r=0; break ;; esac
+  done
   if [ "$r" = 1 ]; then
     shopt -s nocasematch
-    # shellcheck disable=SC2254
-    case "$1" in $2) r=0 ;; esac
+    for g in "$2" "${2#\*\*/}"; do
+      # shellcheck disable=SC2254
+      case "$1" in $g) r=0; break ;; esac
+    done
   fi
   if [ "$nc" = 1 ]; then shopt -s nocasematch; else shopt -u nocasematch; fi
   return "$r"
