@@ -229,7 +229,7 @@ _rs_reset() { git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; git -C "$1" clea
 
 research_salvage() {
   local stage rc
-  stage="$(mktemp -d "${TMPDIR:-/tmp}/cm-research.XXXXXX")" || { echo "research-salvage: cannot create a staging dir" >&2; return 1; }
+  stage="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-research.XXXXXX")" || { echo "research-salvage: cannot create a staging dir" >&2; return 1; }
   _rs_main "$stage" "$@"; rc=$?
   rm -rf -- "${stage:?}"
   return "$rc"
@@ -313,7 +313,7 @@ _rs_main() {
   local lock="$clone.lock" n=0 rc=0 out own host
   host="$(hostname 2>/dev/null || echo host)"
   mkdir -p -- "$(dirname -- "$clone")" || { _rs_fail "cannot create $(dirname -- "$clone")"; return 1; }
-  until mkdir -- "$lock" 2>/dev/null; do
+  until mkdir -m 700 -- "$lock" 2>/dev/null; do
     # a lock whose owner (pid and host written below) is a dead process on this host is stale: take it over
     own="$(cat -- "$lock/owner" 2>/dev/null || true)"
     # only an owner marked "exact" can be judged dead: the bash 3.2 owner is the outer shell, which can die while its worker lives
@@ -329,7 +329,7 @@ _rs_main() {
     sleep 1
   done
   # a lock whose owner file cannot be written could never be recognised as ours or as stale: free it and fail
-  printf '%s %s\n' "$$" "$host" > "$lock/owner" || { rm -rf -- "${lock:?}"; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
+  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || { rm -rf -- "${lock:?}"; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "$br" "${files[@]}")" || rc=$?
   _rs_unlock "$lock"
   if [ "$rc" -eq 0 ]; then   # a note saved again while we filed: what reached origin is the older bytes, so say so (the worktree stays)
@@ -435,7 +435,8 @@ _rs_locked() {
   export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
   # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
   # a third word "exact" says the pid is this working subshell's own (bash 4+); without it a takeover is never automatic
-  printf '%s %s%s\n' "${BASHPID:-$$}" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner" \
+  _rs_own="${BASHPID:-$$}"   # read here: inside the umask subshell below BASHPID would be the subshell's own pid
+  (umask 077; printf '%s %s%s\n' "$_rs_own" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner") \
     || { rm -rf -- "${clone:?}.lock"; _rs_fail "cannot write the lock owner file"; return 1; }
   if [ ! -d "$clone/.git" ]; then
     git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone the archive repo (url not shown: it may carry a credential)"; return 1; }
