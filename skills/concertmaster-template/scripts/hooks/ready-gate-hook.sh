@@ -23,8 +23,10 @@ input="$(cat 2>/dev/null || true)"
 deny_hard() { printf 'ready-gate-hook: a ready call is denied: %s\n' "$1" >&2; exit 2; }
 # de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
 # quotes and backslashes are removed, so `gh pr<TAB>ready` is the words gh pr ready
+RAW=1
 dequote() {
-  local t; t="$(printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\"")"
+  local t e=''; [ "$RAW" = 1 ] && e='s/\\[tnr]/ /g'   # JSON escapes only in the raw payload: in a decoded command \r is an escaped letter r
+  t="$(printf '%s' "$1" | sed -e "$e" | tr '\t\r\n' '   ' | tr -d "\\\\'\"")"
   # a brace list ({ready,12}) is split into its words (the parser refuses the brace itself)
   if printf '%s' "$t" | grep -Eq '\{[^[:space:]{}]*,[^[:space:]{}]*\}'; then t="$(printf '%s' "$t" | tr '{},' '   ')"; fi
   printf '%s' "$t"
@@ -48,6 +50,7 @@ event="$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)"
 [ "$event" = "" ] || [ "$event" = PreToolUse ] || exit 0
 cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 [ -n "$cmd" ] || exit 0
+RAW=0
 GUARDED "$cmd" || exit 0
 
 POINT="Use scripts/cm-post.sh ready --step <step> <repo> <number> <text>."
@@ -66,7 +69,8 @@ gate=""; for c in "$here/ready-gate.sh" "$here/../ready-gate.sh" "$HOME/.concert
 printf '%s' "$cmd" | grep -q 'markPullRequestReadyForReview' && deny_hard "the GraphQL ready mutation cannot be tied to a pull request here. $POINT"
 pcwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 # cm-post.sh counts by the file it resolves to: the skill's own copy next to this hook, or the installed copy
-parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$here/../cm-post.sh" --allow "$here/cm-post.sh" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
+[ "${here##*/}" = hooks ] && own="$here/../cm-post.sh" || own="$here/cm-post.sh"   # a checkout (scripts/hooks/) or a flat install (bin/)
+parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$own" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
 pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 [ "$(pj '.readable')" = true ] || deny_hard "the command is not one plain gh command this hook can read ($(pj '.why')). $POINT"
 # the skill's own helper (the resolved file): it holds the receipt check itself. A command that also holds gh with ready was denied here

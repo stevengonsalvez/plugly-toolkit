@@ -133,7 +133,9 @@ def cm_post_is_own(word):
         elif ARG_CWD: p = os.path.join(ARG_CWD, word)
         else: return False
     else:
-        p = shutil.which(word) or ""
+        path = os.environ.get("PATH", os.defpath).split(os.pathsep)
+        if not ARG_CWD and any(not os.path.isabs(e) for e in path): return False
+        p = shutil.which(word, path=os.pathsep.join(os.path.join(ARG_CWD, e) for e in path)) or ""   # a relative entry counts from --cwd, not from this process
         if not p: return False
     real = os.path.realpath(p)
     own = {os.path.realpath(a) for a in ARG_ALLOW if a and os.path.isfile(a)}
@@ -337,11 +339,12 @@ elif words and words[0] == "api":
         if not mu: done("an API URL this reader cannot parse (https://HOST/repos/OWNER/REPO/... or https://HOST/graphql)")
         if norm_host(mu.group(1)): done("an API URL on a host other than the default one (read only with the default host)")
         path = mu.group(2)
-    posts = False; body = {"kind": "none", "text": ""}; query = "none"; has_input = False; input_val = ""
+    posts = False; method = ""; body = {"kind": "none", "text": ""}; query = "none"; has_input = False; input_val = ""
     badfield = False; msgbody = None
     for n, v in flags:
         if n in ("X", "method"):
-            if unquote(v)[0].upper() in ("POST", "PUT", "PATCH", "DELETE"): posts = True
+            method = unquote(v)[0]
+            if method.upper() in ("POST", "PUT", "PATCH", "DELETE"): posts = True
         elif n == "input":
             has_input = True; input_val = unquote(v)[0]
             posts = True; body = {"kind": "stdin" if unquote(v)[0] == "-" else "file", "text": ""}
@@ -361,6 +364,7 @@ elif words and words[0] == "api":
                 lit, ok = unquote(raw) if raw[:1] in "'\"" else (raw, bool(re.fullmatch(r"[A-Za-z0-9._,:/@%+=#!^-]*", raw)))
                 if raw[:1] in "'\"" and not ok: pass
             special = n in ("F", "field") and lit.startswith("@")
+            if n in ("F", "field") and re.search(r"\{(owner|repo|branch)\}|:(owner|repo|branch)", lit): ok = False   # gh fills these in itself, also inside quotes
             kind_here = ("stdin" if lit == "@-" else "file") if special else ("inline" if ok else "var")
             if key == "body": body = {"kind": kind_here, "text": lit if kind_here == "inline" else ""}
             if key == "message": msgbody = {"kind": kind_here, "text": lit if kind_here == "inline" else ""}
@@ -371,15 +375,18 @@ elif words and words[0] == "api":
         # --input carries the real body: fields beside it only become query parameters, so they must not decide what the body is
         body = {"kind": "stdin" if input_val == "-" else "file", "text": ""}
         if path == "graphql": query = body["kind"]
+    if method == "GET" and not has_input: posts = False   # the last method wins; with GET the fields are query parameters
     out["posts"] = posts; out["body"] = body
+    if posts and unquoted_has(path_tok, "\\"): done("a backslash in the path of a write (the shell removes it, so the path is not the one written)")
     if path == "graphql":
         out["kind"] = "graphql"; out["query"] = query
         out["posts"] = query != "inline" or bool(re.search(r"addComment|mutation", cmd))   # a GraphQL read is a POST too: only the query decides
     else:
         m = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pulls)/([0-9]+)/comments", path)
         mr = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pulls/([0-9]+)/reviews(?:/[0-9]+(?:/(?:events|dismissals))?)?(?:\?.*)?", path)
-        old_comments = bool(re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path))   # read as a comments path before this reader knew reviews
-        if mr and not old_comments:
+        old_comments = bool(re.search(r"(^|/)comments?(/|$|\?)", path))   # read as a comments path before this reader knew reviews
+        hidden = bool(re.search(r"[$`]", path))      # a part of the path is known only at run time
+        if mr and not old_comments and not hidden:
             out["kind"] = "api-review"; out["owner"], out["repo"], out["number"] = mr.group(1), mr.group(2), int_str(mr.group(3))
         elif re.search(r"(^|/)reviews?(/|$|\?)", path) and not m and not old_comments:
             out["kind"] = "api-review"; out["unknown"] = True
@@ -388,8 +395,13 @@ elif words and words[0] == "api":
         elif re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path):
             out["kind"] = "api-comment"; out["unknown"] = True
         if out["kind"] == "api-review":
+            # an unquoted $, backtick or backslash can become more words, a body field among them
+            if posts and any(unquoted_has(t, "$`\\") for t in rest): done("a word with an unquoted $, backtick or backslash in a write to a reviews path (quote it)")
             if badfield: out["body"] = {"kind": "var", "text": ""}
-            elif msgbody is not None and out["body"]["kind"] in ("none", "inline") and re.search(r"/dismissals(\?|$)", path): out["body"] = msgbody   # message is the body of a dismissal
+            elif msgbody is not None and out["body"]["kind"] in ("none", "inline"):
+                # message is the body of a dismissal; where the path hides whether it is one, both fields together are not read
+                if re.search(r"/dismissals$", path.split("?", 1)[0]): out["body"] = msgbody
+                elif hidden: out["body"] = msgbody if out["body"]["kind"] == "none" else {"kind": "var", "text": ""}
         if out["kind"] in ("api-comment", "api-review") and out["posts"] and not (out["owner"] and out["repo"]):
             # a write whose number cannot be read still names its repository in the path; if that cannot be read either, the call is not read
             # (never the repository of the working directory)

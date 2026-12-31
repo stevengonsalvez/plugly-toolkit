@@ -33,11 +33,14 @@ deny_hard() { printf 'go-line-hook: a comment command is denied because this hoo
 # de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
 # quotes and backslashes are removed, so `gh issue<TAB>comment` is the words gh issue comment
 dequote() {
-  local t; t="$(printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\"")"
+  local t e=''; [ "$RAW" = 1 ] && e='s/\\[tnr]/ /g'   # JSON escapes only in the raw payload: in a decoded command \r is an escaped letter r
+  t="$(printf '%s' "$1" | sed -e "$e" | tr '\t\r\n' '   ' | tr -d "\\\\'\"")"
   # a brace list ({comment,99}) is split into its words, so the words a shell would build are seen by the filter (the parser refuses the brace itself)
   if printf '%s' "$t" | grep -Eq '\{[^[:space:]{}]*,[^[:space:]{}]*\}'; then t="$(printf '%s' "$t" | tr '{},' '   ')"; fi
   printf '%s' "$t"
 }
+RAW=1
+PARSER="$(dirname "$0")/cmd-parse.py"; [ -r "$PARSER" ] || PARSER="$HOME/.concertmaster/bin/cmd-parse.py"
 GH_RE='(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)'
 GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment
   local t; t="$(dequote "$1")"
@@ -48,18 +51,59 @@ GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments pat
 # a review or a body edit: gh pr review, gh issue|pr edit (an -R pair may stand between the words), or a pull request reviews path
 # the repo flag in any spelling: attached (-Rowner/repo), =, spaced, repeated; one pattern for the guard and the no-jq path
 REPOFLAG='((-R|--repo)[[:space:]=]*[^[:space:]]+[[:space:]]+)*'
+# one line per part of a pipeline or a list, cut only at a | ; or & that no quote and no backslash protects and that is no part of a
+# redirection (2>&1, &>f, >|f), or at a newline. A part with a $'..' string starts with \001. Where the quotes cannot be followed (an open quote, a comment,
+# a here-document, a substitution inside double quotes) the whole text is a part too, marked \002.
+segments() {
+  printf '%s' "$1" | tr '\n\r\001\002' '\002   ' | awk '{ n = length($0); o = ""; q = ""; p = " "; m = ""; whole = 0
+    for (i = 1; i <= n; i++) { c = substr($0, i, 1); x = substr($0, i + 1, 1)
+      if (q == "\047") { if (c == q) q = "" }
+      else if (c == "\\") { o = o c x; i++; p = "\\"; continue }
+      else if (q == "A") { if (c == "\047") q = "" }
+      else if (q == "\"") { if (c == q) q = ""; else if (c == "`" || (c == "$" && x == "(")) whole = 1 }
+      else if (c == "\047") { if (p == "$") { q = "A"; m = "\001" } else q = c }
+      else if (c == "\"") q = c
+      else if ((c == "#" && p ~ /[ \t;&|()\002]/) || (c == "<" && x == "<") || ((c == "<" || c == ">") && x == "(")) whole = 1
+      else if (c == "<" || c == ">") { # a redirection goes, with its number and its target: the shell takes it out before gh sees the words
+        sub(/(^|[ \t])[0-9]+$|&$/, " ", o)
+        while (i < n && substr($0, i + 1, 1) ~ /[<>&|]/) i++
+        while (i < n && substr($0, i + 1, 1) ~ /[ \t]/) i++
+        q = ""
+        while (i < n) { x = substr($0, i + 1, 1)
+          if (q == "" && x ~ /[ \t;|&<>()\002]/) break
+          i++
+          if (x == "\\" && q != "\047") i++
+          else if (x == q) q = ""
+          else if (q == "" && (x == "\047" || x == "\"")) q = x
+          else if (q != "\047" && (x == "`" || x == "$")) whole = 1 }
+        o = o " "; p = " "; continue }
+      else if (c == ";" || c == "\002" || (c == "|" && p != ">") || (c == "&" && p != ">" && p != "<" && x != ">")) { printf "%s%s\n", m, o; o = ""; m = ""; p = c; continue }
+      o = o c; p = c }
+    print m o; if (q != "" || whole) print "\002" $0 }' | sed $'s/\\(.\\)\002/\\1 /g'
+}
+WRITEFLAG() { # a gh part that carries a write flag or a method; a $'..' string in it can hold any flag, so it counts as one
+  local l a; while IFS= read -r l; do a=0; case "$l" in $'\001'*) a=1; l="${l#?}" ;; esac
+    # the reader of commands knows the method (an explicit GET with fields is a read); a part it cannot read counts as a write
+    [ "$a" = 0 ] && printf '%s' "$l" | python3 -I "$PARSER" 2>/dev/null | jq -e '.prog == "gh" and .readable == true and .posts == false and (.kind == "api-review" or .kind == "none")' >/dev/null 2>&1 && continue
+    l="$(dequote "$l")"; printf '%s' "$l" | grep -Eq "$GH_RE" || continue
+    [ "$a" = 1 ] && return 0
+    printf '%s' "$l" | grep -Eq '[[:space:]](-[A-Za-z]*[XfF]|--method|--field|--raw-field|--input)' && return 0
+  done < <(segments "$1")
+  return 1
+}
+NOREDIR() { sed -E 's/[0-9&]*[<>][<>&|]*[[:space:]]*[^[:space:]<>;|&]+/ /g'; } # for a text whose quotes are gone
 GUARDED_WRITE() {
-  local t; t="$(dequote "$1")"
+  local l t; t="$(segments "$1" | while IFS= read -r l; do dequote "$l" | NOREDIR; echo; done)"
   printf '%s' "$t" | grep -Eq "$GH_RE" || return 1
-  printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${REPOFLAG}(review|edit)($|[[:space:]])" && return 0
+  printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${REPOFLAG}(review|edit)($|[^A-Za-z0-9_-])" && return 0
   # the bare word reviews guards only with a write flag or a method (a read, a --json reviews, a pipe into jq, is not this hook's business)
-  printf '%s' "$t" | grep -Eq '(^|[[:space:]/])reviews($|[[:space:]/?])' && printf '%s' "$t" | grep -Eq '[[:space:]](-[A-Za-z]*[XfF]|--method|--field|--raw-field|--input)'
+  printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])reviews($|[^A-Za-z0-9_-])' && WRITEFLAG "$1"
 }
 GUARDED() { GUARDED_COMMENT "$1" || GUARDED_WRITE "$1"; }
 CANPOST() { # without jq: only a command that can post
-  local t; t="$(dequote "$1")"
-  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+comment|addComment|api[^|;&]*([[:space:]]-[A-Za-z]*X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[A-Za-z]*[fF]|--(raw-)?field|--input)' && return 0
-  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+'"${REPOFLAG}"'review($|[[:space:]])|(issue|pr)[[:space:]]+'"${REPOFLAG}"'edit[^|;&]*([[:space:]]-[bF]|--body)' && return 0
+  local t; t="$(dequote "$1" | NOREDIR)"
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+comment|addComment|api.*([[:space:]]-[A-Za-z]*X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[A-Za-z]*[fF]|--(raw-)?field|--input)' && return 0
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+'"${REPOFLAG}"'review($|[[:space:]])|(issue|pr)[[:space:]]+'"${REPOFLAG}"'edit.*([[:space:]]-[bF]|--body)' && return 0
   printf '%s' "$t" | grep -q 'cm-post\.sh' && return 0
   return 1
 }
@@ -72,6 +116,7 @@ event="$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)"
 [ "$event" = "" ] || [ "$event" = PreToolUse ] || exit 0
 cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 [ -n "$cmd" ] || exit 0
+RAW=0
 GUARDED "$cmd" || exit 0
 
 POINT="Post it with scripts/cm-post.sh comment <repo> <number> <text | ->: it reads and checks the body and refuses a go line on the approval thread. The owner types the go line; no agent does."
@@ -92,7 +137,8 @@ parser="$(find_one "$here/cmd-parse.py" "$HOME/.concertmaster/bin/cmd-parse.py")
 command -v python3 >/dev/null 2>&1 || deny_hard "python3 is not installed, so the command cannot be read"
 pcwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 # cm-post.sh counts by the file it resolves to: the skill's own copy next to this hook, or the installed copy
-parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$here/../cm-post.sh" --allow "$here/cm-post.sh" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
+[ "${here##*/}" = hooks ] && own="$here/../cm-post.sh" || own="$here/cm-post.sh"   # a checkout (scripts/hooks/) or a flat install (bin/)
+parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$own" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
 pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 [ "$(pj '.readable')" = true ] || deny_hard "the command is not one plain gh or cm-post.sh command this hook can read ($(pj '.why')). $POINT"
 kind="$(pj '.kind')"

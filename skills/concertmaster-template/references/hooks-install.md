@@ -184,7 +184,7 @@ running fleet is each fleet's own step, after its own cutover.
 
 Two more PreToolUse hooks with matcher `Bash`. Both follow ONE rule: **readable or denied**. They de-quote the command text (quotes and
 backslashes removed) and, if it holds `gh` together with their trigger (a comment, a comments path, `graphql`, `addComment`, a review
-(`gh pr review`, a pull request `reviews` path) or a body edit (`gh issue edit`, `gh pr edit`) for the go-line hook; `ready` and the ready
+(`gh pr review`, or a pull request `reviews` path in a part of the command that carries a write flag or method; the command is cut into its parts at an unquoted pipe, `;` or `&`, and a redirection is taken out first, so a read piped into `grep -iF` is not its business) or a body edit (`gh issue edit`, `gh pr edit`) for the go-line hook; `ready` and the ready
 mutation for the ready-gate hook; `cm-post.sh` with `comment` for the go-line hook and with `ready` for the ready-gate hook), the command
 is their business. It then passes only when
 `scripts/hooks/cmd-parse.py` (python3, standard library only, executes nothing) reads it as ONE simple command whose first word is exactly
@@ -196,7 +196,7 @@ the reason on stderr) with a pointer to `scripts/cm-post.sh`. So is a payload th
 too: that is the price of a rule that does not depend on spelling.
 
 `cm-post.sh` counts only by the file it resolves to, not by its name: the first word is made absolute against the working directory
-(a bare `cm-post.sh` is looked up on `PATH`), symlinks are followed, and the command is read only when that file is the skill's own
+(a bare `cm-post.sh` is looked up on `PATH`, a relative `PATH` entry counting from the working directory), symlinks are followed, and the command is read only when that file is the skill's own
 `scripts/cm-post.sh` (next to the hooks folder) or the installed copy (`$HOME/.concertmaster/bin/cm-post.sh`). Any other file of that name
 is denied. A `~` in an unquoted word was and is refused by the glob rule, so it cannot pass.
 
