@@ -340,8 +340,10 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 # .md docs and skill scripts (home forms only). Run from the checkout root and call the checkout's own helper (as Step 0b
 # does): skills live in ~/.agents/skills for some agents, so no harness home is assumed. The result goes to this run's own
 # temporary file, which first takes the tracked file's mode (cp -p), and is renamed over the tracked file in one step only when the source is
-# readable and the result is not empty, so a failure leaves the tracked file as it was; the helper (perl) only warns about a missing input, so both are checked here.
+# readable and the result is not empty, so a failure leaves the tracked file as it was; a tracked symlink is resolved first, so the link stays a link and its target is
+# the file that is replaced; the helper (perl) only warns about a missing input, so both are checked here.
 src="$HOME/.claude/skills/some-skill/SKILL.md"; dest=skills/some-skill/SKILL.md
+dest="$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$dest")"
 tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")" && { { [ ! -e "$dest" ] || cp -p "$dest" "$tmp"; } && [ -r "$src" ] && bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp" && [ -s "$tmp" ] && mv "$tmp" "$dest"; } || { rm -f "$tmp"; false; }
 ```
 
