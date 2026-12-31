@@ -94,6 +94,36 @@ external-packages:
       - Policy audit used by the CI apm-audit job
     docs: "https://github.com/microsoft/apm"
 
+  - name: mcporter
+    source: https://github.com/openclaw/mcporter
+    homepage: "http://mcporter.dev"
+    install: "npm install -g mcporter@latest"
+    cli: mcporter
+    purpose: "List, configure, auth, and call MCP servers/tools directly (HTTP or stdio) without registering them into Claude Code context. Includes ad-hoc servers, config edits, and CLI/type generation."
+    features:
+      - HTTP and stdio MCP server invocation
+      - Per-server config in ~/.mcporter/mcporter.json
+      - Auth flow management (one-shot login)
+      - CLI/type generation for ad-hoc tool wrappers
+    notes: "Used to keep occasional-use MCP tools (mobile, claude-peers) out of the Claude Code per-turn schema budget. See mcporter-servers section below for tracked entries."
+
+  - name: graphify
+    source: https://github.com/safishamsi/graphify
+    pypi: graphifyy
+    version: "0.5.4"
+    install: "uv tool install --force --upgrade graphifyy"
+    cli: graphify
+    purpose: "Knowledge-graph builder over folders/repos with community detection — outputs interactive HTML + GraphRAG JSON + GRAPH_REPORT.md"
+    features:
+      - Multi-input ingestion (code, docs, papers, images, audio via Whisper)
+      - Community detection clustering with audit trail
+      - Three outputs:  interactive HTML viz / GraphRAG-ready JSON / plain-language GRAPH_REPORT.md
+      - Cross-repo merge mode for unified graphs
+      - Incremental --update mode (re-extract only new/changed files)
+      - Directed-graph mode preserving edge direction
+    docs: "https://graphify.net/"
+    notes: "PyPI package name is `graphifyy` (double-y) but CLI/skill name is `graphify`. A CLI install: bootstrap runs the install line and probes the cli, it does not clone the source repo (issue 62)."
+
 # =============================================================================
 # BUNDLED SKILLS (included in skills/)
 # =============================================================================
@@ -363,38 +393,6 @@ agent-skills:
       - Remotion video walkthrough generation
       - shadcn/ui component discovery and customization
       - Plugin layout: three plugin dirs (stitch-utilities, stitch-design, stitch-build)
-
-  - name: mcporter
-    repo: https://github.com/openclaw/mcporter
-    homepage: "http://mcporter.dev"
-    install: "npm install -g mcporter@latest"
-    cli: mcporter
-    applies-to: [claude, codex, copilot, gemini, antigravity]
-    purpose: "List, configure, auth, and call MCP servers/tools directly (HTTP or stdio) without registering them into Claude Code context. Includes ad-hoc servers, config edits, and CLI/type generation."
-    features:
-      - HTTP and stdio MCP server invocation
-      - Per-server config in ~/.mcporter/mcporter.json
-      - Auth flow management (one-shot login)
-      - CLI/type generation for ad-hoc tool wrappers
-    notes: "Used to keep occasional-use MCP tools (mobile, claude-peers) out of the Claude Code per-turn schema budget. See mcporter-servers section below for tracked entries. SKILL.md ships from the openclaw/mcporter repo (NOT from the stevengonsalvez/nanoclaw fork)."
-
-  - name: graphify
-    repo: https://github.com/safishamsi/graphify
-    pypi: graphifyy
-    version: "0.5.4"
-    install: "uv tool install --force --upgrade graphifyy"
-    cli: graphify
-    applies-to: [claude, codex, copilot, gemini, antigravity]
-    purpose: "Knowledge-graph builder over folders/repos with community detection — outputs interactive HTML + GraphRAG JSON + GRAPH_REPORT.md"
-    features:
-      - Multi-input ingestion (code, docs, papers, images, audio via Whisper)
-      - Community detection clustering with audit trail
-      - Three outputs:  interactive HTML viz / GraphRAG-ready JSON / plain-language GRAPH_REPORT.md
-      - Cross-repo merge mode for unified graphs
-      - Incremental --update mode (re-extract only new/changed files)
-      - Directed-graph mode preserving edge direction
-    docs: "https://graphify.net/"
-    notes: "PyPI package name is `graphifyy` (double-y) but CLI/skill name is `graphify`. Skill SKILL.md ships with version pin in .graphify_version."
 
 # =============================================================================
 # EXTERNAL PLUGINS (Claude Code marketplace)
