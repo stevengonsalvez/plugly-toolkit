@@ -35,6 +35,7 @@
 # scripts/stall.sh, is tick step 7b).
 # Exit: 0 complete; 3 CHECK INCOMPLETE; 2 usage. Text is printable ASCII only and holds fixed phrases plus lane names, ids and numbers.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

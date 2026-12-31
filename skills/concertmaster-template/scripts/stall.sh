@@ -109,6 +109,7 @@
 # a failed open PR list (the rows it could judge still print, with the NO-ACTION line when there is one), 2 usage;
 # --act: 0 recorded, 1 refused, 2 usage. scripts/test/stall-fuzz.sh mutates every value of every input to check this.
 set -uo pipefail
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
@@ -166,9 +167,12 @@ act_append() { # <json line>: append under a lock
   local line="$1" lock="$CM_HOME/stall-actions.lock" i=0
   if command -v flock >/dev/null 2>&1; then
     (
-      flock -w 5 9 || { cm_warn "stall.sh: $lock busy: nothing recorded"; exit 1; }
-      printf '%s\n' "$line" >> "$ACTIONS" || exit 1
-    ) 9>>"$lock"
+      umask 077   # the lock file (opened by the redirect below) and the log are the owner's, readable by it under any umask
+      (
+        flock -w 5 9 || { cm_warn "stall.sh: $lock busy: nothing recorded"; exit 1; }
+        printf '%s\n' "$line" >> "$ACTIONS" || exit 1
+      ) 9>>"$lock"
+    )
     return
   fi
   # no flock (stock macOS): a mkdir lock holding its owner pid, held for one append. The codemode-recover.sh take_lock
@@ -177,12 +181,12 @@ act_append() { # <json line>: append under a lock
   # mistake is never deleted. The holder re-reads its pid right before the append: a lock taken away records nothing.
   local d="$lock.d" own=0 rcl p id rc hp
   while :; do
-    if mkdir "$d" 2>/dev/null; then own=1; break; fi
+    if mkdir -m 700 "$d" 2>/dev/null; then own=1; break; fi
     rcl=0
     act_sweep "$d"; act_sweep "$d.reclaim"
     act_clear_reclaim "$d.reclaim"
-    if mkdir "$d.reclaim" 2>/dev/null; then
-      printf '%s\n' "$$" > "$d.reclaim/pid" 2>/dev/null
+    if mkdir -m 700 "$d.reclaim" 2>/dev/null; then
+      (umask 077; printf '%s\n' "$$" > "$d.reclaim/pid") 2>/dev/null
       p="$(act_pid "$d")"; id="$(act_dir_id "$d")"
       if [ "$(act_pid "$d.reclaim")" = "$$" ] && act_lock_stale "$d" && [ "$(act_pid "$d")" = "$p" ] \
          && act_lock_stale "$d" && [ "$(act_dir_id "$d")" = "$id" ]; then
@@ -195,13 +199,13 @@ act_append() { # <json line>: append under a lock
     sleep 0.1
   done
   act_test_hook made "$d"
-  if ! printf '%s\n' "$$" > "$d/pid" 2>/dev/null; then
+  if ! (umask 077; printf '%s\n' "$$" > "$d/pid") 2>/dev/null; then
     [ "$own" = 1 ] && { rm -f -- "$d/pid" 2>/dev/null; rmdir "$d" 2>/dev/null; }
     cm_warn "stall.sh: cannot write the owner pid into $d: nothing recorded"; return 1
   fi
   act_test_hook held "$d"
   if [ "$(act_pid "$d")" != "$$" ]; then cm_warn "stall.sh: $d was taken over while held: nothing recorded"; return 1; fi
-  printf '%s\n' "$line" >> "$ACTIONS"; rc=$?
+  (umask 077; printf '%s\n' "$line" >> "$ACTIONS"); rc=$?
   if [ "$own" = 1 ] && [ "$(act_pid "$d")" = "$$" ]; then rm -f -- "$d/pid"; rmdir "$d" 2>/dev/null || true; fi
   return "$rc"
 }
@@ -871,7 +875,7 @@ fi
 mv -f -- "$TMP/out.red.json" "$TMP/out.json"
 
 # the PR head first-seen times: atomic replace
-if jq '.seen' "$TMP/out.json" > "$SEEN.tmp.$$" 2>/dev/null; then
+if (umask 077; jq '.seen' "$TMP/out.json" > "$SEEN.tmp.$$") 2>/dev/null; then
   mv -f -- "$SEEN.tmp.$$" "$SEEN" || cm_warn "stall.sh: could not write $SEEN (PR head ages not saved)"
 else
   rm -f -- "$SEEN.tmp.$$"; cm_warn "stall.sh: could not write $SEEN (PR head ages not saved)"

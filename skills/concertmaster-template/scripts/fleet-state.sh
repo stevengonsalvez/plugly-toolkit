@@ -49,6 +49,7 @@
 #
 # Env: CM_NOW (clock), CM_STATE_STALE_MIN (minutes), CM_HOST_TIMEOUT, CM_SELF_HOST / CM_SELF_PATH (the pin), CM_FREEZE_PUSH_MATCH. Exit: 0 ok; 1 failed or blocked; 2 usage.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

@@ -24,6 +24,7 @@
 # Needs: gh, jq, the Plugly CLI. Scope comes from config (github.org/main_repo,
 # worktrees.plugly_repo, worktrees.path_match) through lib.sh.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

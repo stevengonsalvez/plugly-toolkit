@@ -42,6 +42,7 @@
 # Exit 0 for every result; 2 for bad usage.
 # Env: CM_CODEMODE_SETTLE_S (2), CM_CODEMODE_POLLS (5), CM_CODEMODE_MAX_ESC (2 per 6 h), CM_HOME, CM_CLI_KIND.
 set -uo pipefail
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
@@ -226,14 +227,14 @@ clear_stale_reclaim() {
   old_dir "$r" || return 0
   pid="$(cat -- "$r/pid" 2>/dev/null || true)"
   if [ -n "$pid" ] && cm_pid_alive "$pid"; then return 0; fi   # the owner is alive: not ours to clear
-  if ! mkdir "$m" 2>/dev/null; then
+  if ! mkdir -m 700 "$m" 2>/dev/null; then
     mp="$(cat -- "$m/pid" 2>/dev/null || true)"
     if old_dir "$m" && dead_owner "$m" && [ "$(cat -- "$m/pid" 2>/dev/null || true)" = "$mp" ]; then
       retire_stale "$m" "$mp" "$(dir_id "$m")" || true   # judged on the tombstone: a fresh mutex grabbed by mistake is left, not deleted
     fi
     return 0
   fi
-  printf '%s\n' "$$" > "$m/pid" 2>/dev/null; LOCKS_HELD+=("$m")
+  (umask 077; printf '%s\n' "$$" > "$m/pid") 2>/dev/null; LOCKS_HELD+=("$m")
   if old_dir "$r" && dead_owner "$r" && [ "$(cat -- "$r/pid" 2>/dev/null || true)" = "$pid" ]; then
     id="$(dir_id "$r")"
     if [ -n "$id" ] && old_dir "$r" && dead_owner "$r" && [ "$(cat -- "$r/pid" 2>/dev/null || true)" = "$pid" ] && [ "$(dir_id "$r")" = "$id" ] \
@@ -250,7 +251,7 @@ take_lock() {
   local d="$1" n="${2:-1}" i=0 pid rcl id
   mkdir -p "$CM_HOME/cache" 2>/dev/null || return 1
   while :; do
-    if mkdir "$d" 2>/dev/null; then printf '%s\n' "$$" > "$d/pid" 2>/dev/null; LOCKS_HELD+=("$d"); return 0; fi
+    if mkdir -m 700 "$d" 2>/dev/null; then (umask 077; printf '%s\n' "$$" > "$d/pid") 2>/dev/null; LOCKS_HELD+=("$d"); return 0; fi
     rcl=0
     # reclaim: ONE reclaimer at a time (a second mkdir lock, never waited for), and the staleness is judged AGAIN inside it. While it is held nothing
     # else can remove or replace a dead owner's lock (only the owner drops it, and it is dead), so what is moved away is what was judged, and
@@ -258,8 +259,8 @@ take_lock() {
     # killed run and is cleared by clear_stale_reclaim (see its comment for what is and is not guaranteed)
     sweep_dead "$d"; sweep_dead "$d.reclaim"; sweep_dead "$d.reclaim.clean"
     clear_stale_reclaim "$d.reclaim"
-    if mkdir "$d.reclaim" 2>/dev/null; then
-      printf '%s\n' "$$" > "$d.reclaim/pid" 2>/dev/null; LOCKS_HELD+=("$d.reclaim")
+    if mkdir -m 700 "$d.reclaim" 2>/dev/null; then
+      (umask 077; printf '%s\n' "$$" > "$d.reclaim/pid") 2>/dev/null; LOCKS_HELD+=("$d.reclaim")
       pid="$(cat -- "$d/pid" 2>/dev/null || true)"; id="$(dir_id "$d")"
       if [ "$(cat -- "$d.reclaim/pid" 2>/dev/null || true)" = "$$" ] \
          && old_dir "$d" && dead_owner "$d" && [ "$(cat -- "$d/pid" 2>/dev/null || true)" = "$pid" ] && old_dir "$d"; then   # judged twice, then retired by rename and judged again (retire_stale)

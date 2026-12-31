@@ -450,6 +450,12 @@ world q
 pane t_cm1 'Example: Code Mode: Enter to confirm / Esc to start without it'
 CT="$(direct t_cm1 w-cm1)"
 check "a sentence that quotes the dialog words is not the dialog: none, no Esc" "$(printf '%s' "$CT" | cut -f1)/$(esc2 t_cm1)/$(sends2)" "none/0/0"
+# the Esc record is written through a temp file: under umask 0400 it must stay readable, or every later run (under any umask) reads "held" (#403)
+world u
+CT="$(umask 0400; direct t_cm1 w-cm1)"
+check "umask 0400: the lane is recovered and the Esc record stays readable" "$(printf '%s' "$CT" | cut -f1)/$([ -r "$CM_HOME/cache/codemode-recover.tsv" ] && echo readable || echo unreadable)" "recovered/readable"
+CT="$(umask 022; direct t_cm2 w-cm2)"
+check "...and a later run under a normal umask still records its Esc (not held)" "$(printf '%s' "$CT" | cut -f1)/$(esc2 t_cm2)" "recovered/1"
 world d
 mkdir -p "$CM_HOME/lanes/w-cm1"; printf -- '-\tlocal\tclaude\t-\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/w-cm1/handle"; DEADF="$(cat "$CM_HOME/lanes/w-cm1/handle")"
 CT="$(direct t_cm1 w-cm1)"

@@ -38,6 +38,7 @@
 # Exit: 0 posted; 1 gh, the send or the audit line failed, or the audit file is a symlink; 2 usage, a refused repo, a
 # banned character or a malformed ban list; 3 credential-shaped text.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
