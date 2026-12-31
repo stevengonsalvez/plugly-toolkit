@@ -155,6 +155,25 @@ E
 check "two models on the live line: check --model sonnet-5.5 fails (read names opus)" test "$(rc "$SV" check --file "$P/two-models.txt" --model sonnet-5.5 --effort high)" = 1
 check "two models on the live line: check --model opus-4.8 passes, as read names it" test "$(rc "$SV" check --file "$P/two-models.txt" --model opus-4.8 --effort high)" = 0
 check "two models on the live line: read names opus-4.8 high" test "$("$SV" read --file "$P/two-models.txt" 2>/dev/null)" = "live: opus-4.8 high"
+# a status line first, then a banner phrase of another model on the same line: the first model on the line is the live one
+cat > "$P/two-models-status.txt" <<'E'
+  Opus 4.8 · eff max; Sonnet 5.5 with high effort
+ ? for shortcuts
+E
+check "status line then a second model: check --model sonnet-5.5 --effort high fails" test "$(rc "$SV" check --file "$P/two-models-status.txt" --model sonnet-5.5 --effort high)" = 1
+check "status line then a second model: read does not name sonnet-5.5 high" test "$("$SV" read --file "$P/two-models-status.txt" 2>&1)" != "live: sonnet-5.5 high"
+# the effort ends at a space or the line end: a run-on suffix is not that effort
+cat > "$P/eff-suffix.txt" <<'E'
+  sonnet-5.5 · eff high_extra
+ ? for shortcuts
+E
+check "eff high_extra: check --model sonnet-5.5 --effort high fails" test "$(rc "$SV" check --file "$P/eff-suffix.txt" --model sonnet-5.5 --effort high)" = 1
+check "eff high_extra: read does not name sonnet-5.5 high" test "$("$SV" read --file "$P/eff-suffix.txt" 2>&1)" != "live: sonnet-5.5 high"
+cat > "$P/eff-end.txt" <<'E'
+  sonnet-5.5 · eff high
+ ? for shortcuts
+E
+check "eff high at the line end: check passes" test "$(rc "$SV" check --file "$P/eff-end.txt" --model sonnet-5.5 --effort high)" = 0
 cat > "$P/no-sep.txt" <<'E'
 │   Sonnet5.5 with high effort · Claude Max │
  ? for shortcuts

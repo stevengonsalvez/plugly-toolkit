@@ -277,6 +277,20 @@ view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r'"BLOCK
 expect "verdict word: CLEAN, a bare CR, then BLOCKER is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r\n'"No findings."),$CODEX_OK" ''
 expect "verdict word: CLEAN then CRLF passes" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
+# any other CR on the verdict line is MALFORMED: one at the very end of the body, one after a space, and one after a near-miss word
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\r'),$CODEX_OK" ''
+expect "verdict word: CLEAN, a CR, then the end of the body is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN "$'\r'"BLOCKER"),$CODEX_OK" ''
+expect "verdict word: CLEAN, a space, a bare CR, then BLOCKER is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: APPROVED"$'\r'"BLOCKER"),$CODEX_OK" ''
+expect "verdict word: APPROVED, a bare CR, then BLOCKER is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+expect "hint: APPROVED then a bare CR gets the MALFORMED hint" 1 'has no whole word' rv_err 1 "$H"
+expect_not "hint: APPROVED then a bare CR does not get the near-miss hint" 1 'non-canonical' rv_err 1 "$H"
+# two comments under ONE journaled id (the same url): the newest of them decides, and a malformed newest never falls back to the older CLEAN
+JU='https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9000'
+JC() { c OWNER acme-fleet-bot "$1" | jq -c --arg u "$JU" '. + {url: $u}'; }
+JIDS="findings=9000 line=9001" view "$GUARD" "$(JC "Review verdict @$H12: CLEAN"),$(JC "Review verdict @$H12: CLEAN-ish"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $H" | jq -c '. + {url: "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001"}')" ''
+expect "verdict word: two comments under one journaled id, the newest run-on word blocks the older CLEAN" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\t'"x"),$CODEX_OK" ''
 expect "verdict word: CLEAN then a tab is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: clean"),$CODEX_OK" ''
@@ -286,7 +300,7 @@ expect "verdict word: an empty word is no verdict (NONE)" 1 "NONE codex=APPROVED
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @${H:0:7}: CLEAN-ish"),$CODEX_OK" ''
 expect "verdict word: a short sha with a run-on word is MALFORMED, not SHORT-SHA" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: **CLEAN**"),$CODEX_OK" ''
-expect "hint: a MALFORMED word says how to repost it" 1 'has no whole word' rv_err 1 "$H"
+if [ "$(rv_err 1 "$H")" = "hint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end; repost it with the word CLEAN (no findings) or MINOR (nits only)." ]; then ok "hint: a MALFORMED word gets the whole hint line, and nothing else, on stderr"; else bad "hint: MALFORMED stderr ($(rv_err 1 "$H"))"; fi
 view "$GUARD" "$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: no hint when the verdict is fine (CLEAN)" 0 "hint:" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MINOR"),$CODEX_OK" ''
