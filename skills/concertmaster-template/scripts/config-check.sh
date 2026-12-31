@@ -230,13 +230,14 @@ PAGE_BAD=""
 if printf '%s' "$JSON" | jq -e '.owner.page_allow != null and (.owner.page_allow | type) != "array"' >/dev/null 2>&1; then
   PAGE_BAD="owner.page_allow must be a list of program names or absolute paths"
 elif [ -n "$OPAGE" ]; then
-  PALLOW="$(printf '%s' "$JSON" | jq -r '(.owner.page_allow // [])[] | tostring')"
-  BADE=""; for e in $PALLOW; do cm_page_allow_ok "$e" || BADE="$BADE $e"; done
+  # one entry per line, read from the array (an entry with a space stays one entry; no word splitting, no glob)
+  PALLOW="$(printf '%s' "$JSON" | jq -r '(.owner.page_allow // [])[] | if type == "string" then . else "[not a string]" end')"
+  BADE=""; while IFS= read -r e; do [ -n "$e" ] || continue; cm_page_allow_ok "$e" || BADE="$BADE [$e]"; done <<< "$PALLOW"
   if [ -n "$BADE" ]; then PAGE_BAD="owner.page_allow entries must be a plain program name or an absolute path, not:$BADE"
   elif [ -z "$PALLOW" ]; then PAGE_BAD="owner.page_command is set but owner.page_allow is empty: name the pager program in owner.page_allow"
-  elif ! CM_OWNER_PAGE_ALLOW="$PALLOW" cm_page_command_ok "$OPAGE"; then
-    if CM_OWNER_PAGE_ALLOW="$PALLOW" cm_page_command_ok "$(printf '%s' "$OPAGE" | awk '{print $1}')"; then PAGE_BAD="owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
-    else PAGE_BAD="owner.page_command program is not on owner.page_allow (or the command is not ONE executable plus plain arguments)"; fi
+  elif ! cm_page_command_in "$OPAGE" 0 "$PALLOW"; then
+    if cm_page_shape_ok "$OPAGE"; then PAGE_BAD="owner.page_command program is not on owner.page_allow"
+    else PAGE_BAD="owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"; fi
   fi
 fi
 case "$OASK" in
