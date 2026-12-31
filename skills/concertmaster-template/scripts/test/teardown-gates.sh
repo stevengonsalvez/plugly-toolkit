@@ -105,6 +105,8 @@ case "$1 $2" in
     [ "${STUB_XSTORE_UNRELATED:-0}" = 1 ] && { echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":null}}}'; exit 0; }
     jq -cn --arg i "${STUB_XSTORE:-}" '{ok:true,result:{worktree:{parentWorktreeId:null,crossStoreLineage:{parent:{installationId:"inst-local",instanceId:$i}}}}}' ;;
   "worktree ps") [ "${STUB_PLUGLY_NONE:-0}" = 1 ] && { echo '{"result":{"worktrees":[]}}'; exit 0; }
+    # STUB_PS_BODY_SET=1: print STUB_PS_BODY as it is (empty, not JSON, two documents, a malformed flag), exit 0
+    [ -n "${STUB_PS_BODY_SET:-}" ] && { printf '%b' "${STUB_PS_BODY:-}"; exit 0; }
     case " $* " in *" --environment remote-2 "*) [ "${STUB_XSTORE_READ_FAIL2:-0}" = 1 ] && exit 1
       printf '{"result":%s}\n' "${STUB_XSTORE_PS2:-{\"worktrees\":[]\}}"; exit 0 ;; esac
     case " $* " in *" --environment ${STUB_R1:-remote-1} "*) if [ -n "${STUB_XSTORE:-}" ]; then   # else remote-1 is the teardown host: the row below
@@ -224,6 +226,14 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "an unrelated remote worktree 
 # a partial remote list never clears the gate, even with no rows
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"truncated":true}' run "remote list truncated, no rows: refused (state unknown)" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"totalCount":3}' run "remote list shorter than its totalCount: refused" 3 'could not read every other host' "$W1"
+# a flag or count of the wrong type is a malformed list, never a clear one (a string is not false, and not a count)
+for tr in '"true"' '"false"' 1 0 null '[]'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"truncated\":$tr}" run "remote list with truncated $tr (not a boolean): refused" 3 'could not read every other host' "$W1"
+done
+for tc in '"3"' '"0"' true null '[]'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"totalCount\":$tc}" run "remote list with totalCount $tc (not a number): refused" 3 'could not read every other host' "$W1"
+done
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"truncated":false,"totalCount":0}' run "remote list with a false flag and a zero count: clear" 0 'no cross-store children' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":["e2"]}}' run "remote list omits a host: refused" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' STUB_XSTORE_UNRELATED=1 run "remote list complete and empty: clear" 0 'no cross-store children' "$W1"
 # a remote lists the control planes it paired with as runtime:<env id>. One passes only when it is the env id of a host this
@@ -708,6 +718,12 @@ fi
 SALV16="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-m-*/.beads/embeddeddolt' 2>/dev/null | head -n 1)"
 exists "agent terminal case: store salvaged" "${SALV16:-$ROOT/none}" yes
 bdrt "$W17"; one "$W17" '"standing":false'
+# a worktree with no Plugly row is "no comment" only when the census was one whole document (site: parent-of-children check)
+for body in '' 'not json' '{"result":{"worktrees":[]}}\n{"result":{"worktrees":[]}}' '{"result":{"worktrees":[],"truncated":"true"}}' '{"result":{"worktrees":[],"totalCount":"3"}}' '{"result":{"worktrees":[],"truncated":null}}'; do
+  STUB_PS_BODY_SET=1 STUB_PS_BODY="$body" run "no row, census body [$body]: refused, children unknown" 3 'Plugly census incomplete' "$W17"
+done
+OUT="$(STUB_PS_BODY_SET=1 STUB_PS_BODY='{"result":{"worktrees":[],"truncated":false,"totalCount":0}}' STUB_PATH="$W17" "$TD" local "$W17" 2>&1)"
+if ! grep -q 'Plugly census incomplete' <<<"$OUT"; then PASS=$((PASS + 1)); echo "PASS no row, whole census: not refused for the census"; else FAIL=$((FAIL + 1)); echo "FAIL no row, whole census refused for the census"; fi
 STUB_PLUGLY_NONE=1 run "git-only, store kept: --apply --salvage removes it" 0 'removed untracked bd runtime files' "$W17" --apply --salvage
 exists "git-only salvaged: worktree gone" "$W17" no
 SALV="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-n-*/.beads/embeddeddolt/beads/.dolt/config.json' 2>/dev/null | head -n 1)"

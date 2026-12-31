@@ -61,6 +61,7 @@ cat > "$ROOT/bin/plugly-stub" <<'O'
 case "$1 $2" in
   "host list") jq -cn '{ok:true,result:{hosts:[{kind:"local",name:"this machine"}]}}' ;;
   "worktree ps")
+    if [ -n "${STUB_PS_BODY_SET:-}" ]; then printf '%b' "${STUB_PS_BODY:-}"; exit 0; fi
     jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --argjson extra "${STUB_PS_EXTRA:-[]}" --argjson tr "${STUB_PS_TRUNC:-0}" \
       '{ok:true,result:(({worktrees:([{path:$p,worktreeId:("r::" + $n),displayName:$n,comment:"",status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}] + $extra)})
         + (if $tr == 1 then {truncated:true,totalCount:900} elif $tr == 2 then {totalCount:900} else {} end))}' ;;
@@ -231,6 +232,17 @@ lists $'cm:running\ncm:child sb-f2'
 setc "c1 sbuniq-f2"
 td "$F2" STUB_PS_TRUNC=2
 if [ "$rc" = 3 ] && has "NOT stopped" && has "cut off"; then ok "totalCount beyond the rows: treated as cut off, left running"; else bad "totalCount cut-off" "$OUT"; fi
+
+echo "== a malformed, empty or garbage worktree list is a partial view too"
+n=0
+for body in '' 'not json' '{"result":{"worktrees":[]}}\n{"result":{"worktrees":[]}}' '{"result":{"worktrees":[],"truncated":"true"}}' '{"result":{"worktrees":[],"totalCount":"3"}}'; do
+  n=$((n + 1)); Fm="$(mkwt sb-fm$n sbuniq-fm$n)"
+  lists $'cm:running\ncm:child sb-fm'$n
+  setc "c1 sbuniq-fm$n"
+  LOG="$ROOT/log-fm$n"; : > "$LOG"
+  td "$Fm" STUB_LOG="$LOG" STUB_PS_BODY_SET=1 STUB_PS_BODY="$body" -- --apply
+  if has "NOT stopped" && has "cut off" && ! grep -q '^supabase stop' "$LOG"; then ok "worktree list body [$body]: warned, left running"; else bad "list body [$body]" "$OUT"; fi
+done
 
 echo "== a single-quoted project_id in config.toml is read"
 F3="$(mkwt sb-f3)"
