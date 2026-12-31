@@ -1234,6 +1234,20 @@ if [ "${#gen_names[@]}" -gt 0 ] || [ "${#old_names[@]}" -gt 0 ] || [ -d "$codex_
         fi
       done
     fi
+    # A filesystem that ignores case (the macOS default) lists a person's Fast-Worker.toml under that name, yet it is the very file
+    # fast-worker.toml names. Judge each generated destination path itself, and move aside whatever is there under its real name.
+    if [ -d "$codex_agents" ]; then
+      for f in ${gen_names[@]+"${gen_names[@]}"}; do
+        { [ -e "$codex_agents/$f" ] || [ -L "$codex_agents/$f" ]; } || continue
+        [ "$(codex_state "$codex_agents/$f")" != own ] || continue
+        for e in "$codex_agents"/*.toml; do
+          { [ -e "$e" ] || [ -L "$e" ]; } || continue
+          [ "$e" -ef "$codex_agents/$f" ] || continue
+          real="$(basename "$e")"
+          in_list "$real" ${move_names[@]+"${move_names[@]}"} || { move_names+=("$real"); move_why+=("$([ "$(codex_state "$e")" = edited ] && echo edited || echo 'not written by the toolkit')"); }
+        done
+      done
+    fi
     for f in ${gen_names[@]+"${gen_names[@]}"}; do
       if in_list "$f" ${move_names[@]+"${move_names[@]}"} || { [ ! -e "$codex_agents/$f" ] && [ ! -L "$codex_agents/$f" ]; } || ! cmp -s "$work/codex-gen/$f" "$codex_agents/$f"; then write_names+=("$f"); fi
     done
