@@ -45,6 +45,10 @@ case "$1 $2" in
         ""|host-a) printf '%s\n' "$normal" ;;
         host-f) printf '%s\n' '{"ok":false,"error":{"code":"unauthorized","message":"no access"}}'; exit 1 ;;
         host-g) printf 'this is not json at all' ;;
+        host-u) printf '%s\n' '{"ok":true,"result":{"truncated":"true","worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
+        host-v) printf '%s\n' '{"ok":true,"result":{"totalCount":"3","worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
+        host-w) : ;;
+        host-x) printf '%s\n%s\n' "$normal" "$normal" ;;
         *) printf '%s\n' '{"ok":false,"error":{"code":"repo_not_found","message":"no repo named app-x"}}'; exit 1 ;;
       esac
     else
@@ -55,6 +59,10 @@ case "$1 $2" in
         host-m) printf '%s\n' '{"ok":true,"result":{"hostScope":{"hostIds":[],"omittedHostIds":[]},"worktrees":[{"path":"/w/other/wt-1","displayName":"wt-1"}]}}' ;;
         host-n) printf '%s\n' '{"ok":true,"result":{"hostScope":{"hostIds":["local"],"omittedHostIds":["ssh:ssh-1"],"omittedHostSelectors":[{"hostId":"ssh:ssh-1","selector":null}]},"worktrees":[{"path":"/w/other/wt-1","displayName":"wt-1"}]}}' ;;
         host-j) jq -cn '{ok:true,result:{worktrees:[range(500) | {path:("/w/other/wt-\(.)"), displayName:"x"}]}}' ;;
+        host-q) printf '%s\n' '{"ok":true,"result":{"truncated":"true","worktrees":[{"path":"/w/other/wt-1","displayName":"wt-1"}]}}' ;;
+        host-r) : ;;
+        host-s) printf 'not json at all' ;;
+        host-t) printf '%s\n%s\n' '{"ok":true,"result":{"worktrees":[]}}' '{"ok":true,"result":{"worktrees":[]}}' ;;
         host-h) printf '%s\n' '{"ok":true,"result":{"truncated":true,"totalCount":900,"worktrees":[{"path":"/w/other/wt-1","displayName":"wt-1"}]}}' ;;
         *) printf '%s\n' "$normal" ;;
       esac
@@ -114,6 +122,20 @@ why host-f | grep -q 'plugly worktree list failed' && ! why host-f | grep -q 're
 why host-g | grep -q 'not a worktree list' && pass "host-g (garbage): unreachable" || fail "host-g reason" "$(why host-g)"
 why host-h | grep -q 'cut off' && pass "host-h (unscoped list truncated): incomplete" || fail "host-h reason" "$(why host-h)"
 why host-i | grep -q 'repo list failed' && pass "host-i (repo list hangs past the timeout): incomplete" || fail "host-i reason" "$(why host-i)"
+
+# a malformed, empty or garbage list is never a whole one (issue: fleet-read read "truncated":"true" as whole)
+OUT4="$ROOT/out4"; mkdir -p "$OUT4"
+STUB_HOSTS="host-q host-r host-s host-t host-u host-v host-w host-x" cm_fleet_worktrees "$OUT4"
+why4() { jq -r --arg h "$1" 'select(.host == $h) | .error' "$OUT4/unreach.ndjson"; }
+for h in host-q host-r host-s host-t; do
+  why4 $h | grep -q 'cut off' && pass "$h (unscoped list malformed, empty or garbage): incomplete" || fail "$h unscoped" "$(why4 $h)"
+done
+for h in host-u host-v; do
+  why4 $h | grep -q 'truncated or malformed' && pass "$h (scoped list with a malformed flag or count): flagged incomplete" || fail "$h scoped" "$(why4 $h)"
+done
+for h in host-w host-x; do
+  why4 $h | grep -q 'not a worktree list' && pass "$h (scoped list empty or two documents): unreachable" || fail "$h scoped body" "$(why4 $h)"
+done
 
 # the proof is only attempted after repo_not_found: no repo list on a normal host, or on an unauthorized or garbage one
 for h in host-a host-f host-g; do
