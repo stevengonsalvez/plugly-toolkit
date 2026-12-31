@@ -33,7 +33,7 @@ brief() { awk -v n="$1" '/^@@BRIEF /{on = ($2 == n); next} on' <<<"$BRIEFS"; }
 i=1
 while [ "$i" -le "$NB" ]; do
   t="$(brief "$i")"; first="$(head -n1 <<<"$t" | cut -c1-48)"
-  tail -n2 <<<"$t" | head -n1 | grep -qE '^DONE: \{\{done' && tail -n1 <<<"$t" | grep -qE '^NOT DONE: \{\{not_done' \
+  grep -qE '^DONE: \{\{done' <<<"$(tail -n2 <<<"$t" | head -n1)" && tail -n1 <<<"$t" | grep -qE '^NOT DONE: \{\{not_done' \
     && pass "brief $i ($first) ends with the DONE and NOT DONE placeholders" || fail "brief $i ($first)" "does not end with DONE:/NOT DONE: placeholder lines"
   i=$((i + 1))
 done

@@ -560,7 +560,7 @@ if [ "$(cat "$ROOT/bd.log")" = "/|-C $W9 --readonly --sandbox list --all --limit
 else
   FAIL=$((FAIL + 1)); echo "FAIL bd invocation: $(cat "$ROOT/bd.log")"
 fi
-if ! git -C "$W9" status --porcelain --ignored -- .beads | grep -v '^!! .beads/redirect$' | grep -q .; then
+if ! grep -q . <<<"$(git -C "$W9" status --porcelain --ignored -- .beads | grep -v '^!! .beads/redirect$')"; then
   PASS=$((PASS + 1)); echo "PASS dry run left the worktree .beads untouched"
 else
   FAIL=$((FAIL + 1)); echo "FAIL dry run changed $W9/.beads"
@@ -938,7 +938,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV" \
 # The one sanctioned exception is the copy-read the --beads-unreadable-ok cases make: a migrate and a list
 # on a COPY under $CM_HOME/tmp/beads-copy.* (never the worktree).
 LIVE_LOG="$(grep -v '/tmp/beads-copy\.' "$ROOT/bd-schema.log" || true)"
-if [ -n "$LIVE_LOG" ] && ! printf '%s\n' "$LIVE_LOG" | grep -v -e '--readonly --sandbox' | grep -q .; then
+if [ -n "$LIVE_LOG" ] && ! grep -q . <<<"$(printf '%s\n' "$LIVE_LOG" | grep -v -e '--readonly --sandbox')"; then
   PASS=$((PASS + 1)); echo "PASS live-store bd calls only ran with --readonly --sandbox (no migrate, no write)"
 else
   FAIL=$((FAIL + 1)); echo "FAIL live-store bd invocations not all read-only: $LIVE_LOG"
@@ -949,13 +949,13 @@ if printf '%s\n' "$LIVE_LOG" | sed -e 's/^[^|]*|//' -e 's/-C [^ ]* //' | grep -q
 else
   PASS=$((PASS + 1)); echo "PASS no bd write-ish verb was run on the live store"
 fi
-if ! grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -v -F -e "-C $(cd "$CM_HOME" && pwd -P)/tmp/beads-copy." | grep -q .; then
+if ! grep -q . <<<"$(grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -v -F -e "-C $(cd "$CM_HOME" && pwd -P)/tmp/beads-copy.")"; then
   PASS=$((PASS + 1)); echo "PASS every copy-read bd call targets -C \$CM_HOME/tmp/beads-copy.*"
 else
   FAIL=$((FAIL + 1)); echo "FAIL a copy-read bd call is not aimed at the copy: $(grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log")"
 fi
 # bd hides gates, infra beads, wisps and templates unless asked: the copy list must ask for all four
-if grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -F -e ' list ' | grep -q .; then
+if grep -q . <<<"$(grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -F -e ' list ')"; then
   if grep '/tmp/beads-copy\.' "$ROOT/bd-schema.log" | grep -F -e ' list ' | awk '!(/--include-gates/ && /--include-infra/ && /--include-ephemeral/ && /--include-templates/) {bad=1} END {exit bad}'; then
     PASS=$((PASS + 1)); echo "PASS every copy list asks for gates, infra beads, wisps and templates"
   else

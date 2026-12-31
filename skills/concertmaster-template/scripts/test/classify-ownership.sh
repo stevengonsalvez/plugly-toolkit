@@ -354,7 +354,7 @@ eq "no config: ownership skipped, no ORPHAN guessed" "$got" "false 0"
 # --- table output carries the owner column and the flags ---
 TABLE="$("$HERE/../classify.sh" --table < "$ROOT/discover.json" 2>/dev/null)"
 if grep -q '^ownership: orphans=23 lead-dead=1' <<<"$TABLE"; then pass "--table prints the ownership line"; else fail "--table prints the ownership line" ""; fi
-if printf '%s' "$TABLE" | grep -E 'zzz-gamma' | grep -q 'ORPHAN'; then pass "--table shows the ORPHAN flag on the row"; else fail "--table shows the ORPHAN flag on the row" ""; fi
+if grep -q 'ORPHAN' <<<"$(printf '%s' "$TABLE" | grep -E 'zzz-gamma')"; then pass "--table shows the ORPHAN flag on the row"; else fail "--table shows the ORPHAN flag on the row" ""; fi
 
 if [ -n "${OWNERSHIP_SAMPLE:-}" ]; then printf '%s\n' "$TABLE" > "$OWNERSHIP_SAMPLE"; fi
 echo "passed=$PASS failed=$FAIL"

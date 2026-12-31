@@ -76,10 +76,10 @@ check "a failing pager: exit 1, the message says NOT paged, the ask and an unpag
 check "the unpaged line keeps at most 200 bytes of the pager stderr" 'E="$(tail -n 1 "$F" | jq -r .err)"; [ "${#E}" -le 200 ] && [ "${#E}" -gt 20 ] && grep -q "^pager says no" <<<"$E"'
 O="$(CM_NOW=$((T0 + 100000)) "$A" overdue | grep "$ID3")"
 check "long past its deadline it prints NOT PAGED and never apply default" 'grep -q "^NOT PAGED: $ID3" <<<"$O" && ! grep -qi "apply default" <<<"$O" && grep -q "pager says no" <<<"$O"'
-check "it is NOT PAGED even before its deadline, and list says so" 'CM_NOW=$T0 "$A" overdue | grep -q "^NOT PAGED: $ID3" && CM_NOW=$T0 "$A" list | grep "^$ID3" | grep -q "NOT PAGED"'
+check "it is NOT PAGED even before its deadline, and list says so" 'CM_NOW=$T0 "$A" overdue | grep -q "^NOT PAGED: $ID3" && grep -q "NOT PAGED" <<<"$(CM_NOW=$T0 "$A" list | grep "^$ID3")"'
 OUT="$(CM_OWNER_PAGE_COMMAND='' CM_NOW=$T0 "$A" add "fourth ask" --default "skip" --deadline 10 2>&1)"; RC=$?
 ID4="$(jq -r 'select(.ev == "ask") | .id' "$F" | tail -n 1)"
-check "no pager configured: exit 1, recorded as unpaged, printed as NOT PAGED" '[ "$RC" = 1 ] && CM_NOW=$((T0 + 100000)) "$A" overdue | grep -q "^NOT PAGED: $ID4" && ! CM_NOW=$((T0 + 100000)) "$A" overdue | grep "$ID4" | grep -qi "apply default"'
+check "no pager configured: exit 1, recorded as unpaged, printed as NOT PAGED" '[ "$RC" = 1 ] && CM_NOW=$((T0 + 100000)) "$A" overdue | grep -q "^NOT PAGED: $ID4" && ! grep -qi "apply default" <<<"$(CM_NOW=$((T0 + 100000)) "$A" overdue | grep "$ID4")"'
 printf '%s\n' "$(jq -nc --arg id ask-crash '{ev:"ask", id:$id, at:1, due:2, question:"q", default:"d"}')" >> "$F"
 check "an ask with no paged line at all (a crash between the two writes) is NOT PAGED too" 'CM_NOW=$((T0 + 100000)) "$A" overdue | grep -q "^NOT PAGED: ask-crash"'
 
