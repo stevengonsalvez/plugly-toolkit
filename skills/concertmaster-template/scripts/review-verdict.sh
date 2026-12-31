@@ -15,8 +15,9 @@
 #    the full 40-character sha). A /codex:review line decides; a /review APPROVED line counts only beside the
 #    note the entry's unavailable= names, a comment starting "Codex review unavailable @<sha12>:" (codex out
 #    of quota: the single Opus review stands in; the word is DEGRADED). A note whose reason is "round 2 is one review"
-#    (a planned later round by a Sonnet or agy reviewer, not an outage) gives PLANNED instead: the same pass and the same
-#    block as DEGRADED, only the name of the reason differs, and a planned note beside an outage note stays DEGRADED. A machine line the entry does not name never counts, a
+#    (a planned later round by a Sonnet or agy reviewer, not an outage), alone or as ": detail" on the same line, gives PLANNED
+#    instead: the same pass and the same block as DEGRADED, only the name of the reason differs. EVERY fleet note for the head must
+#    give that reason (journaled or not, in any order), so an outage note beside a planned one stays DEGRADED. A machine line the entry does not name never counts, a
 #    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
 # A COMPARE READ (a delta of tests or docs only, after a review: read by the merging lane, never a review): the findings comment
 #    Review verdict @<head>: CLEAN
@@ -200,10 +201,12 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
      else ($ov.v | ascii_upcase) as $v
        | if $cmpok == false then "COMPARE-INVALID"
          elif ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
-  | [$uv[] | .body | select(test("^Codex review unavailable @" + $h + ":"))] as $notes
-  | ($notes | length > 0) as $noted
-  # a planned later round: every note for this head gives "round 2 is one review" as its reason (an outage note beside it keeps DEGRADED)
-  | ($noted and ($notes | all(test("^Codex review unavailable @" + $h + ": *round 2 is one review([^A-Za-z0-9_].*)?$")))) as $planned
+  | ([$uv[] | .body | select(test("^Codex review unavailable @" + $h + ":"))] | length > 0) as $noted
+  # a planned later round: EVERY fleet note for this head (journaled or not, in any order) gives exactly "round 2 is one review" as its
+  # reason, alone or as ": detail" on the same line. $noted above, not this, decides what passes: the word only names the reason, so an
+  # outage note the journal did not name can never be hidden behind a planned one
+  | ([$all[] | .body | select(test("^Codex review unavailable @" + $h + ":"))]) as $allnotes
+  | ($noted and ($allnotes | all(test("\\ACodex review unavailable @" + $h + ": *round 2 is one review(: [^\n]+)?(\r?\n)?\\z")))) as $planned
   | (if $cx != null then (if $cx.v == "APPROVED" then "APPROVED" else "CHANGES_REQUESTED" end)
      elif $cmpok == true then "DEGRADED"
      elif $rv == null then "NONE"
