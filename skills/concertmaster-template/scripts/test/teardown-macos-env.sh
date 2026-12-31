@@ -34,7 +34,7 @@ cat > "$ROOT/bin/ps" <<'S'
 case "$*" in
   *eww*) [ -n "$STUB_EWW" ] && printf '%s\n' "$STUB_EWW" ;;
   *-E*)  [ -n "$STUB_E" ] && printf '%s\n' "$STUB_E" ;;
-  *-ww*) printf '%s\n' "${STUB_PLAIN:-/usr/bin/sleep 5}" ;;
+  *-ww*) [ -n "${STUB_PLAIN_FAIL:-}" ] && exit 1; printf '%s\n' "${STUB_PLAIN-/usr/bin/sleep 5}" ;;
 esac
 exit 0
 S
@@ -46,6 +46,21 @@ check "macOS: the handle is read through ps -E" "$OUT" "$(printf '1\tinit\tterm_
 # an environment that does not start with the plain command is not trusted: no handle, so teardown refuses (fail safe)
 OUT="$(scan STUB_UNAME=Darwin STUB_E="other PLUGLY_TERMINAL_HANDLE=term_mac_1")"
 check "macOS: a ps -E line that does not start with the plain command gives no handle" "$OUT" "$(printf '1\tinit\t')"
+# round 1 (#207): the handle's name only in the ARGUMENTS of the process is not its environment
+H="PLUGLY_TERMINAL_HANDLE=term_x"
+OUT="$(scan STUB_UNAME=Darwin STUB_PLAIN="/usr/bin/sleep 5 $H" STUB_E="/usr/bin/sleep 5 $H PATH=/usr/bin")"
+check "macOS: the handle's name in the plain command only (an argument) gives no handle" "$OUT" "$(printf '1\tinit\t')"
+OUT="$(scan STUB_UNAME=Darwin STUB_PLAIN="" STUB_E="/usr/bin/sleep 5 $H")"
+check "macOS: an empty plain command gives no handle (the empty prefix must not match)" "$OUT" "$(printf '1\tinit\t')"
+OUT="$(scan STUB_UNAME=Darwin STUB_PLAIN_FAIL=1 STUB_E="/usr/bin/sleep 5 $H")"
+check "macOS: a plain ps that fails gives no handle" "$OUT" "$(printf '1\tinit\t')"
+OUT="$(scan STUB_UNAME=Darwin STUB_E="$(printf '/usr/bin/sleep 5 PATH=/usr/bin\nX=1 %s' "$H")")"
+check "macOS: a newline in the ps text gives no handle" "$OUT" "$(printf '1\tinit\t')"
+OUT="$(scan STUB_UNAME=Darwin STUB_E="/usr/bin/sleep 5 $H PATH=/usr/bin PLUGLY_TERMINAL_HANDLE=term_y")"
+check "macOS: two handle words give no handle (the teardown refuses)" "$OUT" "$(printf '1\tinit\t')"
+OUT="$(scan STUB_UNAME=Linux STUB_EWW="sleep 5 $H A=b PLUGLY_TERMINAL_HANDLE=term_y")"
+check "Linux ps eww: two handle words give no handle" "$OUT" "$(printf '1\tinit\t')"
+
 # Linux keeps ps eww
 OUT="$(scan STUB_UNAME=Linux STUB_EWW="sleep 5 PLUGLY_TERMINAL_HANDLE=term_lin_1")"
 check "Linux: the handle is still read through ps eww" "$OUT" "$(printf '1\tinit\tterm_lin_1')"
