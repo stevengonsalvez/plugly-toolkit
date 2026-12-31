@@ -61,3 +61,38 @@ def test_a_working_helper_replaces_the_file_and_leaves_no_temporary_file(tmp_pat
     assert result.returncode == 0, result.stderr
     assert "$AGENT_HOME" in (checkout / "skills" / "some-skill" / "SKILL.md").read_text()
     assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
+
+
+def test_a_missing_source_file_leaves_the_tracked_file_as_it_was(tmp_path: Path) -> None:
+    """perl only warns about a missing input and exits 0, so the command must check the source itself."""
+    checkout, home = make(tmp_path, with_helper=True)
+    (home / ".claude" / "skills" / "some-skill" / "SKILL.md").unlink()
+
+    result = run_in(checkout, home)
+
+    assert result.returncode != 0
+    assert (checkout / "skills" / "some-skill" / "SKILL.md").read_text() == "tracked content\n"
+    assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
+
+
+def test_an_empty_result_is_refused(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=True)
+    (home / ".claude" / "skills" / "some-skill" / "SKILL.md").write_text("")
+
+    result = run_in(checkout, home)
+
+    assert result.returncode != 0
+    assert (checkout / "skills" / "some-skill" / "SKILL.md").read_text() == "tracked content\n"
+    assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
+
+
+def test_a_stale_file_named_like_the_old_shared_temporary_is_left_alone(tmp_path: Path) -> None:
+    """Runs no longer share one fixed temporary name, and only the run's own temporary file is removed."""
+    checkout, home = make(tmp_path, with_helper=False)
+    other = checkout / "skills" / "some-skill" / "SKILL.md.tmp"
+    other.write_text("another run's file\n")
+
+    result = run_in(checkout, home)
+
+    assert result.returncode != 0
+    assert other.read_text() == "another run's file\n"

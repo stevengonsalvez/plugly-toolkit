@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+
+import pytest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -119,6 +121,7 @@ def test_several_runs_at_once_end_with_one_registry_and_lose_nothing(tmp_path: P
     assert not (tmp_path / ".claude" / "tailscale-services.json").exists()
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX modes and a non-root user")
 def test_a_target_folder_that_is_not_writable_fails_quickly_and_keeps_the_old_registry(tmp_path: Path) -> None:
     (tmp_path / ".claude").mkdir()
     legacy = tmp_path / ".claude" / "tailscale-services.json"
@@ -152,3 +155,20 @@ def test_a_relative_config_dir_is_not_read_against_the_current_folder(tmp_path: 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "rel" / "tailscale-services.json").exists()
     assert not (tmp_path / "home" / ".config" / "expose" / "tailscale-services.json").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX modes and a non-root user")
+def test_after_a_failed_copy_no_later_registry_is_published(tmp_path: Path) -> None:
+    """The first old registry cannot be read: the call fails, and the second one must not take its place."""
+    for harness, who in ((".claude", "claude"), (".codex", "codex")):
+        (tmp_path / harness).mkdir()
+        (tmp_path / harness / "tailscale-services.json").write_text(f'{{"from": "{who}"}}')
+    (tmp_path / ".claude" / "tailscale-services.json").chmod(0)
+
+    result = run_services_file(tmp_path)
+
+    assert result.returncode == 1
+    assert "could not move" in result.stderr
+    assert not (tmp_path / ".config" / "expose" / "tailscale-services.json").exists()
+    assert (tmp_path / ".codex" / "tailscale-services.json").read_text() == '{"from": "codex"}'
+    assert [p.name for p in (tmp_path / ".config" / "expose").iterdir()] == []
