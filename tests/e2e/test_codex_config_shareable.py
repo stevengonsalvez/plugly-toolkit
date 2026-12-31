@@ -700,6 +700,14 @@ def test_a_list_may_hold_32_items_and_not_33(tmp_path):
     assert listed(too_long, "values") == {"tui.status_line"}
 
 
+def test_a_table_whose_keys_are_items_of_the_set_is_not_a_list(tmp_path):
+    # iterating a table gives its keys, which could be items of the set
+    for section, key, item in [("tui", "status_line", "model-with-reasoning"), (None, "project_doc_fallback_filenames", "CLAUDE.md")]:
+        r = run(tmp_path, one_key(section, key, f'{{ "{item}" = 1 }}'))
+        assert r.stdout == SENTINEL + "\n", key
+        assert listed(r, "values") == {full_name(section, key)}, key
+
+
 def test_a_number_may_be_2_to_the_31_and_not_more(tmp_path):
     assert listed(run(tmp_path, cfg("project_doc_max_bytes = 2147483648")), "values") == set()
     assert listed(run(tmp_path, cfg("project_doc_max_bytes = 2147483649")), "values") == {"project_doc_max_bytes"}
@@ -724,9 +732,11 @@ TOKEN_FLAGS = [
     "a" * 24,
     "a" * 64,
 ]
+# A tail under 24 characters is caught by the prefix rule alone (the 24-character rule cannot see it), so deleting a prefix turns one of these red.
+SHORT_TOKEN_FLAGS = [prefix + "_a1b2c3d4e5f6" for prefix in ("ghp", "gho", "ghu", "ghs", "ghr", "github_pat", "glpat")]
 
 
-@pytest.mark.parametrize("name", CREDENTIAL_FLAGS + TOKEN_FLAGS, ids=lambda n: n if len(n) < 20 else n[:14] + "..")
+@pytest.mark.parametrize("name", CREDENTIAL_FLAGS + TOKEN_FLAGS + SHORT_TOKEN_FLAGS, ids=lambda n: n if len(n) < 20 else n[:14] + "..")
 def test_a_feature_name_that_names_a_credential_or_looks_like_a_token_is_dropped(tmp_path, name):
     r = run(tmp_path, cfg("[features]", f"{name} = true", "js_repl = false"))
     assert r.returncode == 0, r.stderr
