@@ -20,9 +20,11 @@ def documented_command() -> str:
     return "\n".join(lines).strip()
 
 
-def run_in(checkout: Path, home: Path) -> subprocess.CompletedProcess[str]:
+def run_in(checkout: Path, home: Path, path_prefix: Path | None = None) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}}
     env["HOME"] = str(home)
+    if path_prefix:
+        env["PATH"] = f"{path_prefix}:{env['PATH']}"
     return subprocess.run(["bash", "-c", documented_command()], cwd=checkout, env=env, capture_output=True, text=True)
 
 
@@ -108,5 +110,23 @@ def test_a_replaced_file_keeps_its_mode(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert "$AGENT_HOME" in tracked.read_text()
+    assert tracked.stat().st_mode & 0o777 == 0o755
+    assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
+
+
+def test_a_failing_last_step_leaves_the_tracked_file_with_its_old_content(tmp_path: Path) -> None:
+    """The result is renamed over the tracked file in one step: a failure there must not have emptied or half written it."""
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    tracked.chmod(0o755)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "mv").write_text("#!/bin/sh\nexit 1\n")
+    (fake / "mv").chmod(0o755)
+
+    result = run_in(checkout, home, fake)
+
+    assert result.returncode != 0
+    assert tracked.read_text() == "tracked content\n"
     assert tracked.stat().st_mode & 0o777 == 0o755
     assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
