@@ -56,6 +56,9 @@ check "another org has its own count for the same repo and number" 'O="$(CM_ORG=
 check "below the cap the bare count prints no cap line" '! "$R" acme-app 8 | grep -q "cap reached"'
 check "no github.org: refused (exit 2), nothing keyed on an empty org" 'N="$(lines)"; CM_ORG= CM_CONFIG=/nonexistent "$R" acme-app 9 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
 
+# A project that holds its own config.yaml next to scripts/ (with github.org set) must not change this case: the copy below has one.
+check "no github.org, CM_CONFIG=none, a config.yaml next to the scripts that sets github.org: still refused (exit 2) (issue 363)" 'ISO="$ROOT/iso"; mkdir -p "$ISO/scripts"; cp "$SCRIPTS/lib.sh" "$SCRIPTS/review-round.sh" "$ISO/scripts/"; printf "github:\n  org: ProjectOrg\n" > "$ISO/config.yaml"; N="$(lines)"; CM_ORG= CM_CONFIG=none "$ISO/scripts/review-round.sh" acme-app 9 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
+
 echo "--- the cap is at most 3"
 check "CM_REVIEW_MAX_ROUNDS=4 is refused (exit 2)" 'CM_REVIEW_MAX_ROUNDS=4 "$R" acme-app 20 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ]'
 { cat "$HERE/fixtures/config.test.yaml"; printf 'review:\n  max_rounds: 5\n'; } > "$ROOT/cap5.yaml"
