@@ -418,12 +418,14 @@ cm_rail_match() {
   shopt -q nocasematch && nc=1
   shopt -u nocasematch
   for g in "$2" "${2#\*\*/}"; do   # a glob that starts with **/ also covers a file at the top of the repo (the second form is the glob without it)
+    [ -n "$g" ] || continue
     # shellcheck disable=SC2254
     case "$1" in $g) r=0; break ;; esac
   done
   if [ "$r" = 1 ]; then
     shopt -s nocasematch
     for g in "$2" "${2#\*\*/}"; do
+      [ -n "$g" ] || continue
       # shellcheck disable=SC2254
       case "$1" in $g) r=0; break ;; esac
     done
