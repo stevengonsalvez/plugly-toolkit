@@ -208,12 +208,21 @@ printf '%s\n' "$NAMES" | while IFS= read -r nm; do [ -n "$nm" ] && canon_host "$
 : > "$TMP/unreadhosts.txt"
 while IFS= read -r ln; do
   tok="${ln#UNREAD }"; tok="${tok%%:*}"; [ -n "$tok" ] || continue
+  # the reasons lane-wake-check.sh prints for a LEDGER ROW are the closed list below; any other reason is a host line and holds, so a
+  # reason this script does not know is never taken as a row. A worker whose id is a host name is therefore not that host.
+  why="${ln#UNREAD "$tok":}"; why="${why# }"
+  case "$why" in
+    "standing not boolean"|"host not a string"|"empty host"|"host not a plain name"|"lane not a string"|"empty lane"|"terminal not a string"|"empty terminal"|"no path"|"terminal "*" claimed by two rows") continue ;;
+  esac
   c="$(canon_host "$tok")"; if grep -qxF -- "$c" "$TMP/knownhosts.txt"; then printf '%s\n' "$c" >> "$TMP/unreadhosts.txt"; fi
 done < "$TMP/wake.unread"
-# a live ledger row with no usable path, worktree or worktreePath: no folder can be matched against it, so nothing is adopted this run
+# a live ledger row with no usable path, worktree or worktreePath: no folder can be matched against it, so nothing is adopted this run.
+# Trailing slashes are stripped before the empty test, as lane-wake-check.sh and the path join do ("/" and "///" are no path). The same
+# definition is used again inside the locked adoption write.
 # shellcheck disable=SC2016  # jq program
-NOPATH_ROWS="$(jq -n -r -L "$HERE" --slurpfile l "$LEDGER" "$CM_JQ_STATE_DEFS"' [ ($l[0].workers // {})[] | select((type == "object" | not) or ((.state | cm_state_dead) | not))
-    | select((if type == "object" then (.path // .worktree // .worktreePath // "") else "" end | if type == "string" then . else "" end | length) == 0) ] | length' 2>/dev/null)" \
+NOPATH_DEF='def nopath_rows: [ (.workers // {})[] | select((type == "object" | not) or ((.state | cm_state_dead) | not))
+    | select((if type == "object" then (.path // .worktree // .worktreePath // "") else "" end | if type == "string" then . else "" end | sub("/+$"; "") | length) == 0) ] | length;'
+NOPATH_ROWS="$(jq -n -r -L "$HERE" --slurpfile l "$LEDGER" "$CM_JQ_STATE_DEFS $NOPATH_DEF"' $l[0] | nopath_rows' 2>/dev/null)" \
   || { echo "auto-reap: CHECK INCOMPLETE: the ledger rows could not be checked for a path; nothing acted on"; exit 3; }
 
 jq -R -s -c '[ split("\n")[] | capture("^IDLE (?<n>[^ ]+) (?<h>[^ ]+) (?<why>[^ ]+) (?<o>nudge|reap|adopt|keep|ask) (?<r>.*)$")? ]' "$TMP/sweep.txt" > "$TMP/idle.json"
@@ -444,8 +453,8 @@ lane() { # <json>
       blk no-ledger-row "the ledger already has a row named $newid (another path); it is never overwritten, adopt this lane by hand"; return
     fi
     if [ "$APPLY" = 1 ]; then
-      # the check is made again inside the locked write: no row with this id, and none for the folder under either path
-      cm_ledger_write 'if (.workers | has($id)) or ([ .workers[] | select(type == "object") | (.path // .worktree // .worktreePath // "") | sub("/+$"; "") ] | any(. == ($p | sub("/+$"; "")) or . == ($rp | sub("/+$"; "")))) then error("worker id or folder taken") else .workers[$id] = {host: $h, path: $p, standing: false, adopted: true, state: "done", agent: null, beadsEpic: null, lane: null, adoptedAt: $t, updatedAt: $t} end' \
+      # the checks are made again inside the locked write: no live row without a path, no row with this id, none for the folder under either path
+      cm_ledger_write "$CM_JQ_STATE_DEFS $NOPATH_DEF"'if nopath_rows > 0 then error("a live row has no path") elif (.workers | has($id)) or ([ .workers[] | select(type == "object") | (.path // .worktree // .worktreePath // "") | sub("/+$"; "") ] | any(. == ($p | sub("/+$"; "")) or . == ($rp | sub("/+$"; "")))) then error("worker id or folder taken") else .workers[$id] = {host: $h, path: $p, standing: false, adopted: true, state: "done", agent: null, beadsEpic: null, lane: null, adoptedAt: $t, updatedAt: $t} end' \
         --arg id "$newid" --arg h "$host" --arg p "$path" --arg rp "$rpath" --arg t "$(iso "$(now)")" >/dev/null 2>&1 \
         || { blk no-ledger-row "the ledger write that adopts this lane failed (nothing was overwritten)"; return; }
       wid="$newid"; row "ADOPTED $name $host as $wid, standing false"
@@ -544,6 +553,8 @@ lead() { # <host> <json>
   local host="$1" j="$2" id path epic out rc lines
   id="$(jq -r .id <<<"$j")"; path="$(jq -r .path <<<"$j")"; epic="$(jq -r .epic <<<"$j")"
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
+  # the same hold as a lane: an unread host is unknown, so no retire check runs there and no LEAD-DONE is said
+  if grep -qxF -- "$host" "$TMP/unreadhosts.txt" 2>/dev/null; then row "BLOCKED $id $host other: the wake check could not read this host (UNREAD line); nothing is closed or removed there this run"; return 0; fi
   # a lead with a second copy of its session is left out (the duplicate report names it): never LEAD-DONE for it
   awk -F '\t' -v h="$host" -v p="${path%/}" -v n="${path##*/}" -v i="$id" '$1 == h && ($2 == p || $3 == n || $3 == i) { found = 1 } END { exit found ? 0 : 1 }' "$TMP/duplanes.tsv" && return 0
   out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
@@ -625,7 +636,7 @@ fi
 # ---- --verdicts: one line per lane for /cm-status --------------------------------------------------------------------
 LAST='{}'; [ ! -r "$CM_HOME/auto-reap-last.json" ] || LAST="$(jq -c '.lanes // {}' "$CM_HOME/auto-reap-last.json" 2>/dev/null || echo '{}')"
 # shellcheck disable=SC2016  # jq program
-jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson last "$LAST" --slurpfile idle "$TMP/idle.json" --rawfile sw "$TMP/sweep.txt" "$CANON"'
+jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson last "$LAST" --slurpfile idle "$TMP/idle.json" --rawfile sw "$TMP/sweep.txt" --rawfile uh "$TMP/unreadhosts.txt" "$CANON"'
   def dur: if . == null then "?" else (. | floor) as $m | if $m >= 1440 then "\($m / 1440 | floor)d\(($m % 1440) / 60 | floor)h" elif $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end end;
   ([ $sw | split("\n")[] | capture("^IDLE (?<n>[^ ]+) (?<h>[^ ]+) (?<why>[^ ]+) (?<o>[a-z]+) (?<r>.*)$")? ]) as $rows
   | .items[]? | select(.class | IN("main-checkout", "other-project", "host-offline") | not)
@@ -636,6 +647,7 @@ jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" --argjson last "$LAST" --s
      elif $r.o == "keep" then "keep: \($r.r)"
      elif $r.o == "ask" then "keep: needs the owner"
      elif $r.o == "nudge" then "keep: nudge it first"
+     elif (($uh | split("\n")) | index($h)) != null then "keep: the wake check could not read this host"
      elif $lb != null then "keep: \($lb)"
      elif ($i.pr.state // "") != "MERGED" then "keep: no merged PR (only a merged lane is removed)"
      else "reap now" end) as $v

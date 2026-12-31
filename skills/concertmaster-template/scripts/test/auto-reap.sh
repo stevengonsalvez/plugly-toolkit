@@ -85,7 +85,11 @@ esac
 E
 # ssh stub: runs the remote command on this machine (the host names are fictional)
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FAKE/ssh.log"\nshift 5\nbash -c "$*"\n' > "$ROOT/bin/ssh"
-chmod +x "$ROOT/bin/"*
+# git stub (in its own folder, put on PATH for the one run that needs it): while RACE_ROW is set, the first "rev-parse --show-toplevel" (the lane's own check, made after the sweep) adds one row to the
+# ledger RACE_L, as a second writer would; every call is then passed on to the real git
+REALGIT="$(command -v git)"; mkdir -p "$ROOT/racebin"
+printf '#!/usr/bin/env bash\nif [ -n "${RACE_ROW:-}" ] && [ "$1" = rev-parse ] && [ "${2:-}" = --show-toplevel ] && [ ! -e "$RACE_MARK" ]; then\n  : > "$RACE_MARK"; jq -c --argjson r "$RACE_ROW" ".workers[\\$r.id] = \\$r.v" "$RACE_L" > "$RACE_MARK.l" && mv "$RACE_MARK.l" "$RACE_L"\nfi\nexec %s "$@"\n' "$REALGIT" > "$ROOT/racebin/git"
+chmod +x "$ROOT/racebin/git" "$ROOT/bin/"*
 export PATH="$ROOT/bin:$PATH" CM_TEARDOWN="$ROOT/bin/teardown" 
 REPO="$ROOT/repo"; git init -q -b main "$REPO"; git -C "$REPO" commit -q --allow-empty -m base
 
@@ -189,6 +193,44 @@ reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)";
 run --apply; : > "$CM_HOME/last-wake.txt"
 has "dropped wake lines are named on stderr" "$(cat "$ROOT/err")" "UNREAD w-odd: standing not boolean"
 check "dropped wake lines are not on stdout" "$(printf '%s\n' "$OUT" | grep -c 'UNREAD w-odd')" "0"
+# gap 1: the no-path check is made again inside the locked write: a row that appears after the first check still stops the adoption
+reset; classify "$(item foo done-merged MERGED)"; comments "$(cmt foo 'cm:done x')"; ledger
+PATH="$ROOT/racebin:$PATH" RACE_ROW='{"id":"late","v":{"host":"local","standing":true,"state":"running"}}' RACE_L="$L" RACE_MARK="$ROOT/raced-1" run --apply
+has "row without a path added after the first check: BLOCKED, not adopted" "$(rowof BLOCKED foo)" "no-ledger-row"
+check "row without a path added after the first check: only that row is in the ledger, no teardown" "$(jq -r '.workers | keys | join(",")' "$L")$(tdcalls foo)" "late0"
+# gap 2: a path of only slashes is no path, as in lane-wake-check.sh
+for pp in / ///; do
+  reset; classify "$(item foo done-merged MERGED)"; comments "$(cmt foo 'cm:done x')"
+  ledger "$(jq -cn --arg p "$pp" '{key: "slash", value: {host: "local", standing: true, state: "running", path: $p}}')"
+  run --apply
+  has "row with path $pp: BLOCKED, never adopted" "$(rowof BLOCKED foo)" "no-ledger-row"
+  check "row with path $pp: nothing adopted, nothing torn down" "$(jq -r '.workers | keys | join(",")' "$L")$(tdcalls foo)" "slash0"
+done
+# gap 3: a lead on an unread host is held too: no retire check, no LEAD-DONE, one BLOCKED row
+for src in saved flag; do
+  reset; classify; ledger "$(worker w-lead-r lead-r '{"standing":true,"beadsEpic":"x-9","host":"box-b"}')"
+  td_set lead-r retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+  printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+  if [ "$src" = saved ]; then cp "$ROOT/wake-host.txt" "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"; else run --apply --wake "$ROOT/wake-host.txt"; fi
+  check "lead on an unread host ($src): no LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE')" "0"
+  has "lead on an unread host ($src): BLOCKED row" "$(rowof BLOCKED w-lead-r)" "wake check"
+  check "lead on an unread host ($src): no retire check was run" "$(tdcalls lead-r)" "0"
+done
+# gap 4: only the reasons lane-wake-check.sh prints for a ledger row mean a row; a worker whose id is a host name does not hold the host,
+# and a reason this script does not know is a host line and holds
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"
+printf 'UNREAD local: standing not boolean\n' > "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"
+has "a row whose id is a host name (known row reason): the host's lane is still REAPED" "$(rowof REAPED w-ok)" "removed"
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"
+printf 'UNREAD local: a reason nobody knows\n' > "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"
+has "an unknown reason is a host line: the host's lane is BLOCKED" "$(rowof BLOCKED w-ok)" "wake check"
+check "an unknown reason: nothing torn down" "$(tdcalls w-ok)" "0"
+# the status view (--verdicts) does not call a lane of an unread host "reap now"
+reset; classify "$(item w-far done-merged MERGED box-b)"; ledger "$(worker w-far w-far '{"host":"box-b"}')"
+printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+V="$(bash "$AR" --verdicts --classify "$C" --discover "$D" --ledger "$L" --wake "$ROOT/wake-host.txt" 2>/dev/null)"
+has "--verdicts: a lane of an unread host is keep, not reap now" "$V" "keep: the wake check could not read this host"
 # a grep failure (not "no line left") is CHECK INCOMPLETE, exit 3: a directory as the wake file is readable-by-test but cannot be grepped
 reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"; mkdir -p "$ROOT/wakedir"
 run --apply --wake "$ROOT/wakedir"
