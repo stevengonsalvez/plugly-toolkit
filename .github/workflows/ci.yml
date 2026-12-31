@@ -34,6 +34,11 @@ jobs:
           pip install -r tests/requirements-test.txt
           npm ci
 
+      # npm test runs the agytoggle suite (node --test, Google calls stubbed)
+      # and then jest, so a break in either one fails this job.
+      - name: Run the JavaScript test suites
+        run: npm test
+
       # The vendored copies under the pack are what consumers actually install,
       # so they get checked too, not just the sources in skills/.
       - name: Check every skill conforms
