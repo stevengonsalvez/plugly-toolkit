@@ -122,6 +122,10 @@ OUT="$(research_salvage --apply "$P" 2>&1)"; RC=$?
 check "dashed mixed-case token: blocked" "$RC:$(printf '%s' "$OUT" | grep -c 'BLOCKED secret-shaped: .agents/research/probe.md')" "3:1"
 check "dashed mixed-case token: value not printed" "$(printf '%s' "$OUT" | grep -c 'Q7xK2mP9')" "0"
 printf '# Probe\n\nsee a-very-long-kebab-case-slug-that-names-a-research-note-about-secret-handling-in-teardown\n\n------------------------------------------------------------\n' > "$P/.agents/research/probe.md"
+# under umask 0400 the staged copy must stay readable, or a clean note is refused as if it held a secret (#403)
+U="$ROOT/umaskl"; mklane "$U"; printf '# Clean\n\nfine\n' > "$U/.agents/research/clean.md"
+OUT="$( umask 0400; research_salvage "$U" 2>&1 )"; RC=$?
+check "umask 0400: a clean note is staged and scanned, not refused as a secret" "$RC:$(printf '%s' "$OUT" | grep -c 'BLOCKED\|cannot stage')" "0:0"
 check "kebab slug and ruler: not blocked" "$(research_salvage "$P" >/dev/null 2>&1; echo $?)" "0"
 
 # a symlinked research dir is not followed; a newline in a file name cannot break the INDEX row

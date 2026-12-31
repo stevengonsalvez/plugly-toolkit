@@ -272,7 +272,7 @@ _rs_main() {
   for f in "$wt"/.agents/research/*.md "$wt"/.agents/plans/*-spec.md; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     rel="${f#"$wt"/}"; nstage=$((nstage + 1))
-    mkdir -p -- "$stage/$(dirname -- "$rel")" 2>/dev/null && cp -- "$f" "$stage/$rel" 2>/dev/null || { _rs_fail "cannot stage note number $nstage (a file name is not printed before it is scanned)"; return 1; }
+    (umask 077; mkdir -p -- "$stage/$(dirname -- "$rel")" && cp -- "$f" "$stage/$rel") 2>/dev/null || { _rs_fail "cannot stage note number $nstage (a file name is not printed before it is scanned)"; return 1; }
     files+=("$stage/$rel")
   done
   if [ ${#files[@]} -eq 0 ]; then
