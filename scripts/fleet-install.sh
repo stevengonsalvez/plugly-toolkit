@@ -284,10 +284,11 @@ git -C "$ROOT" ls-tree -r --name-only "$REF" -- packages/toolkit-agents/.apm/age
 
 # The Codex agents the toolkit generates (packages/toolkit-agents-codex/agents/<name>.toml at this ref); none at an older ref.
 mkdir -p "$work/codex-gen" || die "cannot create $work/codex-gen"
+git -C "$ROOT" ls-tree -r --name-only "$REF" -- packages/toolkit-agents-codex/agents >"$work/codex-gen.list" 2>/dev/null || die "cannot list the generated Codex agents at $REF"
 while IFS= read -r p; do
-  [ -n "$p" ] || continue
+  [[ "$p" = *.toml ]] || continue
   git -C "$ROOT" show "$REF:$p" >"$work/codex-gen/$(basename "$p")" 2>/dev/null || die "cannot read $p at $REF"
-done < <(git -C "$ROOT" ls-tree -r --name-only "$REF" -- packages/toolkit-agents-codex/agents 2>/dev/null | grep '\.toml$' || true)
+done <"$work/codex-gen.list"
 
 # What the root manifest installs through apm, lower-cased, refs stripped: owner/repo[/path] per line.
 yq -o=json '.dependencies.apm // []' "$work/apm.yml" >"$work/deps.json" && jq -e 'type=="array"' "$work/deps.json" >/dev/null \
@@ -1239,20 +1240,21 @@ if [ "${#gen_names[@]}" -gt 0 ] || [ "${#old_names[@]}" -gt 0 ] || [ -d "$codex_
     # A filesystem that ignores case (the macOS default) lists a person's Fast-Worker.toml under that name, yet looking up
     # fast-worker.toml finds it. Names only: an entry e is the same entry as the generated name f when e is not f, e in lower case
     # is f, the listing holds no exact f, and the lookup of f succeeds. Where case is kept that lookup fails and e stays.
-    listing=(); skip_names=()
+    # The same for the names an earlier install wrote (old_names); force_names: a generated name whose entry is moved away under another spelling.
+    listing=(); skip_names=(); force_names=()
     if [ -d "$codex_agents" ]; then
       for e in "$codex_agents"/*.toml; do { [ -e "$e" ] || [ -L "$e" ]; } && listing+=("$(basename "$e")"); done
-      for f in ${gen_names[@]+"${gen_names[@]}"}; do
+      for f in ${gen_names[@]+"${gen_names[@]}"} ${old_names[@]+"${old_names[@]}"}; do
         in_list "$f" ${listing[@]+"${listing[@]}"} && continue
         codex_exists "$codex_agents/$f" || continue
         matched=0
         for real in ${listing[@]+"${listing[@]}"}; do
           [ "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" = "$f" ] || continue
-          matched=1
+          matched=1; force_names+=("$f")
           in_list "$real" ${move_names[@]+"${move_names[@]}"} || { move_names+=("$real"); move_why+=("$([ "$(codex_state "$codex_agents/$real")" = edited ] && echo edited || echo 'not written by the toolkit')"); }
         done
         # The lookup finds the name but no listed entry is it (a filesystem may fold names in ways not known here): fail safe.
-        if [ "$matched" = 0 ]; then
+        if [ "$matched" = 0 ] && in_list "$f" ${gen_names[@]+"${gen_names[@]}"} && ! in_list "$f" ${skip_names[@]+"${skip_names[@]}"}; then
           skip_names+=("$f")
           echo "fleet-install: warning: Codex agent $f was not written: $codex_agents/$f exists but no listed file matches it, so it may be yours" >&2
         fi
@@ -1260,7 +1262,7 @@ if [ "${#gen_names[@]}" -gt 0 ] || [ "${#old_names[@]}" -gt 0 ] || [ -d "$codex_
     fi
     for f in ${gen_names[@]+"${gen_names[@]}"}; do
       in_list "$f" ${skip_names[@]+"${skip_names[@]}"} && continue
-      if in_list "$f" ${move_names[@]+"${move_names[@]}"} || { [ ! -e "$codex_agents/$f" ] && [ ! -L "$codex_agents/$f" ]; } || ! cmp -s "$work/codex-gen/$f" "$codex_agents/$f"; then write_names+=("$f"); fi
+      if in_list "$f" ${move_names[@]+"${move_names[@]}"} ${force_names[@]+"${force_names[@]}"} || ! codex_exists "$codex_agents/$f" || ! cmp -s "$work/codex-gen/$f" "$codex_agents/$f"; then write_names+=("$f"); fi
     done
     if [ "${#move_names[@]}" -gt 0 ]; then
       if [ "$DRY" = 1 ]; then

@@ -1284,6 +1284,39 @@ case_setup() {
   cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
 }
 
+@test "codex: where case is ignored, an unedited generated file under another spelling is replaced, not only moved away" {
+  case_setup; ignore_case
+  cp "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/Fast-Worker.toml"
+  # cmp on such a filesystem finds the file under the generated name too
+  printf '%s\n' '#!/usr/bin/env bash' 'a=("$@"); l="${a[$#-1]}"; [ -e "$l" ] || for x in "$(dirname "$l")"/*; do [ "$(basename "$x" | tr "[:upper:]" "[:lower:]")" = "$(basename "$l")" ] && a[$#-1]="$x"; done' "exec $(command -v cmp) \"\${a[@]}\"" >"$BATS_TEST_TMPDIR/cmp"
+  chmod +x "$BATS_TEST_TMPDIR/cmp"
+  PATH="$BATS_TEST_TMPDIR:$PATH" run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ ! -e "$d/Fast-Worker.toml" ]
+  cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
+}
+
+@test "codex: where case is ignored, Code-Reviewer.toml of an earlier install is moved aside too" {
+  case_setup; ignore_case
+  echo "old copy" >"$d/Code-Reviewer.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ "${#bk[@]}" -eq 1 ] && [ "$(cat "${bk[0]}/Code-Reviewer.toml")" = "old copy" ]
+  [ ! -e "$d/Code-Reviewer.toml" ] && [ ! -e "$d/code-reviewer.toml" ]
+}
+
+@test "codex: when git cannot list the generated agents the run stops and moves nothing" {
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  d="$(codex_agents_dir)"; before="$(ls "$d")"; mkdir -p "$BATS_TEST_TMPDIR/g"
+  printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *ls-tree*toolkit-agents-codex*) exit 128 ;; esac' "exec $(command -v git) \"\$@\"" >"$BATS_TEST_TMPDIR/g/git"
+  chmod +x "$BATS_TEST_TMPDIR/g/git"
+  PATH="$BATS_TEST_TMPDIR/g:$PATH" run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ] && [[ "$output" == *"cannot list the generated Codex agents"* ]]
+  [ "$(ls "$d")" = "$before" ]
+}
+
 @test "codex: a link of another name to a foreign fast-worker.toml stays where it is" {
   case_setup; ignore_case
   echo "foreign" >"$d/fast-worker.toml"
