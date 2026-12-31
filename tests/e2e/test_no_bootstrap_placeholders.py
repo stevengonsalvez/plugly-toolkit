@@ -12,7 +12,6 @@ matching nothing.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -191,7 +190,7 @@ def test_module_imports_where_the_os_has_no_geteuid() -> None:
     """The root-user gate must not break collection on a platform without os.geteuid (Windows)."""
     code = (
         "import importlib.util, os, sys\n"
-        "del os.geteuid\n"
+        "if hasattr(os, 'geteuid'): del os.geteuid\n"
         f"spec = importlib.util.spec_from_file_location('m', {__file__!r})\n"
         "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
     )

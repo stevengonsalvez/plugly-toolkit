@@ -1,19 +1,63 @@
-"""sync-learnings: the neutralize command must not depend on the directory it runs from."""
+"""sync-learnings: the neutralize command runs from the checkout and never empties the tracked file."""
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TEXT = (REPO_ROOT / "skills" / "sync-learnings" / "SKILL.md").read_text(encoding="utf-8")
+SKILL = REPO_ROOT / "skills" / "sync-learnings"
+TEXT = (SKILL / "SKILL.md").read_text(encoding="utf-8")
 
 
-def test_neutralize_command_names_the_installed_helper_by_absolute_path() -> None:
-    """Run from the skill directory, `> skills/x/SKILL.md` lands inside the skill: the redirect target is relative to the checkout."""
-    commands = [l for l in TEXT.splitlines() if "neutralize-home-paths.sh" in l and re.match(r"\s*bash\b", l)]
-    assert commands, "no neutralize-home-paths.sh command found in SKILL.md"
-    for line in commands:
-        assert re.search(r'bash\s+"?\$\{?AGENT_HOME', line), f"relative helper path: {line.strip()[:90]}"
-    assert "Run from this skill's directory" not in TEXT
-    assert (REPO_ROOT / "skills" / "sync-learnings" / "scripts" / "neutralize-home-paths.sh").is_file()
+def documented_command() -> str:
+    block = TEXT[TEXT.index("### Neutralize paths") :]
+    block = block[block.index("```bash") + 7 : block.index("```", block.index("```bash") + 7)]
+    lines = [l for l in block.splitlines() if not l.lstrip().startswith("#")]
+    return "\n".join(lines).strip()
+
+
+def run_in(checkout: Path, home: Path) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}}
+    env["HOME"] = str(home)
+    return subprocess.run(["bash", "-c", documented_command()], cwd=checkout, env=env, capture_output=True, text=True)
+
+
+def make(tmp_path: Path, with_helper: bool) -> tuple[Path, Path]:
+    checkout, home = tmp_path / "checkout", tmp_path / "home"
+    (checkout / "skills" / "some-skill").mkdir(parents=True)
+    (checkout / "skills" / "some-skill" / "SKILL.md").write_text("tracked content\n")
+    (home / ".claude" / "skills" / "some-skill").mkdir(parents=True)
+    (home / ".claude" / "skills" / "some-skill" / "SKILL.md").write_text("see ~/.claude/x\n")
+    if with_helper:
+        shutil.copytree(SKILL / "scripts", checkout / "skills" / "sync-learnings" / "scripts")
+    return checkout, home
+
+
+def test_the_command_does_not_name_a_harness_home_for_the_helper() -> None:
+    """Codex, Copilot, Gemini and Kimi keep skills in ~/.agents/skills: the helper comes from the checkout."""
+    assert "neutralize-home-paths.sh" in documented_command()
+    assert not re.search(r"AGENT_HOME[^\n]*neutralize-home-paths", documented_command())
+
+
+def test_a_missing_helper_leaves_the_tracked_file_as_it_was(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=False)
+
+    result = run_in(checkout, home)
+
+    assert result.returncode != 0
+    assert (checkout / "skills" / "some-skill" / "SKILL.md").read_text() == "tracked content\n"
+    assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
+
+
+def test_a_working_helper_replaces_the_file_and_leaves_no_temporary_file(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=True)
+
+    result = run_in(checkout, home)
+
+    assert result.returncode == 0, result.stderr
+    assert "$AGENT_HOME" in (checkout / "skills" / "some-skill" / "SKILL.md").read_text()
+    assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
