@@ -62,14 +62,16 @@ def quiet(stage):
             return True
         if w in LONG_ARG:
             k += 1; continue
-        if re.fullmatch(r"-[A-Za-z0-9]+", w):
-            for n, c in enumerate(w[1:], 1):   # a flag that takes an argument (-e -f -m -A -B -C -d -D) ends the cluster: the rest is its argument, or the next word is
+        if w.startswith('-') and not w.startswith('--'):
+            for n, c in enumerate(w[1:], 1):   # short flags are read left to right up to the first one that takes an argument (-e -f -m -A -B -C -d -D): the rest of the token is that argument, or the next word is
                 if c == 'q':
                     return True
                 if c in 'efmABCdD':
                     if n == len(w) - 1:
                         k += 1
                     break
+                if not c.isalnum():
+                    break   # not a flag: grep rejects the token
     return False
 is_head = re.compile(r"^\s*head\b")
 lead = re.compile(r"^\s*(?:(?:!|if|elif|while|until|then|do|\{|\()\s*)*")
@@ -160,10 +162,23 @@ printf x | grep A || grep -q B
 # printf x | grep A | grep -q B
 echo x | grep A; grep -q B
 printf x | grep x | grep --color -q x
+printf '%s\n' "$X" | grep A | grep -qe^B
+printf x | grep A | grep -qE B
+printf x | grep A | grep -qm1 B
+printf x | grep A | grep -qA1 B
+printf x | grep A | grep -Eq B
+printf x | grep A | grep -q5 B
+printf x | grep A | grep --quiet=1 B
+printf x | grep A | grep -e^q B
+printf x | grep A | grep -me^q B
+printf x | grep A | grep -ve^q B
+printf x | grep A | grep -Eqe^B
+printf x | grep A | grep -eqx B
+printf x | grep A | grep -E^q
 FIX
 OUT="$(scan "$BAD")"
 hits="$(grep -v '^FILES=' <<<"$OUT" | sed 's/^a.sh://' | tr '\n' ' ')"
-[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 ]"
+[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 42 43 44 45 46 47 52 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, an attached argument (-qe^B, -Eqe^B), -qE, -qm1, -qA1, -Eq, -q5, and not --quiet=1 (grep rejects it), -e^q, -me^q, -ve^q, -eqx (the q is inside the argument), a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 42 43 44 45 46 47 52 ]"
 [ "$(sed -n 's/^FILES=//p' <<<"$OUT")" = 1 ] && pass "counts the files it read" || fail "file count of the fixture"
 [ "$(sed -n 's/^FILES=//p' <<<"$(scan "$EMPTY")")" = 0 ] && pass "a directory with no .sh file counts 0 files" || fail "empty directory count"
 PIPE_LINT_DIR="$EMPTY" bash "$0" >/dev/null 2>&1; [ "$?" = 1 ] && pass "a run that read no file fails (exit 1), it does not pass" || fail "a run that read no file must exit 1"
