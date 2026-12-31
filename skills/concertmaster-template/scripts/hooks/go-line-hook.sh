@@ -60,7 +60,7 @@ cutparts() {
   set -o pipefail; printf '%s' "$1" | tr '\n\r\001\002\004\005' '\002     ' | awk 'function mark(o, m,   t) { # a shell reads its text once more (sh -c, eval): any brace, or a $ with a quote, counts inside its quotes too. Its inner parts are not read one by one: a close beside an unrelated brace is refused as well
       if (m != "" || o !~ /[{]|[$]\047/) return m
       t = o; gsub(/["\047\\]/, "", t)
-      return (t ~ /(^|[^A-Za-z0-9_\/-])eval[ \t]|(^|[^A-Za-z0-9_-])(ba|da|k|z)?sh[ \t]+-/ && t ~ /(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)/) ? "\005" : m }
+      return (t ~ /(^|[^A-Za-z0-9_\/-])eval[ \t]|(^|[^A-Za-z0-9_-])(ba|da|k|z)?sh[ \t]+[-+]/ && t ~ /(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)/) ? "\005" : m }
     { n = length($0); o = ""; q = ""; p = " "; m = ""; whole = 0
     for (i = 1; i <= n; i++) { c = substr($0, i, 1); x = substr($0, i + 1, 1)
       if (q == "\047") { if (c == q) q = "" }
