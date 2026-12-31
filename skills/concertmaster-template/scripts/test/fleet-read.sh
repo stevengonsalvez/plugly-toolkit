@@ -38,7 +38,7 @@ case "$1 $2" in
   "host list")
     printf '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}'
     for h in ${STUB_HOSTS:-host-a host-b host-c host-d host-e host-f host-g host-h host-i}; do printf ',{"kind":"environment","name":"%s"}' "$h"; done
-    printf ']}}\n' ;;
+    printf ']%s}}\n' "${STUB_HL_EXTRA:-}" ;;
   "worktree list")
     if [ "$scoped" = 1 ]; then
       case "$env" in
@@ -46,7 +46,7 @@ case "$1 $2" in
         host-f) printf '%s\n' '{"ok":false,"error":{"code":"unauthorized","message":"no access"}}'; exit 1 ;;
         host-g) printf 'this is not json at all' ;;
         host-u) printf '%s\n' '{"ok":true,"result":{"truncated":"true","worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
-        host-v) printf '%s\n' '{"ok":true,"result":{"totalCount":"3","worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
+        host-v) printf '%s\n' '{"ok":true,"result":{"totalCount":null,"worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
         host-w) : ;;
         host-x) printf '%s\n%s\n' "$normal" "$normal" ;;
         *) printf '%s\n' '{"ok":false,"error":{"code":"repo_not_found","message":"no repo named app-x"}}'; exit 1 ;;
@@ -69,6 +69,7 @@ case "$1 $2" in
     fi ;;
   "repo list")
     case "$env" in
+      host-y) printf '%s\n' '{"ok":true,"result":{"truncated":true,"repos":[]}}' ;;
       host-o) printf '%s\n' '{"ok":true,"result":{"repos":[{"id":"r4","displayName":"App-X","path":"/srv/app","kind":"git"}]}}' ;;
       host-k) printf '%s\n' '{"ok":true,"result":{"repos":[{"id":"r3","displayName":"renamed-app","path":"/w/proj-x","kind":"git"}]}}' ;;
       host-c) printf '%s\n' '{"ok":true,"result":{"repos":[{"id":"r1","displayName":"renamed-app","path":"/w/proj-x/main","kind":"git"}]}}' ;;
@@ -125,7 +126,7 @@ why host-i | grep -q 'repo list failed' && pass "host-i (repo list hangs past th
 
 # a malformed, empty or garbage list is never a whole one (issue: fleet-read read "truncated":"true" as whole)
 OUT4="$ROOT/out4"; mkdir -p "$OUT4"
-STUB_HOSTS="host-q host-r host-s host-t host-u host-v host-w host-x" cm_fleet_worktrees "$OUT4"
+STUB_HOSTS="host-q host-r host-s host-t host-u host-v host-w host-x host-y" cm_fleet_worktrees "$OUT4"
 why4() { jq -r --arg h "$1" 'select(.host == $h) | .error' "$OUT4/unreach.ndjson"; }
 for h in host-q host-r host-s host-t; do
   why4 $h | grep -q 'cut off' && pass "$h (unscoped list malformed, empty or garbage): incomplete" || fail "$h unscoped" "$(why4 $h)"
@@ -133,6 +134,16 @@ done
 for h in host-u host-v; do
   why4 $h | grep -q 'truncated or malformed' && pass "$h (scoped list with a malformed flag or count): flagged incomplete" || fail "$h scoped" "$(why4 $h)"
 done
+# a host list or repo list that is cut off: the hosts or repos that are missing must not read as proven absent
+OUT5="$ROOT/out5"; mkdir -p "$OUT5"
+STUB_HL_EXTRA=',"truncated":true' STUB_HOSTS="host-a" cm_fleet_worktrees "$OUT5"
+jq -e 'select(.host == "host list") | .error | test("only the local host was read")' "$OUT5/unreach.ndjson" >/dev/null 2>&1 \
+  && pass "a truncated host list: flagged, only the local host was read" || fail "truncated host list" "$(head -c 300 "$OUT5/unreach.ndjson")"
+OUT6="$ROOT/out6"; mkdir -p "$OUT6"
+STUB_HL_EXTRA=',"totalCount":40' STUB_HOSTS="host-a" cm_fleet_worktrees "$OUT6"
+jq -e 'select(.host == "host list") | .error | test("only the local host was read")' "$OUT6/unreach.ndjson" >/dev/null 2>&1 \
+  && pass "a host list with a totalCount above its rows: flagged" || fail "host list totalCount" "$(head -c 300 "$OUT6/unreach.ndjson")"
+why4 host-y | grep -q 'repo list failed' && pass "host-y (repo list truncated): incomplete" || fail "host-y repo list" "$(why4 host-y)"
 for h in host-w host-x; do
   why4 $h | grep -q 'not a worktree list' && pass "$h (scoped list empty or two documents): unreachable" || fail "$h scoped body" "$(why4 $h)"
 done

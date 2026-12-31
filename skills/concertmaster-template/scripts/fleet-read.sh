@@ -24,8 +24,6 @@
 # Runs with pipefail on (restored on return), whatever the caller set.
 # Returns 0 whenever it ran.
 
-# cm_fleet_is_repo_not_found <exit code> <sanitised reply>: true for the one answer the proof applies to,
-# `{"ok":false,"error":{"code":"repo_not_found"}}` with exit 1. Every caller that scopes a list asks this.
 # CM_LIST_JQ: jq definition shared by every read of a Plugly list answer (worktree ps, worktree list, terminal list). A list is whole
 # when the rows under .<key> are an array, `truncated` is absent or the boolean false, and `totalCount` is absent or a number the
 # rows reach. A flag or count of any other type (the string "true", "3", null, 1) is malformed: never whole.
@@ -34,6 +32,8 @@ CM_LIST_JQ='def list_whole($k): ((.[$k] | type) == "array") and ((has("truncated
 # body, garbage, two documents and any jq failure return 1, so a caller refuses on `! cm_list_ok`.
 cm_list_ok() { printf '%s' "$2" | jq -s -e --arg k "$1" "$CM_LIST_JQ"'length == 1 and (.[0].result | list_whole($k))' >/dev/null 2>&1; }
 
+# cm_fleet_is_repo_not_found <exit code> <sanitised reply>: true for the one answer the proof applies to,
+# `{"ok":false,"error":{"code":"repo_not_found"}}` with exit 1. Every caller that scopes a list asks this.
 cm_fleet_is_repo_not_found() {
   [ "$1" -eq 1 ] && jq -e '.ok == false and .error.code == "repo_not_found"' <<<"$2" >/dev/null 2>&1
 }
@@ -56,7 +56,7 @@ cm_fleet_repo_absent() {
   fi
   rc=0
   rl="$(cm_timeout "$timeout" "$plugly" repo list --json "$@" </dev/null 2>/dev/null | "$san")" || rc=$?
-  if [ "$rc" -ne 0 ] || ! jq -e '.ok == true and (.result.repos | type == "array")' <<<"$rl" >/dev/null 2>&1; then
+  if [ "$rc" -ne 0 ] || ! cm_list_ok repos "$rl" || ! jq -e '.ok == true' <<<"$rl" >/dev/null 2>&1; then
     CM_FLEET_WHY="repo_not_found, but plugly repo list failed or was not a complete repo list (exit $rc): cannot rule out the project under another name"; return 1
   fi
   hit="$(jq -r --arg re "$CM_PATH_MATCH" '[.result.repos[] | if (.path | type) != "string" or .path == "" then "(row without a path)" elif (.path | test($re)) or ((.path + "/") | test($re)) then .path else empty end] | first // empty' <<<"$rl" 2>/dev/null)" \
@@ -109,7 +109,7 @@ cm_fleet_worktrees() {
   restore_pf="$(set +o | grep -E ' pipefail$')"; set -o pipefail
   hl="$out/hostlist.json"
   if cm_timeout "$timeout" "$plugly" host list --json </dev/null 2>"$out/hl.err" | "$san" > "$hl" \
-     && jq -e '.result.hosts | type == "array"' "$hl" >/dev/null 2>&1; then
+     && cm_list_ok hosts "$(cat "$hl")"; then
     :
   else
     jq -cn --arg e "$(head -c 200 "$out/hl.err" 2>/dev/null)" '{host:"host list", error:("plugly host list failed: " + $e + "; only the local host was read")}' >> "$out/unreach.ndjson"

@@ -522,7 +522,7 @@ xstore_scan() {
   case "$max" in ''|*[!0-9]*) return 2 ;; esac
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
-  printf '%s' "$hl" | jq -e '.result.hosts | type == "array"' >/dev/null 2>&1 || return 2
+  cm_list_ok hosts "$hl" || return 2
   # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
   # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
   rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
@@ -951,7 +951,8 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
     fi
     # Per-terminal: an agent terminal closes only when named via --close-handle.
     TLIST="$(plugly_cmd terminal list --worktree "id:$WID" --json 2>/dev/null)" || TLIST=""
-    if ! cm_list_ok terminals "$TLIST"; then
+    if ! cm_list_ok terminals "$TLIST" \
+       || ! jq -e '(.ok != false) and (.result.terminals | all(type == "object" and (.handle | type == "string" and length > 0)))' <<<"$TLIST" >/dev/null 2>&1; then
       check terminals "UNKNOWN (terminal list failed)"
       refuse "could not list terminals: state unknown"
       HANDLES=""
