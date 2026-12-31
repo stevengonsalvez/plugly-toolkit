@@ -1248,22 +1248,73 @@ second_ref() { # second_ref <git commands run in $FIX/packages/toolkit-agents-co
   [ "$(ls "$d" | tr '\n' ' ')" = "my-own-agent.toml " ]
 }
 
-@test "codex: a user's file that differs from a generated name only in case is moved aside by its real name, never overwritten" {
+# A filesystem that ignores case finds fast-worker.toml when only Fast-Worker.toml is listed. Linux cannot do that, so the one
+# lookup function in the installer is replaced in the fixture copy by one that compares lower-cased names from the listing.
+ignore_case() {
+  sed -i 's|^codex_exists() .*|codex_exists() { local x; for x in "$(dirname "$1")"/*; do [ "$(basename "$x" \| tr "[:upper:]" "[:lower:]")" = "$(basename "$1")" ] \&\& return 0; done; return 1; }|' "$FI"
+}
+
+case_setup() {
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   d="$(codex_agents_dir)"
-  # a case-insensitive filesystem (the macOS default) makes both spellings one file; a hard link is the same on Linux,
-  # and the second name is hidden from the listing the way that filesystem hides it
   rm "$d/fast-worker.toml"
+}
+
+@test "codex: where case is ignored, a person's Fast-Worker.toml is moved aside by its real name, never overwritten" {
+  case_setup; ignore_case
   echo "my own fast worker" >"$d/Fast-Worker.toml"
-  ln "$d/Fast-Worker.toml" "$d/fast-worker.toml"
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   [[ "$output" == *"Fast-Worker.toml"*"not written by the toolkit"* ]]
   bk=("$HOME"/.codex/agents.toolkit-removed-*)
   [ "${#bk[@]}" -eq 1 ] && [ "$(cat "${bk[0]}/Fast-Worker.toml")" = "my own fast worker" ]
-  [ ! -e "$d/Fast-Worker.toml" ]
+  [ ! -e "$d/Fast-Worker.toml" ] && [ ! -L "$d/Fast-Worker.toml" ]
   cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
+}
+
+@test "codex: where case is ignored, a dangling link Fast-Worker.toml is moved aside as the link, not overwritten" {
+  case_setup; ignore_case
+  ln -s /nonexistent/target "$d/Fast-Worker.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ "${#bk[@]}" -eq 1 ] && [ "$(readlink "${bk[0]}/Fast-Worker.toml")" = /nonexistent/target ]
+  [ ! -L "$d/Fast-Worker.toml" ]
+  cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
+}
+
+@test "codex: a link of another name to a foreign fast-worker.toml stays where it is" {
+  case_setup; ignore_case
+  echo "foreign" >"$d/fast-worker.toml"
+  ln -s fast-worker.toml "$d/my-agent.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ -L "$d/my-agent.toml" ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ "${#bk[@]}" -eq 1 ] && [ -f "${bk[0]}/fast-worker.toml" ] && [ ! -e "${bk[0]}/my-agent.toml" ]
+}
+
+@test "codex: where case is kept, Fast-Worker.toml is another file and stays" {
+  case_setup
+  echo "mine" >"$d/Fast-Worker.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(cat "$d/Fast-Worker.toml")" = mine ]
+  cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ ! -e "${bk[0]}" ]
+}
+
+@test "codex: on a filesystem that really ignores case, the person's file is moved aside" {
+  probe="$BATS_TEST_TMPDIR/CaseProbe"; : >"$probe"
+  [ -e "$BATS_TEST_TMPDIR/caseprobe" ] || skip "this temp directory keeps case"
+  case_setup
+  echo "mine" >"$d/Fast-Worker.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ "$(cat "${bk[0]}/Fast-Worker.toml")" = mine ]
 }
 
 @test "codex: --help prints the whole usage, down to --plugins, and no half sentence" {

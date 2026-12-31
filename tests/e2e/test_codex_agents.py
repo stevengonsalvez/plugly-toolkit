@@ -178,10 +178,9 @@ def test_shipped_agents_that_name_an_unshipped_agent_say_to_do_that_step_in_the_
     assert noted >= 8
 
 
-def test_the_codex_baseline_does_not_route_work_to_an_agent_codex_does_not_have() -> None:
-    for n, line in enumerate(BASELINE.read_text(encoding="utf-8").splitlines(), 1):
-        if any(re.search(rf"(?<![\w-]){a}(?![\w-])", line) for a in NOT_SHIPPED):
-            assert "not available in Codex" in line, f"{BASELINE.name}:{n} routes to an agent Codex does not have: {line[:100]}"
+def test_the_codex_baseline_is_the_shared_file_and_says_what_to_do_when_an_agent_does_not_exist() -> None:
+    assert BASELINE.is_symlink() and BASELINE.resolve() == (REPO_ROOT / "baselines" / "claude-code-4.5" / "CLAUDE.md").resolve()
+    assert "does not exist in your harness, do that step in the main session" in BASELINE.read_text(encoding="utf-8")
 
 
 CODEX = shutil.which("codex") or os.environ.get("CODEX_BIN")
