@@ -33,7 +33,15 @@
 # run) takes $CM_HOME/tick.lock for its whole run, after committing any ages a killed runner left staged; while a tick holds the
 # lock it is refused at once (exit 4): the tick's commit would overwrite what it wrote. Use --peek to look.
 #
-# Exit: 0 when it ran (unreachable hosts are listed, not an error), 2 usage.
+# Exit: 0 when it ran (unreachable hosts are listed, not an error); 1 the result could not be built or a temp dir not made, and
+# with --commit a staged file that could not be applied (the destination is a directory or cannot be written, the staged file cannot
+# be read, or the rename to .done failed): the staged file stays and the next tick tries again; 2 usage or unknown CLI;
+# 3 a hand run could not apply the ages a killed runner left staged (nothing is written); 4 a tick holds the tick lock (or the lock
+# file cannot be opened): the hand run is refused at once, --peek is always allowed.
+# Staging (a live run): the new ages go to $CM_TICK_OUT/asks-seen.json and the destination this run resolved (CM_ASKS_SEEN or
+# $CM_HOME/asks-seen.json) to $CM_TICK_OUT/asks-seen.dest; --commit writes to that saved destination. A staged file must be exactly
+# one JSON object; any other content is moved to asks-seen.json.bad (exit 0). A hand run closes fd 8 for the CLI children and kills
+# a CLI that ignores TERM CM_ASKS_KILL_S (default 30) seconds after the timeout. --peek inside a live run reads this run's staged ages.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -44,15 +52,21 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 commit_run() {
   local d="$1" seen="${CM_ASKS_SEEN:-$CM_HOME/asks-seen.json}"
   [ -s "$d/asks-seen.json" ] || return 0
+  # The destination is the one the staging run resolved (saved next to the staged ages), not whatever this process has in its
+  # environment: a step that ran with its own CM_ASKS_SEEN must be committed to that file, by the runner and by a hand run alike.
+  if [ -s "$d/asks-seen.dest" ]; then seen="$(cat -- "$d/asks-seen.dest")"; fi
+  # a directory (or a symlink to one) as destination: mv would move the file INTO it and report success. Refuse before any copy.
+  if [ -d "$seen" ]; then cm_warn "asks.sh: $seen is a directory: ages not saved, file kept"; return 1; fi
   # The staged file is read ONCE: copied to a temp file next to asks-seen.json, that copy is checked (through stdin, never a shell
   # variable: bash drops NUL bytes there), and that same copy is renamed into place, so what is checked is what is published. A
   # failed copy (unreadable staged file, state directory not writable) keeps the staged file for the next tick; a copy that is read
   # and is not a JSON object is damaged: the copy goes and the staged file is moved to .bad.
   mkdir -p -- "$(dirname "$seen")" 2>/dev/null || true
   cp -- "$d/asks-seen.json" "$seen.tmp.$$" 2>/dev/null && [ -r "$seen.tmp.$$" ] || { rm -f -- "$seen.tmp.$$"; cm_warn "asks.sh: could not write $seen from $d/asks-seen.json (unreadable, or $seen not writable): ages not saved, file kept"; return 1; }
-  if ! jq -e 'type == "object"' < "$seen.tmp.$$" >/dev/null 2>&1; then
+  # exactly one JSON value, and it is an object: two values (`[]` then `{}`) are damage, not a state file
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object")' < "$seen.tmp.$$" >/dev/null 2>&1; then
     rm -f -- "$seen.tmp.$$"; mv -f -- "$d/asks-seen.json" "$d/asks-seen.json.bad" 2>/dev/null
-    cm_warn "asks.sh: $d/asks-seen.json is not a JSON object: moved to asks-seen.json.bad, ages of that run not saved"; return 0
+    cm_warn "asks.sh: $d/asks-seen.json is not exactly one JSON object: moved to asks-seen.json.bad, ages of that run not saved"; return 0
   fi
   mv -f -- "$seen.tmp.$$" "$seen" || { rm -f -- "$seen.tmp.$$"; cm_warn "asks.sh: could not write $seen (ages not saved)"; return 1; }
   # applied once: a later start-of-tick commit finds nothing. If the rename fails the ages are already in place but the staged
@@ -113,7 +127,10 @@ trap 'rm -rf -- "${TMP:?}"' EXIT
 # Hosts: the shared reader (scripts/fleet-read.sh) writes hosts.ndjson, unreach.ndjson and one worktree list per host
 # into $TMP/fleet. A failed host list still reads the local host, and says so (HLFAIL).
 mkdir -p "$TMP/fleet"
-cm_fleet_worktrees "$TMP/fleet"
+# fd 8 (the tick lock of a hand run) does not exist in the shell that does the read, so no CLI child (or fork) can hold it, and a CLI that ignores TERM is killed
+# CM_ASKS_KILL_S (default 30) seconds after the timeout, as the tick runner does for a step: it can never block a scheduled tick.
+: "${CM_TIMEOUT_KILL_S:=${CM_ASKS_KILL_S:-30}}"; export CM_TIMEOUT_KILL_S
+( exec 8>&-; cm_fleet_worktrees "$TMP/fleet" )   # a subshell that never has fd 8: a redirect on the call would leave a saved copy in every fork
 cp -- "$TMP/fleet/hosts.ndjson" "$TMP/hosts.ndjson"; cp -- "$TMP/fleet/unreach.ndjson" "$TMP/unreach.ndjson"
 HLFAIL=0
 if jq -e 'select(.host == "host list")' "$TMP/unreach.ndjson" >/dev/null 2>&1; then HLFAIL=1; fi
@@ -147,7 +164,10 @@ done < <(jq -r '[.host, .file] | @tsv' "$TMP/hosts.ndjson")
 
 # Age. The key is host, worktree, worktree path, tag and text (two worktrees that share a name stay two blockers); the previous file may be missing or damaged.
 PREV="$TMP/prev.json"
-if [ -s "$SEEN" ] && jq -e 'type == "object"' "$SEEN" >/dev/null 2>&1; then cp -- "$SEEN" "$PREV"; else printf '{}\n' > "$PREV"; fi
+SRC="$SEEN"
+# --peek inside a live run, after the asks step has staged this run's ages: show those (one tick newer than the published file)
+if [ "$PEEK" -eq 1 ] && [ "$LIVE" -eq 1 ] && [ -s "$CM_TICK_OUT/asks-seen.json" ] && jq -e 'type == "object"' "$CM_TICK_OUT/asks-seen.json" >/dev/null 2>&1; then SRC="$CM_TICK_OUT/asks-seen.json"; fi
+if [ -s "$SRC" ] && jq -e 'type == "object"' "$SRC" >/dev/null 2>&1; then cp -- "$SRC" "$PREV"; else printf '{}\n' > "$PREV"; fi
 # unreachable hosts: their old items are kept. When the host LIST itself failed, every host that was
 # not read this run is unknown, so all of their old items are kept too (absence proves nothing).
 jq -r '.host // empty' "$TMP/unreach.ndjson" | sort -u | jq -R . | jq -sc . > "$TMP/unhosts.json"
@@ -175,6 +195,9 @@ jq -n --slurpfile items "$TMP/items.ndjson" --slurpfile prev "$PREV" --slurpfile
 if [ "$PEEK" -eq 0 ]; then
   if [ "$LIVE" -eq 1 ]; then
     # inside a tick run: the ages wait in the run directory until the runner publishes the run
+    # the resolved destination is saved first, so --commit writes where this run read, whatever its own environment says
+    case "$SEEN" in /*) SEENABS="$SEEN" ;; *) SEENABS="$PWD/$SEEN" ;; esac
+    printf '%s' "$SEENABS" > "$CM_TICK_OUT/asks-seen.dest.tmp.$$" 2>/dev/null && mv -f -- "$CM_TICK_OUT/asks-seen.dest.tmp.$$" "$CM_TICK_OUT/asks-seen.dest" 2>/dev/null
     if jq '.seen' "$TMP/result.json" > "$CM_TICK_OUT/asks-seen.json.tmp.$$" 2>/dev/null; then
       mv -f -- "$CM_TICK_OUT/asks-seen.json.tmp.$$" "$CM_TICK_OUT/asks-seen.json" || cm_warn "asks.sh: could not write $CM_TICK_OUT/asks-seen.json (ages not saved)"
     else

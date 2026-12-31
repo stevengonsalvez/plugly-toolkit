@@ -31,7 +31,8 @@
 # A record line that cannot be written (disk full) means nothing is published, the previous run stays, exit 3.
 # Exit: 0 every step ok or on_fail continue; 1 a fail or stop step failed (the line names it and its last
 # output line); 2 bad config or missing prerequisite (before the lock), or the run could not be created, moved or published;
-# 3 the run record could not be written; 4 another tick holds the lock; 143 ended by TERM, INT or HUP (the step's session
+# 3 the run record could not be written, or ask ages a killed run left staged could not be saved (asks.sh --commit, see asks.sh) before any step ran;
+# 4 another tick, or a hand asks.sh run, holds the lock; 143 ended by TERM, INT or HUP (the step's session
 # is swept, nothing is published, the previous run stays).
 set -uo pipefail
 umask 077
@@ -113,7 +114,7 @@ main() {
   T="$CM_HOME/tick"; R="$CM_HOME/tick.d"
   mkdir -p "$R" || { echo "TICK FAILED: cannot create $R"; return 2; }
   exec 9>"$CM_HOME/tick.lock"
-  flock -n 9 || { echo "TICK SKIPPED: another tick holds $CM_HOME/tick.lock (started $(cat "$R/started" 2>/dev/null || echo unknown))"; return 4; }
+  flock -n 9 || { echo "TICK SKIPPED: another tick or a hand asks.sh run holds $CM_HOME/tick.lock (started $(cat "$R/started" 2>/dev/null || echo unknown))"; return 4; }
   # ask ages staged by the run `tick` links to, when that run was killed between publish and commit (or its commit failed):
   # commit them now, under the lock, before this tick's asks step reads asks-seen.json (#384)
   if [ -L "$T" ] && [ -s "$T/asks-seen.json" ]; then
@@ -174,7 +175,7 @@ main() {
   rm -rf -- "${R:?}/legacy"
   # the ask ages of this run count only now that the run is published (asks.sh --commit): a tick that was interrupted
   # and is run again ages each ask once (#384)
-  if [ -s "$O/asks-seen.json" ]; then "$skill/scripts/asks.sh" --commit "$O" || echo "TICK WARNING: could not save the ask ages of $O: asks-seen.json is unchanged"; fi
+  if [ -s "$O/asks-seen.json" ]; then "$skill/scripts/asks.sh" --commit "$O" || echo "TICK WARNING: asks.sh --commit failed for $O: the ask ages may be saved already (only the last rename can have failed); the staged file stays and the next tick applies it again"; fi
   # prune (we hold the lock, so any other run that is not whole is a crash leftover): never the run `tick` links to,
   # the 2 newest whole runs stay, the rest go. Names start with a fixed-width UTC time, so a reverse sort is newest first.
   cur="$(readlink -f -- "$T")"; keep=0

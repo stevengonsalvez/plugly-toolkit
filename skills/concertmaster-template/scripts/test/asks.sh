@@ -270,6 +270,63 @@ if command -v flock >/dev/null 2>&1; then
   "$S/asks.sh" --json >/dev/null 2>&1
   [ -e "$CM_HOME/tick.lock" ] && pass "guard: a hand run creates the tick lock file when it is missing" || fail "guard lock file not created" ""
 fi
+# --- review round 1 (#384) -----------------------------------------------------------------------------------------------
+# 1. the destination is saved with the staged ages: --commit writes where the staging run read, whatever its own environment says
+mkdir -p "$ROOT/runDest"; : > "$ROOT/runDest/rc"
+DA="$ROOT/dest-a.json"; DB="$ROOT/dest-b.json"
+CM_ASKS_SEEN="$DA" CM_TICK_OUT="$ROOT/runDest" "$S/asks.sh" --json >/dev/null 2>&1
+CM_ASKS_SEEN="$DB" "$S/asks.sh" --commit "$ROOT/runDest" >/dev/null 2>&1; rcDest=$?
+[ "$rcDest" = 0 ] && [ -s "$DA" ] && [ ! -e "$DB" ] && pass "r1.1: --commit writes the destination the run read, not the committer's CM_ASKS_SEEN" || fail "r1.1 destination" "rc=$rcDest a=$([ -e "$DA" ] && echo yes || echo no) b=$([ -e "$DB" ] && echo yes || echo no)"
+# 2. a directory (or a symlink to one) as destination: refused before the move, exit 1, the staged file stays
+mkdir -p "$ROOT/runDir" "$ROOT/destdir"; jq -n '{}' > "$ROOT/runDir/asks-seen.json"
+CM_ASKS_SEEN="$ROOT/destdir" "$S/asks.sh" --commit "$ROOT/runDir" >/dev/null 2>"$ROOT/errDir"; rcDir=$?
+[ "$rcDir" = 1 ] && [ -s "$ROOT/runDir/asks-seen.json" ] && [ -z "$(ls -A "$ROOT/destdir")" ] && [ ! -e "$ROOT/runDir/asks-seen.json.done" ] && grep -q 'is a directory' "$ROOT/errDir" \
+  && pass "r1.2: a directory as destination exits 1, keeps the staged file, moves nothing into it" || fail "r1.2 directory destination" "rc=$rcDir in=$(ls -A "$ROOT/destdir") $(head -c 100 "$ROOT/errDir")"
+ln -s "$ROOT/destdir" "$ROOT/destlink"; mkdir -p "$ROOT/runLink"; jq -n '{}' > "$ROOT/runLink/asks-seen.json"
+CM_ASKS_SEEN="$ROOT/destlink" "$S/asks.sh" --commit "$ROOT/runLink" >/dev/null 2>&1; rcLink=$?
+[ "$rcLink" = 1 ] && [ -s "$ROOT/runLink/asks-seen.json" ] && [ -z "$(ls -A "$ROOT/destdir")" ] && pass "r1.2: a symlink to a directory is refused the same way" || fail "r1.2 symlink destination" "rc=$rcLink in=$(ls -A "$ROOT/destdir")"
+# 3. a staged file holding more than one JSON value is damage: .bad, exit 0, the destination untouched
+for variant in '[] {}' '{} {}' '{} []'; do
+  tag="$(printf '%s' "$variant" | tr -c 'a-z' '_')"; mkdir -p "$ROOT/runMV$tag"; printf '%s\n' "$variant" > "$ROOT/runMV$tag/asks-seen.json"
+  CM_ASKS_SEEN="$ROOT/mv-seen.json" "$S/asks.sh" --commit "$ROOT/runMV$tag" >/dev/null 2>&1; rcMV=$?
+  [ "$rcMV" = 0 ] && [ -e "$ROOT/runMV$tag/asks-seen.json.bad" ] && [ ! -e "$ROOT/mv-seen.json" ] && pass "r1.3: a staged file with several JSON values ($variant) goes to .bad" || fail "r1.3 several values ($variant)" "rc=$rcMV $(ls "$ROOT/runMV$tag") seen=$([ -e "$ROOT/mv-seen.json" ] && echo written || echo none)"
+done
+# 5. --peek inside a live run reads the ages this run staged (one tick newer than the published file)
+mkdir -p "$ROOT/runPk"; : > "$ROOT/runPk/rc"; PKSEEN="$ROOT/seen-pk.json"
+CM_ASKS_SEEN="$PKSEEN" "$S/asks.sh" --json >/dev/null 2>&1                                   # published: runs 1
+CM_ASKS_SEEN="$PKSEEN" CM_TICK_OUT="$ROOT/runPk" "$S/asks.sh" --json >/dev/null 2>&1         # the run's asks step: stages runs 2
+JPK="$(CM_ASKS_SEEN="$PKSEEN" CM_TICK_OUT="$ROOT/runPk" "$S/asks.sh" --peek --json 2>/dev/null)"
+[ "$(jq -r '[.asks[].runs] | max' <<<"$JPK")" = 2 ] && [ "$(maxruns "$PKSEEN")" = 1 ] && [ "$(maxruns "$ROOT/runPk/asks-seen.json")" = 2 ] && pass "r1.5: --peek inside a live run shows this run's staged ages and changes nothing" || fail "r1.5 peek in a live run" "peek=$(jq -c '[.asks[].runs]' <<<"$JPK") published=$(maxruns "$PKSEEN")"
+JPK2="$(CM_ASKS_SEEN="$PKSEEN" "$S/asks.sh" --peek --json 2>/dev/null)"
+[ "$(jq -r '[.asks[].runs] | max' <<<"$JPK2")" = 1 ] && pass "r1.5: --peek outside a run still reads the published file" || fail "r1.5 peek outside" "$(jq -c '[.asks[].runs]' <<<"$JPK2")"
+# 4. a hand run: fd 8 (the tick lock) is not inherited by the CLI, and a CLI that ignores TERM is killed. The stub ignores TERM.
+if command -v flock >/dev/null 2>&1; then
+  BIN2="$ROOT/bin2"; mkdir -p "$BIN2"
+  cat > "$BIN2/plugly" <<'STUB2'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "host list") printf '%s' '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
+  *) echo $$ >> "$STUBPIDS"; trap '' TERM; sleep 25 ;;
+esac
+STUB2
+  chmod +x "$BIN2/plugly"; mkdir -p "$ROOT/home4"; : > "$ROOT/stub.pids"
+  t0=$SECONDS
+  ( unset CM_TIMEOUT_KILL_S; export CM_HOME="$ROOT/home4" CM_HOST_TIMEOUT=1 CM_ASKS_KILL_S=1 PLUGLY_CLI_COMMAND="$BIN2/plugly" STUBPIDS="$ROOT/stub.pids" CM_ASKS_SEEN="$ROOT/seen4.json"; "$S/asks.sh" --json >/dev/null 2>&1 )
+  el4=$((SECONDS - t0))
+  [ "$el4" -le 15 ] && pass "r1.4: a CLI that ignores TERM is killed after the kill time (hand run took ${el4}s, not 25s+)" || fail "r1.4 kill time" "took ${el4}s"
+  # the stub holds the read; the hand run is killed (SIGKILL, no trap): the lock must be free although the stub still runs
+  : > "$ROOT/stub.pids"
+  ( export CM_HOME="$ROOT/home4" CM_HOST_TIMEOUT=60 PLUGLY_CLI_COMMAND="$BIN2/plugly" STUBPIDS="$ROOT/stub.pids" CM_ASKS_SEEN="$ROOT/seen4b.json"; exec "$S/asks.sh" --json >/dev/null 2>&1 ) &
+  APID=$!
+  n=0; while [ $n -lt 100 ] && [ ! -s "$ROOT/stub.pids" ]; do sleep 0.1; n=$((n + 1)); done
+  kill -KILL "$APID" 2>/dev/null; wait "$APID" 2>/dev/null
+  if flock -n "$ROOT/home4/tick.lock" true 2>/dev/null; then pass "r1.4: no CLI child keeps the tick lock after a hand run dies"; else fail "r1.4 lock inherited" "the tick lock is still held after asks.sh was killed, by: $(for hp in /proc/[0-9]*; do ls -l "$hp/fd" 2>/dev/null | grep -q "home4/tick.lock" && printf '%s:%s ' "${hp#/proc/}" "$(cat "$hp/comm" 2>/dev/null)"; done)"; fi
+  # stop the stub pids this test started (exact pids only: the stub, its sleep, the timeout above it)
+  for sp in $(cat "$ROOT/stub.pids"); do
+    for k in $(pgrep -P "$sp" 2>/dev/null); do kill -KILL "$k" 2>/dev/null; done
+    tp="$(ps -o ppid= -p "$sp" 2>/dev/null | tr -d ' ')"; kill -KILL "$sp" 2>/dev/null; [ -n "$tp" ] && [ "$tp" -gt 1 ] && kill -KILL "$tp" 2>/dev/null
+  done
+fi
 # the real runner (skipped where the runner cannot run, for example macOS without setsid and a ps sid column)
 tickcfg() { printf 'schema: concertmaster.config/v1\ngithub: { org: Acme, main_repo: app }\nworktrees: { path_match: "/acme/", plugly_repo: app, never_touch: [NEVERid] }\ntick:\n  every_min: 20\n  steps:\n%s\n' "$1" > "$ROOT/tick.yaml"; }
 TICKASKS='    - { name: asks, cmd: "scripts/asks.sh --json" }'
@@ -325,6 +382,21 @@ if CM_HOME="$ROOT/home55" "$S/tick-runner.sh" --preflight >"$ROOT/pre.out" 2>&1;
   top="$(jq '[.[] | .runs] | max' "$PUB/asks-seen.json")"
   JH="$(CM_HOME="$ROOT/home55" "$S/asks.sh" --json 2>/dev/null)"
   [ "$(jq -r '[.asks[].runs] | max' <<<"$JH")" = "$((top + 1))" ] && [ -e "$PUB/asks-seen.json.done" ] && pass "guard: a hand run first commits the ages a killed runner left staged, then ages once on top" || fail "guard hand run recovery" "want $((top + 1)) got $(jq -c '[.asks[].runs]' <<<"$JH")"
+  # 7. the lock message names a hand asks.sh run too (the lock is held here by a plain flock holder)
+  if command -v flock >/dev/null 2>&1; then
+    ( exec 9>"$ROOT/home55/tick.lock"; flock -w 10 9 || exit 9; : > "$ROOT/lock7.ready"; exec sleep 20 ) & HPID=$!
+    n=0; while [ $n -lt 100 ] && [ ! -e "$ROOT/lock7.ready" ]; do sleep 0.1; n=$((n + 1)); done
+    runner "$ROOT/t9.out"; rc9=$?
+    kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+    [ "$rc9" = 4 ] && grep -q 'TICK SKIPPED: another tick or a hand asks.sh run holds' "$ROOT/t9.out" && pass "r1.7: the lock-held message also names a hand asks.sh run" || fail "r1.7 lock message" "rc=$rc9 $(head -c 200 "$ROOT/t9.out")"
+  fi
+  # 7. only the last rename of the commit fails (a step puts a non-empty directory where .done goes): the ages ARE saved, so the
+  # warning must not say asks-seen.json is unchanged
+  tickcfg "$TICKASKS
+    - { name: block, cmd: 'mkdir -p \"\$CM_TICK_OUT/asks-seen.json.done/asks-seen.json/x\"' }"
+  runner "$ROOT/t10.out"; PUB="$(readlink -f "$ROOT/home55/tick")"
+  [ -s "$PUB/asks-seen.json" ] && [ "$(jq -S -c . "$SEEN55R")" = "$(jq -S -c . "$PUB/asks-seen.json")" ] && grep -q 'TICK WARNING' "$ROOT/t10.out" && ! grep -q 'asks-seen.json is unchanged' "$ROOT/t10.out" && grep -q 'may be saved already' "$ROOT/t10.out" \
+    && pass "r1.7: a failed last rename warns that the ages may be saved already (not 'unchanged')" || fail "r1.7 commit warning" "$(grep -a 'TICK WARNING' "$ROOT/t10.out" | head -c 200)"
 else
   echo "SKIP guard runner cases: tick-runner.sh --preflight fails here ($(head -c 100 "$ROOT/pre.out"))"
 fi
