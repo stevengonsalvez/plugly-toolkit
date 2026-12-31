@@ -472,6 +472,17 @@ J
 OUT="$("$SCRIPTS/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 rm -f "$STUB/flip-asleep"; rm -rf -- "${CM_HOME:?}/resume.lock"
 check "asleep since the census: skipped, no terminal created" 'has_line "dev-sweeper +asleep +put to sleep since the census" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+# A lane parked, queued or spawning since the census has no session to resume either (lib.sh CM_STATES_NORESUME): nothing created, nothing sent (#239)
+for st in '"parked"' '"queued"' '"spawning"'; do
+  cat > "$CM_HOME/ledger.json" <<'J'
+{"updatedAt": "2026-10-13T09:00:00Z",
+ "workers": {"w-dev": {"lane": "dev-sweeper", "host": "local", "agent": "claude", "model": "sonnet", "path": "/x/dev-sweeper", "task": "#4612 calendar export", "lastComment": "cm:running", "state": "running"}}}
+J
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"; echo "$st" > "$STUB/flip-asleep"
+  OUT="$("$SCRIPTS/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+  rm -f "$STUB/flip-asleep"; rm -rf -- "${CM_HOME:?}/resume.lock"
+  check "$st since the census: skipped at the re-check, no terminal created, nothing sent" 'has_line "dev-sweeper +parked +no longer resumable since the census" && [ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
+done
 # The row is damaged after the census ("Asleep", "asleep ", false, 7: a near miss or a wrong type of asleep): the re-check reads it as
 # not-known, so nothing is created and nothing is sent (a lead put to sleep on purpose is never revived by a typo). Control: "running" proceeds.
 for bad in '"Asleep"' '"asleep "' false 7 '"Parked"' running; do
