@@ -362,8 +362,8 @@ def test_a_wait_that_is_not_a_whole_number_of_one_or_more_becomes_thirty(tmp_pat
         assert f"held for more than {2 if value == '2' else 30}s" in proc.err, (value, proc.err)
 
 
-ROOT_FORMS = ["/", "//", "/.", "/..", "/a/..", "/../", "./"]
-OTHER_FORMS = ["/svc-1", "svc", "/a/b", "/v1.2", "/a..b", "/..a"]
+ROOT_FORMS = ["/", "//", "/.", "/..", "/a/..", "/../", "./", "/a/../", "/./.", "/a/b/../.."]
+OTHER_FORMS = ["/svc-1", "svc", "/a/b", "/v1.2", "/a..b", "/..a", "/...", "/a/../svc", "/..x", "/.hidden"]
 ROOT_MESSAGE = "The root path belongs to the main application; it is not removed here"
 
 
