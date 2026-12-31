@@ -165,13 +165,14 @@ fi
 if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
   # shellcheck disable=SC2016  # jq program
   jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"'
-    [ .sessions[] | {name: (.name | S), host: (.host | canon), path: (.path | npath), dup: (.dup == true), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid, np: ((.pids // []) | unique | length), hl: ((.meaning // "") | tostring | contains(":headless"))} ] as $a
+    [ .sessions[] | {name: (.name | S), host: (.host | canon), path: (.path | npath), dup: (.dup == true), sid: (.live.sessionId | if type == "string" then . else "" end), pid: .live.pid, np: ((.pids // []) | unique | length), hl: (.headless == true or ((.meaning // "") | tostring | contains(":headless")))} ] as $a
     # a lane is left out when its own row says dup: true (lane-health reports two processes in one worktree as ONE such row) or when
     # it shares a session id with a dup row, flagged or not
     # one process read under two host names (same host and pid on two rows) is ONE session, not evidence of a copy: such rows are no
     # duplicate by themselves. A row that itself lists two or more distinct pids (pids: [11, 12]) is a real duplicate whatever else shares
-    # its host and pid. A row whose meaning names a headless copy (lane-health writes host:headless there; the session rows hold only
-    # interactive processes) is never an alias.
+    # its host and pid. A row whose headless field is true (lane-health writes it when a headless copy of the session or of the worktree
+    # runs; the session rows hold only interactive processes), or whose meaning names a headless copy (host:headless, as a health document written
+    # before that field has it), is never an alias.
     | ($a | map(select(.pid != null)) | group_by([.host, .pid]) | map(select(length > 1) | .[0] | [.host, .pid])) as $same
     | ($a | map(. + {alias: ([.host, .pid] as $k | .pid != null and .np < 2 and (.hl | not) and ($same | index([$k]) != null))})) as $a
     | ([ $a[] | select(.dup and (.alias | not) and .sid != "") | .sid ] | unique) as $ds
@@ -180,7 +181,7 @@ if [ -z "${HEALTH_UNREADABLE:-}" ] && [ -z "$HEALTH_BAD" ]; then
     | ([ $a[] | select(.sid != "" and .pid != null) ] | group_by(.sid) | map(select((unique_by([.host, .pid]) | length) > 1) | .[0].sid)) as $multi
     | $a[] | select(. as $x | ($x.dup and ($x.alias | not)) or ($x.sid != "" and (($ds | index($x.sid)) != null or ($multi | index($x.sid)) != null))) | . as $r
     | ([ $a[] | select($r.sid != "" and .sid == $r.sid and .pid != null) ] | unique_by([.host, .pid])) as $g
-    | (if ($g | length) > 1 then ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) else "\($r.name)@\($r.host): two processes in one worktree" end) as $list
+    | (if ($g | length) > 1 then ($g | map("\(.name)@\(.host):\(.pid)") | join(", ")) elif ($r.np >= 2 or $r.sid == "") then "\($r.name)@\($r.host): two processes in one worktree" else "\($r.name)@\($r.host): session \($r.sid | .[0:8]) runs more than once (the other copy may be on another host)" end) as $list
     | "\($r.host)\t\($r.path)\t\($r.name)\t\($list)"' "$HEALTH" > "$TMP/duplanes.tsv" 2>/dev/null \
     || { : > "$TMP/duplanes.tsv"; HEALTH_BAD="its session list could not be read"
          [ "$APPLY" != 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the duplicate read failed on the health document ($HEALTH_BAD), so duplicate sessions cannot be ruled out; nothing acted on"; exit 3; }; }
