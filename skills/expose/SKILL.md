@@ -346,6 +346,12 @@ unexpose_service() {
         return 1
     fi
 
+    # The root path belongs to the main application: never take it off, in any spelling ("/", "//", "/.", "/a/..").
+    if [[ "$PATH_NAME/" == */../* || -z "${PATH_NAME//[\/.]/}" ]]; then
+        echo "❌ The root path belongs to the main application; it is not removed here" >&2
+        return 1
+    fi
+
     # Remove from Tailscale
     route_off "$PATH_NAME" || { echo "❌ Could not remove ${PATH_NAME} from Tailscale; it is still live and still in the registry" >&2; return 1; }
 
