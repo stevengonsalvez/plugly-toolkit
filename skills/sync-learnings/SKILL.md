@@ -339,10 +339,10 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 ```bash
 # .md docs and skill scripts (home forms only). Run from the checkout root and call the checkout's own helper (as Step 0b
 # does): skills live in ~/.agents/skills for some agents, so no harness home is assumed. The result goes to this run's own
-# temporary file and replaces the tracked file only when the source is readable and the result is not empty; the helper
+# temporary file and writes into the tracked file (so it keeps its mode) only when the source is readable and the result is not empty; the helper
 # (perl) only warns about a missing input, so both are checked here.
 src="$HOME/.claude/skills/some-skill/SKILL.md"; dest=skills/some-skill/SKILL.md
-tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")" && { [ -r "$src" ] && bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp" && [ -s "$tmp" ] && mv "$tmp" "$dest"; } || { rm -f "$tmp"; false; }
+tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")" && { [ -r "$src" ] && bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp" && [ -s "$tmp" ] && cat "$tmp" > "$dest" && rm -f "$tmp"; } || { rm -f "$tmp"; false; }
 ```
 
 The script lifts every `${VAR:-...}` fallback expression out whole (for example `${AGENT_HOME:-$HOME/.claude}` or `${CODEX_HOME:-"$HOME/.codex"}`, and the resolver line) and rewrites only the bare paths around it: the fallbacks are what make a block run when `AGENT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` are all unset.
