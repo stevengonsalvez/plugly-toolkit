@@ -21,13 +21,16 @@ def documented_command() -> str:
     return "\n".join(lines).strip()
 
 
-def run_in(checkout: Path, home: Path, path_prefix: Path | None = None, preset_tmp: Path | None = None) -> subprocess.CompletedProcess[str]:
+def run_in(checkout: Path, home: Path, path_prefix: Path | None = None, preset_tmp: Path | None = None, in_condition: bool = False) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}}
     env["HOME"] = str(home)
     if path_prefix:
         env["PATH"] = f"{path_prefix}:{env['PATH']}"
     preamble = f"tmp={shlex.quote(str(preset_tmp))}\n" if preset_tmp else ""  # the calling shell already has a variable tmp
-    return subprocess.run(["bash", "-c", preamble + documented_command()], cwd=checkout, env=env, capture_output=True, text=True)
+    command = documented_command()
+    if in_condition:  # the shell ignores set -e inside anything whose result is tested
+        command = f"if {{\n{command}\n}}; then echo okay; else echo bad; fi"
+    return subprocess.run(["bash", "-c", preamble + command], cwd=checkout, env=env, capture_output=True, text=True)
 
 
 def make(tmp_path: Path, with_helper: bool) -> tuple[Path, Path]:
@@ -251,3 +254,24 @@ def test_a_missing_source_with_tmp_already_set_keeps_both_files(tmp_path: Path) 
     assert keep.read_text() == "must survive\n"
     assert (checkout / "skills" / "some-skill" / "SKILL.md").read_text() == "tracked content\n"
     assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
+
+
+def test_an_empty_source_and_a_failing_helper_are_refused_when_the_command_runs_in_a_condition(tmp_path: Path) -> None:
+    """Called as `if <command>; then ...`, set -e is ignored: every step needs its own guard."""
+    for name in ("empty source", "failing helper"):
+        case = tmp_path / name.replace(" ", "-")
+        case.mkdir()
+        checkout, home = make(case, with_helper=True)
+        tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+        if name == "empty source":
+            (home / ".claude" / "skills" / "some-skill" / "SKILL.md").write_text("")
+        else:
+            (checkout / "skills" / "sync-learnings" / "scripts" / "neutralize-home-paths.sh").write_text("#!/bin/bash\necho half of a result\nexit 1\n")
+        keep = survivor(case)
+
+        result = run_in(checkout, home, preset_tmp=keep, in_condition=True)
+
+        assert result.stdout.strip() == "bad", name
+        assert tracked.read_text() == "tracked content\n", name
+        assert keep.read_text() == "must survive\n", name
+        assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"], name
