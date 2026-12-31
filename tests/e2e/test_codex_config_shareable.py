@@ -67,7 +67,7 @@ def assert_never_seen(result: subprocess.CompletedProcess, *needles: str) -> Non
 CLEAN = cfg(
     'project_doc_fallback_filenames = ["CLAUDE.md", ".agents.md"]',
     "project_doc_max_bytes = 65536",
-    'model = "gpt-test-1"',
+    'model = "gpt-5.6-terra"',
     'model_reasoning_effort = "high"',
     "hide_agent_reasoning = true",
     "check_for_update_on_startup = false",
@@ -98,9 +98,9 @@ def test_a_config_with_only_checked_values_comes_out_unchanged(tmp_path):
 
 
 def test_a_trailing_comment_is_not_exported(tmp_path):
-    r = run(tmp_path, 'model = "gpt-test-1" # note about the blue-widget client\n')
+    r = run(tmp_path, 'model = "gpt-5.6-terra" # note about the blue-widget client\n')
     assert r.returncode == 0, r.stderr
-    assert r.stdout == 'model = "gpt-test-1"\n'
+    assert r.stdout == 'model = "gpt-5.6-terra"\n'
     assert_never_seen(r, "blue-widget")
 
 
@@ -109,7 +109,7 @@ def test_no_comment_from_the_source_reaches_the_output(tmp_path):
         tmp_path,
         cfg(
             "# note: blue-widget laptop only",
-            'model = "gpt-test-1"',
+            'model = "gpt-5.6-terra"',
             "",
             "# about the next section, blue-widget",
             "[tui]",
@@ -118,19 +118,19 @@ def test_no_comment_from_the_source_reaches_the_output(tmp_path):
         ),
     )
     assert r.returncode == 0, r.stderr
-    assert r.stdout == 'model = "gpt-test-1"\n\n[tui]\nanimations = false\n'
+    assert r.stdout == 'model = "gpt-5.6-terra"\n\n[tui]\nanimations = false\n'
     assert_never_seen(r, "blue-widget", "#")
 
 
 @pytest.mark.parametrize(
     "config",
     [
-        pytest.param(cfg('model = "gpt-test-1"', 'model = "gpt-test-2"'), id="same-key-twice"),
-        pytest.param(cfg('model = "gpt-test-1"', r'"mod\u0065l" = "gpt-test-2"'), id="second-spelled-with-an-escape"),
-        pytest.param(cfg('model = "gpt-test-1"', "'model' = \"gpt-test-2\""), id="second-quoted"),
+        pytest.param(cfg('model = "gpt-5.6-terra"', 'model = "gpt-5.5"'), id="same-key-twice"),
+        pytest.param(cfg('model = "gpt-5.6-terra"', r'"mod\u0065l" = "gpt-5.5"'), id="second-spelled-with-an-escape"),
+        pytest.param(cfg('model = "gpt-5.6-terra"', "'model' = \"gpt-5.5\""), id="second-quoted"),
         pytest.param(cfg("[tui]", "animations = false", "animations = true"), id="twice-in-a-section"),
         pytest.param(cfg("[tui]", "animations = false", "[tui]", "show_tooltips = false"), id="section-twice"),
-        pytest.param(cfg('notify = "a"', 'notify = "b"', 'model = "gpt-test-1"'), id="twice-in-a-dropped-key"),
+        pytest.param(cfg('notify = "a"', 'notify = "b"', 'model = "gpt-5.6-terra"'), id="twice-in-a-dropped-key"),
     ],
 )
 def test_a_double_key_is_refused_and_the_out_file_stays(tmp_path, config):
@@ -141,15 +141,15 @@ def test_a_double_key_is_refused_and_the_out_file_stays(tmp_path, config):
     assert "REFUSING" in r.stderr
     assert r.stdout == ""
     assert out.read_text() == "PREVIOUS\n"
-    assert_never_seen(r, "gpt-test")
+    assert_never_seen(r, "gpt-5.6-terra", "gpt-5.5")
 
 
 @pytest.mark.parametrize(
     "config",
     [
         pytest.param(cfg("model = ", 'model_verbosity = "low"'), id="no-value"),
-        pytest.param(cfg("this is not toml", 'model = "gpt-test-1"'), id="not-toml"),
-        pytest.param(cfg('model = "gpt-test-1', 'personality = "x"'), id="open-string"),
+        pytest.param(cfg("this is not toml", 'model = "gpt-5.6-terra"'), id="not-toml"),
+        pytest.param(cfg('model = "gpt-5.6-terra', 'personality = "x"'), id="open-string"),
         pytest.param(b'model = "gpt-\xff"\n', id="bytes-that-are-not-utf8"),
         pytest.param(
             cfg(
@@ -169,11 +169,11 @@ def test_a_file_that_does_not_parse_is_refused_without_echoing_it(tmp_path, conf
     assert "REFUSING" in r.stderr
     assert r.stdout == ""
     assert out.read_text() == "PREVIOUS\n"
-    assert_never_seen(r, "jdoe-example", "blue-widget", "gpt-test-1")
+    assert_never_seen(r, "jdoe-example", "blue-widget", "gpt-5.6-terra")
 
 
 def test_the_refusal_names_the_line_of_the_fault(tmp_path):
-    r = run(tmp_path, cfg('model = "gpt-test-1"', "model_verbosity = "))
+    r = run(tmp_path, cfg('model = "gpt-5.6-terra"', "model_verbosity = "))
     assert r.returncode != 0
     assert "line 2" in r.stderr
 
@@ -196,39 +196,39 @@ def test_a_host_without_tomllib_refuses_and_leaves_the_out_file(tmp_path):
 
 # A multiline string whose text looks like a section header must not turn anything on, and the key after
 # the closing delimiter must still be read (a skip that runs to the end of the file loses it).
-AFTER = 'model = "gpt-test-1"'
+AFTER = 'model = "gpt-5.6-terra"'
 LEAK_BODY = ["[tui]", 'leaked = "blue-widget-marker"']
 
 
 @pytest.mark.parametrize(
     "config,expected",
     [
-        pytest.param(cfg('notify = """', *LEAK_BODY, '"""', AFTER), 'model = "gpt-test-1"\n', id="basic-in-a-dropped-key"),
-        pytest.param(cfg("notify = '''", *LEAK_BODY, "'''", AFTER), 'model = "gpt-test-1"\n', id="literal-in-a-dropped-key"),
+        pytest.param(cfg('notify = """', *LEAK_BODY, '"""', AFTER), 'model = "gpt-5.6-terra"\n', id="basic-in-a-dropped-key"),
+        pytest.param(cfg("notify = '''", *LEAK_BODY, "'''", AFTER), 'model = "gpt-5.6-terra"\n', id="literal-in-a-dropped-key"),
         pytest.param(
-            cfg('check_for_update_on_startup = """', *LEAK_BODY, '"""', AFTER), 'model = "gpt-test-1"\n', id="basic-in-the-update-key"
+            cfg('check_for_update_on_startup = """', *LEAK_BODY, '"""', AFTER), 'model = "gpt-5.6-terra"\n', id="basic-in-the-update-key"
         ),
         pytest.param(
             cfg("check_for_update_on_startup = '''", *LEAK_BODY, "''' # blue-widget", AFTER),
-            'model = "gpt-test-1"\n',
+            'model = "gpt-5.6-terra"\n',
             id="literal-in-the-update-key",
         ),
         pytest.param(
             cfg(r'"check\u005ffor_update_on_startup" = """', *LEAK_BODY, '"""', AFTER),
-            'model = "gpt-test-1"\n',
+            'model = "gpt-5.6-terra"\n',
             id="basic-in-an-escaped-update-key",
         ),
         pytest.param(
-            cfg('notify = """one line [tui] blue-widget-marker"""', AFTER), 'model = "gpt-test-1"\n', id="closed-on-its-own-line"
+            cfg('notify = """one line [tui] blue-widget-marker"""', AFTER), 'model = "gpt-5.6-terra"\n', id="closed-on-its-own-line"
         ),
         pytest.param(
-            cfg('notify = """', r"private \"""", *LEAK_BODY, '"""', AFTER), 'model = "gpt-test-1"\n', id="escaped-delimiter"
+            cfg('notify = """', r"private \"""", *LEAK_BODY, '"""', AFTER), 'model = "gpt-5.6-terra"\n', id="escaped-delimiter"
         ),
         pytest.param(
-            cfg('notify = """x \\"""', *LEAK_BODY, '"""', AFTER), 'model = "gpt-test-1"\n', id="escaped-delimiter-on-the-opener"
+            cfg('notify = """x \\"""', *LEAK_BODY, '"""', AFTER), 'model = "gpt-5.6-terra"\n', id="escaped-delimiter-on-the-opener"
         ),
         pytest.param(
-            cfg('notify = """', 'a ""\\"" b', *LEAK_BODY, '"""', AFTER), 'model = "gpt-test-1"\n', id="escaped-quote-between-quotes"
+            cfg('notify = """', 'a ""\\"" b', *LEAK_BODY, '"""', AFTER), 'model = "gpt-5.6-terra"\n', id="escaped-quote-between-quotes"
         ),
         pytest.param(
             cfg("[tui]", "animations = false", 'note = """', "[features]", 'leaked = "blue-widget-marker"', '"""', "show_tooltips = false"),
@@ -252,17 +252,17 @@ def test_a_multiline_string_never_turns_a_section_on(tmp_path, config, expected)
             "check_for_update_on_startup = false\n",
             id="update-key-spelled-with-an-escape",
         ),
-        pytest.param(cfg(r'"mod\u0065l" = "gpt-test-1"'), 'model = "gpt-test-1"\n', id="allowed-key-spelled-with-an-escape"),
-        pytest.param(cfg("'model' = \"gpt-test-1\""), 'model = "gpt-test-1"\n', id="allowed-key-in-single-quotes"),
-        pytest.param(cfg('"model" = "gpt-test-1"'), 'model = "gpt-test-1"\n', id="allowed-key-in-double-quotes"),
+        pytest.param(cfg(r'"mod\u0065l" = "gpt-5.6-terra"'), 'model = "gpt-5.6-terra"\n', id="allowed-key-spelled-with-an-escape"),
+        pytest.param(cfg("'model' = \"gpt-5.6-terra\""), 'model = "gpt-5.6-terra"\n', id="allowed-key-in-single-quotes"),
+        pytest.param(cfg('"model" = "gpt-5.6-terra"'), 'model = "gpt-5.6-terra"\n', id="allowed-key-in-double-quotes"),
         pytest.param(
             cfg(r'"check\u005ffor_update_on_startup" = "private text blue-widget"'),
             "",
             id="update-key-with-a-string-value",
         ),
         pytest.param(
-            cfg(r'"no\u0074ify" = ["/Users/jdoe-example/bin/hook"]', 'model = "gpt-test-1"'),
-            'model = "gpt-test-1"\n',
+            cfg(r'"no\u0074ify" = ["/Users/jdoe-example/bin/hook"]', 'model = "gpt-5.6-terra"'),
+            'model = "gpt-5.6-terra"\n',
             id="dropped-key-with-an-escape",
         ),
         pytest.param(cfg(r'["t\u0075i"]', "animations = false"), "[tui]\nanimations = false\n", id="table-name-with-an-escape"),
@@ -295,8 +295,8 @@ def test_a_path_url_or_address_in_an_allowed_section_is_dropped_and_named_by_key
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "[tui]\nanimations = false\n\n[features]\nmemories = true\n"
-    assert dropped_keys(r) == {"tui": 2, "notice": 1, "features": 4}
-    assert listed(r, "values") == set()
+    assert dropped_keys(r) == {"notice": 1, "features": 4}
+    assert listed(r, "values") == {"tui.status_line", "tui.terminal_title"}
     assert_never_seen(r, *PRIVATE, "10.20.30.40")
 
 
@@ -348,26 +348,27 @@ def test_secret_looking_text_is_dropped_not_printed(tmp_path, config):
         pytest.param(cfg('hide_agent_reasoning = "yes"'), "hide_agent_reasoning", id="string-for-a-bool"),
         pytest.param(cfg('project_doc_max_bytes = "big"'), "project_doc_max_bytes", id="string-for-an-int"),
         pytest.param(cfg('project_doc_fallback_filenames = "AGENTS.md"'), "project_doc_fallback_filenames", id="string-for-a-list"),
-        pytest.param(cfg('model = ["gpt-test-1"]'), "model", id="list-for-a-string"),
+        pytest.param(cfg('model = ["gpt-5.6-terra"]'), "model", id="list-for-a-string"),
         pytest.param(cfg('check_for_update_on_startup = "false"'), "check_for_update_on_startup", id="update-key-as-a-string"),
         pytest.param(cfg("check_for_update_on_startup = 1"), "check_for_update_on_startup", id="update-key-as-a-number"),
         pytest.param(cfg("model = 1979-05-27T07:32:00Z"), "model", id="date-for-a-string"),
-        pytest.param(cfg("[tui]", 'animations = { path = "/Users/jdoe-example/x" }'), ("tui", 1), id="inline-table-in-a-section"),
-        pytest.param(cfg("[tui]", 'status_line = [["a"], ["b"]]'), ("tui", 1), id="nested-list-in-a-section"),
-        pytest.param(cfg("[tui]", 'status_line = [1, "a", true, [2]]'), ("tui", 1), id="list-with-a-nested-list"),
-        pytest.param(cfg("[tui]", 'animations = "no"'), ("tui", 1), id="string-for-a-bool-in-a-section"),
-        pytest.param(cfg("[desktop]", "followUpQueueMode = true"), ("desktop", 1), id="bool-for-a-string-in-a-section"),
-        pytest.param(cfg("[notice]", "hide_full_access_warning = 1"), ("notice", 1), id="number-for-a-bool-in-a-section"),
+        pytest.param(cfg("[tui]", 'animations = { path = "/Users/jdoe-example/x" }'), "tui.animations", id="inline-table-in-a-section"),
+        pytest.param(cfg("[tui]", 'status_line = [["a"], ["b"]]'), "tui.status_line", id="nested-list-in-a-section"),
+        pytest.param(cfg("[tui]", 'status_line = [1, "a", true, [2]]'), "tui.status_line", id="list-with-a-nested-list"),
+        pytest.param(cfg("[tui]", "status_line = [1]"), "tui.status_line", id="list-of-numbers"),
+        pytest.param(cfg("project_doc_max_bytes = true"), "project_doc_max_bytes", id="bool-for-an-int"),
+        pytest.param(cfg("hide_agent_reasoning = 1"), "hide_agent_reasoning", id="number-for-a-bool"),
+        pytest.param(cfg("[tui]", 'animations = "no"'), "tui.animations", id="string-for-a-bool-in-a-section"),
+        pytest.param(cfg("[desktop]", "followUpQueueMode = true"), "desktop.followUpQueueMode", id="bool-for-a-string-in-a-section"),
+        pytest.param(cfg("[notice]", "hide_full_access_warning = 1"), "notice.hide_full_access_warning", id="number-for-a-bool-in-a-section"),
     ],
 )
 def test_a_value_of_the_wrong_type_is_dropped_and_named(tmp_path, config, expect):
     r = run(tmp_path, config)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == ""
-    if isinstance(expect, str):
-        assert expect in listed(r, "values")
-    else:
-        assert dropped_keys(r) == {expect[0]: expect[1]}
+    assert listed(r, "values") == {expect}
+    assert dropped_keys(r) == {}
     assert_never_seen(r, "jdoe-example", "1979")
 
 
@@ -394,9 +395,9 @@ def test_a_string_must_be_short_one_line_and_plain(tmp_path, line):
 
 
 def test_a_multiline_value_of_an_allowed_key_is_dropped(tmp_path):
-    r = run(tmp_path, cfg('personality = """', "friendly", 'blue-widget"""', 'model = "gpt-test-1"'))
+    r = run(tmp_path, cfg('personality = """', "friendly", 'blue-widget"""', 'model = "gpt-5.6-terra"'))
     assert r.returncode == 0, r.stderr
-    assert r.stdout == 'model = "gpt-test-1"\n'
+    assert r.stdout == 'model = "gpt-5.6-terra"\n'
     assert listed(r, "values") == {"personality"}
     assert_never_seen(r, "blue-widget", "friendly")
 
@@ -411,7 +412,7 @@ def test_numbers_are_kept_only_when_small(tmp_path):
 def test_a_list_with_one_bad_item_is_dropped_whole(tmp_path):
     r = run(tmp_path, cfg("[tui]", 'status_line = ["model-with-reasoning", "/Users/jdoe-example/x"]', "animations = false"))
     assert r.stdout == "[tui]\nanimations = false\n"
-    assert dropped_keys(r) == {"tui": 1}
+    assert listed(r, "values") == {"tui.status_line"}
     assert_never_seen(r, "jdoe-example")
 
 
@@ -425,14 +426,14 @@ def test_a_private_value_in_an_inline_section_is_dropped(tmp_path):
     r = run(tmp_path, cfg('tui = { animations = false, status_line = ["/Users/jdoe-example/x"] }'))
     assert r.returncode == 0, r.stderr
     assert r.stdout == "[tui]\nanimations = false\n"
-    assert dropped_keys(r) == {"tui": 1}
+    assert listed(r, "values") == {"tui.status_line"}
     assert_never_seen(r, "jdoe-example")
 
 
 def test_a_table_inside_an_allowed_section_is_dropped_and_named(tmp_path):
     r = run(
         tmp_path,
-        cfg("[tui]", "animations = false", "[tui.model_availability_nux]", '"gpt-test-1" = 2', "[notice.model_migrations]", '"a" = "b"'),
+        cfg("[tui]", "animations = false", "[tui.model_availability_nux]", '"gpt-5.6-terra" = 2', "[notice.model_migrations]", '"a" = "b"'),
     )
     assert r.returncode == 0, r.stderr
     assert r.stdout == "[tui]\nanimations = false\n"
@@ -444,7 +445,7 @@ def test_sections_that_are_not_allowed_are_named_by_their_bare_name_only(tmp_pat
     r = run(
         tmp_path,
         cfg(
-            'model = "gpt-test-1"',
+            'model = "gpt-5.6-terra"',
             'notify = ["/Applications/Example.app/bin", "turn-ended"]',
             '[projects."/Users/jdoe-example/work/blue-widget"]',
             'trust_level = "trusted"',
@@ -458,13 +459,14 @@ def test_sections_that_are_not_allowed_are_named_by_their_bare_name_only(tmp_pat
         ),
     )
     assert r.returncode == 0, r.stderr
-    assert r.stdout == 'model = "gpt-test-1"\n\n[tui]\nanimations = false\n'
+    assert r.stdout == 'model = "gpt-5.6-terra"\n\n[tui]\nanimations = false\n'
     assert listed(r, "sections") == {"mcp_servers", "model_providers", "projects"}
-    assert_never_seen(r, *PRIVATE, "EXAMPLE_LLM_KEY", "Example.app")
+    assert "  dropped top-level keys: 1" in r.stderr.splitlines()
+    assert_never_seen(r, *PRIVATE, "EXAMPLE_LLM_KEY", "Example.app", "notify")
 
 
 def test_an_array_of_tables_is_named_by_its_bare_name(tmp_path):
-    r = run(tmp_path, cfg("[[hooks]]", 'command = "/Users/jdoe-example/bin/hook"', 'model = "gpt-test-1"'))
+    r = run(tmp_path, cfg("[[hooks]]", 'command = "/Users/jdoe-example/bin/hook"', 'model = "gpt-5.6-terra"'))
     assert r.returncode == 0, r.stderr
     assert listed(r, "sections") == {"hooks"}
     assert_never_seen(r, "jdoe-example")
@@ -590,8 +592,187 @@ def test_a_key_that_is_named_for_another_section_is_dropped(tmp_path, section, l
 def test_the_dropped_keys_line_gives_the_section_and_a_number_only(tmp_path):
     r = run(tmp_path, cfg("[tui]", 'a_note = "x"', 'b_note = "y"', "[desktop]", 'c_note = "z"', "followUpQueueMode = true"))
     lines = [ln for ln in r.stderr.splitlines() if ln.startswith("  dropped keys")]
-    assert sorted(lines) == ["  dropped keys in [desktop]: 2", "  dropped keys in [tui]: 2"]
-    assert_never_seen(r, "a_note", "b_note", "c_note", "followUpQueueMode")
+    # a key that is not on its section's list is only counted; a listed key with a bad value is named
+    assert sorted(lines) == ["  dropped keys in [desktop]: 1", "  dropped keys in [tui]: 2"]
+    assert listed(r, "values") == {"desktop.followUpQueueMode"}
+    assert_never_seen(r, "a_note", "b_note", "c_note")
+
+
+# Free text cannot be made safe by a pattern, so the VALUES of every string key are allow-listed, as the key names are.
+# Each case puts one bad value (a host, an account name, an @ or : alone, a short token text, an sk- key) into a key.
+STRING_KEYS = [
+    pytest.param(None, "model", id="model"),
+    pytest.param(None, "personality", id="personality"),
+    pytest.param(None, "model_reasoning_effort", id="effort"),
+    pytest.param(None, "model_verbosity", id="verbosity"),
+    pytest.param(None, "model_reasoning_summary", id="summary"),
+    pytest.param(None, "approvals_reviewer", id="reviewer"),
+    pytest.param(None, "plan_mode_reasoning_effort", id="plan-effort"),
+    pytest.param("desktop", "followUpQueueMode", id="queue-mode"),
+    pytest.param("desktop", "dock-icon-preference", id="dock-icon"),
+    pytest.param("desktop", "conversationDetailMode", id="detail-mode"),
+]
+LIST_KEYS = [
+    pytest.param(None, "project_doc_fallback_filenames", "CLAUDE.md", id="filenames"),
+    pytest.param("tui", "status_line", "model-with-reasoning", id="status-line"),
+    pytest.param("tui", "terminal_title", "project-name", id="terminal-title"),
+    pytest.param("tui", "notifications", "agent-turn-complete", id="notifications"),
+]
+BAD_VALUES = [
+    pytest.param("gateway.internal", id="host-with-one-dot"),
+    pytest.param("llm.internal.example.test", id="host"),
+    pytest.param("ip-10-20-30-40", id="ip-name"),
+    pytest.param("jdoe-example", id="account-name"),
+    pytest.param("a@b", id="at-sign"),
+    pytest.param("a:b", id="colon"),
+    pytest.param("token Zx81kQpL02mNv7", id="short-token-text"),
+    pytest.param("sk-abcdefghijkl", id="sk-key-of-12-characters"),
+]
+SENTINEL = "check_for_update_on_startup = false"
+
+
+def one_key(section, key, value_toml):
+    # the sentinel stands first, so a dropped value leaves a known output
+    if section is None:
+        return cfg(SENTINEL, f"{key} = {value_toml}")
+    return cfg(SENTINEL, f"[{section}]", f"{key} = {value_toml}")
+
+
+def full_name(section, key):
+    return key if section is None else f"{section}.{key}"
+
+
+@pytest.mark.parametrize("bad", BAD_VALUES)
+@pytest.mark.parametrize("section,key", STRING_KEYS)
+def test_a_string_outside_its_set_is_dropped_and_its_key_named(tmp_path, section, key, bad):
+    r = run(tmp_path, one_key(section, key, f'"{bad}"'))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == SENTINEL + "\n"
+    assert listed(r, "values") == {full_name(section, key)}
+    assert_never_seen(r, bad)
+
+
+@pytest.mark.parametrize("bad", BAD_VALUES)
+@pytest.mark.parametrize("section,key,good", LIST_KEYS)
+def test_a_list_item_outside_its_set_drops_the_list_and_names_its_key(tmp_path, section, key, good, bad):
+    r = run(tmp_path, one_key(section, key, f'["{good}", "{bad}"]'))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == SENTINEL + "\n"
+    assert listed(r, "values") == {full_name(section, key)}
+    assert_never_seen(r, bad)
+
+
+def test_a_model_name_must_be_a_known_name_exactly(tmp_path):
+    for bad in ["gpt-5.6-terra-jdoe-example", "gpt-5.6-terrax", "xgpt-5.6-terra", "GPT-5.6-TERRA", "gpt-5.6-terra ", "gpt-test-1"]:
+        r = run(tmp_path, one_key(None, "model", f'"{bad}"'))
+        assert r.stdout == SENTINEL + "\n", bad
+        assert listed(r, "values") == {"model"}, bad
+        assert_never_seen(r, bad.strip())
+
+
+# every key of the top level with a value from its set, so that a set that loses a baseline value turns a test red
+TOP_VALUES = cfg(
+    'project_doc_fallback_filenames = ["CLAUDE.md", "AGENTS.md", "AGENTS.override.md", "CLAUDE.local.md", "GEMINI.md", "TEAM_GUIDE.md", ".agents.md"]',
+    "project_doc_max_bytes = 2147483648",
+    'model = "gpt-5.6-terra"',
+    'model_reasoning_effort = "xhigh"',
+    'model_verbosity = "medium"',
+    'model_reasoning_summary = "concise"',
+    "hide_agent_reasoning = false",
+    'personality = "friendly"',
+    'approvals_reviewer = "auto_review"',
+    'plan_mode_reasoning_effort = "high"',
+    "check_for_update_on_startup = true",
+)
+
+
+def test_every_top_level_key_passes_with_a_value_from_its_set(tmp_path):
+    r = run(tmp_path, TOP_VALUES)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == TOP_VALUES
+    assert listed(r, "values") == set()
+
+
+def test_a_list_may_hold_32_items_and_not_33(tmp_path):
+    ok = run(tmp_path, one_key("tui", "status_line", "[" + ", ".join(['"model-with-reasoning"'] * 32) + "]"))
+    assert listed(ok, "values") == set()
+    too_long = run(tmp_path, one_key("tui", "status_line", "[" + ", ".join(['"model-with-reasoning"'] * 33) + "]"))
+    assert listed(too_long, "values") == {"tui.status_line"}
+
+
+def test_a_number_may_be_2_to_the_31_and_not_more(tmp_path):
+    assert listed(run(tmp_path, cfg("project_doc_max_bytes = 2147483648")), "values") == set()
+    assert listed(run(tmp_path, cfg("project_doc_max_bytes = 2147483649")), "values") == {"project_doc_max_bytes"}
+    assert listed(run(tmp_path, cfg("project_doc_max_bytes = -2147483649")), "values") == {"project_doc_max_bytes"}
+
+
+# A feature name is free text as well: besides the plain-name pattern it must not name a credential or look like a token.
+CREDENTIAL_FLAGS = [
+    "api_key", "apikey", "my_api_key_flag", "secret", "secret_mode", "password", "passwd", "bearer", "bearer_mode",
+    "authorization", "authorization_mode", "credential", "credentials", "private_key", "privatekey", "env_key", "token",
+    "token_mode", "used_tokens",
+]  # fmt: skip
+TOKEN_FLAGS = [
+    "gho_" + "a1b2c3d4e5f6" * 3,
+    "ghp_" + "a1b2c3d4e5f6" * 3,
+    "ghu_" + "a1b2c3d4e5f6" * 3,
+    "ghs_" + "a1b2c3d4e5f6" * 3,
+    "ghr_" + "a1b2c3d4e5f6" * 3,
+    "github_pat_" + "a1b2c3d4e5f6" * 3,
+    "glpat_" + "a1b2c3d4e5f6" * 3,
+    "a1" * 12,
+    "a" * 24,
+    "a" * 64,
+]
+
+
+@pytest.mark.parametrize("name", CREDENTIAL_FLAGS + TOKEN_FLAGS, ids=lambda n: n if len(n) < 20 else n[:14] + "..")
+def test_a_feature_name_that_names_a_credential_or_looks_like_a_token_is_dropped(tmp_path, name):
+    r = run(tmp_path, cfg("[features]", f"{name} = true", "js_repl = false"))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "[features]\njs_repl = false\n"
+    assert dropped_keys(r) == {"features": 1}
+    assert_never_seen(r, name)
+
+
+@pytest.mark.parametrize("name", ["monkey_mode", "pass_through", "author_info", "ghost_mode", "high_throughput_mode", "a" * 23, "a1" * 11 + "b"])
+def test_a_feature_name_close_to_those_rules_still_passes(tmp_path, name):
+    r = run(tmp_path, cfg("[features]", f"{name} = true"))
+    assert r.stdout == f"[features]\n{name} = true\n"
+    assert dropped_keys(r) == {}
+
+
+def test_unknown_top_level_keys_are_counted_and_never_named(tmp_path):
+    r = run(
+        tmp_path,
+        cfg('model = "gpt-5.6-terra"', 'notify = ["/Applications/Example.app/bin"]', 'blue_widget_setting = "x"', "jdoe_example_flag = true", 'sandbox_mode = "x"'),
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == 'model = "gpt-5.6-terra"\n'
+    assert "  dropped top-level keys: 4" in r.stderr.splitlines()
+    assert_never_seen(r, "notify", "blue_widget_setting", "jdoe_example_flag", "sandbox_mode", "Example.app")
+
+
+def test_an_unknown_section_is_counted_and_a_known_one_is_named(tmp_path):
+    r = run(
+        tmp_path,
+        cfg(
+            "[blue_widget_client]", "a = 1",
+            '["/Users/jdoe-example/work"]', "b = 2",
+            "[jdoe-example]", "c = 3",
+            "[projects.x]", "d = 4",
+            "[mcp_servers.example]", "e = 5",
+        ),
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert listed(r, "sections") == {"mcp_servers", "projects"}
+    assert "  dropped sections not named: 3" in r.stderr.splitlines()
+    assert_never_seen(r, "blue_widget_client", "jdoe-example", "Users")
+
+
+def test_no_line_is_printed_for_a_count_that_is_zero(tmp_path):
+    r = run(tmp_path, cfg('model = "gpt-5.6-terra"'))
+    assert "not named" not in r.stderr and "top-level keys" not in r.stderr
 
 
 def test_a_section_with_nothing_left_is_not_written(tmp_path):
