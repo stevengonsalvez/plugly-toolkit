@@ -7,12 +7,17 @@ no wrapper, no comment character, no glob character (* ? [ ~) in an unquoted wor
 here-document, and every flag in a form this reader knows (`--flag value`, `--flag=value`, attached short flags such as -fbody=x).
 Anything else is `readable: false`, and a hook that finds a guarded command unreadable denies it.
 
+cm-post.sh counts only by where it resolves to: the hook passes the working directory (--cwd) and the files that are the skill's own
+copy (--allow, repeated). The first word is made absolute against the working directory (a bare cm-post.sh is looked up on PATH), symlinks
+are resolved, and the command is readable only when that file is one of the allowed ones; any other file of that name is not readable.
+Without --allow nothing is allowed.
+
 Output keys:
   readable  true only for a command that meets all of the above
   why       when not readable, the first reason (for the message)
   prog      gh, cm-post or other
   kind      ready (gh pr ready), comment (gh issue|pr comment), api-comment (gh api .../comments), graphql, cm-post-comment,
-            cm-post-ready, or none
+            cm-post-ready, review (gh pr review), api-review (gh api .../pulls/N/reviews...), edit (gh issue|pr edit), or none
   undo      the LAST --undo / --undo=<bool> given (true or false)
   host      the host of -R/--repo or a URL ("" when none given); a repository on another host is another repository
   owner, repo  the repository, from -R/--repo, a URL or an API path ("" when none)
@@ -22,9 +27,15 @@ Output keys:
   posts     for gh api: true when the call writes
   query     for gh api graphql: inline | file | stdin | none
 """
-import json, re, sys
+import json, os, re, shutil, sys
 
 cmd = sys.stdin.read()
+ARG_CWD = ""; ARG_ALLOW = []
+_a = sys.argv[1:]
+while _a:
+    if _a[0] == "--cwd" and len(_a) > 1: ARG_CWD = _a[1]; _a = _a[2:]
+    elif _a[0] == "--allow" and len(_a) > 1: ARG_ALLOW.append(_a[1]); _a = _a[2:]
+    else: _a = _a[1:]
 out = {"readable": False, "why": "", "prog": "other", "kind": "none", "undo": False, "host": "", "owner": "", "repo": "",
        "number": "", "unknown": False, "body": {"kind": "none", "text": ""}, "posts": False, "query": "none"}
 
@@ -91,8 +102,8 @@ if not all(quote_shape_ok(t) for t in toks):
     done("a quote that opens or closes in the middle of a word (the shell's word could differ from the text; quote the whole word)")
 if any(t.startswith("#") for t in toks):
     done("a comment character")
-if any(unquoted_has(t, "*?[~") for t in toks):
-    done("a glob character in an unquoted word")
+if any(unquoted_has(t, "*?[~{") for t in toks):
+    done("a glob or brace character in an unquoted word")
 if re.search(r"`|\$\(", cmd):
     pass  # a substitution inside a word makes that value unreadable (below); it does not make the command unreadable by itself
 
@@ -115,7 +126,22 @@ elif re.fullmatch(r"(\./|/)?([A-Za-z0-9._/-]*/)?cm-post\.sh", first):
 else:
     done(NOTGH)
 
+def cm_post_is_own(word):
+    """True when the first word resolves (against --cwd, or PATH for a bare name; symlinks followed) to one of the --allow files."""
+    if "/" in word:
+        if word.startswith("/"): p = word
+        elif ARG_CWD: p = os.path.join(ARG_CWD, word)
+        else: return False
+    else:
+        p = shutil.which(word) or ""
+        if not p: return False
+    real = os.path.realpath(p)
+    own = {os.path.realpath(a) for a in ARG_ALLOW if a and os.path.isfile(a)}
+    return os.path.isfile(real) and real in own
+
 if out["prog"] == "cm-post":
+    if not cm_post_is_own(first):
+        done("a file named cm-post.sh that is not the skill's own scripts/cm-post.sh or the installed copy (it counts by the path it resolves to, not by its name)")
     args = toks[1:]
     if args and args[0] in ("comment", "ready"):
         out["kind"] = "cm-post-" + args[0]
@@ -164,6 +190,12 @@ REPO_SPEC = {"long": {"repo": "val"}, "short": {"R": "val"}}
 READY_SPEC = {"long": {"repo": "val", "undo": "bool"}, "short": {"R": "val"}}
 COMMENT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "editor": "bool", "web": "bool", "edit-last": "bool",
                          "create-if-none": "bool"}, "short": {"R": "val", "b": "val", "F": "val", "e": "bool", "w": "bool"}}
+REVIEW_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "approve": "bool", "comment": "bool", "request-changes": "bool"},
+               "short": {"R": "val", "b": "val", "F": "val", "a": "bool", "c": "bool", "r": "bool"}}
+EDIT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "title": "val", "add-assignee": "val", "remove-assignee": "val",
+                      "add-label": "val", "remove-label": "val", "add-project": "val", "remove-project": "val", "milestone": "val",
+                      "remove-milestone": "bool", "add-reviewer": "val", "remove-reviewer": "val", "base": "val"},
+             "short": {"R": "val", "b": "val", "F": "val", "t": "val", "m": "val", "B": "val"}}
 API_SPEC = {"long": {"method": "val", "field": "val", "raw-field": "val", "input": "val", "jq": "val", "header": "val", "paginate": "bool",
                      "silent": "bool", "include": "bool", "hostname": "val", "cache": "val", "slurp": "bool", "template": "val",
                      "verbose": "bool"}, "short": {"X": "val", "f": "val", "F": "val", "q": "val", "H": "val", "i": "bool", "t": "val"}}
@@ -263,6 +295,28 @@ elif sub in ("issue comment", "pr comment"):
     if pos: target(pos[0])
     else: out["unknown"] = True
     out["readable"] = True; done()
+elif sub in ("pr review", "issue edit", "pr edit"):
+    review = sub == "pr review"
+    out["kind"] = "review" if review else "edit"
+    flags, pos, bad = parse_flags(rest, REVIEW_SPEC if review else EDIT_SPEC)
+    if bad: done(bad)
+    body = {"kind": "none", "text": ""}; sources = 0
+    for n, v in flags:
+        if n in ("R", "repo"):
+            if not set_repo(v): done("the -R value is not [HOST/]OWNER/REPO")
+        elif n in ("b", "body"):
+            lit, ok = unquote(v); sources += 1
+            body = {"kind": "inline", "text": lit} if ok else {"kind": "var", "text": ""}
+        elif n in ("F", "body-file"):
+            sources += 1; lit, ok = unquote(v)
+            body = {"kind": "stdin" if (ok and lit == "-") else "file", "text": ""}
+    if sources > 1: done("more than one body source")
+    out["body"] = body
+    if len(pos) > 1 and not review: out["unknown"] = True       # gh issue|pr edit takes several numbers: no single target
+    elif len(pos) > 1: done("more than one target")
+    elif pos: target(pos[0])
+    else: out["unknown"] = True
+    out["readable"] = True; done()
 elif words and words[0] == "api":
     flags, pos, bad = parse_flags(rest, API_SPEC)
     if bad: done(bad)
@@ -306,7 +360,13 @@ elif words and words[0] == "api":
         out["posts"] = query != "inline" or bool(re.search(r"addComment|mutation", cmd))   # a GraphQL read is a POST too: only the query decides
     else:
         m = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pulls)/([0-9]+)/comments", path)
-        if m:
+        mr = re.fullmatch(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pulls/([0-9]+)/reviews(?:/[0-9]+(?:/(?:events|dismissals))?)?(?:\?.*)?", path)
+        old_comments = bool(re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path))   # read as a comments path before this reader knew reviews
+        if mr and not old_comments:
+            out["kind"] = "api-review"; out["owner"], out["repo"], out["number"] = mr.group(1), mr.group(2), int_str(mr.group(3))
+        elif re.search(r"(^|/)reviews?(/|$|\?)", path) and not m and not old_comments:
+            out["kind"] = "api-review"; out["unknown"] = True
+        elif m:
             out["kind"] = "api-comment"; out["owner"], out["repo"], out["number"] = m.group(1), m.group(2), int_str(m.group(3))
         elif re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path):
             out["kind"] = "api-comment"; out["unknown"] = True

@@ -183,19 +183,29 @@ running fleet is each fleet's own step, after its own cutover.
 ## The go-line hook and the ready-gate hook
 
 Two more PreToolUse hooks with matcher `Bash`. Both follow ONE rule: **readable or denied**. They de-quote the command text (quotes and
-backslashes removed) and, if it holds `gh` together with their trigger (a comment, a comments path, `graphql`, `addComment`, or `ready`
-and the ready mutation; `cm-post.sh` with `comment` for the go-line hook), the command is their business. It then passes only when
+backslashes removed) and, if it holds `gh` together with their trigger (a comment, a comments path, `graphql`, `addComment`, a review
+(`gh pr review`, a pull request `reviews` path) or a body edit (`gh issue edit`, `gh pr edit`) for the go-line hook; `ready` and the ready
+mutation for the ready-gate hook; `cm-post.sh` with `comment` for the go-line hook and with `ready` for the ready-gate hook), the command
+is their business. It then passes only when
 `scripts/hooks/cmd-parse.py` (python3, standard library only, executes nothing) reads it as ONE simple command whose first word is exactly
 `gh` (or the path of `cm-post.sh`): no environment prefix, no wrapper (`env`, `command`, `timeout`...), no quoted command or subcommand
-word, no comment character, no glob character (`* ? [ ~`) in an unquoted word, no operator, pipe, redirection or here-document, and every
+word, no comment character, no glob or brace character (`* ? [ ~ {`) in an unquoted word, no operator, pipe, redirection or here-document, and every
 flag in a form the reader knows (`--flag value`, `--flag=value`, attached short flags such as `-fbody=x`). Anything else is DENIED (exit 2,
 the reason on stderr) with a pointer to `scripts/cm-post.sh`. So is a payload that does not parse, no `jq`, no `python3`, or a missing
 `lib.sh`, `cmd-parse.py` or `ready-gate.sh`. A command that merely mentions the words in another program (`echo "gh pr ready"`) is denied
 too: that is the price of a rule that does not depend on spelling.
 
+`cm-post.sh` counts only by the file it resolves to, not by its name: the first word is made absolute against the working directory
+(a bare `cm-post.sh` is looked up on `PATH`), symlinks are followed, and the command is read only when that file is the skill's own
+`scripts/cm-post.sh` (next to the hooks folder) or the installed copy (`$HOME/.concertmaster/bin/cm-post.sh`). Any other file of that name
+is denied. A `~` in an unquoted word was and is refused by the glob rule, so it cannot pass.
+
 - `scripts/hooks/go-line-hook.sh`: a comment on the approval thread (`go_line.thread`), or one that cannot be shown to be another thread,
   passes only with a body that is readable inline in the command and is not a go line (`go_line.pattern`). A body from a file, stdin, a
   here-document, a variable or an editor, and a GraphQL comment or a GraphQL call that reads its query from a file or stdin, are denied.
+  A review body (`gh pr review -b/-F`, `gh api .../pulls/N/reviews` with a body) and a body edit (`gh issue edit` or `gh pr edit` with
+  `--body` or `--body-file`) are read by the same rules; one that carries no body (an approval, a label, a title, an assignee, a milestone)
+  passes. A command that names a comment and was denied as unclassified before reviews and edits were read stays denied.
   Another number (compared as an integer: `099` is `99`) or another repository (`-R [HOST/]OWNER/REPO` or a URL; another host is another
   repository) passes. An empty `CM_GO_LINE_THREAD` or `CM_GO_LINE_PATTERN` falls back to the config. Off while either config key is empty.
   Without `jq` only a command that can post is denied. Test: `scripts/test/go-line-hook.sh`.

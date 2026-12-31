@@ -9,6 +9,9 @@
 #                     trimmed), e.g. '^(go|approved|ship it)([ .!]|$)'
 # Env CM_GO_LINE_THREAD and CM_GO_LINE_PATTERN win; an EMPTY value falls back to the config (it never switches the hook off).
 #
+# A review body (gh pr review -b/-F, the reviews API) and a body edit (gh issue|pr edit with --body or --body-file) are read by the same
+# rules as a comment; one that carries no body (an approval, a label, a title or an assignee edit) passes. cm-post.sh counts only by the
+# file it resolves to (the skill's own scripts/cm-post.sh or the installed copy); any other file of that name is denied.
 # THE RULE: readable or denied. The command text is de-quoted (quotes and backslashes removed) before anything is decided; if that
 # text holds gh together with a comment, a comments path, graphql or addComment, or cm-post.sh together with comment, the command is this
 # hook's business, and it passes only when scripts/hooks/cmd-parse.py reads it as ONE simple command whose first word is exactly gh (or
@@ -31,15 +34,23 @@ deny_hard() { printf 'go-line-hook: a comment command is denied because this hoo
 # quotes and backslashes are removed, so `gh issue<TAB>comment` is the words gh issue comment
 dequote() { printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\""; }
 GH_RE='(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)'
-GUARDED() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment
+GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]/])comments?($|[[:space:]/?])|(^|[[:space:]/])graphql($|[[:space:]?])|addComment' && return 0
   printf '%s' "$t" | grep -q 'cm-post\.sh' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])comment($|[^A-Za-z0-9_-])' && return 0
   return 1
 }
+# a review or a body edit: gh pr review, gh issue|pr edit (an -R pair may stand between the words), or a pull request reviews path
+GUARDED_WRITE() {
+  local t; t="$(dequote "$1")"
+  printf '%s' "$t" | grep -Eq "$GH_RE" || return 1
+  printf '%s' "$t" | grep -Eq '(^|[[:space:]])(pr|issue)([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)?[[:space:]]+(review|edit)($|[[:space:]])|(^|[[:space:]/])reviews($|[[:space:]/?])'
+}
+GUARDED() { GUARDED_COMMENT "$1" || GUARDED_WRITE "$1"; }
 CANPOST() { # without jq: only a command that can post
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+comment|addComment|api[^|;&]*([[:space:]]-X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[fF]|--(raw-)?field|--input)' && return 0
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+review($|[[:space:]])|(issue|pr)[[:space:]]+edit[^|;&]*([[:space:]]-[bF]|--body)' && return 0
   printf '%s' "$t" | grep -q 'cm-post\.sh' && return 0
   return 1
 }
@@ -70,7 +81,9 @@ tnum="${thread##*#}"; trepo="${thread%#*}"; [ "$trepo" = "$thread" ] && trepo="$
 echo x | grep -Eq -- "$pattern" 2>/dev/null; [ $? -le 1 ] || deny_hard "go_line.pattern does not compile"
 parser="$(find_one "$here/cmd-parse.py" "$HOME/.concertmaster/bin/cmd-parse.py")" || deny_hard "cmd-parse.py was not found next to the hook"
 command -v python3 >/dev/null 2>&1 || deny_hard "python3 is not installed, so the command cannot be read"
-parsed="$(printf '%s' "$cmd" | python3 -I "$parser" 2>/dev/null)" || deny_hard "the command could not be read"
+pcwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
+# cm-post.sh counts by the file it resolves to: the skill's own copy next to this hook, or the installed copy
+parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$here/../cm-post.sh" --allow "$here/cm-post.sh" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
 pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 [ "$(pj '.readable')" = true ] || deny_hard "the command is not one plain gh or cm-post.sh command this hook can read ($(pj '.why')). $POINT"
 kind="$(pj '.kind')"
@@ -79,7 +92,12 @@ case "$kind" in
   graphql) [ "$(pj '.posts')" = true ] && deny_hard "a GraphQL comment, or a GraphQL call whose query is read from a file or stdin, cannot be tied to a thread or its body read. $POINT"; exit 0 ;;
   api-comment) [ "$(pj '.posts')" = true ] || exit 0 ;;          # a read of a comments path is not a post
   comment) ;;
-  *) deny_hard "the command mentions a comment but is not one this hook can classify. $POINT" ;;
+  # a review body and a body edit are read like a comment. A command that the comment guard already caught (it names a comment) was
+  # denied here as unclassified before reviews and edits were read: it stays denied
+  api-review|review|edit)
+    GUARDED_COMMENT "$cmd" && deny_hard "the command mentions a comment but is not one this hook can classify. $POINT"
+    [ "$kind" != api-review ] || [ "$(pj '.posts')" = true ] || exit 0 ;;   # a read of a reviews path is not a post
+  *) GUARDED_COMMENT "$cmd" && deny_hard "the command mentions a comment but is not one this hook can classify. $POINT"; exit 0 ;;
 esac
 
 # the target: shown to be ANOTHER thread, or the approval thread, or unknown (which counts as the thread)
@@ -101,6 +119,8 @@ if [ -n "$repo" ] && [ -n "$owner" ] && [ "$(cm_lower "$owner/$repo")" != "$(cm_
 
 # the approval thread, or a target that cannot be shown to be another thread: the body must be readable inline and must not be a go line
 bkind="$(pj '.body.kind')"
+# a review or a body edit that carries no body (an approval, a label, a title, an assignee) types nothing: it passes
+if [ "$bkind" = none ]; then case "$kind" in review|edit|api-review) exit 0 ;; esac; fi
 [ "$bkind" = inline ] || deny_hard "the comment body is not readable inline in the command (from a file, stdin, a here-document, a variable, or an editor), and the target is the approval thread $thread or cannot be shown to be another thread. $POINT"
 body="$(pj '.body.text' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 if printf '%s' "$body" | grep -Eiq -- "$pattern"; then

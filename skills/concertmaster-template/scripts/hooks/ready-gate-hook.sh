@@ -24,11 +24,16 @@ deny_hard() { printf 'ready-gate-hook: a ready call is denied: %s\n' "$1" >&2; e
 # de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
 # quotes and backslashes are removed, so `gh pr<TAB>ready` is the words gh pr ready
 dequote() { printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\""; }
-GUARDED() { # the de-quoted text holds gh with ready, or the ready mutation
+GUARDED_GH() { # the de-quoted text holds gh with ready, or the ready mutation
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -q 'markPullRequestReadyForReview' && return 0
   printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])ready([^A-Za-z0-9_-]|$)'
 }
+GUARDED_CM() { # cm-post.sh with ready: it passes only when it is the skill's own helper (the resolved file)
+  local t; t="$(dequote "$1")"
+  printf '%s' "$t" | grep -q 'cm-post\.sh' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])ready([^A-Za-z0-9_-]|$)'
+}
+GUARDED() { GUARDED_GH "$1" || GUARDED_CM "$1"; }
 # The filter that decides whether a command is this hook's business runs on the command AFTER jq has decoded it (a tab or a newline
 # between words is then a plain separator). The loose read of the raw payload is only the path where jq cannot be used.
 if ! command -v jq >/dev/null 2>&1; then GUARDED "$input" && deny_hard "jq is not installed, so the call cannot be read"; exit 0; fi
@@ -54,9 +59,14 @@ gate=""; for c in "$here/ready-gate.sh" "$here/../ready-gate.sh" "$HOME/.concert
 [ -n "$gate" ] || deny_hard "ready-gate.sh was not found next to this hook, so the gate cannot be checked (it fails closed); install it with the hook"
 
 printf '%s' "$cmd" | grep -q 'markPullRequestReadyForReview' && deny_hard "the GraphQL ready mutation cannot be tied to a pull request here. $POINT"
-parsed="$(printf '%s' "$cmd" | python3 -I "$parser" 2>/dev/null)" || deny_hard "the command could not be read"
+pcwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
+# cm-post.sh counts by the file it resolves to: the skill's own copy next to this hook, or the installed copy
+parsed="$(printf '%s' "$cmd" | python3 -I "$parser" --cwd "$pcwd" --allow "$here/../cm-post.sh" --allow "$here/cm-post.sh" --allow "$HOME/.concertmaster/bin/cm-post.sh" 2>/dev/null)" || deny_hard "the command could not be read"
 pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 [ "$(pj '.readable')" = true ] || deny_hard "the command is not one plain gh command this hook can read ($(pj '.why')). $POINT"
+# the skill's own helper (the resolved file): it holds the receipt check itself. A command that also holds gh with ready was denied here
+# before the helper was recognised, and stays denied
+[ "$(pj '.prog')" = cm-post ] && ! GUARDED_GH "$cmd" && exit 0
 [ "$(pj '.prog')" = gh ] && [ "$(pj '.kind')" = ready ] || deny_hard "the command mentions a ready call but is not a plain gh pr ready. $POINT"
 [ "$(pj '.undo')" = true ] && exit 0
 [ "$(pj '.unknown')" = false ] && [ -n "$(pj '.number')" ] || deny_hard "the pull request is not a plain number or a pull request URL (no argument, a variable or a branch name). $POINT"
