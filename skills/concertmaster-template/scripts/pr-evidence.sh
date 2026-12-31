@@ -147,12 +147,15 @@ job_json() {
   fi
   cat "$f"
 }
-# railed <path>: true when a cfg.deploy.rails glob covers the repo path, without regard to case (`**` matches like `*`).
+# railed <path>: true when a cfg.deploy.rails glob covers the repo path EXACTLY (`**` matches like `*`). A rail match here permits
+# something (a trusted workflow file), and a file that differs only in case is another file in git. The wide match
+# (cm_rail_match) is for what blocks, the changed-files gate below.
 railed() {
   local g
   while IFS= read -r g; do
     [ -n "$g" ] || continue
-    cm_rail_match "$1" "$g" && return 0
+    # shellcheck disable=SC2254
+    case "$1" in $g) return 0 ;; esac
   done < <(jq -r '.deploy.rails[]?.paths[]?' <<<"$CM_CFG_JSON")
   return 1
 }

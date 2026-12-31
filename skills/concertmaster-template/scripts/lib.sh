@@ -411,7 +411,7 @@ cm_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # cm_rail_match <path> <glob>: 0 when a cfg.deploy.rails glob covers the repo path (`**` matches like `*`). The exact form is tried
 # first (nocasematch off, whatever the caller had), then the same case without regard to case (nocasematch on); the caller's setting
 # is put back on the way out. No process is started. So wearableOAuth.ts is railed by **/*auth*, and a bracket glob that matched
-# before (`src/[[:upper:]]*`, `src/[!A-Z]x`) still matches.
+# before (`src/[[:upper:]]*`, `src/[!A-Z]x`) still matches. Use it where a match blocks; where a match permits, compare exactly.
 cm_rail_match() {
   local r=1 nc=0
   shopt -q nocasematch && nc=1
