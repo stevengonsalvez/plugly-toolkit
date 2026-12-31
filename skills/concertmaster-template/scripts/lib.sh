@@ -384,7 +384,7 @@ cm_resume_lock_held() {
   [ -d "$rl" ] || return 1
   rp="$(cat "$rl/pid" 2>/dev/null || true)"
   if [ -z "$rp" ]; then [ -n "$(find "$rl" -maxdepth 0 -mmin -1 2>/dev/null)" ]; return; fi
-  kill -0 "$rp" 2>/dev/null || return 1
+  cm_pid_alive "$rp" || return 1
   if ps -p "$rp" -o args= >/dev/null 2>&1; then ps -p "$rp" -o args= 2>/dev/null | grep -qE 'resume[.-]|lane-health'; return; fi
   return 0   # ps cannot answer: assume held
 }

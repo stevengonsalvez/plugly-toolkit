@@ -2058,6 +2058,8 @@ mkdir "$W/cm/stall-actions.lock.d"; echo "$$" > "$W/cm/stall-actions.lock.d/pid"
 PATH="$NOFLOCK" act "$W" "$T0" lane l90 nudge "nudged: lock held"; RCA=$?
 check "F25 an old lock whose owner is alive stays busy: nothing recorded, the lock is left" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(cat "$W/cm/stall-actions.lock.d/pid")" "1/1/$$"
 has "F25 ...and the refusal says busy" "$(cat "$W/act.err")" "busy: nothing recorded"
+has "F25 ...and names the holder pid" "$(cat "$W/act.err")" "held by pid $$"
+has "F25 ...and says what to do if it is not a stall run" "$(cat "$W/act.err")" "if this is not a stall run, remove $W/cm/stall-actions.lock.d"
 rm -rf -- "${W:?}/cm/stall-actions.lock.d"
 
 # F26 the reclaim race: the stale lock is judged, then (staged at the rename) a killed lock is replaced by a live

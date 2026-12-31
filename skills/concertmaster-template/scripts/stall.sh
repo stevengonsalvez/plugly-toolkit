@@ -112,6 +112,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
+declare -F cm_pid_alive >/dev/null || { echo "stall.sh: lib.sh has no cm_pid_alive: it is older than this script, and a live process could be read as dead; install the lib.sh that came with it" >&2; exit 2; }
 # shellcheck source=SCRIPTDIR/secret-shape.sh
 . "$HERE/secret-shape.sh"
 # shellcheck source=SCRIPTDIR/ask-deny.sh
@@ -174,7 +175,7 @@ act_append() { # <json line>: append under a lock
   # pattern: a lock over a minute old whose owner is gone was left by a killed run and is reclaimed under a reclaim lock
   # (one reclaimer at a time), judged twice, retired by rename and judged again on the tombstone; a live lock moved by
   # mistake is never deleted. The holder re-reads its pid right before the append: a lock taken away records nothing.
-  local d="$lock.d" own=0 rcl p id rc
+  local d="$lock.d" own=0 rcl p id rc hp
   while :; do
     if mkdir "$d" 2>/dev/null; then own=1; break; fi
     rcl=0
@@ -190,7 +191,7 @@ act_append() { # <json line>: append under a lock
       rm -f -- "$d.reclaim/pid"; rmdir "$d.reclaim" 2>/dev/null
     fi
     [ "$rcl" = 1 ] && continue
-    i=$((i + 1)); [ "$i" -gt 50 ] && { cm_warn "stall.sh: $d busy: nothing recorded"; return 1; }
+    i=$((i + 1)); [ "$i" -gt 50 ] && { hp="$(act_pid "$d")"; cm_warn "stall.sh: $d busy: nothing recorded (held by pid ${hp:-unknown}; if this is not a stall run, remove $d)"; return 1; }
     sleep 0.1
   done
   act_test_hook made "$d"
@@ -212,7 +213,7 @@ act_lock_stale() {
   local p
   [ -d "$1" ] && [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1
   p="$(act_pid "$1")"
-  [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null
+  [ -z "$p" ] || ! cm_pid_alive "$p"
 }
 # act_retire <dir> <pid judged> <identity judged>: rename to a private tombstone, delete only when it still is what was
 # judged (pid, identity, stale); anything else stays as a tombstone, its owner finds the lock gone at its re-read

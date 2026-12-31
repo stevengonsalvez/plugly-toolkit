@@ -114,6 +114,16 @@ if [ -f "$HERE/lib.sh" ]; then
 else
   CM_HOME="${CM_HOME:-$HOME/.concertmaster}"
 fi
+# This script also runs without lib.sh, so it keeps its own copy of cm_pid_alive (the whole check of lib.sh: kill -0, else ps -p, else the
+# C-locale EPERM message, for a ps that cannot see the process). Keep the two in step.
+if ! declare -F cm_pid_alive >/dev/null; then
+cm_pid_alive() {
+  local p e
+  [[ "${1:-}" =~ ^0*([1-9][0-9]*)$ ]] || return 1
+  p="${BASH_REMATCH[1]}"
+  kill -0 "$p" 2>/dev/null || ps -p "$p" >/dev/null 2>&1 || e="$(LC_ALL=C kill -0 "$p" 2>&1)" || [[ $e == *'not permitted'* ]]
+}
+fi
 
 MC_EMIT_VERSION=3
 
@@ -342,7 +352,11 @@ flush() {
     [ -f "$orphan" ] || continue
     opid="${orphan##*.}"
     case "$opid" in ''|*[!0-9]*) continue ;; esac
-    kill -0 "$opid" 2>/dev/null && continue
+    # a file that carries the pid of THIS run is an orphan of an earlier process with that pid (this run has not made its own yet): merge it back
+    if [ "$opid" != "$$" ] && cm_pid_alive "$opid"; then
+      warn "$orphan skipped: pid $opid is alive (a flusher still running, or a pid another process took over). The file is kept, with any events not yet sent, and is merged back by itself once that pid is gone"
+      continue
+    fi
     prepend_outbox "$orphan" && rm -f "$orphan" "$CM_HOME/outbox.keep.$opid"
   done
   [ -s "$OUTBOX" ] || { flush_cleanup; return 0; }

@@ -67,6 +67,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
+declare -F cm_pid_alive >/dev/null || { echo "resume.sh: lib.sh has no cm_pid_alive: it is older than this script, and a live process could be read as dead; install the lib.sh that came with it" >&2; exit 2; }
 
 DRY=0; F_LANE=""; F_PATH=""; F_HOST=""; F_WID=""
 need() { [ -n "${2:-}" ] || { cm_warn "resume.sh: $1 needs a value"; exit 2; }; }
@@ -124,7 +125,7 @@ lock_held() {
   local pid
   pid="$(lock_pid "$LOCK")"
   if [ -z "$pid" ]; then [ -n "$(find "$LOCK" -maxdepth 0 -mmin -1 2>/dev/null)" ]; return; fi
-  kill -0 "$pid" 2>/dev/null || return 1
+  cm_pid_alive "$pid" || return 1
   # lane-health.sh --act holds this same lock while it resumes or sleeps a session
   ps -p "$pid" -o args= 2>/dev/null | grep -qE 'resume[.-]|lane-health' || { ps -p "$pid" -o args= >/dev/null 2>&1 && return 1; }
   return 0
