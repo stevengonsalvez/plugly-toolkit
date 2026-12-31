@@ -29,7 +29,7 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 BASE="$ROOT/base"
 mkdir -p "$ROOT/bin" "$BASE/cm" "$BASE/home" "$ROOT/jobs"
-unset CM_NOW CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
+unset CM_NOW CM_TEST CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
 { cat "$HERE/fixtures/config.test.yaml"; printf 'digest:\n  deploy_workflow: Release Deploy\n  deploy_job: Ship to Prod\n'; } > "$ROOT/config.yaml"
 # the delegated release and deploy classes: none by default, so the config lists the usual ones
 cat >> "$ROOT/config.yaml" <<'EOF2'
