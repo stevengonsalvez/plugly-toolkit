@@ -170,3 +170,26 @@ codex_home() {
   run "$AI" claude "$H"
   [ "$status" -ne 0 ]
 }
+
+@test "an apm log passes with an unrelated OpenCode agent line and fails on the quoted load-time diagnostic" {
+  opencode_home
+  echo "  |-- 16 OpenCode agent files integrated -> .config/opencode/agents/" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  echo "  [!] agents/foo.md: OpenCode will reject this agent at load time. tools must be a mapping" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"OpenCode will reject"* ]]
+}
+
+@test "an apm log wraps its lines at 80 columns: a diagnostic split over two lines still fails the check" {
+  opencode_home
+  printf '%s\n' "  [!] agents/foo.md: OpenCode will reject this" "      agent at load time. tools must be a mapping" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"OpenCode will reject"* ]]
+  printf '%s\n' "  [!] a.md: OpenCode will reject this agent at load time." "  [!] b.md: OpenCode will" "      reject this agent at" "      load time." >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"2 agent(s)"* ]]
+}

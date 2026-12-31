@@ -32,7 +32,7 @@ is_inside_claude_session() {
 
 # Ensure jq is available
 if ! command -v jq &> /dev/null; then
-    echo "Error: jq is required but not installed. Install with: brew install jq"
+    echo "Error: jq is required but not installed. Install with: brew install jq" >&2
     exit 1
 fi
 
