@@ -29,7 +29,7 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 BASE="$ROOT/base"
 mkdir -p "$ROOT/bin" "$BASE/cm" "$BASE/home" "$ROOT/jobs"
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
+unset CM_NOW CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
 { cat "$HERE/fixtures/config.test.yaml"; printf 'digest:\n  deploy_workflow: Release Deploy\n  deploy_job: Ship to Prod\n'; } > "$ROOT/config.yaml"
 # the delegated release and deploy classes: none by default, so the config lists the usual ones
 cat >> "$ROOT/config.yaml" <<'EOF2'
@@ -205,22 +205,35 @@ for v in '[]' '7' 'null'; do
 done
 
 # 2. digest.sh writes no state: a second run over the same inputs prints the same report ----------------------------
+# the tick's programme table and census lines, so the two file ages (digest.sh "written ... ago") run with the pin too
+printf '| programme | lead | state |\n|---|---|---|\n| epic:acme | lead-a | cm:running |\n' > "$BASE/cm/programmes.md"; printf 'census: orphans 0, unknown-git 0, dirty 0\n' > "$BASE/cm/census.txt"
+touch -d "@$(( $(date +%s) - 1800 ))" "$BASE/cm/programmes.md" "$BASE/cm/census.txt"
 find "$BASE/cm" -type f | LC_ALL=C sort > "$ROOT/files.before"
 # the clock is pinned: an age such as "open 1h4m" flips when the real clock crosses a minute between the two runs, so two runs only print the
 # same report at one instant (CM_NOW). The fixture's times end in a fixed second, so a gap of a few seconds crosses it on about one run in twenty.
 NOWP="$(date +%s)"
-CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/first"
-CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/second"
+CM_TEST=1 CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/first"
+CM_TEST=1 CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/second"
 find "$BASE/cm" -type f | LC_ALL=C sort > "$ROOT/files.after"
 check "no state file is written in the state dir" "$(diff "$ROOT/files.before" "$ROOT/files.after" >/dev/null && echo same)" "same"
 # the got value carries the first lines of the diff, so a run that differs (seen now and then, never reproduced in three clean runs) names the line
 check "a second run prints the same report (no seen-file hides a row)" "$(diff "$ROOT/first" "$ROOT/second" >/dev/null && echo same || { echo differs; diff "$ROOT/first" "$ROOT/second" | head -6 | cut -c1-160; })" "same"
 
 # the pin is honoured: a pin one minute later moves every age by that minute, and the same pin prints the same report whatever the real time
-CM_NOW="$((NOWP + 60))" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/later"
-check "CM_NOW is read: a pin a minute later changes an age" "$([ "$(diff "$ROOT/first" "$ROOT/later" | grep -c 'open ')" -gt 0 ] && echo yes || echo no)" "yes"
+CM_TEST=1 CM_NOW="$((NOWP + 60))" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/later"
+# every age in the first report moves by the minute: a clock read that still ran on the real time would leave one of them where it was
+AGES="$(awk 'NR == FNR { a[FNR] = $0; next } /(open|idle|written|census) [0-9]|[0-9]m ago/ { n++; if (a[FNR] == $0) same++ } END { print n + 0 "/" same + 0 }' "$ROOT/first" "$ROOT/later")"
+check "CM_NOW is read: every age line of the first report differs in the report a minute later (ages seen, ages unmoved)" "$([ "${AGES%/*}" -ge 8 ] && echo "ok:${AGES#*/}" || echo "too few ages: $AGES")" "ok:0"
+check "...and the two file ages (programmes, census) are among them" "$(grep -c 'written .*ago' "$ROOT/later")" "2"
 check "...and only an age differs, no other line moves" "$(diff "$ROOT/first" "$ROOT/later" | grep '^[<>]' | grep -vc 'open \|ago\|idle\|old')" "0"
-CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/third"
+# a pin earlier than a file or an ask was written (they are written while gh and the fleet CLI run) gives an age of 0m, never a negative one
+CM_TEST=1 CM_NOW="$((NOWP - 7200))" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/early"
+check "an age is never negative: an earlier pin reads 0m" "$(grep -cE '(open|idle|written|census) -[0-9]|-[0-9]+m ago' "$ROOT/early")/$([ "$(grep -c 'open 0m' "$ROOT/early")" -gt 0 ] && echo zero || echo no-zero)" "0/zero"
+# CM_NOW without CM_TEST=1 is never honoured (this script writes the text that is really sent): the real clock is used and stderr says so
+CM_NOW="$((NOWP - 7200))" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/leak"
+check "CM_NOW without CM_TEST=1 is ignored: the real clock is read" "$(grep -c 'open 0m' "$ROOT/leak")/$(grep -c 'open [1-9]' "$ROOT/leak" | awk '{ print ($1 > 0) ? "real" : "none" }')" "0/real"
+has "...and stderr says it was ignored" "$(cat "$BASE/err")" "CM_NOW is set but CM_TEST is not 1"
+CM_TEST=1 CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/third"
 check "the same pin gives the same report on a later run" "$(diff "$ROOT/first" "$ROOT/third" >/dev/null && echo same || echo differs)" "same"
 
 # 3. a long ask is cut before it is cleaned: a 200000 character question costs the same as a short one -------------
