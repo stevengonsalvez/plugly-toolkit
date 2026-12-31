@@ -414,6 +414,23 @@ if CM_HOME="$ROOT/home55" "$S/tick-runner.sh" --preflight >"$ROOT/pre.out" 2>&1;
 else
   echo "SKIP guard runner cases: tick-runner.sh --preflight fails here ($(head -c 100 "$ROOT/pre.out"))"
 fi
+# issue 393: one run, two different CM_ASKS_SEEN values: the second step is refused (warning, exit 1), the staged ages and the saved
+# destination stay the first step's, so the ages and their destination cannot cross
+mkdir -p "$ROOT/runX"; : > "$ROOT/runX/rc"
+XA="$ROOT/x-a.json"; XB="$ROOT/x-b.json"
+CM_ASKS_SEEN="$XA" CM_TICK_OUT="$ROOT/runX" "$S/asks.sh" --json >/dev/null 2>&1
+X1="$(cat "$ROOT/runX/asks-seen.json")"; XD1="$(cat "$ROOT/runX/asks-seen.dest")"
+CM_ASKS_SEEN="$XB" CM_TICK_OUT="$ROOT/runX" "$S/asks.sh" --json >/dev/null 2>"$ROOT/errX"; rcX=$?
+[ "$rcX" != 0 ] && grep -q 'another destination' "$ROOT/errX" && [ "$(cat "$ROOT/runX/asks-seen.dest")" = "$XD1" ] && [ "$(cat "$ROOT/runX/asks-seen.json")" = "$X1" ] \
+  && pass "393.1: a second step with another CM_ASKS_SEEN in one run is refused, the staged ages and destination stay the first step's" || fail "393.1 crossed destination" "rc=$rcX dest=$(cat "$ROOT/runX/asks-seen.dest") want=$XD1 err=$(head -c 160 "$ROOT/errX")"
+CM_ASKS_SEEN="$XB" "$S/asks.sh" --commit "$ROOT/runX" >/dev/null 2>&1
+[ -s "$XA" ] && [ ! -e "$XB" ] && pass "393.2: --commit after the refusal writes the first destination, never the second" || fail "393.2 commit destination" "a=$([ -e "$XA" ] && echo yes || echo no) b=$([ -e "$XB" ] && echo yes || echo no)"
+# the same value twice in one run still works
+mkdir -p "$ROOT/runY"; : > "$ROOT/runY/rc"
+CM_ASKS_SEEN="$XA.y" CM_TICK_OUT="$ROOT/runY" "$S/asks.sh" --json >/dev/null 2>&1; rcY1=$?
+CM_ASKS_SEEN="$XA.y" CM_TICK_OUT="$ROOT/runY" "$S/asks.sh" --json >/dev/null 2>&1; rcY2=$?
+[ "$rcY1" = 0 ] && [ "$rcY2" = 0 ] && [ "$(cat "$ROOT/runY/asks-seen.dest")" = "$XA.y" ] && [ -s "$ROOT/runY/asks-seen.json" ] \
+  && pass "393.3: the same CM_ASKS_SEEN twice in one run still stages (exit 0 both times)" || fail "393.3 same value twice" "rc1=$rcY1 rc2=$rcY2"
 unset CM_ASKS_SEEN
 
 echo "passed=$PASS failed=$FAIL"
