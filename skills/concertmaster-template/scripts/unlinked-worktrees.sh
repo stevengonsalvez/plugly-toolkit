@@ -29,6 +29,7 @@
 # row ("not checked: time budget"), never silent. The tick calls it with a 600000 ms Bash timeout (SKILL.md, tick step 2, unlinked worktrees).
 # Env: CM_HOST_TIMEOUT (default 60 s per call). Exit 0 always on the default and --json paths (a tick never fails here); 2 usage.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

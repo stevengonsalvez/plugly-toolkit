@@ -72,6 +72,7 @@
 # text, chat friendly, no em-dashes. Read-only: it never writes the ledger (the
 # digests.lastSentAt write after a send is the concertmaster's, through cm_ledger_write).
 set -euo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh

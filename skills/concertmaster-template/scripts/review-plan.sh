@@ -34,6 +34,7 @@
 # it could not finish); 2 usage, a PR that is not a number, a repo out of scope. Read only: it never posts (the audit cache file is
 # its only write). Env CM_GH_TIMEOUT (seconds, default 30) bounds each call.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
