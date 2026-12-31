@@ -7,7 +7,8 @@
 #    follow). Any 7+ hex prefix of the head and any case count, so a newer blocker is never missed;
 #    only CLEAN or MINOR with at least 12 hex passes. The word ends at a space, "(", ":" or the line end (LF, CRLF or
 #    the end of the body): a word run on into other characters (`CLEAN-ish`, `MINOR-but-BLOCK`, `CLEAN.`, `**CLEAN**`), or
-#    a bare CR inside the line (`CLEAN<CR>BLOCKER`), is MALFORMED, never a pass, and as the newest line it blocks; a
+#    any bare CR on the line (one that is not the CR of the line's CRLF: `CLEAN<CR>BLOCKER`, `CLEAN <CR>BLOCKER`, a CR as the
+#    last character of the body), is MALFORMED, never a pass, and as the newest line it blocks; a
 #    "hint: " line on stderr says how to repost it.
 # 2. Codex review: the ONE comment the journal entry's line= names (rule 3), whose whole body is
 #    "in-session review: <tool> <APPROVED|CHANGES_REQUESTED> at <sha>" for this head (APPROVED needs
@@ -137,7 +138,7 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
   | [$all[] | select(.cid as $n | $fids | index($n))] as $fv
   | [$all[] | select(.cid as $n | $lids | index($n))] as $lv
   | [$all[] | select(.cid as $n | $uids | index($n))] as $uv
-  | ([$fv[] | . as $cm | (.body | capture($vre + " *(?<v>[^ (:\r\n]+)(?<r>\r?)(?<x>[^\n]?)")?) | . + {b: $cm.body}
+  | ([$fv[] | . as $cm | (.body | capture($vre + " *(?<v>[^ (:\r\n]+)(?<rest>[^\n]*)(?<nl>\n?)")?) | . + {b: $cm.body}
       | select(.s as $s | $head | startswith($s | ascii_downcase))] | last) as $ov
   | [$lv[] | .body | capture("\\Ain-session review: (?<tool>/codex:review|/review|compare-read) (?<v>APPROVED|CHANGES_REQUESTED) at (?<s>[0-9a-f]{7,40})\\s*\\z")?
       | select(.s as $s | if .v == "APPROVED" then $s == $head else ($head | startswith($s)) end)] as $ins
@@ -181,7 +182,7 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
                               or any($all[]; .cid == $e.u and (.body | test("^Codex review unavailable @" + $ca[0:12] + ":")))))))
      end) as $cmpok
   | (if $ov == null then "NONE"
-     elif ($ov.v | test("^[A-Za-z]+$") | not) or (($ov.r // "") == "\r" and ($ov.x // "") != "") then "MALFORMED"
+     elif ($ov.v | test("^[A-Za-z]+$") | not) or ((($ov.rest // "") | if ($ov.nl // "") == "\n" then sub("\r$"; "") else . end) | contains("\r")) then "MALFORMED"
      else ($ov.v | ascii_upcase) as $v
        | if $cmpok == false then "COMPARE-INVALID"
          elif ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
@@ -192,7 +193,7 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
      elif $rv.v != "APPROVED" then "CHANGES_REQUESTED"
      elif $noted then "DEGRADED"
      else "UNNOTED" end) as $codex
-  | (if $ov != null and (($ov.v | ascii_upcase) | IN("APPROVE", "APPROVED", "LGTM", "OK", "PASS", "PASSED", "GOOD", "SHIP"))
+  | (if $ov != null and $opus != "MALFORMED" and (($ov.v | ascii_upcase) | IN("APPROVE", "APPROVED", "LGTM", "OK", "PASS", "PASSED", "GOOD", "SHIP"))
      then "\nhint: the Opus line for this head used a non-canonical word (\($ov.v | ascii_upcase)); repost it with the word CLEAN (no findings) or MINOR (nits only)."
      elif $opus == "COMPARE-INVALID"
      then "\nhint: a compare read needs the word CLEAN, one line reviewer: compare-read, one line compared: <reviewed head, 40 hex>..<this head>, the machine line in-session review: compare-read APPROVED at <this head>, and a reviewed head with a journal entry, a real review and its receipt (not a compare read); repost it, or take a review."
