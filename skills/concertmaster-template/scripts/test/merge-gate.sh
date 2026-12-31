@@ -473,7 +473,7 @@ reuse() { # reuse <path after the repo> <@part> <sha> <ref>: run 96 references o
 reuse .github/workflows/railed-reuse.yml "$MERGE" "$MERGE" refs/pull/1/merge
 expect "reusable: a never-start job from a railed reusable workflow is waived" 0 "never-start 1" PL
 reuse .github/workflows/Railed-Reuse.yml "$MERGE" "$MERGE" refs/pull/1/merge
-expect "reusable: the railed workflow path is compared without regard to case (railed())" 0 "never-start 1" PL
+expect "reusable: a workflow path that differs from the railed one only in case is another file, not waived (railed() is exact)" 1 "checks-not-finished=shard 1/2" PL
 reuse .github/workflows/railed-reuse.yml "$H" "$H" refs/heads/feature
 expect "reusable: a reference pinned to the run head_sha is waived" 0 "never-start 1" PL
 { echo '"junk"'; cat "$GH_DIR/run-96.json"; echo; } > "$GH_DIR/run-96.json.new"; mv -f "$GH_DIR/run-96.json.new" "$GH_DIR/run-96.json"

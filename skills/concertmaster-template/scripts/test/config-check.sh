@@ -38,9 +38,11 @@ doctor "...and on nothing else"                                 "$EXAMPLE" 1 'co
 sed -e 's/^  host: "" /  host: backup-peer /' "$EXAMPLE" > "$ROOT/example.yaml"
 EXAMPLE="$ROOT/example.yaml"
 doctor "the example with a backup peer passes every check"      "$EXAMPLE" 0 'config-check: 0 failed'
-# a never_start workflow is railed when a rail glob covers it, without regard to case (cm_rail_match)
+# a never_start workflow is a waiver: a rail glob must cover it exactly, a file that differs only in case is another file
 yq '.deploy.rails += [{"name": "wf", "paths": [".github/workflows/*deploy*"]}] | .merge.per_repo.acme = {"billing_fallback": {"expires_at": "2099-01-01", "never_start_workflows": [".github/workflows/Prod-Deploy.yml"]}}' "$EXAMPLE" > "$ROOT/nsw-case.yaml"
-doctor "a never_start workflow with other case than its rail glob is railed" "$ROOT/nsw-case.yaml" 0 'never_start_workflows are each a rail path'
+doctor "a never_start workflow with other case than its rail glob is not railed" "$ROOT/nsw-case.yaml" 1 'not railed'
+yq '.merge.per_repo.acme.billing_fallback.never_start_workflows = [".github/workflows/prod-deploy.yml"]' "$ROOT/nsw-case.yaml" > "$ROOT/nsw-ok.yaml"
+doctor "a never_start workflow written in the case of its rail glob is railed" "$ROOT/nsw-ok.yaml" 0 'never_start_workflows are each a rail path'
 yq '.merge.per_repo.acme.billing_fallback.never_start_workflows = [".github/workflows/Other.yml"]' "$ROOT/nsw-case.yaml" > "$ROOT/nsw-bad.yaml"
 doctor "a never_start workflow no rail glob covers still fails" "$ROOT/nsw-bad.yaml" 1 'not railed'
 variant stale-cap 's/^  approved_only_classes: \[auth, payments\]/  review_round_cap: 3\n  approved_only_classes: [auth, payments]/'
