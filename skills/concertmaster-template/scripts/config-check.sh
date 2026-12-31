@@ -19,6 +19,7 @@
 # telemetry, ci, unlinked_prs, tick and health blocks. Run it after every config edit.
 # shellcheck disable=SC2016  # the single-quoted filters are jq programs, not shell
 set -uo pipefail
+shopt -u nocasematch  # an exported BASHOPTS can turn it on: every match here that permits something is exact
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
