@@ -523,6 +523,21 @@ OUT="$(run_check "$FX11D")"; rc=$?
 hasnt "ignored listed host: not MISSING-PARENT" "acme/beta/worker-1 (MISSING-PARENT)"
 has "ignored listed host: parent-unverified line with host and label" "UNVERIFIED-WT mac-1 acme/beta/worker-1 (parent-unverified)"
 [ "$rc" -eq 3 ] && ok "ignored listed host: exit 3" || bad "ignored listed host rc" "rc=$rc out=$OUT"
+# An ignored server left out of only the TERMINAL list, or only the REPO list, hides no worktree: the missing parent is still a
+# missing parent (ORPHAN-WT, exit 1), never UNVERIFIED-WT. Only a gap in the worktree list may turn it unverified (#384).
+OMIT='{"hostIds":["local"],"omittedHostIds":["runtime:0a1b2c3d-0000-4000-8000-000000000001"]}'
+FX11E="$ROOT/fx11e"; mkdir -p "$FX11E"; cp "$FX11C/"* "$FX11E/"
+sed -e 's/"inst-local"/"inst-local-reinstalled"/' "$FX1/wl-local.json" > "$FX11E/wl-local.json"
+jq --argjson hs "$OMIT" '.result.hostScope = $hs' "$FX1/tl-local.json" > "$FX11E/tl-local.json"
+OUT="$(TEST_CFG="$ROOT/config-ign.yaml" run_check "$FX11E")"; rc=$?
+hasnt "ignored server left out of the terminal list only: not parent-unverified" "UNVERIFIED-WT"
+[ "$rc" -eq 1 ] && has "terminal list gap only: still a missing parent" "ORPHAN-WT mac-1 acme/beta/worker-1 (MISSING-PARENT)" || bad "terminal-list gap rc" "rc=$rc out=$OUT"
+FX11F="$ROOT/fx11f"; mkdir -p "$FX11F"; cp "$FX11C/"* "$FX11F/"
+sed -e 's/"inst-local"/"inst-local-reinstalled"/' "$FX1/wl-local.json" > "$FX11F/wl-local.json"
+jq --argjson hs "$OMIT" '.result.hostScope = $hs' "$FX1/repos-local.json" > "$FX11F/repos-local.json"
+OUT="$(TEST_CFG="$ROOT/config-ign.yaml" run_check "$FX11F")"; rc=$?
+hasnt "ignored server left out of the repo list only: not parent-unverified" "UNVERIFIED-WT"
+[ "$rc" -eq 1 ] && has "repo list gap only: still a missing parent" "ORPHAN-WT mac-1 acme/beta/worker-1 (MISSING-PARENT)" || bad "repo-list gap rc" "rc=$rc out=$OUT"
 
 echo "--- 12. P2: folder workspaces (kind:folder / workspaceKind:folder-workspace / mergeRuntimeFolderWorkspace) not flagged"
 FX12="$ROOT/fx12"; mkdir -p "$FX12"

@@ -8,6 +8,11 @@
 # Exit 0 if clean, 1 if any ORPHAN-WT/UNKNOWN-WT/ROOT-TERM found, 2 on usage/config
 # error, 3 on failed/truncated/omitted host read, budget exceeded, or unresolved root (fail closed).
 #
+# UNVERIFIED-WT <env> <worktree> (parent-unverified): a worktree whose parent is on no server this run read, while a server that
+# health.ignore_hosts leaves out is missing from the WORKTREE list (a gap in the repo or terminal list does not count). Exit 3.
+# Do NOT re-parent it automatically: the parent may be alive on the ignored server. When that server is gone for good, re-parent
+# the worktree by hand (or retire it) and take the id out of health.ignore_hosts.
+#
 #   scripts/orphan-check.sh        # check every reachable host (env CM_ENVS overrides host discovery)
 #   CM_ENVS="local mbp5" scripts/orphan-check.sh
 set -uo pipefail
@@ -296,7 +301,7 @@ def read_rc(path):
 # may sit on one of them, so such a row is parent-unverified, not a missing parent.
 ignored_omitted = set(skipped_hosts)
 
-def check_omitted_hosts(scope):
+def check_omitted_hosts(scope, record=False):
     if not isinstance(scope, dict):
         return []
     omitted = scope.get("omittedHostIds")
@@ -310,14 +315,15 @@ def check_omitted_hosts(scope):
         if hid.startswith("runtime:"):
             eid = urllib.parse.unquote(hid[len("runtime:"):])
             if cm_envs_set or eid in known_envs or eid.lower() in ignore_hosts_low:
-                if eid.lower() in ignore_hosts_low:
+                if record and eid.lower() in ignore_hosts_low:
                     ignored_omitted.add(hid)
                 continue
             bad_hosts.append(hid)
         else:
             bare = hid[len("ssh:"):] if hid.startswith("ssh:") else hid
             if hid.lower() in ignore_hosts_low or bare.lower() in ignore_hosts_low:
-                ignored_omitted.add(hid)
+                if record:
+                    ignored_omitted.add(hid)
                 continue
             bad_hosts.append(hid)
     return bad_hosts
@@ -341,7 +347,8 @@ def load_list(hdir, stem, key):
     tc = res.get("totalCount")
     if isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc > len(rows):
         trunc = True
-    omitted = check_omitted_hosts(res.get("hostScope"))
+    # only a gap in the worktree list can hide a parent: an ignored server left out of a repo or terminal list is just skipped
+    omitted = check_omitted_hosts(res.get("hostScope"), record=(stem == "ps"))
     return rows, res, None, trunc, omitted
 
 def extract_owner_repo(gri):
