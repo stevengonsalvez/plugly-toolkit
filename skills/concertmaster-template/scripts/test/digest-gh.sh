@@ -146,7 +146,7 @@ T0=$SECONDS; OUT="$(CM_DIGEST_GH_TIMEOUT=1 run)"; T1=$SECONDS
 has "hung gh: timed out to unknown" "$OUT" "Merged: unknown (gh failed)"
 check "hung gh: ended by the timeout, not the stub ($(( T1 - T0 ))s)" "$(( T1 - T0 < 60 ))" "1"
 reset; ledger; echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
-OUT="$(CM_ORG="" CM_REPO="" CM_CONFIG=/nonexistent run)"
+OUT="$(CM_ORG="" CM_REPO="" CM_CONFIG=none run)"
 has "no repo configured: unknown, gh not called" "$OUT" "Merged: unknown (gh failed)"
 check "no repo configured: gh not called" "$(test -e "$STUB/gh.args" && echo called || echo none)" "none"
 

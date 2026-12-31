@@ -17,7 +17,7 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-boot-test.XXXXXX")" || { echo "cannot crea
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 export CM_HOME="$ROOT/home" STUB_DIR="$ROOT/stub" CM_CLAUDE_PROJECTS="$ROOT/projects"
 mkdir -p "$CM_HOME" "$STUB_DIR" "$CM_CLAUDE_PROJECTS"
-export CM_PATH_MATCH="/acme-app/" CM_CONFIG=/nonexistent
+export CM_PATH_MATCH="/acme-app/" CM_CONFIG=none
 export CM_BOOT_EPOCH="$(( $(date +%s) - 86400 ))" CM_BOOT_CONFIRM_S=3
 
 wt() { printf '%s/wt/acme-app/%s' "$ROOT" "$1"; }
