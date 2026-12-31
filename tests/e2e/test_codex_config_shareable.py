@@ -357,7 +357,8 @@ def test_a_value_of_the_wrong_type_is_dropped_and_named(tmp_path, config, name):
     r = run(tmp_path, config)
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == ""
-    assert name in listed(r, "values")
+    # a value is named under values, a table under sections; either way by its key only
+    assert name in listed(r, "values") | listed(r, "sections")
     assert_never_seen(r, "jdoe-example", "1979")
 
 
