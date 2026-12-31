@@ -143,17 +143,28 @@ Use `--out`, never `> baselines/codex/config.toml`: the shell truncates a redire
 runs, so a fail-closed refusal would leave the baseline empty and look like a clean sync. `--out`
 writes a temp file and moves it into place only on success.
 
-The filter is an **allow-list**: only `[tui]`, `[notice]`, `[features]`, `[desktop]` and a fixed set of
-top-level preference keys survive, including compact-TUI preferences (`model_verbosity`,
-`model_reasoning_summary`, `hide_agent_reasoning`). Anything else — including a
-section that postdates this script, such as `[model_providers]` with an internal `base_url`/`env_key` —
-is dropped and NAMED on stderr, so a genuinely shareable new preference gets noticed and added
-deliberately rather than published by default. Comments are emitted only when what FOLLOWS them is
-kept, so a note above `[projects."/work/acme"]` dies with its section.
+The filter reads the file with a real TOML parser (`python3` with `tomllib`, Python 3.11 or newer) and
+never slices it as text, so a trailing comment, a double key, a multiline string or a quoted or escaped
+key cannot step around it. It is an **allow-list**: only `[tui]`, `[notice]`, `[features]`, `[desktop]`
+and a fixed set of top-level preference keys survive, including compact-TUI preferences
+(`model_verbosity`, `model_reasoning_summary`, `hide_agent_reasoning`). Each kept value is checked and
+the result is written fresh, with **no comment from the source**: a boolean, a small number, a string, or
+a flat list of those. A string passes only when it is short (64 characters at most), one line, plain
+ASCII, and holds no path, URL, address, `@` or secret-looking text. A value that fails is dropped and
+NAMED by its key on stderr (`dropped values: tui.status_line`), never by its value. Anything else, including a
+section that postdates this script, such as `[model_providers]` with an internal `base_url`/`env_key`,
+is dropped and NAMED on stderr (`dropped sections:`), so a genuinely shareable new preference gets
+noticed and added deliberately rather than published by default.
 
-`$HOME` is reverse-interpolated, and a credential-shaped value that somehow survives makes the script
-exit non-zero reporting **line numbers only** — printing the matched line would move the secret from
-the repo into the session transcript and CI logs.
+A host with no `python3` that has `tomllib`, a file that does not parse, and a double key are all a
+refusal: exit code 2, the reason on stderr with a line number only, and the `--out` file left as it was.
+No allowed key holds a path, so `$HOME` is no longer rewritten; a value with a path in it is dropped.
+A key inside an allowed section is checked for shape and for credential names, but it is not
+allow-listed by name.
+
+A credential-shaped line that somehow survives still makes the script exit non-zero, reporting **line
+numbers only**: printing the matched line would move the secret from the repo into the session
+transcript and CI logs.
 
 Note `[otel]` is NOT shareable: it points at a `localhost:4318` collector that exists on one machine
 and turns on `log_user_prompt`, which no one should inherit by default.
