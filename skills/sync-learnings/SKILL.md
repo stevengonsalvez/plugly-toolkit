@@ -338,13 +338,23 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 
 ```bash
 # .md docs and skill scripts (home forms only). Run from the checkout root and call the checkout's own helper (as Step 0b
-# does): skills live in ~/.agents/skills for some agents, so no harness home is assumed. The result goes to this run's own
-# temporary file, which first takes the tracked file's mode (cp -p), and is renamed over the tracked file in one step only when the source is
-# readable and the result is not empty, so a failure leaves the tracked file as it was; a tracked symlink is resolved first, so the link stays a link and its target is
-# the file that is replaced, and the command stops unless that target is inside the checkout; the helper (perl) only warns about a missing input, so both are checked here.
+# does): skills live in ~/.agents/skills for some agents, so no harness home is assumed.
+# The subshell keeps its variables, set -eu and cleanup to itself. A tracked symlink is resolved first and must lie inside the checkout.
+# The result is built in a temporary file with the tracked file's mode and renamed over it only when the source is readable and the
+# result is not empty, so any failure leaves the tracked file as it was.
 src="$HOME/.claude/skills/some-skill/SKILL.md"; dest=skills/some-skill/SKILL.md
-dest="$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$dest")"
-case "$dest" in "$(pwd -P)"/*) ;; *) echo "not inside this checkout: $dest" >&2; false ;; esac && tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")" && { { [ ! -e "$dest" ] || cp -p "$dest" "$tmp"; } && [ -r "$src" ] && bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp" && [ -s "$tmp" ] && mv "$tmp" "$dest"; } || { rm -f "$tmp"; false; }
+(
+  set -eu
+  dest="$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$dest")"
+  case "$dest" in "$(pwd -P)"/*) ;; *) echo "not inside this checkout: $dest" >&2; exit 1 ;; esac
+  tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  [ ! -e "$dest" ] || cp -p "$dest" "$tmp"
+  [ -r "$src" ]
+  bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp"
+  [ -s "$tmp" ]
+  mv "$tmp" "$dest"
+)
 ```
 
 The script lifts every `${VAR:-...}` fallback expression out whole (for example `${AGENT_HOME:-$HOME/.claude}` or `${CODEX_HOME:-"$HOME/.codex"}`, and the resolver line) and rewrites only the bare paths around it: the fallbacks are what make a block run when `AGENT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` are all unset.
