@@ -4,7 +4,7 @@
 # names them. Keys marked [script] are read by scripts/lib.sh; the rest are
 # read by the concertmaster session from SKILL.md and references/lanes.md.
 # Lookup order for scripts: $CM_CONFIG, <skill>/config.yaml,
-# $CM_HOME/config.yaml. An env var (CM_ORG, CM_REPO, ...) beats the file.
+# $CM_HOME/config.yaml (CM_CONFIG=none reads no file). An env var (CM_ORG, CM_REPO, ...) beats the file.
 schema: concertmaster.config/v1
 
 # Which CLI the scripts drive: plugly (default). [script] scripts/lib.sh cm_cli. Any other value
