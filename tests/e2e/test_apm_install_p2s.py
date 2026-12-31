@@ -26,7 +26,7 @@ def test_spawn_agent_resolves_and_loads_its_helpers_once_before_creating_anythin
 
 
 def run_step2(tmp_path: Path, team_dir: str | None, team_id: str, existing: str = "swarm-1") -> subprocess.CompletedProcess[str]:
-    block = next(b for b in bash_blocks("swarm-attach-watchdog") if "team not found" in b)
+    block = next(b for b in bash_blocks("swarm-attach-watchdog") if "get-team" in b)
     home, project = tmp_path / "home", tmp_path / "project"
     shutil.copytree(REPO_ROOT / "skills" / "swarm-orchestration", home / ".claude" / "skills" / "swarm-orchestration")
     shutil.copytree(REPO_ROOT / "skills" / "spawn-agent", home / ".claude" / "skills" / "spawn-agent")
