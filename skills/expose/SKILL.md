@@ -149,18 +149,26 @@ auto_detect_dev_server() {
 }
 
 # Registry path (XDG). Migrates once from the legacy harness-home locations:
-# serialized by a lock directory, never overwrites, and fails when a move fails.
+# serialized by a lock directory that records its owner's pid, so a run that was killed does not
+# block the next one (a lock whose owner is gone is taken over); never overwrites, and fails when a move fails.
 services_file() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
-    local lock="${f}.lock" root old status=0 tries=0
+    local lock="${f}.lock" root old status=0 tries=0 owner
     mkdir -p "$(dirname "$f")" || return 1
     until mkdir "$lock" 2>/dev/null; do
+        owner="$(cat "$lock/pid" 2>/dev/null)"
+        if [ -n "$owner" ] && [ "$owner" -eq "$owner" ] 2>/dev/null && ! kill -0 "$owner" 2>/dev/null; then
+            # owner gone: rename the dead lock away first, so only one waiter removes it
+            if mv "$lock" "$lock.stale.$$" 2>/dev/null; then rm -rf "$lock.stale.$$"; fi
+            continue
+        fi
         tries=$((tries + 1))
         [ "$tries" -lt 50 ] || { echo "expose: registry lock $lock is held; remove it if stale" >&2; return 1; }
         sleep 0.1
     done
+    echo "$$" >"$lock/pid"
     if [ ! -e "$f" ]; then
-        for root in "${AGENT_HOME:-}" "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.gemini"; do
+        for root in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-}" "${CODEX_HOME:-}" "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.gemini"; do
             old="$root/tailscale-services.json"
             [ -n "$root" ] && [ -f "$old" ] || continue
             if [ -e "$f" ]; then
@@ -171,6 +179,7 @@ services_file() {
             fi
         done
     fi
+    rm -f "$lock/pid"
     rmdir "$lock"
     [ "$status" -eq 0 ] || return 1
     printf '%s' "$f"
