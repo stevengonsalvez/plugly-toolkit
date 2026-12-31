@@ -19,8 +19,9 @@
 #       cfg.spawn.expected_model and cfg.spawn.expected_effort). Send the brief only on exit 0.
 #       The expected model may be given as the API id (`claude-sonnet-5-5`): it is compared in its display form
 #       (`sonnet-5.5`). The status line shortens medium to `eff med`; `med` and `medium` are the same effort.
-#       Only the FIRST model on the line counts (`Opus 4.8 · eff max; Sonnet 5.5 with high effort` is opus), and a status line's effort
-#       ends at a space or the line end (`eff high_extra` is not `high`).
+#       Only the FIRST model on the line counts (`Opus 4.8 · eff max · Sonnet 5.5 · eff high` is opus at max), and a status line's
+#       effort ends at a space or the line end, a CRLF included (`eff high_extra` and `eff max;` do not end it: the line is then
+#       `no-model-line`, not the first or the second model).
 #       The model is a family (sonnet, opus, haiku or fable, any case) and a version WITH a minor, written
 #       `<family>-<n>.<m>`, `<family>-<n>-<m>`, `claude-<family>-<n>-<m>` or `claude-<family>-<n>.<m>` (all read as
 #       `<family>-<n>.<m>`; a dated id such as `claude-haiku-4-5-20251001` is refused); the effort is low, medium, high,
@@ -160,6 +161,7 @@ screen_live() {
   line="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
   # ONLY these may stand in front of the model: spaces, box-drawing bars and the logo blocks of the real banner. Anything else
   # (an assistant marker, a bullet, a quote mark, a word) means the line is text on screen, not the banner or status line.
+  line="${line%$'\r'}"   # a CRLF line end is not part of the line: `eff high<CR>` still ends the effort
   printf '%s\n' "$line" | grep -qiE '^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(sonnet|opus|haiku|fable)' || { echo no-model-line; return 1; }
   last="$(printf '%s\n' "$win" | tail -n 1)"
   printf '%s\n' "$last" | grep -qiE "$CM_FOOTER_RE" || { echo claude-not-running; return 1; }

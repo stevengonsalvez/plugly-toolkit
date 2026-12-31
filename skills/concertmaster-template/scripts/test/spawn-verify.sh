@@ -155,7 +155,7 @@ E
 check "two models on the live line: check --model sonnet-5.5 fails (read names opus)" test "$(rc "$SV" check --file "$P/two-models.txt" --model sonnet-5.5 --effort high)" = 1
 check "two models on the live line: check --model opus-4.8 passes, as read names it" test "$(rc "$SV" check --file "$P/two-models.txt" --model opus-4.8 --effort high)" = 0
 check "two models on the live line: read names opus-4.8 high" test "$("$SV" read --file "$P/two-models.txt" 2>/dev/null)" = "live: opus-4.8 high"
-# a status line first, then a banner phrase of another model on the same line: the first model on the line is the live one
+# a status line whose effort does not end at a space (`max;`), then a banner phrase of another model: it is no model line at all, never the second model
 cat > "$P/two-models-status.txt" <<'E'
   Opus 4.8 · eff max; Sonnet 5.5 with high effort
  ? for shortcuts
