@@ -158,7 +158,7 @@ config it refuses the question menu and tells the agent to run `scripts/owner-as
 "<safe default>" --deadline <minutes>` instead: one page, a default, a deadline, and the work carries on. With `owner.asks`
 unset or `menu` it allows the call. For the menu tool it fails closed: when it cannot decide (no `jq`, no loadable
 `lib.sh`, an unparsable config, a truncated payload, an `owner.asks` that is neither value) it denies with exit 2 and the
-reason on stderr; every other tool is allowed without being parsed. `page` is valid only with an `owner.page_command`
+reason on stderr; every other tool is allowed without being parsed. `page` is valid only with an `owner.page_command` whose program is named in `owner.page_allow`
 (`scripts/config-check.sh` refuses it otherwise), so a fleet with no pager keeps `menu`. It only acts inside this project's checkouts (`worktrees.path_match`, or a git
 origin in `github.org`). Test: `scripts/test/no-menu-hook.sh`.
 
