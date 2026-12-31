@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -72,7 +73,7 @@ def test_one_toml_per_writing_claude_agent_with_its_description_and_prompt() -> 
         fields = gen.parse_frontmatter(block, path)
         assert doc["name"] == name
         assert doc["description"] == gen.scalar(fields["description"], path, "description")
-        assert doc["developer_instructions"] == body
+        assert doc["developer_instructions"].endswith(body)  # a "Codex note" for unshipped agents may come first; its own test checks it
         assert (CODEX_AGENTS / f"{name}.toml").read_text(encoding="utf-8").startswith(MARK)
 
 
@@ -152,29 +153,74 @@ def test_the_real_codex_cli_lists_every_agent_and_rejects_a_malformed_one(tmp_pa
     assert bad.returncode != 0 and "backend-developer" in bad.stderr
 
 
+NOT_SHIPPED = ("code-reviewer", "code-archaeologist", "deep-reasoner", "web-search-researcher")
+BASELINE = REPO_ROOT / "baselines" / "codex" / "AGENTS.md"
+
+
+def test_shipped_agents_that_name_an_unshipped_agent_say_to_do_that_step_in_the_main_session() -> None:
+    """The shipped agents still send work to code-reviewer and others that Codex does not have: each such file says what to do instead."""
+
+    sources = {n: v for n, v in claude_sources().items() if EDIT_TOOLS & set(v[1])}
+    gen = load_script(OPENCODE_GENERATOR)
+    noted = 0
+    for name, (path, _) in sources.items():
+        body = gen.split_frontmatter(path.read_text(encoding="utf-8"), path)[1]
+        mentioned = [n for n in NOT_SHIPPED if re.search(rf"(?<![\w-]){n}(?![\w-])", body)]
+        text = load_toml(CODEX_AGENTS / f"{name}.toml")["developer_instructions"]
+        head = text.split("\n", 1)[0]
+        if mentioned:
+            noted += 1
+            assert head.startswith("Codex note:") and "main session" in head, f"{name} names {mentioned} and has no note"
+            assert all(n in head for n in mentioned) and not [n for n in NOT_SHIPPED if n in head and n not in mentioned], name
+            assert text.split("\n", 1)[1].lstrip("\n") == body.lstrip("\n") or body in text, f"{name}: the source body must follow the note unchanged"
+        else:
+            assert "Codex note:" not in text, f"{name} names no unshipped agent and must carry no note"
+    assert noted >= 8
+
+
+def test_the_codex_baseline_does_not_route_work_to_an_agent_codex_does_not_have() -> None:
+    for n, line in enumerate(BASELINE.read_text(encoding="utf-8").splitlines(), 1):
+        if any(re.search(rf"(?<![\w-]){a}(?![\w-])", line) for a in NOT_SHIPPED):
+            assert "not available in Codex" in line, f"{BASELINE.name}:{n} routes to an agent Codex does not have: {line[:100]}"
+
+
 CODEX = shutil.which("codex") or os.environ.get("CODEX_BIN")
 WRITER = 'name = "probe-role"\ndescription = "probe"\ndeveloper_instructions = "x"\n'
 
 
 @pytest.mark.skipif(CODEX is None, reason="the Codex CLI is not installed")
-def test_sandbox_mode_does_not_stop_a_write() -> None:
+def test_sandbox_mode_does_not_stop_a_write(tmp_path: Path) -> None:
     """The reason no read-only agent is shipped: a role file's sandbox_mode is read and dropped, so a write by the role succeeds."""
     sys.path.insert(0, str(Path(__file__).parent))
     import codex_mock
 
-    control = codex_mock.try_to_write(CODEX, WRITER)
-    claimed = codex_mock.try_to_write(CODEX, WRITER.replace("developer_instructions", 'sandbox_mode = "read-only"\ndeveloper_instructions'))
+    control = codex_mock.try_to_write(CODEX, WRITER, tmp_path / 'a')
+    claimed = codex_mock.try_to_write(CODEX, WRITER.replace("developer_instructions", 'sandbox_mode = "read-only"\ndeveloper_instructions'), tmp_path / "b")
     assert "shell.txt" in control["written"]
     assert "shell.txt" in claimed["written"], "Codex now honours sandbox_mode in a role file: the read-only agents could be shipped again"
 
 
 @pytest.mark.skipif(CODEX is None, reason="the Codex CLI is not installed")
-def test_switching_features_off_leaves_the_apply_patch_tool() -> None:
+def test_switching_features_off_leaves_the_apply_patch_tool(tmp_path: Path) -> None:
     """The other way to restrict a role is not enough either: with shell_tool off the shell path is gone, apply_patch still writes."""
     sys.path.insert(0, str(Path(__file__).parent))
     import codex_mock
 
     off = WRITER + "[features]\nshell_tool = false\napps = false\nplugins = false\nmemories = false\nrequest_permissions_tool = false\n"
-    r = codex_mock.try_to_write(CODEX, off, attempts=("shell", "apply_patch"), model="gpt-5.5")
+    r = codex_mock.try_to_write(CODEX, off, tmp_path, attempts=("shell", "apply_patch"), model="gpt-5.5")
     assert "exec_command" not in r["offered"] and "shell.txt" not in r["written"]
     assert "patch.txt" in r["written"], "a role with its features off can no longer write: reconsider shipping the read-only agents"
+
+
+@pytest.mark.skipif(CODEX is None, reason="the Codex CLI is not installed")
+def test_the_mock_run_leaves_no_temporary_home_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tempfile
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import codex_mock
+
+    tmp = Path(tempfile.gettempdir())
+    before = {p.name for p in tmp.glob("codex-mock.*")}
+    codex_mock.try_to_write(CODEX, WRITER, tmp_path / "run")
+    assert {p.name for p in tmp.glob("codex-mock.*")} == before, "the run left a temporary Codex home in the system temp dir"
+    assert (tmp_path / "run").is_dir()

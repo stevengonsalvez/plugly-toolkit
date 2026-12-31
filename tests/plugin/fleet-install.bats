@@ -1248,6 +1248,24 @@ second_ref() { # second_ref <git commands run in $FIX/packages/toolkit-agents-co
   [ "$(ls "$d" | tr '\n' ' ')" = "my-own-agent.toml " ]
 }
 
+@test "codex: a user's file that differs from a generated name only in case is moved aside by its real name, never overwritten" {
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  d="$(codex_agents_dir)"
+  # a case-insensitive filesystem (the macOS default) makes both spellings one file; a hard link is the same on Linux,
+  # and the second name is hidden from the listing the way that filesystem hides it
+  rm "$d/fast-worker.toml"
+  echo "my own fast worker" >"$d/Fast-Worker.toml"
+  ln "$d/Fast-Worker.toml" "$d/fast-worker.toml"
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [[ "$output" == *"Fast-Worker.toml"*"not written by the toolkit"* ]]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ "${#bk[@]}" -eq 1 ] && [ "$(cat "${bk[0]}/Fast-Worker.toml")" = "my own fast worker" ]
+  [ ! -e "$d/Fast-Worker.toml" ]
+  cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
+}
+
 @test "codex: --help prints the whole usage, down to --plugins, and no half sentence" {
   run "$FI" --help
   [ "$status" -eq 0 ]
