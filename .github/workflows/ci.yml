@@ -112,8 +112,6 @@ jobs:
         target: [claude, codex, copilot, gemini, antigravity, opencode, agent-skills]
     env:
       APM_VERSION: 0.29.0
-      OPENCODE_VERSION: 1.19.6
-      CODEX_VERSION: 0.175.0
       GITHUB_TOKEN: ${{ github.token }}
       ROOT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -171,7 +169,10 @@ jobs:
 
       - name: Install the OpenCode CLI
         if: matrix.target == 'opencode'
-        run: npm install --prefix "$RUNNER_TEMP/opencode" "opencode-ai@${OPENCODE_VERSION}" --no-audit --no-fund
+        run: |
+          mkdir -p "$RUNNER_TEMP/opencode"
+          cp tools/ci/opencode/package.json tools/ci/opencode/package-lock.json "$RUNNER_TEMP/opencode"
+          npm ci --prefix "$RUNNER_TEMP/opencode" --no-audit --no-fund
 
       - name: OpenCode loads every installed agent, read-only ones stay read-only
         if: matrix.target == 'opencode'
@@ -199,7 +200,10 @@ jobs:
       # an agent can write, and none is claimed read-only (Codex ignores sandbox_mode in a role file, issue #330).
       - name: Install the Codex CLI
         if: matrix.target == 'codex'
-        run: npm install --prefix "$RUNNER_TEMP/codex" "@openai/codex@${CODEX_VERSION}" --no-audit --no-fund
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex"
+          cp tools/ci/codex/package.json tools/ci/codex/package-lock.json "$RUNNER_TEMP/codex"
+          npm ci --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund
 
       - name: Codex lists every generated agent
         if: matrix.target == 'codex'
@@ -233,7 +237,7 @@ jobs:
       - name: Codex ignores sandbox_mode, and a role with its features off can still write
         if: matrix.target == 'codex'
         run: |
-          pip install "pytest>=7.0"
+          pip install -r tests/requirements-test.txt
           cd tests
           CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex" python -m pytest e2e/test_codex_agents.py -q -k "sandbox_mode_does_not_stop or features_off_leaves"
 
