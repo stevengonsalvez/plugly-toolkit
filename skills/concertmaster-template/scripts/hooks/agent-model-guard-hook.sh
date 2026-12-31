@@ -11,12 +11,12 @@
 # An Opus REVIEW is never denied and never tracked: the one-Opus-review-per-PR rule is the soft guard of
 #   scripts/review-plan.sh (the planner counts the reviews on the PR), so a repeat the owner asks for goes through, and the hook
 #   keeps no ledger and no lock (it used to, #320; a ledger an older hook left behind is ignored).
-# Allowed: any other tool, a non-Opus model, parse doubt, a missing jq, a session outside this project's checkouts
+# Allowed: any other tool, a non-Opus model, a missing jq, unreadable input, a session outside this project's checkouts
 # (worktrees.path_match, or a git origin in github.org, same scope as rm-guard-hook.sh) and CM_ALLOW_OPUS_AGENT=1 (any Opus agent).
 #
 # Install: references/prompt-stalls.md. Exit code is always 0; the verdict is the JSON.
 set -u
-umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
+umask 077   # the hook writes no file; kept so that anything a later change writes stays owner-only (#403)
 input="$(cat 2>/dev/null || true)"
 command -v jq >/dev/null 2>&1 || exit 0
 case "$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" in Agent|Task) ;; *) exit 0 ;; esac
