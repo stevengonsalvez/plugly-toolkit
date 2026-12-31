@@ -177,6 +177,11 @@ if [ -w "$F.lock" ]; then echo "SKIP the unwritable stale lock case: this user c
 fi
 chmod 700 "$F.lock"; rm -rf "${F:?}.lock"
 
+# under umask 0400 the lock's own pid file must still be readable by its owner: the write succeeds and no lock is left behind (#350)
+( umask 0400; timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.um 1 >/dev/null 2>&1 ); A=$?
+check "umask 0400: the write succeeds and the lock is released (none left behind)" '[ "$A" = 0 ] && [ ! -e "$F.lock" ]'
+chmod -R u+rwx "$F.lock" 2>/dev/null; rm -rf "${F:?}.lock"
+
 # a pid file that says 0 names no process (kill -0 0 signals our own process group): the lock is a leftover and is cleared
 mkdir "$F.lock"; printf '0\n' > "$F.lock/pid"
 timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.zero 1 >/dev/null 2>&1; A=$?
