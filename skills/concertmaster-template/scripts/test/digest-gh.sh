@@ -652,5 +652,15 @@ mutant "deploys on argv" 's|--slurpfile ghDeploysF <(printf .%s. "$GH_DEPLOYS")|
 mutant "run view on argv" 's|--slurpfile v <(printf .%s. "$view")|--argjson v "$view"|; s|\$v\[0\]\.jobs|$v.jobs|' lostdeploy
 export CM_CONFIG="$ROOT/config.yaml"
 
+# 99. a credential that starts inside the part of a title the digest cuts: the WHOLE title is scanned first, so no prefix of it is printed (#239)
+TOK="Zq7Kd2Wm9XbR4tYn6HpL3sVcA8eJf5GuQ1oTx0Ni"
+reset; ledger
+{ pr 301 "feat: fix the export of the long report layout for ${TOK}" 2; } | jq -s -c . > "$STUB/merged.json"
+jq -nc --arg t "feat(ui): align the dashboard cards and the header spacing again today ${TOK} end" '[{number: 401, title: $t, isDraft: false, reviewDecision: "REVIEW_REQUIRED"}]' > "$STUB/open.json"
+OUT="$(run --full)"
+lacks "a title with a credential past the open-PR cut prints none of it" "$OUT" "Zq7Kd2Wm9X"
+lacks "a title with a credential past the merged cut prints none of it" "$OUT" "Zq7Kd2"
+has "the open PR line is withheld whole" "$OUT" "[withheld: looks like a credential]"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
