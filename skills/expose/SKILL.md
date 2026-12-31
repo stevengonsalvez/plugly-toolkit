@@ -167,7 +167,7 @@ services_file() {
                 echo "expose: left $old in place: $f already holds another harness's registry" >&2
                 continue
             fi
-            tmp="$(mktemp "$dir/.migrate.XXXXXX" 2>/dev/null)" || { echo "expose: could not move $old to $f" >&2; status=1; continue; }
+            tmp="$(mktemp "$dir/.migrate.XXXXXX" 2>/dev/null)" || { echo "expose: could not move $old to $f" >&2; status=1; break; }
             if cp -- "$old" "$tmp" 2>/dev/null && ln -- "$tmp" "$f" 2>/dev/null; then
                 rm -f -- "$old"
             elif [ -e "$f" ]; then
@@ -177,6 +177,7 @@ services_file() {
                 status=1
             fi
             rm -f -- "$tmp"
+            [ "$status" -eq 0 ] || break   # a real failure ends the loop: a later registry must not take the first one's place
         done
     fi
     [ "$status" -eq 0 ] || return 1
