@@ -195,8 +195,8 @@ dependencies:
     - stevengonsalvez/plugly-toolkit/plugins/demo#b9ec16bc9f59c998981daeeefbc41dc37c46c0fd
     - stevengonsalvez/plugly-toolkit/plugins/agytoggle#b69d25b511543fe7db3beec60475f0858bc03055
     # agents: one package per format, each declaring the targets that can load it
-    - stevengonsalvez/plugly-toolkit/packages/toolkit-agents#476da2fc0206948ce0a9a003623af800dd44d454
-    - stevengonsalvez/plugly-toolkit/packages/toolkit-agents-opencode#879f48d111dda16fa63a949b3f263f97092611ba
+    - stevengonsalvez/plugly-toolkit/packages/toolkit-agents#1e03901d145ef4fdb67c282596effcfbd02278f4
+    - stevengonsalvez/plugly-toolkit/packages/toolkit-agents-opencode#a0a6497222456301bbfc3db6e2fbf0d98b5ad222
     # third-party plugins, flat (skills, commands and hooks)
     - anthropics/claude-plugins-official/plugins/ralph-loop#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
     - anthropics/claude-plugins-official/plugins/code-review#af59ee3a1051a29dda4a2e7a2af221aa457ae08b
