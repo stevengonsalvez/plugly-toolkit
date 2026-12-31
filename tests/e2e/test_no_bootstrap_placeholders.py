@@ -42,7 +42,11 @@ def scan_root(root: Path) -> tuple[list[Hit], int]:
         raise ScanError(f"scan root is not a directory: {root}")
     hits: list[Hit] = []
     scanned = 0
-    for path in sorted(root.rglob("*")):
+    def fail(exc: OSError) -> None:
+        raise ScanError(f"cannot read {exc.filename}: {exc}") from exc
+
+    paths = sorted(Path(d) / n for d, dirs, files in os.walk(root, onerror=fail, followlinks=False) for n in dirs + files)
+    for path in paths:
         if path.is_symlink() and not path.exists():
             raise ScanError(f"broken symlink: {path}")
         if not path.is_file():
@@ -157,7 +161,7 @@ def test_broken_symlink_fails(tmp_path: Path) -> None:
         scan_root(tmp_path)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads files regardless of mode")
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX modes and a non-root user")
 def test_unreadable_file_fails(tmp_path: Path) -> None:
     locked = tmp_path / "locked.md"
     locked.write_text("{{TOOL_DIR}}\n")
