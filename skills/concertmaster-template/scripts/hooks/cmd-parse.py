@@ -17,7 +17,7 @@ Output keys:
   readable  true only for a command that meets all of the above
   why       when not readable, the first reason (for the message)
   prog      gh, cm-post or other
-  kind      ready (gh pr ready), comment (gh issue|pr comment), close (gh issue|pr close; the closing comment is the body), api-comment (gh api .../comments), graphql, cm-post-comment,
+  kind      ready (gh pr ready), comment (gh issue|pr comment), close (gh issue|pr close and reopen; the comment is the body), api-comment (gh api .../comments), graphql, cm-post-comment,
             cm-post-ready, review (gh pr review), api-review (gh api .../pulls/N/reviews...), edit (gh issue|pr edit), or none
   undo      the LAST --undo / --undo=<bool> given (true or false)
   host      the host of -R/--repo or a URL ("" when none given); a repository on another host is another repository
@@ -255,8 +255,8 @@ REPO_SPEC = {"long": {"repo": "val"}, "short": {"R": "val"}}
 READY_SPEC = {"long": {"repo": "val", "undo": "bool"}, "short": {"R": "val"}}
 COMMENT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "editor": "bool", "web": "bool", "edit-last": "bool",
                          "create-if-none": "bool"}, "short": {"R": "val", "b": "val", "F": "val", "e": "bool", "w": "bool"}}
-# the flags of gh issue close and gh pr close --help (2.106): the comment, the reason (issue), the branch (pr)
-CLOSE_SPEC = {"long": {"repo": "val", "comment": "val", "reason": "val", "delete-branch": "bool"},
+# the flags of gh issue|pr close and reopen --help (2.106): the comment, the reason and --duplicate-of (issue close), the branch (pr close)
+CLOSE_SPEC = {"long": {"repo": "val", "comment": "val", "reason": "val", "duplicate-of": "val", "delete-branch": "bool"},
               "short": {"R": "val", "c": "val", "r": "val", "d": "bool"}}
 REVIEW_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "approve": "bool", "comment": "bool", "request-changes": "bool", "help": "bool"},
                "short": {"R": "val", "b": "val", "F": "val", "a": "bool", "c": "bool", "r": "bool"}}
@@ -370,8 +370,8 @@ elif sub in ("issue comment", "pr comment"):
     if pos: target(pos[0])
     else: out["unknown"] = True
     out["readable"] = True; done()
-elif sub in ("issue close", "pr close"):
-    # a closing comment is a comment: read like one. A close with no comment types nothing (body none)
+elif sub in ("issue close", "pr close", "issue reopen", "pr reopen"):
+    # a closing or reopening comment is a comment: read like one. One with no comment types nothing (body none)
     out["kind"] = "close"
     if any(unquoted_has(t, "$`\\") for t in rest): done("a word with an unquoted $, backtick or backslash in a close")
     flags, pos, bad = parse_flags(rest, CLOSE_SPEC)
