@@ -183,6 +183,7 @@ B 'gh pr {ready,x} 12'                                              | want deny-
 B 'gh {pr,x} ready 12'                                              | want deny-exit2 "a brace list that builds the noun" "$P"
 B 'gh pr ready {12,99}'                                             | want deny-exit2 "an unquoted brace list as the target" "$P"
 B 'gh pr ready 12 --repo {a,b}/x'                                   | want deny-exit2 "an unquoted brace in the repository" "$P"
+B './cm-post.sh \ready --step cutover acme-app 12 text'                | want deny-exit2 "an escaped letter in ready does not skip the helper check" "$P"
 B "gh pr view 12 --json title,body"                                 | want allow "an unrelated gh command" "$P"
 echo "--- the refusal"
 noreceipts
