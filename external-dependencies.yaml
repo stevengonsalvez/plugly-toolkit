@@ -122,7 +122,7 @@ external-packages:
       - Incremental --update mode (re-extract only new/changed files)
       - Directed-graph mode preserving edge direction
     docs: "https://graphify.net/"
-    notes: "PyPI package name is `graphifyy` (double-y) but CLI/skill name is `graphify`. A CLI install: bootstrap runs the install line and probes the cli, it does not clone the source repo (issue 62)."
+    notes: "PyPI package name is `graphifyy` (double-y) but CLI/skill name is `graphify`. A CLI tool, installed by hand with its install line; its source repo is not cloned as a skill (issue 62)."
 
 # =============================================================================
 # BUNDLED SKILLS (included in skills/)
