@@ -103,8 +103,7 @@ while IFS= read -r w; do
   [ -n "$w" ] || continue
   hit=0
   while IFS= read -r g; do
-    # shellcheck disable=SC2254
-    case "$w" in $g) hit=1; break ;; esac
+    if cm_rail_match "$w" "$g"; then hit=1; break; fi
   done < <(printf '%s' "$JSON" | jq -r '.deploy.rails[]?.paths[]?')
   [ "$hit" = 1 ] || NSW_BAD="$NSW_BAD $w"
 done < <(printf '%s' "$JSON" | jq -r '[(.merge.per_repo // {})[] | objects | (.billing_fallback | objects | .never_start_workflows // [])[]] | .[]')

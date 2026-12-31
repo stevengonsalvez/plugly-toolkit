@@ -147,13 +147,12 @@ job_json() {
   fi
   cat "$f"
 }
-# railed <path>: true when a cfg.deploy.rails glob covers the repo path (`**` matches like `*`).
+# railed <path>: true when a cfg.deploy.rails glob covers the repo path, without regard to case (`**` matches like `*`).
 railed() {
   local g
   while IFS= read -r g; do
     [ -n "$g" ] || continue
-    # shellcheck disable=SC2254
-    case "$1" in $g) return 0 ;; esac
+    cm_rail_match "$1" "$g" && return 0
   done < <(jq -r '.deploy.rails[]?.paths[]?' <<<"$CM_CFG_JSON")
   return 1
 }
@@ -492,13 +491,12 @@ fi
 H2="$(gh pr view "$PR" -R "$SLUG" --json headRefOid 2>/dev/null | jq -r '.headRefOid // ""' 2>/dev/null)" || H2=""
 [ "$H2" = "$HEAD" ] || not_ready "head-moved-during-check: expected $HEAD"
 
-# Rails: a changed file matching any rail glob needs the owner (`**` matches like `*`).
+# Rails: a changed file matching any rail glob needs the owner, without regard to case (`**` matches like `*`).
 RAILS=""
 while IFS=$'\t' read -r rname rglob; do
   [ -n "$rglob" ] || continue
   while IFS= read -r f; do
-    # shellcheck disable=SC2254
-    case "$f" in $rglob) RAILS="${RAILS:+$RAILS,}$rname"; break ;; esac
+    if cm_rail_match "$f" "$rglob"; then RAILS="${RAILS:+$RAILS,}$rname"; break; fi
   done <<<"$FILES"
 done < <(jq -r '.deploy.rails[]? | .name as $n | .paths[]? | [$n, .] | @tsv' <<<"$CM_CFG_JSON")
 
