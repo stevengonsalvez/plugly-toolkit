@@ -73,6 +73,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
+declare -F cm_pid_alive >/dev/null || { echo "followups.sh: lib.sh has no cm_pid_alive: it is older than this script, and a live process could be read as dead; install the lib.sh that came with it" >&2; exit 2; }
 
 LEDGER="$(cm_ledger_path)"
 NOW="$(date -u +%FT%TZ)"
@@ -447,7 +448,7 @@ case "$cmd" in
       rpid="${rtok##*-}"; rts="${rtok%-*}"
       rage="$(jq -nr --arg t "$rts" --argjson n "$(date -u +%s)" '(try ($t | fromdateiso8601) catch null) as $e | if $e == null then 0 else ($n - $e) end' 2>/dev/null || echo 0)"
       case "$rage" in ''|*[!0-9-]*) rage=0 ;; esac
-      if [ "$RESNUM" = release ] && [ "$rage" -lt 3600 ] && [ -n "$rpid" ] && [ -z "${rpid//[0-9]/}" ] && kill -0 "$rpid" 2>/dev/null; then
+      if [ "$RESNUM" = release ] && [ "$rage" -lt 3600 ] && [ -n "$rpid" ] && [ -z "${rpid//[0-9]/}" ] && cm_pid_alive "$rpid"; then
         cm_warn "followups.sh: the claim on $RESOLVE belongs to a --create run that is still alive (pid $rpid): wait for it to end, then release"; exit 1
       fi
       # shellcheck disable=SC2016
@@ -519,7 +520,7 @@ case "$cmd" in
       mkdir -p "$CM_HOME"
       if ! mkdir "$LOCKD" 2>/dev/null; then
         opid="$(cat "$LOCKD/pid" 2>/dev/null || true)"
-        if [ -n "$opid" ] && kill -0 "$opid" 2>/dev/null && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then echo "followups: escalate skipped, another --create run is in progress (pid $opid)"; exit 0; fi
+        if [ -n "$opid" ] && cm_pid_alive "$opid" && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then echo "followups: escalate skipped, another --create run is in progress (pid $opid)"; exit 0; fi
         # no pid yet: its owner is between mkdir and writing it. Give it a minute before calling the lock stale.
         if [ -z "$opid" ] && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then echo "followups: escalate skipped, another --create run is starting"; exit 0; fi
         # its owner is gone, or a live pid holds a lock older than an hour (a dead holder's pid that another process took over: a
@@ -533,7 +534,7 @@ case "$cmd" in
         HAVETAKE=1
         cpid="$(cat "$LOCKD/pid" 2>/dev/null || true)"
         if [ ! -d "$LOCKD" ]; then :   # gone already: just take it below
-        elif [ -n "$cpid" ] && kill -0 "$cpid" 2>/dev/null && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
+        elif [ -n "$cpid" ] && cm_pid_alive "$cpid" && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
           echo "followups: escalate skipped, another --create run is in progress (pid $cpid)"; exit 0
         elif [ -z "$cpid" ] && [ -z "$(find "$LOCKD" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
           echo "followups: escalate skipped, another --create run is starting"; exit 0

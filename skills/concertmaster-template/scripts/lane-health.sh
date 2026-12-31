@@ -66,6 +66,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
+declare -F cm_pid_alive >/dev/null || { echo "lane-health.sh: lib.sh has no cm_pid_alive: it is older than this script, and a live process could be read as dead; install the lib.sh that came with it" >&2; exit 2; }
 
 usage() { sed -n '2,7p' "$0" >&2; exit 2; }
 MODE=""; LEAD=""; ACT=0; NOWRITE=0; OUTFMT=tsv; APPLY=0; TARGET=""; WAKE_BYP=""
@@ -668,7 +669,7 @@ take_mkdir_lock() {
   mkdir -p "$(dirname "$d")" 2>/dev/null
   if ! mkdir "$d" 2>/dev/null; then
     p="$(cat "$d/pid" 2>/dev/null || true)"
-    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { ! ps -p "$p" -o args= >/dev/null 2>&1 || ps -p "$p" -o args= 2>/dev/null | grep -qE -- "$re"; }; then return 1; fi
+    if [ -n "$p" ] && cm_pid_alive "$p" && { ! ps -p "$p" -o args= >/dev/null 2>&1 || ps -p "$p" -o args= 2>/dev/null | grep -qE -- "$re"; }; then return 1; fi
     if [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then return 1; fi
     moved="$d.stale.$$.$RANDOM"
     mv "$d" "$moved" 2>/dev/null || return 1

@@ -309,7 +309,7 @@ _rs_main() {
     # a lock whose owner (pid and host written below) is a dead process on this host is stale: take it over
     own="$(cat -- "$lock/owner" 2>/dev/null || true)"
     # only an owner marked "exact" can be judged dead: the bash 3.2 owner is the outer shell, which can die while its worker lives
-    if [ -n "$own" ] && [ "${own##* }" = exact ] && [ "$(printf '%s' "$own" | awk '{ print $2 }')" = "$host" ] && ! kill -0 "${own%% *}" 2>/dev/null; then
+    if [ -n "$own" ] && [ "${own##* }" = exact ] && [ "$(printf '%s' "$own" | awk '{ print $2 }')" = "$host" ] && ! { kill -0 "${own%% *}" 2>/dev/null || ps -p "${own%% *}" >/dev/null 2>&1; }; then
       # one taker at a time, and the owner is read AGAIN under the taker lock: a lock another run made fresh meanwhile is left alone
       if mkdir -- "$lock.takeover" 2>/dev/null; then
         [ "$(cat -- "$lock/owner" 2>/dev/null)" != "$own" ] || rm -rf -- "${lock:?}"

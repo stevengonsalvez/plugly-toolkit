@@ -34,8 +34,8 @@ command -v ps >/dev/null 2>&1 || { echo "SKIP: no ps"; exit 0; }
 fn_src() { awk -v n="$2" '$0 ~ "^" n "\\(\\) \\{" { p = 1 } p { print; o = gsub(/\{/, "{"); c = gsub(/\}/, "}"); d += o - c; if (d <= 0) exit }' "$1"; }
 
 # a live process (its command line holds "lane-health resume-x" so the lock checks that match the command line accept it) and a dead pid
-bash -c 'exec sleep 300' lane-health resume-x & LIVE=$!
-bash -c 'exec sleep 300' second-live & LIVE2=$!
+bash -c 'exec -a "lane-health resume-x" sleep 300' & LIVE=$!
+bash -c 'exec -a second-live sleep 300' & LIVE2=$!
 ( : ) & DEAD=$!; wait "$DEAD" 2>/dev/null
 sleep 0.3
 if ! ps -p "$LIVE" >/dev/null 2>&1; then echo "SKIP: ps -p does not list a live pid here"; exit 0; fi

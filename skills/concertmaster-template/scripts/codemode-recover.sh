@@ -45,6 +45,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
+declare -F cm_pid_alive >/dev/null || { echo "codemode-recover.sh: lib.sh has no cm_pid_alive: it is older than this script, and a live process could be read as dead; install the lib.sh that came with it" >&2; exit 2; }
 
 # Helpers the template lib.sh may not carry: defined here only when lib.sh lacks them (same behaviour as the concertmaster skill lib.sh).
 if ! declare -F cm_handle_ok >/dev/null; then
@@ -181,7 +182,7 @@ dir_id() { stat -c '%i:%Y' "$1" 2>/dev/null || stat -f '%i:%m' "$1" 2>/dev/null 
 # old_dir <dir>: success when the directory exists and was last changed over a minute ago
 old_dir() { [ -d "$1" ] && [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }
 # dead_owner <dir>: success when the pid inside the lock names no live process (or no pid was ever written)
-dead_owner() { local p; p="$(cat -- "$1/pid" 2>/dev/null || true)"; [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; }
+dead_owner() { local p; p="$(cat -- "$1/pid" 2>/dev/null || true)"; [ -z "$p" ] || ! cm_pid_alive "$p"; }
 # retire_stale <dir> <pid judged> <identity judged>: remove a lock that was judged stale (old, dead owner), WITHOUT deleting by path. The directory
 # is renamed to a private tombstone name (atomic: what is removed is exactly what was moved) and judged there: only when it still holds the pid and
 # the inode and mtime that were judged is it deleted. A move that grabbed something else (a live owner's fresh lock) deletes nothing of it and does
@@ -224,7 +225,7 @@ clear_stale_reclaim() {
   local r="$1" m="$1.clean" pid id mp t
   old_dir "$r" || return 0
   pid="$(cat -- "$r/pid" 2>/dev/null || true)"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then return 0; fi   # the owner is alive: not ours to clear
+  if [ -n "$pid" ] && cm_pid_alive "$pid"; then return 0; fi   # the owner is alive: not ours to clear
   if ! mkdir "$m" 2>/dev/null; then
     mp="$(cat -- "$m/pid" 2>/dev/null || true)"
     if old_dir "$m" && dead_owner "$m" && [ "$(cat -- "$m/pid" 2>/dev/null || true)" = "$mp" ]; then

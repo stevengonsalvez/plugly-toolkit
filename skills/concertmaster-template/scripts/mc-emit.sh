@@ -114,6 +114,8 @@ if [ -f "$HERE/lib.sh" ]; then
 else
   CM_HOME="${CM_HOME:-$HOME/.concertmaster}"
 fi
+# This script also runs without lib.sh, so it keeps its own copy of the check (the same reading as lib.sh: kill -0, else ps -p).
+declare -F cm_pid_alive >/dev/null || cm_pid_alive() { kill -0 "$1" 2>/dev/null || ps -p "$1" >/dev/null 2>&1; }
 
 MC_EMIT_VERSION=3
 
@@ -342,7 +344,7 @@ flush() {
     [ -f "$orphan" ] || continue
     opid="${orphan##*.}"
     case "$opid" in ''|*[!0-9]*) continue ;; esac
-    kill -0 "$opid" 2>/dev/null && continue
+    cm_pid_alive "$opid" && continue
     prepend_outbox "$orphan" && rm -f "$orphan" "$CM_HOME/outbox.keep.$opid"
   done
   [ -s "$OUTBOX" ] || { flush_cleanup; return 0; }
