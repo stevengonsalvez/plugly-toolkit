@@ -79,8 +79,9 @@ HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
 # one. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
-  mkdir "$prep" 2>/dev/null || return 1
-  printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
+  # the folder and its pid file are the owner's whatever the umask: under 0400 the pid would be unreadable and the lock never released (#350)
+  mkdir -m 700 "$prep" 2>/dev/null || return 1
+  ( umask 077; printf '%s\n' "$$" > "$prep/pid" ) || { rmdir "$prep" 2>/dev/null; return 1; }
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
   else

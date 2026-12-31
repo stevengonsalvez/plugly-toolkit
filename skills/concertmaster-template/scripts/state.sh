@@ -53,8 +53,9 @@ gate() {
 # step, so it is never empty while held (during a stale break its pid sits aside in it); `mv -T` fails onto a non-empty folder. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
-  mkdir "$prep" 2>/dev/null || return 1
-  printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
+  # the folder and its pid file are the owner's whatever the umask: under 0400 the pid would be unreadable and the lock never released (#350)
+  mkdir -m 700 "$prep" 2>/dev/null || return 1
+  ( umask 077; printf '%s\n' "$$" > "$prep/pid" ) || { rmdir "$prep" 2>/dev/null; return 1; }
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
   else
@@ -128,7 +129,7 @@ case "$cmd" in
     gate "${CM_STATE_GATE_PRELOCK:-}"
     lock
     exists_ok   # again under the lock: a concurrent init and a set may have run since the check above
-    tmp="$(mktemp "$STATE.XXXXXX")" || die "cannot write next to $STATE" 1
+    tmp="$(mktemp "$STATE.XXXXXX")" && chmod 600 "$tmp" || die "cannot write next to $STATE" 1   # 0600 whatever the umask: under 0400 it comes out write-only and valid() cannot read it (#350)
     if ! { printf '%s\n' "$EMPTY" > "$tmp" && mv -- "$tmp" "$STATE"; }; then rm -f "$tmp"; die "cannot write $STATE" 1; fi
     echo "state: created $STATE"
     ;;
@@ -155,7 +156,7 @@ case "$cmd" in
     [ -f "$STATE" ] && valid "$STATE" || die "no state file at $STATE (run scripts/state.sh init)" 1
     val="$2"; jq -n --argjson v "$val" '$v' >/dev/null 2>&1 || val="$(jq -n --arg v "$2" '$v')"   # JSON as is (false and null too), else a string
     lock
-    tmp="$(mktemp "$STATE.XXXXXX")" || die "cannot write next to $STATE" 1
+    tmp="$(mktemp "$STATE.XXXXXX")" && chmod 600 "$tmp" || die "cannot write next to $STATE" 1   # 0600 whatever the umask: under 0400 it comes out write-only and valid() cannot read it (#350)
     if ! { jq --arg p "$1" --argjson v "$val" 'setpath($p | split("."); $v)' "$STATE" > "$tmp" && valid "$tmp"; }; then rm -f "$tmp"; die "could not set $1" 1; fi
     gate "${CM_STATE_GATE_HELD:-}"
     mv -- "$tmp" "$STATE" || { rm -f "$tmp"; die "could not write $STATE" 1; }
