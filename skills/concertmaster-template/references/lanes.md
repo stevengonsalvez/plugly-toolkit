@@ -308,8 +308,8 @@ host. A lead may run on any agent and may move hosts; the protocol must not chan
 
 ### Identity and transport
 - A lead is identified by its Plugly worktree (repo + worktree name) and the host Plugly reports,
-  never by a socket, PID or terminal handle. Handles go stale on restart; re-resolve them from
-  `plugly terminal list --json` by worktree path every time.
+  never by a socket, PID or terminal handle. Handles go stale on restart; take one from a live
+  `plugly terminal list --json` lookup by worktree path, or from the lane handle file while it is fresh (SKILL.md hard rule 14).
 - Report up: your Plugly worktree comment only
   (`plugly worktree set --worktree active --comment "cm:<state> ..." --json`). The concertmaster
   reads it on every host each tick. Resolve the CLI the same way (`$PLUGLY_CLI_COMMAND`, else
