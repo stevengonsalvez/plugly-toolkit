@@ -61,8 +61,8 @@ def test_generated_agents_match_their_sources() -> None:
     assert r.returncode == 0, r.stderr
 
 
-def test_one_toml_per_claude_agent_with_its_description_and_prompt() -> None:
-    sources = claude_sources()
+def test_one_toml_per_writing_claude_agent_with_its_description_and_prompt() -> None:
+    sources = {n: v for n, v in claude_sources().items() if EDIT_TOOLS & set(v[1])}
     assert {p.stem for p in CODEX_AGENTS.glob("*.toml")} == set(sources)
     gen = load_script(OPENCODE_GENERATOR)
     for name, (path, _) in sources.items():
@@ -136,9 +136,9 @@ def test_assert_files_only_fails_on_an_installed_read_only_agent(tmp_path: Path)
 
 def test_assert_files_only_fails_on_a_missing_agent(tmp_path: Path) -> None:
     d = populate(tmp_path)
-    (d / "deep-reasoner.toml").unlink()
+    (d / "fast-worker.toml").unlink()
     bad = run(str(ASSERT), "--files-only", str(tmp_path))
-    assert bad.returncode != 0 and "deep-reasoner" in bad.stderr
+    assert bad.returncode != 0 and "fast-worker" in bad.stderr
 
 
 @pytest.mark.skipif(shutil.which("codex") is None, reason="the Codex CLI is not installed")

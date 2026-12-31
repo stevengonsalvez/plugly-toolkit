@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""Generate the Codex-format agents from the Claude-format agents.
+"""Generate the Codex-format agents from the Claude-format agents that may write.
 
 Usage: generate-codex-agents           write packages/toolkit-agents-codex/agents/<name>.toml
        generate-codex-agents --check   exit 1 if the checked-in tree differs from what would be written
 
 Source of truth: packages/toolkit-agents/.apm/agents (Claude format, left as it is). apm 0.29 converts a Claude agent for
-Codex to a TOML file with only name, description and developer_instructions: it drops the tools list and cannot write
-sandbox_mode, so a read-only agent would run with Codex's default sandbox. The files here are therefore NOT under a .apm
-folder and no apm manifest names them: scripts/fleet-install.sh copies them to ~/.codex/agents, and
-scripts/assert-codex-agents proves with the real Codex CLI that every one loads.
+Codex to a TOML file with only name, description and developer_instructions, so these files are NOT under a .apm folder and
+no apm manifest names them: scripts/fleet-install.sh copies them to ~/.codex/agents, and scripts/assert-codex-agents proves
+with the real Codex CLI that every one loads.
 
-What is written per agent:
-  name, description        as in the Claude source
-  sandbox_mode             "read-only" when the source lists none of Write, Edit and MultiEdit, else "workspace-write"
-  developer_instructions   the body of the Claude source, unchanged (it still names Claude tools where the prompt does;
-                           sandbox_mode is what Codex enforces)
-The first line marks the file as generated, which is how the installer knows a file is its own.
+No read-only agent is generated. Codex reads sandbox_mode in a role file and drops it, and the one thing a role can switch off
+(its features: shell, apps, plugins, memories) leaves the apply_patch tool and any MCP tool able to write (measured in issue #330,
+and kept true by tests/e2e/test_codex_agents.py), so an agent whose Claude source lists none of Write, Edit and MultiEdit would
+not be read-only in Codex. Those agents are left out, and no file carries sandbox_mode or says it restricts anything.
+
+What is written per agent: name and description as in the Claude source, and developer_instructions, the body of the source
+unchanged (it still names Claude tools where the prompt does). The first line marks the file as generated and ends with the
+sha256 of the rest of the file, which is how the installer knows a file is its own and unedited.
 Stdlib only, so CI needs no install step.
 """
 import difflib
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -68,23 +70,30 @@ def render(path):
         OC.enabled_permissions(tools, path)  # a tool nobody has placed fails here, as for OpenCode
     except OC.GenerateError as e:
         raise GenerateError(str(e))
-    mode = "workspace-write" if EDIT_TOOLS & set(tools) else "read-only"
+    if not EDIT_TOOLS & set(tools):
+        return name, None  # read-only in its Claude source: not shipped to Codex
     # JSON strings are valid TOML basic strings (ensure_ascii off: TOML has no surrogate escapes)
     q = lambda v: json.dumps(v, ensure_ascii=False)
-    out = [
-        f"{MARK} from {path.relative_to(ROOT).as_posix()}. Do not edit.",
+    rest = "\n".join([
         f"name = {q(name)}",
         f"description = {q(OC.scalar(fields['description'], path, 'description'))}",
-        f'sandbox_mode = "{mode}"',
         f"developer_instructions = {q(body)}",
-    ]
-    return name, "\n".join(out) + "\n"
+    ]) + "\n"
+    head = f"{MARK} from {path.relative_to(ROOT).as_posix()}. Do not edit. sha256={hashlib.sha256(rest.encode('utf-8')).hexdigest()}"
+    return name, head + "\n" + rest
+
+
+SKIPPED = []
 
 
 def generate():
     files = {}
+    SKIPPED.clear()
     for path in sorted(SRC.rglob("*.md")):
         name, content = render(path)
+        if content is None:
+            SKIPPED.append(name)
+            continue
         if name + ".toml" in files:
             raise GenerateError(f"{path}: two agents are named {name}")
         files[name + ".toml"] = content
@@ -112,14 +121,14 @@ def main():
                     sys.stderr.writelines(difflib.unified_diff(have[name].splitlines(True), want[name].splitlines(True), "checked in", "generated"))
         if drift:
             sys.exit("Codex agents are out of date. Run: scripts/generate-codex-agents")
-        print(f"Codex agents match their Claude sources ({len(want)} agents).")
+        print(f"Codex agents match their Claude sources ({len(want)} agents; read-only, not shipped: {', '.join(SKIPPED)}).")
         return
     DST.mkdir(parents=True, exist_ok=True)
     for stale in set(have) - set(want):
         (DST / stale).unlink()
     for name, content in want.items():
         (DST / name).write_text(content, encoding="utf-8")
-    print(f"wrote {len(want)} Codex agents to {DST.relative_to(ROOT)}")
+    print(f"wrote {len(want)} Codex agents to {DST.relative_to(ROOT)} (read-only, not shipped: {', '.join(SKIPPED)})")
 
 
 if __name__ == "__main__":

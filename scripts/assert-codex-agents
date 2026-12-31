@@ -2,14 +2,17 @@
 """assert-codex-agents [--files-only] <home> [codex]: prove the Codex agents installed under <home> are the generated ones and that Codex loads them.
 
 The files, in <home>/.codex/agents (where scripts/fleet-install.sh puts them):
-  1. every agent of packages/toolkit-agents-codex is there, byte for byte, and marked as generated;
-  2. each parses as TOML and carries sandbox_mode: "read-only" for an agent whose Claude source lists no Write, Edit or
-     MultiEdit, "workspace-write" for the others (a read-only agent without sandbox_mode would run with Codex's default).
+  1. every agent of packages/toolkit-agents-codex is there, byte for byte, marked as generated, its first line carrying the
+     sha256 of the rest of the file (an edited file fails), valid TOML, and no file carries sandbox_mode;
+  2. no read-only agent is installed (Codex drops sandbox_mode and its feature switches leave apply_patch and MCP able to
+     write, issue #330): a file named after one fails, whoever wrote it.
 The real CLI (skipped by --files-only), run headless with HOME and CODEX_HOME under <home> and no sign-in:
   3. `codex doctor --json` reports no startup warning about an agent role (Codex drops a role it cannot read and says so);
   4. `codex debug prompt-input` lists every agent as an available role, so each was loaded, not just parsed.
-Every failure is printed to stderr, naming the agent; exit 1 when any, else 0.
+This proves the agents load and the files are the generated ones. It proves nothing about what an agent can write: none is
+claimed to be read-only. Every failure is printed to stderr, naming the agent; exit 1 when any, else 0.
 """
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -33,7 +36,7 @@ def generator():
     return module
 
 
-def file_failures(agents_dir, want):
+def file_failures(agents_dir, want, skipped):
     bad = []
     for fname, content in sorted(want.items()):
         name = fname[: -len(".toml")]
@@ -42,8 +45,11 @@ def file_failures(agents_dir, want):
             bad.append(f"{name}: {path} is missing")
             continue
         text = path.read_text(encoding="utf-8")
-        if not text.startswith(MARK):
+        first, _, rest = text.partition("\n")
+        if not first.startswith(MARK):
             bad.append(f"{name}: {path} is not marked as generated")
+        elif not first.endswith(" sha256=" + hashlib.sha256(rest.encode("utf-8")).hexdigest()):
+            bad.append(f"{name}: {path} was edited after it was generated")
         if text != content:
             bad.append(f"{name}: {path} differs from the generated agent (run scripts/generate-codex-agents)")
         try:
@@ -51,11 +57,11 @@ def file_failures(agents_dir, want):
         except tomllib.TOMLDecodeError as e:
             bad.append(f"{name}: {path} is not valid TOML: {e}")
             continue
-        expect = tomllib.loads(content).get("sandbox_mode")
-        if "sandbox_mode" not in doc:
-            bad.append(f"{name}: sandbox_mode is missing, so the agent would not be {expect}")
-        elif doc["sandbox_mode"] != expect:
-            bad.append(f"{name}: sandbox_mode is {doc['sandbox_mode']!r}, it must be {expect!r}")
+        if "sandbox_mode" in doc:
+            bad.append(f"{name}: sandbox_mode must not be written: Codex ignores it, so it promises a restriction that does not exist")
+    for name in sorted(skipped):
+        if (agents_dir / f"{name}.toml").exists() or (agents_dir / f"{name}.toml").is_symlink():
+            bad.append(f"{name}: a read-only agent must not be installed for Codex ({agents_dir / (name + '.toml')})")
     return bad
 
 
@@ -107,7 +113,7 @@ def main():
     codex = args[1] if len(args) == 2 else "codex"
     gen = generator()
     want = gen.generate()
-    bad = file_failures(home / ".codex" / "agents", want)
+    bad = file_failures(home / ".codex" / "agents", want, list(gen.SKIPPED))
     if not files_only:
         bad += cli_failures(codex, home, sorted(f[: -len(".toml")] for f in want))
     if bad:
