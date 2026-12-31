@@ -389,7 +389,7 @@ elif words and words[0] == "api":
             out["kind"] = "api-comment"; out["unknown"] = True
         if out["kind"] == "api-review":
             if badfield: out["body"] = {"kind": "var", "text": ""}
-            elif msgbody is not None and out["body"]["kind"] == "none" and re.search(r"/dismissals(\?|$)", path): out["body"] = msgbody   # message is the body of a dismissal
+            elif msgbody is not None and out["body"]["kind"] in ("none", "inline") and re.search(r"/dismissals(\?|$)", path): out["body"] = msgbody   # message is the body of a dismissal
         if out["kind"] in ("api-comment", "api-review") and out["posts"] and not (out["owner"] and out["repo"]):
             # a write whose number cannot be read still names its repository in the path; if that cannot be read either, the call is not read
             # (never the repository of the working directory)

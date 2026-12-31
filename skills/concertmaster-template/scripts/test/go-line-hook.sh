@@ -280,6 +280,19 @@ for l in "$LAY/home/.concertmaster/bin/cm-post.sh" "$LAY/rel/cm-post.sh"; do
   else echo "FAIL a call through a link did not reach the argument check (rc=$rc): $out" | cut -c1-200; fail=1; : > "$ROOT/failed"; fi
 done
 
+echo "--- round 2 of the review: a flag cluster that hides the field flag or the method, and a dismissal with both fields"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -if body=go'  | want deny-exit2 "reviews: -if body=go (a cluster ending in f): the cluster is a flag this reader does not know, so unreadable" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -iF body=go'  | want deny-exit2 "reviews: -iF body=go: the cluster is a flag this reader does not know, so unreadable" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -iXPOST -f body=go' | want deny-exit2 "reviews: -iXPOST -f body=go: the cluster is a flag this reader does not know, so unreadable" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews/7/dismissals -iXPUT -f message=go' | want deny-exit2 "dismissals: -iXPUT, message=go: the cluster is a flag this reader does not know, so unreadable" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews/7/dismissals -X PUT -f message=go -f body=note' | want deny-json "dismissal: message=go then body=note" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews/7/dismissals -X PUT -f body=note -f message=go' | want deny-json "dismissal: body=note then message=go" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews/7/dismissals -X PUT -f message=note' | want allow "dismissal: message=note" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -i | jq length' | want allow "a reviews read with -i, piped into jq" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -q length | jq .' | want allow "a reviews read with -q" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -H "Accept: application/json" | jq .' | want allow "a reviews read with -H" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews --paginate | jq length' | want allow "a reviews read with --paginate" "$ON"
+echo "--- --- round 2, without jq"
 echo "--- an unquoted { is refused like the other unquoted characters"
 B 'gh issue comment 5 --body {a,b}'                          | want deny-exit2 "an unquoted brace list as the body, another number" "$ON"
 B 'gh issue comment {5,99} --body hi'                        | want deny-exit2 "an unquoted brace list as the target" "$ON"
@@ -302,6 +315,10 @@ B 'gh pr -RAcmeOrg/acme-app review 99 -b go'                 | want deny-exit2 "
 B 'gh pr -R a/b -R c/d review 99 -b go'                      | want deny-exit2 "no jq: -R repeated" "$ON"
 B 'gh issue -R AcmeOrg/acme-app edit 99 --body go'           | want deny-exit2 "no jq: an edit with -R" "$ON"
 B 'gh pr view 5 --json reviews'                              | want allow "no jq: a read of reviews" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -if body=go' | want deny-exit2 "no jq: reviews -if body=go" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -iF body=go' | want deny-exit2 "no jq: reviews -iF body=go" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -iXPOST -f body=go' | want deny-exit2 "no jq: reviews -iXPOST" "$ON"
+B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -i' | want allow "no jq: a reviews read with -i" "$ON"
 HOOKRUN=("$HOOK")
 mk() { rm -rf "$ROOT/$1"; mkdir -p "$ROOT/$1/scripts/hooks"; cp "$SCRIPTS/hooks/go-line-hook.sh" "$ROOT/$1/scripts/hooks/"; }
 mk nolib;   cp "$SCRIPTS/hooks/cmd-parse.py" "$ROOT/nolib/scripts/hooks/"

@@ -53,12 +53,12 @@ GUARDED_WRITE() {
   printf '%s' "$t" | grep -Eq "$GH_RE" || return 1
   printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${REPOFLAG}(review|edit)($|[[:space:]])" && return 0
   # the bare word reviews guards only with a write flag or a method (a read, a --json reviews, a pipe into jq, is not this hook's business)
-  printf '%s' "$t" | grep -Eq '(^|[[:space:]/])reviews($|[[:space:]/?])' && printf '%s' "$t" | grep -Eq '[[:space:]](-X|--method|-f|-F|--field|--raw-field|--input)'
+  printf '%s' "$t" | grep -Eq '(^|[[:space:]/])reviews($|[[:space:]/?])' && printf '%s' "$t" | grep -Eq '[[:space:]](-[A-Za-z]*[XfF]|--method|--field|--raw-field|--input)'
 }
 GUARDED() { GUARDED_COMMENT "$1" || GUARDED_WRITE "$1"; }
 CANPOST() { # without jq: only a command that can post
   local t; t="$(dequote "$1")"
-  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+comment|addComment|api[^|;&]*([[:space:]]-X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[fF]|--(raw-)?field|--input)' && return 0
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+comment|addComment|api[^|;&]*([[:space:]]-[A-Za-z]*X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[A-Za-z]*[fF]|--(raw-)?field|--input)' && return 0
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+'"${REPOFLAG}"'review($|[[:space:]])|(issue|pr)[[:space:]]+'"${REPOFLAG}"'edit[^|;&]*([[:space:]]-[bF]|--body)' && return 0
   printf '%s' "$t" | grep -q 'cm-post\.sh' && return 0
   return 1
