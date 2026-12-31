@@ -1094,7 +1094,6 @@ EOF
   [ "$(cat "${bk[0]}/code-reviewer.toml")" = "toolkit code-reviewer.toml" ]
   # the backup is outside the agents dir, so Codex never loads it
   [[ "${bk[0]}" != "$d"/* ]]
-  [[ "$output" == *"moved"* ]] || true
   # a second run finds nothing to move
   run "$FI" --ref $SHA
   [ "$status" -eq 0 ]
