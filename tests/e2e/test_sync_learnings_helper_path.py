@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,12 +21,13 @@ def documented_command() -> str:
     return "\n".join(lines).strip()
 
 
-def run_in(checkout: Path, home: Path, path_prefix: Path | None = None) -> subprocess.CompletedProcess[str]:
+def run_in(checkout: Path, home: Path, path_prefix: Path | None = None, preset_tmp: Path | None = None) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}}
     env["HOME"] = str(home)
     if path_prefix:
         env["PATH"] = f"{path_prefix}:{env['PATH']}"
-    return subprocess.run(["bash", "-c", documented_command()], cwd=checkout, env=env, capture_output=True, text=True)
+    preamble = f"tmp={shlex.quote(str(preset_tmp))}\n" if preset_tmp else ""  # the calling shell already has a variable tmp
+    return subprocess.run(["bash", "-c", preamble + documented_command()], cwd=checkout, env=env, capture_output=True, text=True)
 
 
 def make(tmp_path: Path, with_helper: bool) -> tuple[Path, Path]:
@@ -199,3 +201,53 @@ def test_a_link_that_leaves_the_checkout_is_refused_and_nothing_is_written(tmp_p
     assert [p.name for p in outside.parent.iterdir()] == ["SKILL.md"]
     assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
     assert tracked.is_symlink()
+
+
+def survivor(tmp_path: Path) -> Path:
+    keep = tmp_path / "unrelated-file"
+    keep.write_text("must survive\n")
+    return keep
+
+
+def test_a_refusal_does_not_delete_a_file_the_calling_shell_names_tmp(tmp_path: Path) -> None:
+    """When the guard stops, mktemp never ran: a variable tmp that the caller already had must not be used for cleanup."""
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    outside = tmp_path / "outside" / "SKILL.md"
+    outside.parent.mkdir()
+    outside.write_text("outside content\n")
+    tracked.unlink()
+    tracked.symlink_to(outside)
+    keep = survivor(tmp_path)
+
+    result = run_in(checkout, home, preset_tmp=keep)
+
+    assert result.returncode != 0
+    assert keep.read_text() == "must survive\n"
+    assert outside.read_text() == "outside content\n"
+
+
+def test_an_empty_source_with_tmp_already_set_keeps_both_files(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=True)
+    (home / ".claude" / "skills" / "some-skill" / "SKILL.md").write_text("")
+    keep = survivor(tmp_path)
+
+    result = run_in(checkout, home, preset_tmp=keep)
+
+    assert result.returncode != 0
+    assert keep.read_text() == "must survive\n"
+    assert (checkout / "skills" / "some-skill" / "SKILL.md").read_text() == "tracked content\n"
+    assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
+
+
+def test_a_missing_source_with_tmp_already_set_keeps_both_files(tmp_path: Path) -> None:
+    checkout, home = make(tmp_path, with_helper=True)
+    (home / ".claude" / "skills" / "some-skill" / "SKILL.md").unlink()
+    keep = survivor(tmp_path)
+
+    result = run_in(checkout, home, preset_tmp=keep)
+
+    assert result.returncode != 0
+    assert keep.read_text() == "must survive\n"
+    assert (checkout / "skills" / "some-skill" / "SKILL.md").read_text() == "tracked content\n"
+    assert [p.name for p in (checkout / "skills" / "some-skill").iterdir()] == ["SKILL.md"]
