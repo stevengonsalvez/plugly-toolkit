@@ -210,6 +210,46 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; printf '{"state":"OPEN","headRefOid":"%s"}\n{"state":"MERGED","headRefOid":"%s"}\n' "$H" "$H" > "$ROOT/view.json"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -q 'outcome unknown' <<<"$OUT" && pass "a PR read that holds two JSON objects is exit 3, outcome unknown (never the last one)" || fail "two objects" "rc=$RC $OUT"
+# the deferred Minors of #308 (issue 311), each checked against main first: points 2 (run_out and 142 are asserted) is already covered above
+# 1: a PR read that answers an object whose state is neither OPEN, MERGED nor CLOSED (here {} and a made-up state) is disarmed: the
+# armed auto-merge and the queue entry are undone, exit 3; a CLOSED or a MERGED PR is left alone
+for ans in '{}' '{"state":"UNSTABLE","headRefOid":"'"$H"'"}'; do
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; printf '%s\n' "$ans" > "$ROOT/view.json"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' '{"id":"MQE_1"}'
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 3 ] && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" && grep -qx "disarm: removed from the merge queue (PR head ${H:0:12})" <<<"$OUT" \
+    && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" && grep -q 'dequeuePullRequest.* -f id=PR_n1$' "$ROOT/api.log" && [ "$(tail -n 1 <<<"$OUT")" = "REFUSED #12: merge (not merged at this head)" ] \
+    && pass "a PR read $ans (no OPEN state) with auto-merge armed and a queue entry is disarmed, then exit 3" || fail "odd state $ans" "rc=$RC $OUT"
+done
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view CLOSED "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' '{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && ! grep -q '^disarm' <<<"$OUT" && [ ! -s "$ROOT/api.log" ] && ! grep -q -- '--disable-auto' "$L" && pass "a CLOSED PR is not disarmed (nothing to land later)" || fail "closed" "rc=$RC $OUT"
+# 3: the unread-path line names the pinned head, so the (PR head X) of a disarm line can be compared with ours from the output alone
+for how in unread two-objects; do
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null
+  if [ "$how" = unread ]; then rm -f -- "$ROOT/view.json"; else printf '{"state":"OPEN","headRefOid":"%s"}\n{"state":"MERGED","headRefOid":"%s"}\n' "$H" "$H" > "$ROOT/view.json"; fi
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 3 ] && grep -q "^verify: FAIL the PR could not be read after the merge command (pinned head ${H:0:12}): " <<<"$OUT" && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" \
+    && pass "the unread-path line names the pinned head ($how)" || fail "unread pin $how" "rc=$RC $OUT"
+done
+# 4: a query that exits 0 with an answer that is refused (two JSON documents) prints a fixed message and the length, never the answer: a
+# credential-shaped string no mask pattern knows must not come out
+UNK='Zq9Xk2LmPw8RtYv4NcBd7HsGf3JaUe6o'
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null; sed -i "s/PR_n1/$UNK/" "$ROOT/q.json"; cat "$ROOT/q.json" "$ROOT/q.json" > "$ROOT/q2.json"; mv -- "$ROOT/q2.json" "$ROOT/q.json"
+N="$(printf '%s' "$(cat "$ROOT/q.json")" | wc -c | tr -d ' ')"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: FAIL auto-merge and the merge queue could not be read: the answer was refused ($N characters, not shown): look now" <<<"$OUT" && ! grep -q "$UNK" <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" \
+  && pass "a refused disarm answer is a fixed message and its length, never the answer" || fail "refused answer" "rc=$RC n=$N $OUT"
+# a query that exits non-zero still shows its (masked, cut) error text, as before
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; OUT="$(GH_API_RC=1 "$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -q '^disarm: FAIL auto-merge and the merge queue could not be read' <<<"$OUT" && ! grep -q 'refused' <<<"$OUT" && pass "a disarm query that exits non-zero is not called refused" || fail "query rc" "rc=$RC $OUT"
+# 5: an OPEN object with both arm fields missing says the fields were not read (not that nothing is armed); explicit nulls still say nothing armed
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; printf '{"data":{"repository":{"pullRequest":{"id":"PR_n1","state":"OPEN","headRefOid":"%s"}}}}\n' "$H" > "$ROOT/q.json"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: the auto-merge and merge queue fields were not read (PR head ${H:0:12}): look now" <<<"$OUT" && ! grep -q 'nothing armed' <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" \
+  && pass "an OPEN answer with both arm fields missing says the fields were not read" || fail "fields missing" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null null
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: nothing armed or queued (PR head ${H:0:12})" <<<"$OUT" && pass "explicit nulls still say nothing armed or queued" || fail "nulls" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(GH_NOTICE=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && pass "a notice gh prints on stderr does not break the PR read" || fail "gh notice" "rc=$RC $OUT"
