@@ -72,12 +72,17 @@ def _check_fits(value, limit, budget):
 
 
 def _marker(max_record_bytes):
-    """The one truncation marker: a fixed-size line, whatever the record that did not fit."""
-    return json.dumps({"truncated": True, "max_record_bytes": max_record_bytes}) + "\n"
+    """The one truncation marker: a fixed-size line, whatever the record that did not fit.
+
+    When even the marker does not fit the cap it is empty, and nothing is written.
+    """
+    line = json.dumps({"truncated": True, "max_record_bytes": max_record_bytes}) + "\n"
+    return line if len(line) <= max_record_bytes else ""
 
 
 def _encode_record(record, max_record_bytes):
-    """Serialize one record as a JSON line (newline included) of at most max_record_bytes, else the fixed marker.
+    """Serialize one record as a JSON line (newline included) of at most max_record_bytes, else the fixed marker
+    (or an empty string, when the marker does not fit the cap either).
 
     Large values are refused before they are encoded, and encoding stops early once the line passes the cap.
     """
@@ -100,11 +105,14 @@ def append_event(log_path, record, max_bytes=DEFAULT_MAX_BYTES, max_record_bytes
 
     Without the lock the line is appended but the log is never rotated.
     A record whose line (newline included) exceeds max_record_bytes, or that holds a value too large to encode, is
-    replaced by a fixed-size truncation marker, so one event can never push the log past its cap.
+    replaced by a fixed-size truncation marker, so one event can never push the log past its cap. When the marker
+    does not fit the cap either, nothing is written.
     """
     path = Path(log_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     line = _encode_record(record, min(max_record_bytes, max_bytes)).encode("utf-8")
+    if not line:
+        return
     with _exclusive_lock(path) as locked:
         try:
             size = path.stat().st_size
