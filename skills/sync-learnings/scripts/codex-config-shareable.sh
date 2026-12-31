@@ -14,8 +14,10 @@
 # or escaped key all mean what the TOML spec says they mean, so none of them can
 # step around the filter. Only the allowed top-level keys and sections are taken;
 # each value is checked (see render() below) and the result is written fresh,
-# with no comment from the source. A value that fails is dropped and named by its
-# KEY only on stderr, never by its value.
+# with no comment from the source. A key inside an allowed section must also be
+# on the named list for that section. Anything that fails is dropped: a top-level
+# key is named on stderr by its KEY, a key inside a section is only counted, and
+# a value is never printed.
 #
 # Fail closed: no python3 with tomllib on the host (Python 3.11 or newer), a file
 # that does not parse, or a double key => REFUSING, exit 2, and the --out file is
@@ -65,9 +67,37 @@ import re
 import sys
 import tomllib
 
-# Sections safe to publish. Add deliberately, after checking the section holds no
-# endpoint, path, credential or machine identifier.
-ALLOW_SECTIONS = ("tui", "notice", "features", "desktop")
+# Sections safe to publish, each with the NAMES of the keys that may stand in it and the type(s) each may have.
+# A key name can itself hold a path, a host or an address, so a key passes only when its name is on the list for
+# its section and its value has the expected type. Add deliberately, after checking the key holds no endpoint,
+# path, credential or machine identifier.
+ALLOW_SECTIONS = {
+    "tui": {
+        "raw_output_mode": ("bool",),
+        "animations": ("bool",),
+        "show_tooltips": ("bool",),
+        "status_line": ("strings",),
+        "terminal_title": ("strings",),
+        "notifications": ("bool", "strings"),
+        "status_line_use_colors": ("bool",),
+    },
+    "notice": {
+        "hide_full_access_warning": ("bool",),
+        "hide_rate_limit_model_nudge": ("bool",),
+        "hide_gpt5_1_migration_prompt": ("bool",),
+    },
+    # Feature flags are many and new ones appear often: any plain lowercase name passes, but only as a boolean.
+    "features": None,
+    "desktop": {
+        "preventSleepWhileRunning": ("bool",),
+        "keepRemoteControlAwakeWhilePluggedIn": ("bool",),
+        "followUpQueueMode": ("str",),
+        "dock-icon-preference": ("str",),
+        "conversationDetailMode": ("str",),
+        "realtimeVoiceScreenContextEnabled": ("bool",),
+    },
+}
+FEATURE_FLAG = re.compile(r"[a-z][a-z0-9_]{0,63}")
 # Top-level keys safe to publish, with the one type each may have.
 ALLOW_TOP = {
     "project_doc_fallback_filenames": "strings",
@@ -94,9 +124,10 @@ SECRET_SHAPES = (
 )
 SECRET_TEXT = re.compile(CREDENTIAL_WORDS + r"|[A-Za-z0-9]{24,}|" + SECRET_SHAPES, re.I)
 HOST_OR_ADDRESS = re.compile(r"(?:[A-Za-z0-9-]+\.){2,}[A-Za-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}")
-# A key inside an allowed section is written bare, so its name must be plain too, and not a credential name.
-BARE_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# A feature flag name must not be a credential name either, so the output guard below can never fire.
 CREDENTIAL_KEY = re.compile(CREDENTIAL_WORDS + r"|env_key|token", re.I)
+# A table name as it may be named on stderr: a plain name, never a path or a secret-shaped string.
+BARE_KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 KEY_SHAPES = re.compile(SECRET_SHAPES, re.I)
 
 
@@ -132,7 +163,7 @@ def is_table(v):
 
 
 def label(key):
-    """A key as it may be named on stderr: a plain name, never a path or a secret-shaped string."""
+    """A top-level table name as it may be named on stderr."""
     return key if BARE_KEY.fullmatch(key) and KEY_SHAPES.search(key) is None else "(unnamed)"
 
 
@@ -156,6 +187,7 @@ except (OSError, ValueError, RecursionError):
 top = []
 sections = []
 dropped_values = []
+dropped_keys = {}
 dropped_sections = set()
 for key, value in data.items():
     if key in ALLOW_TOP:
@@ -170,15 +202,18 @@ for key, value in data.items():
             continue
         lines = []
         for name, item in value.items():
-            where = "%s.%s" % (key, label(name))
-            if is_table(item):
-                dropped_sections.add(where)
-                continue
             text = None
-            if BARE_KEY.fullmatch(name) and CREDENTIAL_KEY.search(name) is None and KEY_SHAPES.search(name) is None:
-                text = render(item)
+            if ALLOW_SECTIONS[key] is None:
+                if FEATURE_FLAG.fullmatch(name) and CREDENTIAL_KEY.search(name) is None:
+                    text = render(item, "bool")
+            else:
+                for kind in ALLOW_SECTIONS[key].get(name, ()):
+                    text = render(item, kind)
+                    if text is not None:
+                        break
             if text is None:
-                dropped_values.append(where)
+                # only the number is reported: the name of a key outside the list can hold a path, a host or an address
+                dropped_keys[key] = dropped_keys.get(key, 0) + 1
             else:
                 lines.append("%s = %s" % (name, text))
         if lines:
@@ -193,6 +228,8 @@ sys.stdout.write("\n\n".join(blocks) + ("\n" if blocks else ""))
 sys.stderr.write("  dropped sections: %s\n" % ", ".join(sorted(dropped_sections)))
 if dropped_values:
     sys.stderr.write("  dropped values: %s\n" % ", ".join(dropped_values))
+for section, count in dropped_keys.items():
+    sys.stderr.write("  dropped keys in [%s]: %d\n" % (section, count))
 PYEOF
 }
 
