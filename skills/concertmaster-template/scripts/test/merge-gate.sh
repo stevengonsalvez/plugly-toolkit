@@ -292,6 +292,12 @@ JC() { c OWNER acme-fleet-bot "$1" | jq -c --arg u "$JU" '. + {url: $u}'; }
 JIDS="findings=9000 line=9001" view "$GUARD" "$(JC "Review verdict @$H12: CLEAN"),$(JC "Review verdict @$H12: CLEAN-ish"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $H" | jq -c '. + {url: "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001"}')" ''
 expect "verdict word: two comments under one journaled id, the newest run-on word blocks the older CLEAN" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\t'"x"),$CODEX_OK" ''
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12:"$'\r'"CLEAN"),$CODEX_OK" ''
+expect "verdict word: a CR before the word is MALFORMED, not NONE" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: "$'\r'"CLEAN"),$CODEX_OK" ''
+expect "verdict word: a space, a CR, then the word is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN "$'\r'"BLOCKER"),$CODEX_OK" ''
+if [ "$(rv_err 1 "$H")" = "hint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end, and the line must hold no bare carriage return; repost it with the word CLEAN (no findings) or MINOR (nits only)." ]; then ok "hint: CLEAN, a space, a bare CR says the line must hold no bare carriage return (whole line)"; else bad "hint: bare CR hint ($(rv_err 1 "$H"))"; fi
 expect "verdict word: CLEAN then a tab is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: clean"),$CODEX_OK" ''
 expect "verdict word: lower case clean passes as CLEAN" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
@@ -300,7 +306,7 @@ expect "verdict word: an empty word is no verdict (NONE)" 1 "NONE codex=APPROVED
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @${H:0:7}: CLEAN-ish"),$CODEX_OK" ''
 expect "verdict word: a short sha with a run-on word is MALFORMED, not SHORT-SHA" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: **CLEAN**"),$CODEX_OK" ''
-if [ "$(rv_err 1 "$H")" = "hint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end; repost it with the word CLEAN (no findings) or MINOR (nits only)." ]; then ok "hint: a MALFORMED word gets the whole hint line, and nothing else, on stderr"; else bad "hint: MALFORMED stderr ($(rv_err 1 "$H"))"; fi
+if [ "$(rv_err 1 "$H")" = "hint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end, and the line must hold no bare carriage return; repost it with the word CLEAN (no findings) or MINOR (nits only)." ]; then ok "hint: a MALFORMED word gets the whole hint line, and nothing else, on stderr"; else bad "hint: MALFORMED stderr ($(rv_err 1 "$H"))"; fi
 view "$GUARD" "$OPUS_CLEAN,$CODEX_OK" ''
 expect_not "hint: no hint when the verdict is fine (CLEAN)" 0 "hint:" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MINOR"),$CODEX_OK" ''
@@ -1507,6 +1513,15 @@ expect "compare read (#366): a reviewed head whose receipt is CHANGES_REQUESTED 
 BASEC="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: MINOR-but-BLOCK
 reviewer: sonnet"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
 expect "compare read (#366): a reviewed head whose verdict word is run on (MALFORMED) is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+# one validation for both parsers (#312): a verdict line that is MALFORMED alone (a run-on word, any bare CR, a CR before the word)
+# is never the reviewed head's passing review in a compare read either
+for bw in $'CLEAN\rBLOCKER' $'CLEAN \rBLOCKER' $'\rCLEAN' $' \rCLEAN' 'CLEAN-ish'; do
+  view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: $bw"),$CODEX_OK" ''
+  expect "compare read (#312): '${bw//$'\r'/<CR>}' alone is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
+  BASEC="$(cu 8000 OWNER acme-fleet-bot "Review verdict @$BASE12: $bw
+reviewer: sonnet"),$BASE_RCPT" cmpview "$CMP_OK" "$CMP_LINE"
+  expect "compare read (#312): a reviewed head whose line is '${bw//$'\r'/<CR>}' is COMPARE-INVALID" 1 "COMPARE-INVALID" "$RV" 1 "$H"
+done
 # the NEWEST entry for the reviewed head decides, not any entry: an older passing pair does not save a newer MAJOR
 BASEC="$BASE_RV,$BASE_RCPT,$(cu 8010 OWNER acme-fleet-bot "Review verdict @$BASE12: MAJOR
 reviewer: sonnet

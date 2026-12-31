@@ -161,7 +161,14 @@ cat > "$P/two-models-status.txt" <<'E'
  ? for shortcuts
 E
 check "status line then a second model: check --model sonnet-5.5 --effort high fails" test "$(rc "$SV" check --file "$P/two-models-status.txt" --model sonnet-5.5 --effort high)" = 1
-check "status line then a second model: read does not name sonnet-5.5 high" test "$("$SV" read --file "$P/two-models-status.txt" 2>&1)" != "live: sonnet-5.5 high"
+check "status line then a second model: read says no-model-line (the effort max; does not end at a space)" test "$("$SV" read --file "$P/two-models-status.txt" 2>&1)" = "read: FAIL no-model-line"
+check "status line then a second model: check says no-model-line" grep -q '^verify: FAIL no-model-line' <<<"$("$SV" check --file "$P/two-models-status.txt" --model sonnet-5.5 --effort high 2>&1)"
+cat > "$P/two-models-sep.txt" <<'E'
+  Opus 4.8 · eff max · Sonnet 5.5 · eff high
+ ? for shortcuts
+E
+check "two status models, a separator between: read names the first (opus-4.8 max)" test "$("$SV" read --file "$P/two-models-sep.txt" 2>&1)" = "live: opus-4.8 max"
+check "two status models, a separator between: check --model sonnet-5.5 fails" test "$(rc "$SV" check --file "$P/two-models-sep.txt" --model sonnet-5.5 --effort high)" = 1
 # the effort ends at a space or the line end: a run-on suffix is not that effort
 cat > "$P/eff-suffix.txt" <<'E'
   sonnet-5.5 · eff high_extra
@@ -173,6 +180,12 @@ cat > "$P/eff-end.txt" <<'E'
   sonnet-5.5 · eff high
  ? for shortcuts
 E
+# a CRLF line end is not part of the effort: `eff high<CR>` still reads as high, `eff high_extra<CR>` still does not
+printf '  sonnet-5.5 · eff high\r\n ? for shortcuts\r\n' > "$P/crlf.txt"
+printf '  sonnet-5.5 · eff high_extra\r\n ? for shortcuts\r\n' > "$P/crlf-suffix.txt"
+check "a CRLF status line: check passes" test "$(rc "$SV" check --file "$P/crlf.txt" --model sonnet-5.5 --effort high)" = 0
+check "a CRLF status line: read names sonnet-5.5 high" test "$("$SV" read --file "$P/crlf.txt" 2>&1)" = "live: sonnet-5.5 high"
+check "a CRLF status line with eff high_extra: check fails" test "$(rc "$SV" check --file "$P/crlf-suffix.txt" --model sonnet-5.5 --effort high)" = 1
 check "eff high at the line end: check passes" test "$(rc "$SV" check --file "$P/eff-end.txt" --model sonnet-5.5 --effort high)" = 0
 cat > "$P/no-sep.txt" <<'E'
 │   Sonnet5.5 with high effort · Claude Max │
