@@ -18,13 +18,20 @@ FUNCTIONS = SKILL_TEXT[SKILL_TEXT.index("services_file() {") : SKILL_TEXT.index(
 REAL_JQ = shutil.which("jq")
 SHELLS = ["bash", pytest.param("zsh", marks=pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh is not installed"))]
 
-TAILSCALE = """#!/bin/bash
-echo "$*" >>"${TS_LOG:-/dev/null}"
+TAILSCALE = f"""#!/bin/bash
+# A stand-in for the real tool: it keeps its routes in $TS_ROUTES, and like the real one it refuses `serve clear` with a path.
+echo "$*" >>"${{TS_LOG:-/dev/null}}"
 case "$*" in
   "ip -4") echo 100.64.0.1 ;;
   "status --self --peers=false") echo "100.64.0.1 host1" ;;
-  "serve status --json") echo '{"Web":{}}' ;;
-  "serve clear "*) [ -z "${TS_CLEAR_FAIL:-}" ] || exit 1 ;;
+  "serve status --json")
+    {REAL_JQ} -nR '[inputs] | {{Web: {{"host1.example.ts.net:443": {{Handlers: (map({{(.): {{Proxy: "http://localhost:1"}}}}) | add // {{}})}}}}}}' "$TS_ROUTES" ;;
+  "serve --set-path "*" --bg "*) grep -qxF "$3" "$TS_ROUTES" || echo "$3" >>"$TS_ROUTES" ;;
+  "serve --https=443 --set-path "*" off")
+    [ -z "${{TS_OFF_FAIL:-}}" ] || exit 1
+    grep -qxF "$4" "$TS_ROUTES" || {{ echo "no handler for $4" >&2; exit 1; }}
+    grep -vxF "$4" "$TS_ROUTES" >"$TS_ROUTES.new"; mv "$TS_ROUTES.new" "$TS_ROUTES" ;;
+  "serve clear "*) echo "error: $3 is not a valid service name" >&2; exit 1 ;;
 esac
 exit 0
 """
@@ -52,8 +59,9 @@ def make_env(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     for name, body in (("tailscale", TAILSCALE), ("jq", SLOW_JQ), ("flock", NO_FLOCK)):
         (fake / name).write_text(body)
         (fake / name).chmod(0o755)
-    env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "JQ_FAIL_WRITE", "JQ_PIDFILE", "TS_CLEAR_FAIL"}}
-    env.update(HOME=str(home), PATH=f"{fake}:{env['PATH']}", TS_LOG=str(tmp_path / "tailscale.log"))
+    env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "JQ_FAIL_WRITE", "JQ_PIDFILE", "TS_OFF_FAIL"}}
+    (tmp_path / "routes").write_text("")
+    env.update(HOME=str(home), PATH=f"{fake}:{env['PATH']}", TS_LOG=str(tmp_path / "tailscale.log"), TS_ROUTES=str(tmp_path / "routes"))
     return home, env
 
 
@@ -81,9 +89,8 @@ def seed(env: dict[str, str], count: int, shell: str = "bash") -> None:
         assert done.returncode == 0, done.err
 
 
-def tailscale_calls(tmp_path: Path) -> str:
-    log = tmp_path / "tailscale.log"
-    return log.read_text() if log.exists() else ""
+def routes(tmp_path: Path) -> list[str]:
+    return sorted((tmp_path / "routes").read_text().split())
 
 
 def hold_lock(home: Path) -> subprocess.Popen[str]:
@@ -151,7 +158,7 @@ def test_a_busy_registry_fails_clearly_takes_the_route_back_and_changes_nothing(
     assert done.returncode != 0
     assert "registry is busy" in done.err
     assert "/svc-blocked was removed from Tailscale again" in done.err
-    assert "serve clear /svc-blocked" in tailscale_calls(tmp_path)
+    assert routes(tmp_path) == ["/seed-0"]
     assert time.monotonic() - started < 20
     assert paths(home) == ["/seed-0"]
 
@@ -161,13 +168,23 @@ def test_when_the_route_cannot_be_taken_back_the_message_says_it_is_still_live(t
     seed(env, 1)
     holder = hold_lock(home)
     try:
-        done = finish([start({**env, "EXPOSE_LOCK_WAIT": "2", "TS_CLEAR_FAIL": "1"}, "expose_service 9001 svc-blocked")])[0]
+        done = finish([start({**env, "EXPOSE_LOCK_WAIT": "2", "TS_OFF_FAIL": "1"}, "expose_service 9001 svc-blocked")])[0]
     finally:
         holder.kill()
         holder.wait()
 
     assert done.returncode != 0
     assert "/svc-blocked is still live in Tailscale but not tracked" in done.err
+    assert routes(tmp_path) == ["/seed-0", "/svc-blocked"]
+
+
+def test_the_stand_in_refuses_serve_clear_with_a_path_like_the_real_tool(tmp_path: Path) -> None:
+    home, env = make_env(tmp_path)
+
+    done = subprocess.run(["tailscale", "serve", "clear", "/svc-x"], env=env, capture_output=True, text=True)
+
+    assert done.returncode != 0
+    assert "is not a valid service name" in done.stderr
 
 
 def test_a_remove_that_cannot_save_says_to_run_the_same_command_again(tmp_path: Path) -> None:
@@ -183,6 +200,48 @@ def test_a_remove_that_cannot_save_says_to_run_the_same_command_again(tmp_path: 
     assert done.returncode != 0
     assert "/seed-0 was removed from Tailscale but is still in the registry; run the same command again" in done.err
     assert paths(home) == ["/seed-0"]
+    assert routes(tmp_path) == []
+
+
+def test_a_remove_takes_the_route_off_and_the_entry_out(tmp_path: Path) -> None:
+    home, env = make_env(tmp_path)
+    seed(env, 2)
+
+    done = finish([start(env, "unexpose_service /seed-0")])[0]
+
+    assert done.returncode == 0, done.err
+    assert routes(tmp_path) == ["/seed-1"]
+    assert paths(home) == ["/seed-1"]
+
+
+def test_a_remove_whose_route_cannot_be_taken_off_keeps_the_entry_and_says_so(tmp_path: Path) -> None:
+    home, env = make_env(tmp_path)
+    seed(env, 1)
+
+    done = finish([start({**env, "TS_OFF_FAIL": "1"}, "unexpose_service /seed-0")])[0]
+
+    assert done.returncode != 0
+    assert "Could not remove /seed-0 from Tailscale; it is still live and still in the registry" in done.err
+    assert paths(home) == ["/seed-0"]
+    assert routes(tmp_path) == ["/seed-0"]
+
+
+def test_a_remove_run_again_after_a_failed_save_deletes_the_entry(tmp_path: Path) -> None:
+    """The first run took the route off but could not save; the second finds the route gone and still deletes the entry."""
+    home, env = make_env(tmp_path)
+    seed(env, 1)
+    holder = hold_lock(home)
+    try:
+        first = finish([start({**env, "EXPOSE_LOCK_WAIT": "2"}, "unexpose_service /seed-0")])[0]
+    finally:
+        holder.kill()
+        holder.wait()
+    assert first.returncode != 0 and routes(tmp_path) == [] and paths(home) == ["/seed-0"]
+
+    second = finish([start(env, "unexpose_service /seed-0")])[0]
+
+    assert second.returncode == 0, second.err
+    assert paths(home) == []
 
 
 @pytest.mark.parametrize("shell", SHELLS)
@@ -193,7 +252,7 @@ def test_a_failed_first_save_leaves_no_registry_file_and_takes_the_route_back(tm
 
     assert done.returncode != 0
     assert not registry(home).exists()
-    assert "serve clear /svc-x" in tailscale_calls(tmp_path)
+    assert routes(tmp_path) == []
 
 
 def test_an_old_lock_folder_left_by_an_earlier_version_is_ignored(tmp_path: Path) -> None:
@@ -261,8 +320,10 @@ def run_with_a_victim(tmp_path: Path, victim: int) -> tuple[Path, float, list[su
     os.kill(int(pidfile.read_text().split()[victim]), 9)
     killed_at = time.monotonic()
     second = start(env, "expose_service 9002 svc-b")
-    finish([first, second])
-    return home, time.monotonic() - killed_at, [first, second]
+    finish([second])
+    elapsed = time.monotonic() - killed_at  # only the second run is waited for: the first run's pipes would hold the clock back
+    finish([first])
+    return home, elapsed, [first, second]
 
 
 def test_a_killed_writer_keeps_the_lock_while_its_child_works_and_the_next_entry_stays(tmp_path: Path) -> None:
