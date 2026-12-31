@@ -1,0 +1,8 @@
+{
+  "name": "ci-codex-cli",
+  "private": true,
+  "description": "Pins the codex CLI that CI installs with npm ci",
+  "dependencies": {
+    "@openai/codex": "0.175.0"
+  }
+}
