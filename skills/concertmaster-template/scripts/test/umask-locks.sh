@@ -59,7 +59,7 @@ H1="$(printf '1%.0s' $(seq 1 40))"
 ROUT="$( trap '' XFSZ; ulimit -f 0; CM_REVIEW_LOCK_TRIES=2 cm_timeout 60 "$SCRIPTS/review-round.sh" acme-app 940 "$H1" --round 1 2>&1 )"; RRC=$?
 check "review-round.sh: a pid write that fails exits non-zero with the lock message (take() was reached)" '[ "$RRC" != 0 ] && case "$ROUT" in *"review state is locked"*) true ;; *) false ;; esac'
 check "review-round.sh: ...and leaves no prep folder" '[ -z "$(find "$CM_HOME" -maxdepth 1 -name "review-rounds.jsonl.lock*" 2>/dev/null)" ]'
-check "review-round.sh: the same call without the limit succeeds (control)" 'timeout 60 "$SCRIPTS/review-round.sh" acme-app 940 "$H1" --round 1 >/dev/null 2>&1'
+check "review-round.sh: the same call without the limit succeeds (control)" 'cm_timeout 60 "$SCRIPTS/review-round.sh" acme-app 940 "$H1" --round 1 >/dev/null 2>&1'
 
 echo "umask-locks: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
