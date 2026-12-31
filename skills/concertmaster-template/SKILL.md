@@ -138,7 +138,7 @@ that refuses (`references/hooks-install.md`), not a longer paragraph.
     `scripts/lane-handles.sh` from the live agent process, and trusted only while
     at most `handles.max_age_s` old (default 900 s) and no more than 60 s in the
     future, with no failed write on record, and, for a local agent whose row records
-    a pid, while that pid still carries that terminal. Any other file (older, unparsable, empty, dated
+    a numeric pid, while that pid still carries that terminal. Any other file (older, unparsable, empty, dated
     further ahead, a `.failed` marker, a pid gone or holding another terminal) is
     re-checked live first; if it is still not fresh, nothing is sent (exit 3).
     Never a handle held in memory or from any other source. Why:
@@ -1060,8 +1060,8 @@ $PLUGLY worktree create $ENV --repo name:<cfg.worktrees.plugly_repo> \
 - Name: `<lane>-<slug>` (`dev-101-calendar-export`, `ops-reset-account`,
   `research-cost-model`, `epic-billing-lead`). Pass `--parent-worktree active` for a local (same-host) spawn, or `--parent-worktree id:<owner id> --parent-environment <env>` for a remote (paired-environment) spawn (`local` = CLI's own host; NEVER pass `--parent-worktree active` when `--environment` is set, as Plugly rejects it or resolves on the wrong host); never `--no-parent`, no `--base-branch`. Successors are created by the concertmaster, never the outgoing lane. Folder workspaces take no parent flags; link them with `plugly reference add`.
 - Record from the JSON: `worktree.id` (the full `<repoId>::<path>`) and the
-  ONE agent handle (a hint only: re-resolve it from `plugly terminal list --json` by worktree
-  path before every use, hard rule 14), `result.launch.outcome.handle` (with `--surface terminal`)
+  ONE agent handle (a hint only: a send takes the handle from a live `plugly terminal list --json` lookup by worktree
+  path, or from the lane handle file while it is fresh, hard rule 14), `result.launch.outcome.handle` (with `--surface terminal`)
   else `result.agentTerminalHandle` else `result.startupTerminal.handle`. Ledger entry: host, worktreeId, path,
   terminal, agent, model, lane, task, `state: spawning`, `nudges: 0`,
   briefFile, spawnedAt, `standing` (true for every sweeper and lead),
@@ -1627,7 +1627,7 @@ When there is no ledger:
 | Telemetry sink down or unset | outbox keeps lines; the loop never blocks on it |
 | A collaborator pushes to a PR a worker is driving | worker builds on their commits; never force-push over them |
 | Out-of-scope session on a shared host idle | ignore; out of scope |
-| Plugly restart (`terminal_handle_stale`) | re-list terminals for that worktree and use the one found there (re-resolve by path every time, hard rule 14; never send to a stored handle), never dual-send |
+| Plugly restart (`terminal_handle_stale`) | re-list terminals for that worktree and use the one found there (a live lookup by path, or the lane handle file while it is fresh, hard rule 14; never a handle held in memory), never dual-send |
 | Disk under `cfg.hosts.min_free_disk_gb` on a host | spawn nothing there; under it locally, spawn nothing at all |
 
 ## Messaging

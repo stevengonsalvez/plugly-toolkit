@@ -19,6 +19,9 @@
 #       cfg.spawn.expected_model and cfg.spawn.expected_effort). Send the brief only on exit 0.
 #       The expected model may be given as the API id (`claude-sonnet-5-5`): it is compared in its display form
 #       (`sonnet-5.5`). The status line shortens medium to `eff med`; `med` and `medium` are the same effort.
+#       Only the FIRST model on the line counts (`Opus 4.8 · eff max · Sonnet 5.5 · eff high` is opus at max), and a status line's
+#       effort ends at a space or the line end, a CRLF included (`eff high_extra` and `eff max;` do not end it: the line is then
+#       `no-model-line`, not the first or the second model).
 #       The model is a family (sonnet, opus, haiku or fable, any case) and a version WITH a minor, written
 #       `<family>-<n>.<m>`, `<family>-<n>-<m>`, `claude-<family>-<n>-<m>` or `claude-<family>-<n>.<m>` (all read as
 #       `<family>-<n>.<m>`; a dated id such as `claude-haiku-4-5-20251001` is refused); the effort is low, medium, high,
@@ -98,7 +101,7 @@ model_re() {
   local m e
   m="$(printf '%s' "$(norm_model "$1")" | sed 's/[.]/\\./g; s/-/[ -]/g')"
   e="$(norm_effort "$2")"; [ "$e" != medium ] || e='(medium|med)'
-  printf '(%s with %s effort)|(%s[[:space:]]+(·|•|\\|)[[:space:]]+eff(ort)?[[:space:]]+%s([^[:alnum:]]|$))' "$m" "$e" "$m" "$e"
+  printf '(%s with %s effort)|(%s[[:space:]]+(·|•|\\|)[[:space:]]+eff(ort)?[[:space:]]+%s([[:space:]]|$))' "$m" "$e" "$m" "$e"
 }
 
 # norm_model <model>: the display form. An API id (`claude-sonnet-5-5`, `sonnet-5-5`) becomes `sonnet-5.5`; anything else is kept.
@@ -144,10 +147,13 @@ screen_reason() {
 # model), so `read` never names a model from a different line than the one `check` judges.
 screen_live() {
   local win line last lc fam n m eff
-  local re_banner='(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort'
-  # the status line's own separator (` · `, ` • ` or ` | `) before `eff`, and the effort ends as a word: an echoed
-  # `sonnet-5.5 --effort high` from a wrapped spawn command, `sonnet-5.5, effort high` or `eff high2` is not a status line
-  local re_status='(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[ ]+(·|•|\|)[ ]+eff(ort)?[ ]+([a-z]+)([^a-z0-9]|$)'
+  # Both regexes start at the model (after the same box-drawing prefix the line check below allows), so the FIRST model on the
+  # line is the live one: `Opus 4.8 · eff max; Sonnet 5.5 with high effort` is opus, never the second model.
+  local re_pre='^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*'
+  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort'
+  # the status line's own separator (` · `, ` • ` or ` | `) before `eff`, and the effort ends at a space or the line end: an echoed
+  # `sonnet-5.5 --effort high` from a wrapped spawn command, `sonnet-5.5, effort high`, `eff high2` or `eff high_extra` is not a status line
+  local re_status="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[ ]+(·|•|\|)[ ]+eff(ort)?[ ]+([a-z]+)([ ]|$)'
   win="$(screen_win "$1")"
   # The line is the SAME one `check` judges (the bottom-most model line). It must then START with the model, after only spaces
   # or box drawing (not a bullet, a quote marker or words): text that merely quotes a model and effort is not the status line
@@ -155,14 +161,15 @@ screen_live() {
   line="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
   # ONLY these may stand in front of the model: spaces, box-drawing bars and the logo blocks of the real banner. Anything else
   # (an assistant marker, a bullet, a quote mark, a word) means the line is text on screen, not the banner or status line.
+  line="${line%$'\r'}"   # a CRLF line end is not part of the line: `eff high<CR>` still ends the effort
   printf '%s\n' "$line" | grep -qiE '^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(sonnet|opus|haiku|fable)' || { echo no-model-line; return 1; }
   last="$(printf '%s\n' "$win" | tail -n 1)"
   printf '%s\n' "$last" | grep -qiE "$CM_FOOTER_RE" || { echo claude-not-running; return 1; }
   lc="$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')"
   if [[ "$lc" =~ $re_banner ]]; then
-    fam="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; m="${BASH_REMATCH[4]}"; eff="${BASH_REMATCH[5]}"
+    fam="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"; m="${BASH_REMATCH[5]}"; eff="${BASH_REMATCH[6]}"
   elif [[ "$lc" =~ $re_status ]]; then
-    fam="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; m="${BASH_REMATCH[4]}"; eff="${BASH_REMATCH[7]}"
+    fam="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"; m="${BASH_REMATCH[5]}"; eff="${BASH_REMATCH[8]}"
   else
     echo no-model-line; return 1
   fi
