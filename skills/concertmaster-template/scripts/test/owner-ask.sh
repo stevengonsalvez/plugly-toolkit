@@ -76,7 +76,7 @@ check "a failing pager: exit 1, the message says NOT paged, the ask and an unpag
 check "the unpaged line keeps at most 200 bytes of the pager stderr" 'E="$(tail -n 1 "$F" | jq -r .err)"; [ "${#E}" -le 200 ] && [ "${#E}" -gt 20 ] && grep -q "^pager says no" <<<"$E"'
 O="$(CM_NOW=$((T0 + 100000)) "$A" overdue | grep "$ID3")"
 check "long past its deadline it prints NOT PAGED and never apply default" 'grep -q "^NOT PAGED: $ID3" <<<"$O" && ! grep -qi "apply default" <<<"$O" && grep -q "pager says no" <<<"$O"'
-check "it is NOT PAGED even before its deadline, and list says so" 'CM_NOW=$T0 "$A" overdue | grep -q "^NOT PAGED: $ID3" && grep -q "NOT PAGED" <<<"$(CM_NOW=$T0 "$A" list | grep "^$ID3")"'
+check "it is NOT PAGED even before its deadline, and list says so" 'CM_NOW=$T0 "$A" overdue | grep -q "^NOT PAGED: $ID3" && _l="$(CM_NOW=$T0 "$A" list | grep "^$ID3")" && grep -q "NOT PAGED" <<<"$_l"'
 OUT="$(CM_OWNER_PAGE_COMMAND='' CM_NOW=$T0 "$A" add "fourth ask" --default "skip" --deadline 10 2>&1)"; RC=$?
 ID4="$(jq -r 'select(.ev == "ask") | .id' "$F" | tail -n 1)"
 check "no pager configured: exit 1, recorded as unpaged, printed as NOT PAGED" '[ "$RC" = 1 ] && CM_NOW=$((T0 + 100000)) "$A" overdue | grep -q "^NOT PAGED: $ID4" && ! grep -qi "apply default" <<<"$(CM_NOW=$((T0 + 100000)) "$A" overdue | grep "$ID4")"'

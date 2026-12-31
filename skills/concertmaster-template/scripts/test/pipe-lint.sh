@@ -9,7 +9,7 @@
 # `printf ... | head -n 1 | grep -q B`. A grep that reads a here-string and feeds a quiet grep counts too
 # (`grep A <<<"$x" | grep -q B`). A single-quoted word of a line is scanned on its own, so the body of a `check "label" '...'` call is
 # covered. It is a line scan, not a shell parser, so these stay uncovered: a middle stage that is not grep or head (`sed`, `awk`,
-# `sort`), a pipeline split over several lines, one inside a double-quoted string or a command substitution, and a pipeline in a
+# `sort`), a first grep that reads a file (`grep A file | grep -q B`), a pipeline split over several lines, one inside a double-quoted string or a command substitution, and a pipeline in a
 # trailing comment (reported, a false hit). Other quoting forms are not covered either (here-documents, $"...", a quote that spans
 # lines). The run fails when it reads no test file. Read only.
 #
@@ -21,9 +21,10 @@ PYSRC="$(cat <<'PY'
 import os, re, sys
 d = sys.argv[1]
 nfiles = 0
-def pipelines(line):
-    """The pipelines of one line: a list of stage lists. Split on | outside single and double quotes; && || ; start a new pipeline."""
-    out, stages, cur, q, sq, ansi, i = [], [], [], False, False, False, 0
+def pipelines(line, words=None):
+    """The pipelines of one line: a list of stage lists. Split on | outside single and double quotes; && || ; start a new pipeline.
+    When `words` is a list, each single-quoted word found by the same quote walk is appended to it."""
+    out, stages, cur, q, sq, ansi, i, sqs = [], [], [], False, False, False, 0, 0
     while i < len(line):
         c = line[i]
         if c == '\\' and (not sq or ansi) and i + 1 < len(line):   # a backslash escapes, except inside plain '...' ($'...' keeps it)
@@ -33,6 +34,10 @@ def pipelines(line):
         elif c == "'" and not q:
             ansi = not sq and cur[-1:] == ['$']
             sq = not sq
+            if sq:
+                sqs = i + 1
+            elif words is not None:
+                words.append(line[sqs:i])
         elif (q or sq) and c.isspace():
             c = '_'   # a quoted word stays one word for quiet()
         if not q and not sq and c == '|' and line[i:i + 2] != '||':
@@ -44,31 +49,38 @@ def pipelines(line):
     stages.append(''.join(cur)); out.append(stages)
     return out
 is_grep = re.compile(r"^\s*(?:grep|egrep|fgrep)\b")
+LONG_ARG = ('--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--devices', '--directories', '--include', '--exclude', '--exclude-dir', '--label', '--binary-files', '--color', '--colour')
 def quiet(stage):
-    """A grep stage with a q flag (-q, -vq, -qx ...) or --quiet/--silent before any --."""
-    for w in stage.split()[1:]:
+    """A grep stage with a q flag (-q, -vq, -qx ...) or --quiet/--silent before any --. The separate argument of an option that takes one (-e X, -f X, -m N, --regexp X ...) is not read as an option."""
+    ws = stage.split()[1:]
+    k = 0
+    while k < len(ws):
+        w = ws[k]; k += 1
         if w == '--':
             return False
         if w in ('--quiet', '--silent'):
             return True
+        if w in LONG_ARG:
+            k += 1; continue
         if re.fullmatch(r"-[A-Za-z0-9]+", w):
-            for c in w[1:]:   # a flag that takes an argument (-e -f -m -A -B -C -d -D) ends the cluster: the rest is its argument
+            for n, c in enumerate(w[1:], 1):   # a flag that takes an argument (-e -f -m -A -B -C -d -D) ends the cluster: the rest is its argument, or the next word is
                 if c == 'q':
                     return True
                 if c in 'efmABCdD':
+                    if n == len(w) - 1:
+                        k += 1
                     break
     return False
-starts = re.compile(r"(^|[\s'(!])(printf|echo)\s")
 is_head = re.compile(r"^\s*head\b")
+lead = re.compile(r"^\s*(?:(?:!|if|elif|while|until|then|do|\{|\()\s*)*")
 def named(st):
-    """A racy pipeline: any first stage, then grep or head stages, then a quiet grep; or a grep on a here-string, then a quiet grep."""
+    """A racy pipeline: any first stage, then grep or head stages, then a quiet grep; or a first grep that reads a here-string and feeds a quiet grep. A leading !, if, while, until, then, do, { or ( is not part of the first stage."""
     if len(st) < 2 or not (is_grep.match(st[-1]) and quiet(st[-1])):
         return False
     if not all(is_grep.match(x) or is_head.match(x) for x in st[1:-1]):
         return False
-    if len(st) >= 3:
-        return True
-    return bool(is_grep.match(st[0])) and '<<<' in re.sub(r"'[^']*'|\"[^\"]*\"", '', st[0])
+    first = lead.sub('', st[0], count=1)
+    return len(st) >= 3 or (bool(is_grep.match(first)) and '<<<' in re.sub(r"'[^']*'|\"[^\"]*\"", '', first))
 for f in sorted(os.listdir(d)):
     if not f.endswith('.sh') or f == 'pipe-lint.sh':
         continue
@@ -78,7 +90,9 @@ for f in sorted(os.listdir(d)):
             continue
         text = line.rstrip('\n')
         # the line itself, and each single-quoted word of it on its own (a `check "label" 'printf ... | grep ... | grep -q ...'` body)
-        if any(named(st) for t in [text] + re.findall(r"'([^']*)'", text) for st in pipelines(t)):
+        words = []
+        pls = pipelines(text, words)
+        if any(named(st) for t in words for st in pipelines(t)) or any(named(st) for st in pls):
             print(f"{f}:{n}")
 print(f'FILES={nfiles}')
 PY
@@ -95,8 +109,8 @@ OUT="$(scan "${PIPE_LINT_DIR:-$HERE}")"; rc=$?
 [ "$rc" -eq 0 ] || { echo "FAIL pipe-lint: the scan itself failed (rc=$rc)"; echo "pipe-lint: 0 passed, 1 failed"; exit 1; }
 N="$(sed -n 's/^FILES=//p' <<<"$OUT")"; HITS="$(grep -v '^FILES=' <<<"$OUT")"
 if [ "${N:-0}" -eq 0 ]; then fail "the scan read no test file in ${PIPE_LINT_DIR:-$HERE}"
-elif [ -n "$HITS" ]; then fail "pipelines of the class (printf|echo|grep <<<) | grep|head | grep -q are left: $(tr '\n' ' ' <<<"$HITS")"
-else pass "no (printf|echo|grep <<<) ... | grep|head ... | grep -q pipeline is left in $N test files"; fi
+elif [ -n "$HITS" ]; then fail "chained pipelines into a quiet grep are left: $(tr '\n' ' ' <<<"$HITS")"
+else pass "no chained pipeline into a quiet grep is left in $N test files"; fi
 
 if [ -n "${PIPE_LINT_DIR:-}" ]; then printf 'pipe-lint: %d passed, %d failed\n' "$PASS" "$FAIL"; [ "$FAIL" = 0 ]; exit; fi
 
@@ -131,10 +145,24 @@ git status | grep A | grep -q B
 grep A file | grep -q B
 check "l" 'printf "%s\n" "$C" | grep A | grep -q B'
 grep 'a <<< b' file | grep -q B
+check "worker's tree" '! printf "%s\n" "$C" | grep A | grep -q B'
+! grep A <<<"$x" | grep -q B
+if ! grep A <<<"$x" | grep -q B; then
+while grep A <<<"$x" | grep -q B; do
+{ grep A <<<"$x" | grep -q B; }
+( grep A <<<"$x" | grep -q B )
+printf x | grep A | grep -e -q B
+printf x | grep A | grep -e -- -q
+printf x | grep A | grep --silent B
+printf x | grep A | grep B -- -q
+printf x | grep A && grep -q B
+printf x | grep A || grep -q B
+# printf x | grep A | grep -q B
+echo x | grep A; grep -q B
 FIX
 OUT="$(scan "$BAD")"
 hits="$(grep -v '^FILES=' <<<"$OUT" | sed 's/^a.sh://' | tr '\n' ' ')"
-[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, late -q, -qm1 and apostrophe-in-double-quotes, a head stage, any first stage, a grep on a here-string and a single-quoted check body, -q after a quoted pattern with a blank and $'..\'..' forms; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -eq (q is a pattern there) or a -q inside a quoted pattern" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 ]"
+[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 ]"
 [ "$(sed -n 's/^FILES=//p' <<<"$OUT")" = 1 ] && pass "counts the files it read" || fail "file count of the fixture"
 [ "$(sed -n 's/^FILES=//p' <<<"$(scan "$EMPTY")")" = 0 ] && pass "a directory with no .sh file counts 0 files" || fail "empty directory count"
 PIPE_LINT_DIR="$EMPTY" bash "$0" >/dev/null 2>&1; [ "$?" = 1 ] && pass "a run that read no file fails (exit 1), it does not pass" || fail "a run that read no file must exit 1"

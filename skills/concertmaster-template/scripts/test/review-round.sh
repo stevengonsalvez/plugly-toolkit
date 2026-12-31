@@ -92,7 +92,7 @@ N4="$(lines)"
 check "a start with no --round is refused (exit 2) and records nothing: the safeguard cannot be skipped by leaving it out" '[ "$A" = 2 ] && [ "$(lines)" = "$N4" ]'
 "$R" acme-app 61 "$(h 1)" --round 1 >/dev/null; N5="$(lines)"
 CM_ORG=ACMEORG "$R" Acme-App 61 "$(h 1)" --round 1 | grep -q "already recorded"; A=$?
-check "AcmeOrg/acme-app and ACMEORG/Acme-App are one thread: the same head is already recorded, no new line" '[ "$A" = 0 ] && [ "$(lines)" = "$N5" ] && [ "$(jq -r .key "$F" | grep -c "#61")" = 1 ] && grep -qx "acmeorg/acme-app#61" <<<"$(jq -r .key "$F" | grep "#61")"'
+check "AcmeOrg/acme-app and ACMEORG/Acme-App are one thread: the same head is already recorded, no new line" '[ "$A" = 0 ] && [ "$(lines)" = "$N5" ] && [ "$(jq -r .key "$F" | grep -c "#61")" = 1 ] && _l="$(jq -r .key "$F" | grep "#61")" && grep -qx "acmeorg/acme-app#61" <<<"$_l"'
 check "the count under another spelling of the name is the same count" 'CM_ORG=ACMEORG "$R" ACME-APP 61 | grep -q "rounds 1 of 3 for acmeorg/acme-app#61"'
 rm -rf "${F:?}.lock"; mkdir "$F.lock"; sh -c 'echo $$' > "$F.lock/pid"
 N6="$(lines)"

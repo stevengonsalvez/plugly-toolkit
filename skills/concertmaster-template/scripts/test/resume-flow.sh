@@ -328,7 +328,7 @@ touch -d '2 hours ago' "$R" 2>/dev/null || touch -t 202610130600 "$R"
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "stale roster rewritten: retired worker left out" '! has_line "ghost-retired" && has_line "dev-sweeper +dead"'
-check "retired worker's tree got no create or send"   '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "blind-lane"'
+check "retired worker's tree got no create or send"   '! grep -q "blind-lane" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 
 echo "--- roster.sh: a row with a field of the wrong type is left out and named"
 # a host or an agent that is a list is not text: roster.sh must not pass the row on (a reader further on would join the list into text and read it as a plain host or agent)

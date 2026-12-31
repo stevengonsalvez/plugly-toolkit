@@ -1221,7 +1221,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR='Error: cannot reach the schema registry: connecti
 CM_BD_CMD=bd-stub STUB_BD_FAIL=1 \
   run "a bd failure with no Error line is not excused"     3 'bd:failed' "$W27"
 # The live store is never migrated or written: only calls aimed at a copy under $CM_HOME/tmp/beads-copy.* may.
-if ! grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG" | grep -qE ' (migrate|init|create|update|close|sync|import|export|dolt)( |$)'; then echo "PASS bd was never asked to migrate or write the live store"; PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL a bd write/migrate command ran on the live store"; fi
+if ! grep -qE ' (migrate|init|create|update|close|sync|import|export|dolt)( |$)' <<<"$(grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG")"; then echo "PASS bd was never asked to migrate or write the live store"; PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL a bd write/migrate command ran on the live store"; fi
 
 # the ssh TARGET (lib.sh cm_ssh_target): a stub ssh records it. CM_SSH_TARGET, else the ledger's hosts.<h>.sshTarget, else a
 # ledger hostname that is an address, else the host name; a dotless hostname is the identity (hostname -s), not a target
@@ -1292,7 +1292,7 @@ if [ -z "$(find "$CM_HOME/tmp" -maxdepth 1 -name 'beads-copy.*' 2>/dev/null)" ];
 else
   FAIL=$((FAIL + 1)); echo "FAIL a copy was left behind: $(ls "$CM_HOME/tmp")"
 fi
-if grep -q ' migrate schema' "$STUB_BD_LOG" && ! grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG" | grep -qE ' (migrate|dolt)( |$)'; then
+if grep -q ' migrate schema' "$STUB_BD_LOG" && ! grep -qE ' (migrate|dolt)( |$)' <<<"$(grep -v '/tmp/beads-copy\.' "$STUB_BD_LOG")"; then
   PASS=$((PASS + 1)); echo "PASS migrate ran on the copy and never on the live store"
 else
   FAIL=$((FAIL + 1)); echo "FAIL migrate did not run on a copy, or ran on the live store"
@@ -1362,7 +1362,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_IMPORT=1 \
 : > "$ROOT/copy-home.log"
 HOME="$ROOT/real-home" XDG_CONFIG_HOME="$ROOT/real-home/.config" CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_HOME_LOG="$ROOT/copy-home.log" \
   run "user-level bd config is out of reach: excused"       0 'lists 0 open beads' "$C7" --salvage
-if [ -s "$ROOT/copy-home.log" ] && ! grep -v -E "^HOME=.*/tmp/beads-copy\.[^/]+/home XDG_CONFIG_HOME=unset$" "$ROOT/copy-home.log" | grep -q .; then
+if [ -s "$ROOT/copy-home.log" ] && ! grep -q . <<<"$(grep -v -E "^HOME=.*/tmp/beads-copy\.[^/]+/home XDG_CONFIG_HOME=unset$" "$ROOT/copy-home.log")"; then
   PASS=$((PASS + 1)); echo "PASS the copy's bd runs with its own HOME and no XDG_CONFIG_HOME"
 else
   FAIL=$((FAIL + 1)); echo "FAIL copy bd HOME not isolated: $(cat "$ROOT/copy-home.log")"
@@ -1372,7 +1372,7 @@ CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_WHERE_OUTSIDE="$ROOT/elsewhere/.
 : > "$ROOT/copy-env.log"
 BEADS_DOLT_DATA_DIR="$ROOT/elsewhere" BEADS_DIR="$ROOT/elsewhere/.beads" CM_BD_CMD=bd-stub STUB_BD_ERR="$BDV2" STUB_COPY_ENV_LOG="$ROOT/copy-env.log" \
   run "leaked BEADS_* env: the copy-read still excuses"     0 'lists 0 open beads' "$C7" --salvage
-if [ -s "$ROOT/copy-env.log" ] && ! grep -v -x 'BEADS_DOLT_DATA_DIR=unset BEADS_DIR=unset' "$ROOT/copy-env.log" | grep -q .; then
+if [ -s "$ROOT/copy-env.log" ] && ! grep -q . <<<"$(grep -v -x 'BEADS_DOLT_DATA_DIR=unset BEADS_DIR=unset' "$ROOT/copy-env.log")"; then
   PASS=$((PASS + 1)); echo "PASS no BEADS_* env reaches the copy's bd"
 else
   FAIL=$((FAIL + 1)); echo "FAIL BEADS_* env leaked into the copy's bd: $(cat "$ROOT/copy-env.log")"

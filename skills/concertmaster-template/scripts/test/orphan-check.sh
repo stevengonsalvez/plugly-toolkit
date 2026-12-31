@@ -637,7 +637,7 @@ t1=$(date +%s)
 echo "--- 16. P1: remote spawn recipe in SKILL.md & lanes.md uses id:<id> + --parent-environment local, never active"
 RECIPE="$(awk '/^## Spawn recipe/{f=1;next} f&&/^```bash/{g=1;next} g&&/^```/{exit} g{print}' "$SKILL/SKILL.md")"
 if grep -q -- '--parent-environment local' <<<"$RECIPE" && grep -q -- '--parent-worktree "id:\$PARENT_ID"' <<<"$RECIPE" \
-   && ! grep -E 'worktree create \$ENV' <<<"$RECIPE" | grep -q -- '--parent-worktree active'; then
+   && ! grep -q -- '--parent-worktree active' <<<"$(grep -E 'worktree create \$ENV' <<<"$RECIPE")"; then
   ok "SKILL.md Spawn recipe never passes --parent-worktree active on \$ENV and uses id:\$PARENT_ID + --parent-environment local"
 else
   bad "SKILL.md Spawn recipe remote parent flags" "$RECIPE"
