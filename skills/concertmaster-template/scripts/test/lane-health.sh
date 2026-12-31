@@ -467,6 +467,7 @@ check "waiting on you: a question menu" '[ "$(word "$OUT" w-task-2)" = "waiting 
 check "stuck: a usage limit with the credits menu" '[ "$(word "$OUT" w-task-3)" = stuck ] && meaning "$OUT" w-task-3 | grep -q "account limit"'
 check "asleep: an asleep row with no process" '[ "$(word "$OUT" w-task-4)" = asleep ]'
 check "unknown: an agent in a project worktree no ledger row holds" '[ "$(word "$OUT" stray-1)" = unknown ]'
+check "#377 item 1: a row with no headless copy says headless is false" '[ "$(jq -r ".sessions[] | select(.key == \"w-lead-a\") | .headless" <<<"$OUT")" = false ]' "$OUT"
 check "exit 3: something needs a look" '[ "$RC" = 3 ]'
 check "nothing typed into any pane, nothing created without --act" '! grep -q "terminal send" "$STUB/calls.log" && [ "$(creates)" = 0 ]'
 check "facts recorded in the ledger through cm_ledger_write (a backup in the ring)" \
@@ -774,6 +775,13 @@ transcript "$T1" "$SID_1" $((NOW - 1800))
 FAKE_TTY=0 mkproc "$P" 501 1000 "$T1" "" claude -p --resume "$SID_1" "summarise"
 OUT="$(lhj --all --act)"
 check "a headless agent on the session (no terminal) is a copy: not judged, never resumed beside it" '[ "$(creates)" = 0 ] && [ "$(word "$OUT" w-task-1)" = unknown ]' "$OUT"
+check "#377 item 1: ...and the row says so in a structured field: headless is true" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
+# a session no ledger row holds, with a headless copy of the same session: the unknown row says headless too (it has no ledger meaning text)
+reset_world
+mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude --resume "$SID_1"
+FAKE_TTY=0 mkproc "$P" 108 1000 "$W/stray-1" "" claude -p --resume "$SID_1" "summarise"
+OUT="$(lhj --all)"
+check "#377 item 1: an unknown session with a headless copy: headless is true on its row" '[ "$(jq -r ".sessions[] | select(.name == \"stray-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}'),\"w-lead-b\":$(row "$T3" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
