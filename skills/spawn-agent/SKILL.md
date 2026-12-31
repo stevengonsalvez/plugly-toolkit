@@ -67,7 +67,8 @@ AGENT_HOME_ENV="${AGENT_HOME:-}"; AGENT_HOME="$(h=; if [ -n "${CLAUDECODE:-}${CL
 case "$AGENT_HOME" in /*) ;; *) echo "AGENT_HOME must be the absolute config dir of the active harness (unset or relative: '${AGENT_HOME:-}'): set it" >&2; return 1 2>/dev/null || exit 1;; esac; [ -z "$AGENT_HOME_ENV" ] || [ "$AGENT_HOME_ENV" = "$AGENT_HOME" ] || { echo "AGENT_HOME ($AGENT_HOME_ENV) is not the active harness dir ($AGENT_HOME): refusing" >&2; return 1 2>/dev/null || exit 1; }; case "$(cd "$AGENT_HOME" 2>/dev/null && pwd -P)/" in "$(pwd -P)"/*) [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ] || { echo "AGENT_HOME is inside the working directory: refusing to run skill code from the workspace" >&2; return 1 2>/dev/null || exit 1; };; esac
 SPAWN_SCRIPTS=$(for r in "$AGENT_HOME/skills" "$HOME/.agents/skills"; do f=$(readlink -f "$r/spawn-agent/scripts/spawn-agent-lib.sh" 2>/dev/null) && rr=$(readlink -f "$r" 2>/dev/null) && [ -f "$f" ] && case "$f" in "$rr"/*) echo "${f%/*}"; break;; esac; done)
 [ -d "$SPAWN_SCRIPTS" ] || { echo "spawn-agent skill not installed: apm install -g stevengonsalvez/plugly-toolkit" >&2; exit 1; }
-SPAWN_ROOT=$(readlink -f "$SPAWN_SCRIPTS/../.." 2>/dev/null)
+SPAWN_ROOT=$(for r in "$AGENT_HOME/skills" "$HOME/.agents/skills"; do rr=$(readlink -f "$r" 2>/dev/null) && case "$SPAWN_SCRIPTS" in "$rr"/*) echo "$rr"; break;; esac; done)
+[ -n "$SPAWN_ROOT" ] || { echo "spawn-agent helpers are outside the skills folders: $SPAWN_SCRIPTS" >&2; exit 1; }
 for f in git-worktree-utils.sh spawn-agent-lib.sh; do h=$(readlink -f "$SPAWN_SCRIPTS/$f" 2>/dev/null); case "$h" in "$SPAWN_ROOT"/*) [ -f "$h" ] ;; *) false ;; esac || { echo "spawn-agent helper $f is missing or leaves the skills folder: $SPAWN_SCRIPTS (apm install -g stevengonsalvez/plugly-toolkit)" >&2; exit 1; }; done
 source "$SPAWN_SCRIPTS/git-worktree-utils.sh"
 source "$SPAWN_SCRIPTS/spawn-agent-lib.sh"
