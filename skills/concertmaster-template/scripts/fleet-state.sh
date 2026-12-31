@@ -187,7 +187,12 @@ cmd_write() {
     fz="$(jq -r 'if .freeze == null then "absent" elif (.freeze | type) == "object" and (.freeze.state == "on" or .freeze.state == "off") then .freeze.state else "bad" end' "$led")"
     case "$fz" in on|off) lf="$fz" ;; bad) if [ "$fzbad" = 0 ]; then fzbad=1; fi ;; esac
     v="$(jq -r '.freeze.window // empty' "$led" | tr -d ' ')"; [ -z "$v" ] || lw="$v"
-    v="$(jq -r '[(.deployWindows // [])[] | select(.state == "done" and (.tag // "") != "")] | last | .tag // empty' "$led")"; [ -z "$v" ] || lp="$v"
+    # a tag written twice in a deployWindows entry: jq keeps only the last, which may not be the one deployed, so the ledger tag is not used
+    if printf '%s\n' "$dk" | grep -q '^\["deployWindows"'; then
+      cm_warn "fleet-state.sh: a key is written twice under deployWindows: the ledger tag is not used, fix the ledger"
+    else
+      v="$(jq -r '[(.deployWindows // [])[] | select(.state == "done" and (.tag // "") != "")] | last | .tag // empty' "$led")"; [ -z "$v" ] || lp="$v"
+    fi
   fi
   # FAIL CLOSED: with an unreadable ledger freeze and no --freeze flag the line goes out as freeze=on (a refusal would leave an
   # older freeze=off line in place, fresh for up to an hour); an explicit --freeze on|off is the operator's word and is kept
