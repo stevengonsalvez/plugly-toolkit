@@ -34,7 +34,7 @@ cat > "$ROOT/bin/ps" <<'S'
 case "$*" in
   *eww*) [ -n "$STUB_EWW" ] && printf '%s\n' "$STUB_EWW" ;;
   *-E*)  [ -n "$STUB_E" ] && printf '%s\n' "$STUB_E" ;;
-  *-ww*) [ -n "${STUB_PLAIN_FAIL:-}" ] && exit 1; printf '%s\n' "${STUB_PLAIN-/usr/bin/sleep 5}" ;;
+  *-ww*) printf '%s\n' "${STUB_PLAIN-/usr/bin/sleep 5}"; [ -n "${STUB_PLAIN_FAIL:-}" ] && exit 1; exit 0 ;;
 esac
 exit 0
 S
@@ -53,7 +53,7 @@ check "macOS: the handle's name in the plain command only (an argument) gives no
 OUT="$(scan STUB_UNAME=Darwin STUB_PLAIN="" STUB_E="/usr/bin/sleep 5 $H")"
 check "macOS: an empty plain command gives no handle (the empty prefix must not match)" "$OUT" "$(printf '1\tinit\t')"
 OUT="$(scan STUB_UNAME=Darwin STUB_PLAIN_FAIL=1 STUB_E="/usr/bin/sleep 5 $H")"
-check "macOS: a plain ps that fails gives no handle" "$OUT" "$(printf '1\tinit\t')"
+check "macOS: a plain ps that prints a command but fails gives no handle" "$OUT" "$(printf '1\tinit\t')"
 OUT="$(scan STUB_UNAME=Darwin STUB_E="$(printf '/usr/bin/sleep 5 PATH=/usr/bin\nX=1 %s' "$H")")"
 check "macOS: a newline in the ps text gives no handle" "$OUT" "$(printf '1\tinit\t')"
 OUT="$(scan STUB_UNAME=Darwin STUB_E="/usr/bin/sleep 5 $H PATH=/usr/bin PLUGLY_TERMINAL_HANDLE=term_y")"
