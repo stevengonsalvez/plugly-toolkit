@@ -89,7 +89,7 @@ test('agytoggle import and list active profile', () => {
 
     const accountsData = JSON.parse(readFileSync(accountsPath, 'utf8'));
     assert.equal(accountsData.accounts.length, 1);
-    assert.equal(accountsData.accounts[0].email, 'test-user@domain.com');
+    assert.equal(accountsData.accounts[0].email, 'deliberately-broken@example.com');
   } finally {
     cleanup();
   }
