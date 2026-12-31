@@ -49,7 +49,7 @@ def pipelines(line, words=None):
     stages.append(''.join(cur)); out.append(stages)
     return out
 is_grep = re.compile(r"^\s*(?:grep|egrep|fgrep)\b")
-LONG_ARG = ('--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--devices', '--directories', '--include', '--exclude', '--exclude-dir', '--label', '--binary-files', '--color', '--colour')
+LONG_ARG = ('--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--devices', '--directories', '--include', '--exclude', '--exclude-dir', '--label', '--binary-files')
 def quiet(stage):
     """A grep stage with a q flag (-q, -vq, -qx ...) or --quiet/--silent before any --. The separate argument of an option that takes one (-e X, -f X, -m N, --regexp X ...) is not read as an option."""
     ws = stage.split()[1:]
@@ -159,10 +159,11 @@ printf x | grep A && grep -q B
 printf x | grep A || grep -q B
 # printf x | grep A | grep -q B
 echo x | grep A; grep -q B
+printf x | grep x | grep --color -q x
 FIX
 OUT="$(scan "$BAD")"
 hits="$(grep -v '^FILES=' <<<"$OUT" | sed 's/^a.sh://' | tr '\n' ' ')"
-[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 ]"
+[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 ]"
 [ "$(sed -n 's/^FILES=//p' <<<"$OUT")" = 1 ] && pass "counts the files it read" || fail "file count of the fixture"
 [ "$(sed -n 's/^FILES=//p' <<<"$(scan "$EMPTY")")" = 0 ] && pass "a directory with no .sh file counts 0 files" || fail "empty directory count"
 PIPE_LINT_DIR="$EMPTY" bash "$0" >/dev/null 2>&1; [ "$?" = 1 ] && pass "a run that read no file fails (exit 1), it does not pass" || fail "a run that read no file must exit 1"
