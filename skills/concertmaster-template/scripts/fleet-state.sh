@@ -188,7 +188,9 @@ cmd_write() {
     case "$fz" in on|off) lf="$fz" ;; bad) if [ "$fzbad" = 0 ]; then fzbad=1; fi ;; esac
     v="$(jq -r '.freeze.window // empty' "$led" | tr -d ' ')"; [ -z "$v" ] || lw="$v"
     # a tag written twice in a deployWindows entry: jq keeps only the last, which may not be the one deployed, so the ledger tag is not used
-    if printf '%s\n' "$dk" | grep -q '^\["deployWindows"'; then
+    if [ "${fzbad:-0}" = 2 ]; then
+      cm_warn "fleet-state.sh: the repeated-key scan could not read the ledger: the ledger tag is not used, the old value stays"
+    elif printf '%s\n' "$dk" | grep -q '^\["deployWindows"'; then
       cm_warn "fleet-state.sh: a key is written twice under deployWindows: the ledger tag is not used, fix the ledger"
     else
       v="$(jq -r '[(.deployWindows // [])[] | select(.state == "done" and (.tag // "") != "")] | last | .tag // empty' "$led")"; [ -z "$v" ] || lp="$v"
