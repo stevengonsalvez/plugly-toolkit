@@ -502,9 +502,59 @@ class TestBoundedEventLog:
         log = tmp_path / "e.jsonl"
         append_event(log, {"session_id": "s", "blob": "x" * 5000}, max_bytes=1000, max_record_bytes=1000)
 
-        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000, "keys": ["blob", "session_id"]}]
+        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000}]
         assert log.stat().st_size <= 1000
         assert not (tmp_path / "e.jsonl.1").exists()
+
+    def test_the_newline_counts_toward_the_record_cap(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        fits = {"p": "x" * (1000 - len(json.dumps({"p": ""})) - 1)}     # its JSON plus the newline is exactly the cap
+        exact = {"p": "x" * (1000 - len(json.dumps({"p": ""})))}        # its JSON alone is the cap: the newline passes it
+        assert len(json.dumps(fits)) + 1 == 1000 and len(json.dumps(exact)) == 1000
+
+        append_event(log, fits, max_bytes=1000, max_record_bytes=1000)
+        assert read_jsonl(log) == [fits]
+        log.unlink()
+        append_event(log, exact, max_bytes=1000, max_record_bytes=1000)
+
+        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000}]
+        assert log.stat().st_size <= 1000
+
+    def test_the_truncation_marker_has_a_fixed_size_whatever_the_record(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        one, many = tmp_path / "one.jsonl", tmp_path / "many.jsonl"
+        append_event(one, {"blob": "x" * 5000}, max_bytes=1000, max_record_bytes=1000)
+        append_event(many, {"k%d" % i: i for i in range(5000)}, max_bytes=1000, max_record_bytes=1000)
+
+        assert one.read_text() == many.read_text()
+        assert read_jsonl(one) == [{"truncated": True, "max_record_bytes": 1000}]
+
+    def test_a_large_value_is_refused_before_it_is_encoded(self, tmp_path):
+        import tracemalloc
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        big = "x" * (32 * 1024 * 1024)
+        tracemalloc.start()
+        try:
+            append_event(log, {"session_id": "s", "blob": big}, max_bytes=100_000, max_record_bytes=100_000)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 100_000}]
+        assert peak < 4 * 1024 * 1024    # the 32 MiB value is never copied into an encoded string
+
+    def test_a_huge_container_is_refused_without_walking_all_of_it(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        append_event(log, {"items": list(range(2_000_000))}, max_bytes=1000, max_record_bytes=1000)
+
+        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000}]
 
     def test_concurrent_appenders_lose_nothing_without_rotation(self, tmp_path):
         log = tmp_path / "e.jsonl"
@@ -604,14 +654,20 @@ class TestBoundedEventLog:
         assert [json.loads(l)["session_id"] for l in lines] == ["s", "s"]
 
 
+def hook_env(home):
+    """The environment of a hook subprocess: no Langfuse or TTS settings, and every home variable (HOME, and USERPROFILE on Windows) in the sandbox."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE", "TTS"))}
+    env["HOME"] = env["USERPROFILE"] = str(home)
+    return env
+
+
 def run_hook(hook_name, tmp_path, payload, *args):
     """Run a hook as a subprocess with HOME and cwd isolated in tmp_path."""
     home = tmp_path / "home"
     work = tmp_path / "work"
     home.mkdir(exist_ok=True)
     work.mkdir(exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE", "TTS"))}
-    env["HOME"] = str(home)
+    env = hook_env(home)
     return subprocess.run(
         [sys.executable, str(HOOKS_DIR / hook_name), *args],
         input=json.dumps(payload), text=True, capture_output=True, cwd=work, env=env, timeout=60,
@@ -622,8 +678,23 @@ def read_jsonl(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def reported_backup_paths(stderr, cwd):
+    """The files a --verbose pre_compact run says it backed up to (one `Transcript backed up to: <path>` line each; a relative path is the hook's cwd)."""
+    prefix = "Transcript backed up to: "
+    return [cwd / line[len(prefix):] for line in stderr.splitlines() if line.startswith(prefix)]
+
+
 class TestHookLoggingBehaviour:
     """End to end: each hook logs append-only to the right place and keeps its contract."""
+
+    def test_the_subprocess_home_is_the_sandbox_on_every_platform(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("USERPROFILE", "C:/Users/real")
+        monkeypatch.setenv("LANGFUSE_SECRET_KEY", "k")
+
+        env = hook_env(tmp_path / "home")
+
+        assert env["HOME"] == env["USERPROFILE"] == str(tmp_path / "home")
+        assert not any(k.startswith(("LANGFUSE", "TTS")) for k in env)
 
     def test_pre_compact_logs_event_and_backs_up_transcript(self, tmp_path):
         transcript = tmp_path / "sess.jsonl"
@@ -637,7 +708,7 @@ class TestHookLoggingBehaviour:
         backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
         assert [b.read_text() for b in backups] == [transcript.read_text()]
         # --verbose status goes to stderr; stdout would be fed to the summary as instructions
-        assert "backed up" in result.stderr
+        assert reported_backup_paths(result.stderr, tmp_path / "work") == backups
         assert result.stdout == ""
 
     def test_pre_compact_handover_and_backup_work_together(self, tmp_path):
@@ -650,9 +721,8 @@ class TestHookLoggingBehaviour:
         assert result.returncode == 0
         backups = list((tmp_path / "work" / "logs" / "transcript_backups").iterdir())
         assert [b.read_text() for b in backups] == [transcript.read_text()]
-        assert result.stdout.strip() == HANDOVER_INSTRUCTIONS
-        assert "backed up" in result.stderr
-        assert "backed up" not in result.stdout
+        assert result.stdout == HANDOVER_INSTRUCTIONS + "\n"
+        assert reported_backup_paths(result.stderr, tmp_path / "work") == backups
 
     @pytest.mark.parametrize("flag", ["--back", "--h", "--handover=1", "--bogus"])
     def test_pre_compact_inexact_flag_exits_zero_and_does_nothing(self, tmp_path, flag):
