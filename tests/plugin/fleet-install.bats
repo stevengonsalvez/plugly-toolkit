@@ -1308,6 +1308,24 @@ case_setup() {
   [ ! -e "${bk[0]}" ]
 }
 
+@test "codex: a name that exists but matches no listed entry is not written, one warning names it, the others are written" {
+  case_setup
+  sed -i 's|^codex_exists() .*|codex_exists() { case "$1" in */fast-worker.toml) return 0 ;; *) [ -e "$1" ] \|\| [ -L "$1" ] ;; esac; }|' "$FI"
+  echo "unrelated" >"$d/odd-name.toml"
+  run "$FI" --ref $SHA --dry-run --plugins none
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fast-worker.toml"*"not written"* ]]
+  [ ! -e "$d/fast-worker.toml" ]
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  [ "$(echo "$output" | grep -c 'fast-worker.toml.*not written')" -eq 1 ]
+  [ ! -e "$d/fast-worker.toml" ]
+  [ "$(cat "$d/odd-name.toml")" = unrelated ]
+  [ -f "$d/backend-developer.toml" ]
+  bk=("$HOME"/.codex/agents.toolkit-removed-*)
+  [ ! -e "${bk[0]}" ]
+}
+
 @test "codex: on a filesystem that really ignores case, the person's file is moved aside" {
   probe="$BATS_TEST_TMPDIR/CaseProbe"; : >"$probe"
   [ -e "$BATS_TEST_TMPDIR/caseprobe" ] || skip "this temp directory keeps case"
