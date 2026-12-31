@@ -144,6 +144,7 @@ squash_repo() {
   [ "$status" -ne 0 ]
   [ -s "$BATS_TEST_TMPDIR/ssh-used" ]
   : >"$BATS_TEST_TMPDIR/ssh-used"
+  unset GIT_SSH_COMMAND
   git config core.sshCommand "$BATS_TEST_TMPDIR/my-ssh"
   run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
   [ "$status" -ne 0 ]
