@@ -149,6 +149,11 @@ rm -f "$STUB/rate.hook"
 [ "$(head -n 1 "$ROOT/lock-mode.out" 2>/dev/null)" = "drwx------" ] && [ "$(sed -n 2p "$ROOT/lock-mode.out" 2>/dev/null)" -gt 0 ] 2>/dev/null && ok "umask 0400: the --create lock is 0700 and its pid is readable by its owner" || bad "umask 0400 create lock" "$(cat "$ROOT/lock-mode.out" 2>/dev/null)"
 [ ! -e "$CM_HOME/.followups-escalate.lock" ] && ok "umask 0400: the --create lock is released" || bad "umask 0400 create lock left" ""
 seed
+# 4f. a lock pid that cannot be written (full disk) leaves no lock folder, and the run says so (#403)
+out="$( trap '' XFSZ; ulimit -f 0; "$FU" escalate --create --all-candidates 2>&1 )"
+has "a pid write that fails: the run skips and says the lock could not be written" "$out" "the lock could not be written"
+[ ! -e "$CM_HOME/.followups-escalate.lock" ] && ok "a pid write that fails: no lock folder is left" || bad "full-disk create lock left" ""
+seed
 # 4d. reconcile changes the follow-up between the candidate read and the claim: no issue is made from the old text
 seed
 cat > "$ROOT/edit-ledger.sh" <<EDIT

@@ -207,6 +207,16 @@ fresh 4
 [ "$rc" = 0 ] && [ ! -e "$L.lock" ] && pass "umask 0400: the lock is held and released by its owner, none is left behind" || fail "umask 0400 ledger lock" "rc=$rc lock=$([ -e "$L.lock" ] && echo left || echo gone)"
 LMODE="$( umask 0400; cm_ledger_lock; ls -ld -- "$L.lock" | cut -c1-10; cm_ledger_unlock )"
 [ "$LMODE" = "drwx------" ] && pass "umask 0400: the lock folder is 0700" || fail "ledger lock mode" "$LMODE"
+# a pid that cannot be written (full disk: SIGXFSZ ignored, file size limit 0) leaves no lock behind, and the call fails
+fresh 4
+( trap '' XFSZ; ulimit -f 0; cm_ledger_lock 2>/dev/null ); rc=$?
+[ "$rc" != 0 ] && [ ! -e "$L.lock" ] && pass "a pid write that fails: the lock call fails and no lock folder is left" || fail "full-disk ledger lock" "rc=$rc lock=$([ -e "$L.lock" ] && echo left || echo gone)"
+# the write itself, not only the lock: the temp file, the backup copy and the swapped-in ledger must stay readable (#403)
+fresh 4
+( umask 0400; cm_ledger_write '.n = 7' 2>/dev/null ); rc=$?
+[ "$rc" = 0 ] && [ "$(jq -r .n "$L" 2>/dev/null)" = 7 ] && [ -z "$(leftovers)" ] && pass "umask 0400: cm_ledger_write lands, nothing left over" || fail "umask 0400 ledger write" "rc=$rc n=$(jq -r .n "$L" 2>&1 | head -n1) left=$(leftovers)"
+( umask 0400; cm_ledger_write '.n = 8' 2>/dev/null ); rc=$?
+[ "$rc" = 0 ] && [ "$(jq -r .n "$L" 2>/dev/null)" = 8 ] && jq -e . "$(ls "$BAK"/*.json 2>/dev/null | tail -n1)" >/dev/null 2>&1 && pass "umask 0400: a second write lands and the backup copy is readable" || fail "umask 0400 second write or backup" "rc=$rc"
 fresh 4
 mkdir "$L.lock" && printf '999999\n' > "$L.lock/pid"
 cm_ledger_unlock

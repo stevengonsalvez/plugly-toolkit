@@ -69,6 +69,7 @@
 # purpose: that worker will not act on it); it is listed until it closes or another live worker posts the same
 # lane + id. "Orphaned" is worked out when reading, never stored.
 set -euo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -210,7 +211,7 @@ case "$cmd" in
         *) cm_warn "followups.sh: unknown arg: $1"; exit 2 ;;
       esac
     done
-    TMPD="$(mktemp "${TMPDIR:-/tmp}/cm-followups.XXXXXX")"
+    TMPD="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-followups.XXXXXX")"
     trap 'rm -f -- "$TMPD"' EXIT
     if [ -n "$DISC" ]; then cat -- "$DISC" > "$TMPD"; else cat > "$TMPD"; fi
     jq -e '.worktrees | type == "array"' "$TMPD" >/dev/null 2>&1 \
@@ -544,7 +545,8 @@ case "$cmd" in
         mkdir -m 700 "$LOCKD" 2>/dev/null || { echo "followups: escalate skipped, another --create run is in progress"; exit 0; }
         rmdir "$TAKEN" 2>/dev/null || true; HAVETAKE=0
       fi
-      HAVELOCK=1; (umask 077; printf '%s\n' "$$" > "$LOCKD/pid")
+      HAVELOCK=1
+      if ! (umask 077; printf '%s\n' "$$" > "$LOCKD/pid"); then rm -f -- "$LOCKD/pid"; rmdir "$LOCKD" 2>/dev/null || true; HAVELOCK=0; echo "followups: escalate skipped, the lock could not be written"; exit 0; fi
       if [ -e "$STAMP" ]; then
         LASTRUN="$(stat -c %Y "$STAMP" 2>/dev/null || stat -f %m "$STAMP" 2>/dev/null || echo 0)"
         if [ $(( $(date +%s) - LASTRUN )) -lt "$FLOOR" ]; then echo "followups: escalate skipped, the last --create run was under ${FLOOR}s ago (poll floor)"; exit 0; fi
@@ -557,8 +559,8 @@ case "$cmd" in
     # labels, one per element (a label may hold spaces)
     LARGS=(); LNAMES=()
     while IFS= read -r lb; do [ -n "$lb" ] && { LARGS+=(--label "$lb"); LNAMES+=("$lb"); }; done < <(cm_cfg_json .followups.issue_labels '[]' | jq -r 'if type == "array" then .[] | strings else empty end' 2>/dev/null)
-    BODYF="$(mktemp "${TMPDIR:-/tmp}/cm-followups-body.XXXXXX")" || exit 1
-    ERRF="$(mktemp "${TMPDIR:-/tmp}/cm-followups-err.XXXXXX")" || exit 1
+    BODYF="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-followups-body.XXXXXX")" || exit 1
+    ERRF="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-followups-err.XXXXXX")" || exit 1
     cnt=0; failed=0; shown=0; APPROVE=(); ONLYSEEN=()
     # drop zero-width and bidi control characters from text that goes out
     nz() { printf '%s' "$1" | jq -Rrs 'gsub("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]"; "")'; }
