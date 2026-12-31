@@ -17,7 +17,7 @@ Output keys:
   readable  true only for a command that meets all of the above
   why       when not readable, the first reason (for the message)
   prog      gh, cm-post or other
-  kind      ready (gh pr ready), comment (gh issue|pr comment), api-comment (gh api .../comments), graphql, cm-post-comment,
+  kind      ready (gh pr ready), comment (gh issue|pr comment), close (gh issue|pr close; the closing comment is the body), api-comment (gh api .../comments), graphql, cm-post-comment,
             cm-post-ready, review (gh pr review), api-review (gh api .../pulls/N/reviews...), edit (gh issue|pr edit), or none
   undo      the LAST --undo / --undo=<bool> given (true or false)
   host      the host of -R/--repo or a URL ("" when none given); a repository on another host is another repository
@@ -255,6 +255,9 @@ REPO_SPEC = {"long": {"repo": "val"}, "short": {"R": "val"}}
 READY_SPEC = {"long": {"repo": "val", "undo": "bool"}, "short": {"R": "val"}}
 COMMENT_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "editor": "bool", "web": "bool", "edit-last": "bool",
                          "create-if-none": "bool"}, "short": {"R": "val", "b": "val", "F": "val", "e": "bool", "w": "bool"}}
+# the flags of gh issue close and gh pr close --help (2.106): the comment, the reason (issue), the branch (pr)
+CLOSE_SPEC = {"long": {"repo": "val", "comment": "val", "reason": "val", "delete-branch": "bool"},
+              "short": {"R": "val", "c": "val", "r": "val", "d": "bool"}}
 REVIEW_SPEC = {"long": {"repo": "val", "body": "val", "body-file": "val", "approve": "bool", "comment": "bool", "request-changes": "bool", "help": "bool"},
                "short": {"R": "val", "b": "val", "F": "val", "a": "bool", "c": "bool", "r": "bool"}}
 # the flags of gh issue|pr edit --help (2.106); --attach is left out on purpose: it puts a file into the body
@@ -346,7 +349,7 @@ elif sub in ("issue comment", "pr comment"):
     out["kind"] = "comment"
     flags, pos, bad = parse_flags(rest, COMMENT_SPEC)
     if bad: done(bad)
-    body = {"kind": "none", "text": ""}; sources = 0
+    body = {"kind": "none", "text": ""}; sources = 0; edit_last = False
     for n, v in flags:
         if n in ("R", "repo"):
             if not set_repo(v): done("the -R value is not [HOST/]OWNER/REPO")
@@ -356,9 +359,34 @@ elif sub in ("issue comment", "pr comment"):
         elif n in ("F", "body-file"):
             sources += 1; lit, ok = unquote(v)
             body = {"kind": "stdin" if (ok and lit == "-") else "file", "text": ""}
-        elif n in ("e", "editor", "w", "web", "edit-last", "create-if-none") and v == "true":
+        elif n in ("e", "editor", "w", "web") and v == "true":
             sources += 1; body = {"kind": "editor", "text": ""}
+        elif n in ("edit-last", "create-if-none") and v == "true":
+            edit_last = True        # it edits the last comment: the body is the one given beside it, else an editor opens on it
     if sources > 1: done("more than one body source")
+    if edit_last and sources == 0: body = {"kind": "editor", "text": ""}
+    out["body"] = body
+    if len(pos) > 1: done("more than one target")
+    if pos: target(pos[0])
+    else: out["unknown"] = True
+    out["readable"] = True; done()
+elif sub in ("issue close", "pr close"):
+    # a closing comment is a comment: read like one. A close with no comment types nothing (body none)
+    out["kind"] = "close"
+    if any(unquoted_has(t, "$`\\") for t in rest): done("a word with an unquoted $, backtick or backslash in a close")
+    flags, pos, bad = parse_flags(rest, CLOSE_SPEC)
+    if bad: done(bad)
+    for t in pos:
+        lit, ok = unquote(t)
+        if not ok or lit.startswith("-"): done("a target that is not a plain literal (a quoted flag, a variable or a substitution)")
+    body = {"kind": "none", "text": ""}; sources = 0
+    for n, v in flags:
+        if n in ("R", "repo"):
+            if not set_repo(v): done("the -R value is not [HOST/]OWNER/REPO")
+        elif n in ("c", "comment"):
+            lit, ok = unquote(v); sources += 1
+            body = {"kind": "inline", "text": lit} if ok else {"kind": "var", "text": ""}
+    if sources > 1: done("more than one closing comment")
     out["body"] = body
     if len(pos) > 1: done("more than one target")
     if pos: target(pos[0])

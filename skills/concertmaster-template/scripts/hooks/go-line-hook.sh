@@ -143,6 +143,8 @@ GUARDED_WRITE() {
   local t; t="$(PARTS "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" || return 1
   printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${FLAGS_BETWEEN}(review|edit)($|[^A-Za-z0-9_-])" && return 0
+  # a close that carries a comment flag posts a comment (a close with none posts nothing and is not this hook's business)
+  printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${FLAGS_BETWEEN}close($|[^A-Za-z0-9_-])" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])(-[A-Za-z]*c|--comment)($|[[:space:]=])' && return 0
   printf '%s' "$1" | grep -Eq "$ENCODED" && return 0
   # the same in any word of a gh api call: the path can stand anywhere among its flags (the value of a field, x=$'..', is no path)
   printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])api($|[^A-Za-z0-9_-])' && printf '%s' "$1" | grep -Eq "(^|[^=])[$]'[^']*\\\\" && return 0
@@ -159,6 +161,7 @@ CANPOST() { # without jq: only a command that can post
   local t; t="$(PARTS "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+'"${FLAGS_BETWEEN}"'comment|addComment|api.*([[:space:]]-[A-Za-z]*X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[A-Za-z]*[fF]|--(raw-)?field|--input)' && return 0
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+'"${FLAGS_BETWEEN}"'review($|[[:space:]])|(issue|pr)[[:space:]]+'"${FLAGS_BETWEEN}"'edit.*([[:space:]]-[bF]|--body)|(issue|pr)[[:space:]]+-.*([[:space:]]?-[bF]|--body).*[[:space:]]edit($|[[:space:]])' && return 0
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq "(issue|pr)[[:space:]]+${FLAGS_BETWEEN}close($|[[:space:]]).*[[:space:]](-[A-Za-z]*c|--comment)($|[[:space:]=])" && return 0
   # an edit with no flag but the repository opens a prompt or an editor
   printf '%s' "$t" | grep -E "$GH_RE" | sed -E 's/(-R|--repo)[[:space:]=]*[^[:space:]]+/ /g' | grep -Eq '(issue|pr)[[:space:]]+edit([[:space:]]+[^-[:space:]][^[:space:]]*)*[[:space:]]*("?[]}].*)?$' && return 0
   EXPANDED "$1" "$(dequote "$1")" && return 0
@@ -213,7 +216,7 @@ case "$kind" in
   comment) ;;
   # a review body and a body edit are read like a comment. A command that the comment guard already caught (it names a comment) was
   # denied here as unclassified before reviews and edits were read: it stays denied
-  api-review|review|edit)
+  api-review|review|edit|close)
     GUARDED_COMMENT "$cmd" && deny_hard "the command mentions a comment but is not one this hook can classify. $POINT"
     [ "$kind" != api-review ] || [ "$(pj '.posts')" = true ] || exit 0 ;;   # a read of a reviews path is not a post
   *) GUARDED_COMMENT "$cmd" && deny_hard "the command mentions a comment but is not one this hook can classify. $POINT"; exit 0 ;;
@@ -241,7 +244,7 @@ if [ -n "$repo" ] && [ -n "$owner" ] && [ "$(cm_lower "$owner/$repo")" != "$(cm_
 # the approval thread, or a target that cannot be shown to be another thread: the body must be readable inline and must not be a go line
 bkind="$(pj '.body.kind')"
 # a review or a body edit that carries no body (an approval, a label, a title, an assignee) types nothing: it passes
-if [ "$bkind" = none ]; then case "$kind" in review|edit|api-review) exit 0 ;; esac; fi
+if [ "$bkind" = none ]; then case "$kind" in review|edit|api-review|close) exit 0 ;; esac; fi
 [ "$bkind" = inline ] || deny_hard "the comment body is not readable inline in the command (from a file, stdin, a here-document, a variable, or an editor), and the target is the approval thread $thread or cannot be shown to be another thread. $POINT"
 body="$(pj '.body.text' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 if printf '%s' "$body" | grep -Eiq -- "$pattern"; then
