@@ -407,7 +407,10 @@ digest:
 # ONE page carrying a safe default and a deadline, and work carries on; when the deadline passes unanswered AND the owner
 # was paged, the tick prints "apply default". An ask the owner did not receive prints NOT PAGED and is never defaulted. [script]
 owner:
-  # menu | page. Ships as `menu`: a copy of this file must never deny every menu while no pager exists, or the owner cannot
+  # menu | page | item. `item`: every question to the owner is published as a Plugly rich item (scripts/owner-item.sh), the
+  # hook refuses the menu only for a session whose working directory matches item_scope, and a round reads the answer, acts, then
+  # acknowledges. Needs item_scope below and a host with rich items switched on.
+  # Ships as `menu`: a copy of this file must never deny every menu while no pager exists, or the owner cannot
   # be reached at all. `page` is valid ONLY with a page_command below (scripts/config-check.sh refuses `page` without one);
   # a fleet that has a pager sets `page`, and then scripts/hooks/no-menu-hook.sh refuses the question-menu tool.
   asks: menu
@@ -415,6 +418,7 @@ owner:
   # arguments (a word may hold one, e.g. --message={text}). No `;`, `&&`, `||`, pipe, redirect, quote or substitution: such a
   # command can mask a pager failure, so it is refused. Authentication lives OUTSIDE the command (the tool's own login or
   # environment); never put a token here. Example: page_command: "/usr/local/bin/notify-owner {to} {text}"
+  item_scope: ""                   # [script] ERE on the concertmaster's own checkout path; required for asks: item, so lanes and other projects keep their menu
   page_command: ""
   page_to: ""                      # [script] the {to} value
 

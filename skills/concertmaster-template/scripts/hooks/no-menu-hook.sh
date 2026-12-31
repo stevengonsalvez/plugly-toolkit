@@ -19,6 +19,11 @@
 # Deny: owner.asks `page`, in this project's checkouts: exit 0 with the permissionDecision JSON, and exit 2 with the same
 # reason on stderr when the JSON cannot be built.
 #
+# Mode `item` (owner.asks: item): the menu is denied only for a session whose working directory matches owner.item_scope (an ERE
+# naming the concertmaster's own checkout), so a lane, a worker or another project is never affected, and the reason tells the
+# agent to publish the question as a Plugly item with scripts/owner-item.sh. Fail closed as above: an empty or invalid
+# owner.item_scope in that mode, or a payload with no cwd, denies the menu tool.
+#
 # Install: references/hooks-install.md (section "The no-menu hook").
 set -u
 input="$(cat 2>/dev/null || true)"
@@ -34,6 +39,7 @@ done <<VALUES
 $(printf '%s' "$input" | grep -oE '"tool_name"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | sed -e 's/^"tool_name"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
 VALUES
 
+REASON_ITEM="A question menu is not allowed here (owner rule: every question to the owner is a Plugly item). Instead: scripts/owner-item.sh template > question.json, fill in the title, the summary and the choices (put the safe default in recommendedOption), then scripts/owner-item.sh publish question.json. The owner answers on their own time. A later round runs scripts/owner-item.sh read to see the answer; act on it, then scripts/owner-item.sh ack <item-id> <event-id>. Never wait on an answer."
 REASON_PAGE="A question menu is not allowed here (owner rule: no menus). Instead: scripts/owner-ask.sh add \"<the question>\" --default \"<the safe default>\" --deadline <minutes>. It records the ask, pages the owner once, and you carry on with the default in mind; when the deadline passes the tick prints \"apply default\" and the default is applied. Put the question, the safe default and the deadline in one page. Never wait on an answer."
 cannot() { printf 'no-menu-hook: the question menu is denied because this hook cannot decide: %s\n' "$1" >&2; exit 2; }
 
@@ -60,16 +66,29 @@ type cm_cfg >/dev/null 2>&1 && type cm_in_project_scope >/dev/null 2>&1 || canno
 mode="${CM_OWNER_ASKS-$(cm_cfg .owner.asks)}"
 case "$mode" in
   ""|menu) exit 0 ;;
-  page) ;;
-  *) cannot "owner.asks is '$mode' (menu or page)" ;;
+  page|item) ;;
+  *) cannot "owner.asks is '$mode' (menu, page or item)" ;;
 esac
 
-# Scope: this project's checkouts only (a global hook must not change other projects).
 cwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 [ -n "$cwd" ] || cannot "the payload has no cwd, so the session cannot be placed inside or outside this project"
-cm_in_project_scope "$cwd" || exit 0
+REASON="$REASON_PAGE"
+if [ "$mode" = item ]; then
+  # Scope: the concertmaster's own checkout only. An empty or invalid pattern cannot be matched, so the menu is denied.
+  item_scope="${CM_OWNER_ITEM_SCOPE-$(cm_cfg .owner.item_scope)}"
+  [ -n "$item_scope" ] || cannot "owner.asks is item but owner.item_scope is empty"
+  shopt -s nocasematch
+  [[ "$cwd/" =~ $item_scope ]]; rc=$?
+  shopt -u nocasematch
+  [ "$rc" -le 1 ] || cannot "owner.item_scope is not a valid pattern"
+  [ "$rc" = 0 ] || exit 0
+  REASON="$REASON_ITEM"
+else
+  # Scope: this project's checkouts only (a global hook must not change other projects).
+  cm_in_project_scope "$cwd" || exit 0
+fi
 
-if ! jq -n --arg r "$REASON_PAGE" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'; then
-  printf '%s\n' "$REASON_PAGE" >&2; exit 2
+if ! jq -n --arg r "$REASON" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'; then
+  printf '%s\n' "$REASON" >&2; exit 2
 fi
 exit 0
