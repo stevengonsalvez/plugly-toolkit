@@ -7,6 +7,8 @@
 #   $CM_CONFIG, <skill>/config.yaml (next to scripts/), $CM_HOME/config.yaml
 # (CM_HOME here is the env value or ~/.concertmaster; config state_dir then
 # moves it for everything else).
+# CM_CONFIG=none reads no file at all: a test or a one-off run can say "no config"
+# without a project config.yaml next to scripts/ supplying values.
 # It is read once per source with yq (mikefarah v4, or any yq that prints JSON
 # with -o=json) into JSON, then queried with jq. An env var always beats the
 # file, so tests and one-off runs can override any single value.
@@ -78,6 +80,7 @@ cm_claude_pids() {
 # cm_config_file: print the config path in use, or return 1.
 cm_config_file() {
   local f
+  [ "${CM_CONFIG:-}" = none ] && return 1
   for f in "${CM_CONFIG:-}" "$_cm_lib_dir/../config.yaml" "$CM_HOME/config.yaml"; do
     if [ -n "$f" ] && [ -r "$f" ]; then printf '%s\n' "$f"; return 0; fi
   done

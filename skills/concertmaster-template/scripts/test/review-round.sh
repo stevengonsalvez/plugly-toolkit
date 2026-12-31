@@ -54,7 +54,7 @@ check "another PR has its own count" 'O="$("$R" acme-app 8 "$(h 1)" --round 1)";
 check "another repo has its own count" 'O="$("$R" acme-web 7 "$(h 1)" --round 1)"; grep -q "round 1 of 3" <<<"$O"'
 check "another org has its own count for the same repo and number" 'O="$(CM_ORG=OtherOrg "$R" acme-app 7 "$(h 1)" --round 1)"; grep -q "round 1 of 3 for otherorg/acme-app#7" <<<"$O"'
 check "below the cap the bare count prints no cap line" '! "$R" acme-app 8 | grep -q "cap reached"'
-check "no github.org: refused (exit 2), nothing keyed on an empty org" 'N="$(lines)"; CM_ORG= CM_CONFIG=/nonexistent "$R" acme-app 9 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
+check "no github.org: refused (exit 2), nothing keyed on an empty org" 'N="$(lines)"; CM_ORG= CM_CONFIG=none "$R" acme-app 9 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
 
 # A project that holds its own config.yaml next to scripts/ (with github.org set) must not change this case: the copy below has one.
 check "no github.org, CM_CONFIG=none, a config.yaml next to the scripts that sets github.org: still refused (exit 2) (issue 363)" 'ISO="$ROOT/iso"; mkdir -p "$ISO/scripts"; cp "$SCRIPTS/lib.sh" "$SCRIPTS/review-round.sh" "$ISO/scripts/"; printf "github:\n  org: ProjectOrg\n" > "$ISO/config.yaml"; N="$(lines)"; CM_ORG= CM_CONFIG=none "$ISO/scripts/review-round.sh" acme-app 9 "$(h 1)" --round 1 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(lines)" = "$N" ]'
