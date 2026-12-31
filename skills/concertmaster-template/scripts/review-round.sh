@@ -82,7 +82,8 @@ HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
 # one. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
-  mkdir "$prep" 2>/dev/null || return 1
+  # -m 700 on top of the script-wide umask 077: a default ACL on the parent folder makes the kernel ignore the umask for a new folder
+  mkdir -m 700 "$prep" 2>/dev/null || return 1
   printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0
