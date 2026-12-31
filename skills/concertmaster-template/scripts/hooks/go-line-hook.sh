@@ -140,14 +140,18 @@ PARTS() { # the words of each part, one part per line; a raw payload is one line
 }
 ENCODED='(^|[^A-Za-z0-9_-])(gh|pr|issue)[[:space:]]+[$]'"'[^']*\\\\"   # an escape in a $'..' word where the noun or the verb stands: any word can be meant
 # a close or a reopen that can carry a comment, in ONE part (the parts are the lines of $1): a comment flag anywhere in it (a short
-# cluster takes its value attached: -cgo, -dcgo, -c"go"; --comment needs a space, = or the end), or an expansion, which can be
-# the flag. A close with no comment posts nothing and is not this hook's business.
+# cluster takes its value attached: -cgo, -dcgo, -c"go"; only -d can stand before the c, -R and -r take the rest as their value;
+# --comment needs a space, = or the end), or an expansion, which can be the flag: a $ or a backtick, a brace list or range, a word
+# in $'..' (segments marks its part with \001; a raw payload has no marks). A close with no comment posts nothing and is not this
+# hook's business.
 CLOSEPART() {
   local l
   while IFS= read -r l; do
     [[ $l =~ $GH_RE ]] || continue
     printf '%s' "$l" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${FLAGS_BETWEEN}(close|reopen)($|[^A-Za-z0-9_-])" || continue
-    printf '%s' "$l" | grep -Eq '(^|[[:space:]])(-[A-Za-z]*c|--comment($|[[:space:]=]))|[$`]' && return 0
+    printf '%s' "$l" | grep -Eq '(^|[[:space:]])(-d*c|--comment($|[[:space:]=]))|[$`]|\{[^[:space:]]*(,|\.\.)[^[:space:]]*\}' && return 0
+    [[ $l == *$'\001'* ]] && return 0
+    [ "$RAW" = 1 ] && [[ $2 == *"$'"* ]] && return 0
   done <<<"$1"
   return 1
 }
@@ -155,7 +159,7 @@ GUARDED_WRITE() {
   local t; t="$(PARTS "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" || return 1
   printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${FLAGS_BETWEEN}(review|edit)($|[^A-Za-z0-9_-])" && return 0
-  CLOSEPART "$t" && return 0
+  CLOSEPART "$t" "$1" && return 0
   printf '%s' "$1" | grep -Eq "$ENCODED" && return 0
   # the same in any word of a gh api call: the path can stand anywhere among its flags (the value of a field, x=$'..', is no path)
   printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])api($|[^A-Za-z0-9_-])' && printf '%s' "$1" | grep -Eq "(^|[^=])[$]'[^']*\\\\" && return 0
@@ -172,7 +176,7 @@ CANPOST() { # without jq: only a command that can post
   local t; t="$(PARTS "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+'"${FLAGS_BETWEEN}"'comment|addComment|api.*([[:space:]]-[A-Za-z]*X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[A-Za-z]*[fF]|--(raw-)?field|--input)' && return 0
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+'"${FLAGS_BETWEEN}"'review($|[[:space:]])|(issue|pr)[[:space:]]+'"${FLAGS_BETWEEN}"'edit.*([[:space:]]-[bF]|--body)|(issue|pr)[[:space:]]+-.*([[:space:]]?-[bF]|--body).*[[:space:]]edit($|[[:space:]])' && return 0
-  CLOSEPART "$t" && return 0
+  CLOSEPART "$t" "$1" && return 0
   # an edit with no flag but the repository opens a prompt or an editor
   printf '%s' "$t" | grep -E "$GH_RE" | sed -E 's/(-R|--repo)[[:space:]=]*[^[:space:]]+/ /g' | grep -Eq '(issue|pr)[[:space:]]+edit([[:space:]]+[^-[:space:]][^[:space:]]*)*[[:space:]]*("?[]}].*)?$' && return 0
   EXPANDED "$1" "$(dequote "$1")" && return 0
