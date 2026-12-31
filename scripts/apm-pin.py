@@ -9,10 +9,12 @@ Usage: apm-pin.py apm.yml ~/.apm/apm.lock.yaml   pin third-party entries to the 
 Entries under stevengonsalvez/plugly-toolkit/plugins/<name> or packages/<name> are our own: they are pinned to the last commit
 in this checkout that touched that directory, so the pinned content is the content CI tests. A pin to another commit is
 accepted when the directory's content there is identical to the content here (a squash merge replaced the commit); any
-difference, or a commit that cannot be found, is stale. Every other entry
+difference, a tree id, or a commit that cannot be found, is stale. After a rebase or amend of the pull request the
+old commit may be kept by no ref: run this script again to pin the new last commit. Every other entry
 (including other stevengonsalvez/ repos) is pinned to the lock's resolved commit. Pinned is not reviewed: read a
 skill before trusting it with credentials. Comments and layout in the manifest are kept.
 """
+import os
 import re
 import subprocess
 import sys
@@ -34,22 +36,44 @@ def last_touch(path):
     return sha
 
 
+FETCH_ERRORS = {}   # rev -> why the one fetch of that commit failed, printed next to the stale pin it explains
+FETCH_TIMEOUT = 30  # seconds: a hung or prompting remote is a failed fetch, never a hang in CI
+
+
+def fetch_commit(rev):
+    """Fetch one commit by sha from origin, never prompting. Returns None on success, else a short reason."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -o BatchMode=yes")
+    try:
+        r = subprocess.run(["git", "fetch", "-q", "origin", rev], capture_output=True, text=True, env=env, timeout=FETCH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"timed out after {FETCH_TIMEOUT}s"
+    except OSError as e:
+        return str(e)
+    return None if r.returncode == 0 else (r.stderr.strip().splitlines() or [f"git fetch exited {r.returncode}"])[-1]
+
+
 def tree_at(rev, path):
-    """The tree id of path at rev, or None. A commit that is not in this checkout is fetched once from origin (a squash merge
-    leaves the pull request's own commits out of main, but the host still serves them by sha)."""
+    """The tree id of path at the commit rev, or None. rev must be a commit: a tree id also answers rev:path, so it is
+    peeled with ^{commit}. A commit that is not in this checkout is fetched once from origin (a squash merge leaves the
+    pull request's own commits out of main, but the host still serves them by sha)."""
     for attempt in (0, 1):
-        r = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{rev}:{path}"], capture_output=True, text=True)
+        r = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{rev}^{{commit}}:{path}"], capture_output=True, text=True)
         if r.returncode == 0:
             return r.stdout.strip()
         if attempt == 0:
-            subprocess.run(["git", "fetch", "-q", "origin", rev], capture_output=True, text=True)
+            why = fetch_commit(rev)
+            if why:
+                FETCH_ERRORS[rev] = why
+                return None
     return None
 
 
 def current(plugin, ref):
     """An own pin is current when it is the last commit that touched the package, or when the package's content at the pinned
     commit is identical to the content here: a squash merge replaces the pull request's commit with a new one, and the old pin
-    still installs exactly what main holds. A pin whose content differs, or that cannot be resolved, is stale."""
+    still installs exactly what main holds. A pin whose content differs, that is not a commit, or that cannot be resolved is
+    stale. Limit: a pinned commit that no ref keeps (the branch was rebased or amended before the merge) cannot be fetched
+    later, so run scripts/apm-pin.py again after a rebase."""
     if ref == last_touch(plugin):
         return True
     pinned = tree_at(ref, plugin)
@@ -78,6 +102,8 @@ def check(manifest, wrapper=False):
             bad.append(f"not a full 40-hex commit sha (branches, tags and short shas move): {line.strip()}")
         elif (plugin := own_plugin(m)) and not current(plugin, ref):
             bad.append(f"stale own pin (want {last_touch(plugin)}): {line.strip()}")
+            if ref in FETCH_ERRORS:
+                bad.append(f"  fetch of {ref} from origin failed: {FETCH_ERRORS[ref]}")
     for b in bad:
         print(b)
     if bad:
