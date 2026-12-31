@@ -1239,19 +1239,27 @@ if [ "${#gen_names[@]}" -gt 0 ] || [ "${#old_names[@]}" -gt 0 ] || [ -d "$codex_
     # A filesystem that ignores case (the macOS default) lists a person's Fast-Worker.toml under that name, yet looking up
     # fast-worker.toml finds it. Names only: an entry e is the same entry as the generated name f when e is not f, e in lower case
     # is f, the listing holds no exact f, and the lookup of f succeeds. Where case is kept that lookup fails and e stays.
-    listing=()
+    listing=(); skip_names=()
     if [ -d "$codex_agents" ]; then
       for e in "$codex_agents"/*.toml; do { [ -e "$e" ] || [ -L "$e" ]; } && listing+=("$(basename "$e")"); done
       for f in ${gen_names[@]+"${gen_names[@]}"}; do
         in_list "$f" ${listing[@]+"${listing[@]}"} && continue
         codex_exists "$codex_agents/$f" || continue
+        matched=0
         for real in ${listing[@]+"${listing[@]}"}; do
           [ "$(printf '%s' "$real" | tr '[:upper:]' '[:lower:]')" = "$f" ] || continue
+          matched=1
           in_list "$real" ${move_names[@]+"${move_names[@]}"} || { move_names+=("$real"); move_why+=("$([ "$(codex_state "$codex_agents/$real")" = edited ] && echo edited || echo 'not written by the toolkit')"); }
         done
+        # The lookup finds the name but no listed entry is it (a filesystem may fold names in ways not known here): fail safe.
+        if [ "$matched" = 0 ]; then
+          skip_names+=("$f")
+          echo "fleet-install: warning: Codex agent $f was not written: $codex_agents/$f exists but no listed file matches it, so it may be yours" >&2
+        fi
       done
     fi
     for f in ${gen_names[@]+"${gen_names[@]}"}; do
+      in_list "$f" ${skip_names[@]+"${skip_names[@]}"} && continue
       if in_list "$f" ${move_names[@]+"${move_names[@]}"} || { [ ! -e "$codex_agents/$f" ] && [ ! -L "$codex_agents/$f" ]; } || ! cmp -s "$work/codex-gen/$f" "$codex_agents/$f"; then write_names+=("$f"); fi
     done
     if [ "${#move_names[@]}" -gt 0 ]; then
