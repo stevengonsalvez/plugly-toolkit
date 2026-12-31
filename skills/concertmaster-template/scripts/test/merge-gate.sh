@@ -172,6 +172,15 @@ view "$GUARD" "$GATES" "src/author.ts"
 expect "evidence: src/author.ts stays railed (lower case, as before)" 1 "rail=auth-payments" "$EV" 1 "$H"
 view "$GUARD" "$GATES" "src/main/Readme.ts"
 expect "evidence: a capital letter in an unrailed path stays unrailed" 0 "MERGE_READY" "$EV" 1 "$H"
+# a glob that starts with **/ also covers a file at the top of the repo (the gate on changed files blocks more, never permits)
+view "$GUARD" "$GATES" "auth.ts"
+expect "evidence: auth.ts at the top of the repo is an auth rail" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "AuthScreen.tsx"
+expect "evidence: AuthScreen.tsx at the top of the repo is an auth rail" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "RevenueCat.ts"
+expect "evidence: RevenueCat.ts at the top of the repo is a payments rail" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "Readme.ts"
+expect "evidence: a top-level file with no rail word stays unrailed" 0 "MERGE_READY" "$EV" 1 "$H"
 view "$GUARD" "{\"authorAssociation\":\"NONE\",\"author\":{\"login\":\"someone\"},\"body\":\"Local gates @$H12: PASS\"}" ''
 expect "evidence: outsider gates comment ignored" 1 "no-local-gates" "$EV" 1 "$H"
 view "$GUARD" "{\"authorAssociation\":\"OWNER\",\"author\":{\"login\":\"acme-fleet-bot\"},\"body\":\"Local gates @$H12: PASSING except tc\"}" ''
