@@ -206,12 +206,22 @@ done
 
 # 2. digest.sh writes no state: a second run over the same inputs prints the same report ----------------------------
 find "$BASE/cm" -type f | LC_ALL=C sort > "$ROOT/files.before"
-run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/first"
-run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/second"
+# the clock is pinned: an age such as "open 1h4m" flips when the real clock crosses a minute between the two runs, so two runs only print the
+# same report at one instant (CM_NOW). The fixture's times end in a fixed second, so a gap of a few seconds crosses it on about one run in twenty.
+NOWP="$(date +%s)"
+CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/first"
+CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/second"
 find "$BASE/cm" -type f | LC_ALL=C sort > "$ROOT/files.after"
 check "no state file is written in the state dir" "$(diff "$ROOT/files.before" "$ROOT/files.after" >/dev/null && echo same)" "same"
 # the got value carries the first lines of the diff, so a run that differs (seen now and then, never reproduced in three clean runs) names the line
 check "a second run prints the same report (no seen-file hides a row)" "$(diff "$ROOT/first" "$ROOT/second" >/dev/null && echo same || { echo differs; diff "$ROOT/first" "$ROOT/second" | head -6 | cut -c1-160; })" "same"
+
+# the pin is honoured: a pin one minute later moves every age by that minute, and the same pin prints the same report whatever the real time
+CM_NOW="$((NOWP + 60))" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/later"
+check "CM_NOW is read: a pin a minute later changes an age" "$([ "$(diff "$ROOT/first" "$ROOT/later" | grep -c 'open ')" -gt 0 ] && echo yes || echo no)" "yes"
+check "...and only an age differs, no other line moves" "$(diff "$ROOT/first" "$ROOT/later" | grep '^[<>]' | grep -vc 'open \|ago\|idle\|old')" "0"
+CM_NOW="$NOWP" run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/third"
+check "the same pin gives the same report on a later run" "$(diff "$ROOT/first" "$ROOT/third" >/dev/null && echo same || echo differs)" "same"
 
 # 3. a long ask is cut before it is cleaned: a 200000 character question costs the same as a short one -------------
 # Every other character is a control character: cleaning the whole string first (one gsub over 100000 matches) takes
