@@ -548,6 +548,16 @@ class TestBoundedEventLog:
         assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 100_000}]
         assert peak < 4 * 1024 * 1024    # the 32 MiB value is never copied into an encoded string
 
+    def test_a_record_that_holds_itself_is_marked_not_crashed(self, tmp_path):
+        from utils.bounded_event_log import append_event
+
+        log = tmp_path / "e.jsonl"
+        loop = {"session_id": "s"}
+        loop["me"] = loop
+        append_event(log, loop, max_bytes=1000, max_record_bytes=1000)
+
+        assert read_jsonl(log) == [{"truncated": True, "max_record_bytes": 1000}]
+
     def test_a_huge_container_is_refused_without_walking_all_of_it(self, tmp_path):
         from utils.bounded_event_log import append_event
 
