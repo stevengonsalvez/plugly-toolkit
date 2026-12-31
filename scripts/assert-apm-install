@@ -4,7 +4,7 @@
 # Skills: every dir under skills/ with a SKILL.md. Agents: every file of the target's agent package under packages/. Hooks: the
 # godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. Codex gets skills only (interim, issue
 # #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold nothing but directories (absent is fine; a symlink there, or a scan error, fails). The resolver snippet in
-# each SKILL.md must find the shipped libs from a project directory. With an apm log, an OpenCode agent warning fails the check.
+# each SKILL.md must find the shipped libs from a project directory. With an apm log, apm's "OpenCode will reject this agent at load time" diagnostic fails the check.
 set -euo pipefail
 
 target="${1:?usage: assert-apm-install <target> <home> [apm-install.log]}"
@@ -161,7 +161,7 @@ done
 
 if [ -n "$log" ]; then
   [ -f "$log" ] || miss "apm log $log not found"
-  warn="$(grep -E 'OpenCode agent' "$log" || true)"
+  warn="$(grep -F 'OpenCode will reject this agent at load time' "$log" || true)"
   if [ -n "$agents_none" ]; then
     integrated="$(grep -E 'agents? integrated -> .*\.codex' "$log" || true)"
     [ -z "$integrated" ] || miss "apm log shows agents integrated for $target (interim, issue #330): $(head -1 <<<"$integrated" | cut -c1-120)"
