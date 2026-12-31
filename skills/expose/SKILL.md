@@ -347,7 +347,7 @@ unexpose_service() {
     fi
 
     # The root path belongs to the main application: never take it off, in any spelling ("/", "//", "/.", "/a/..").
-    if [[ "$PATH_NAME/" == */../* || -z "${PATH_NAME//[\/.]/}" ]]; then
+    if ! jq -en --arg path "$PATH_NAME" 'reduce ($path | split("/")[]) as $s ([]; if $s == "" or $s == "." then . elif $s == ".." then .[:-1] else . + [$s] end) | length > 0' >/dev/null; then
         echo "❌ The root path belongs to the main application; it is not removed here" >&2
         return 1
     fi
