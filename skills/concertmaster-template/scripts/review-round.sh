@@ -26,6 +26,9 @@
 # (the line "cap reached: rule the residual risk or stop" is printed), or the state does not support --round N; 2 usage, a bad head, a
 # cap config above 3. Config: review.max_rounds (whole number 1 to 3; default 3). Env CM_REVIEW_MAX_ROUNDS wins. Clock: CM_NOW.
 set -uo pipefail
+# every file this writes (the state, its temp file, the log, the lock and its pid) is the owner's alone, and readable by it, whatever the caller's umask:
+# under 0400 they would come out write-only and could not be read back (#350). Set before lib.sh is sourced: its credential check reads through temp files.
+umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
@@ -79,7 +82,8 @@ HAVE_MVT=0; cm_takes_T mv && HAVE_MVT=1   # GNU mv only (scripts/lib.sh)
 # one. 0 = we hold it.
 take() {
   local prep="$LOCKDIR.p$$.$RANDOM"
-  mkdir "$prep" 2>/dev/null || return 1
+  # -m 700 on top of the script-wide umask 077: a default ACL on the parent folder makes the kernel ignore the umask for a new folder
+  mkdir -m 700 "$prep" 2>/dev/null || return 1
   printf '%s\n' "$$" > "$prep/pid" || { rmdir "$prep" 2>/dev/null; return 1; }
   if [ "$HAVE_MVT" = 1 ]; then
     mv -T -- "$prep" "$LOCKDIR" 2>/dev/null && return 0

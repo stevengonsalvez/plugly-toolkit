@@ -210,7 +210,8 @@ run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/first"
 run_in "$BASE" --full > /dev/null; sed 1d "$BASE/out" > "$ROOT/second"
 find "$BASE/cm" -type f | LC_ALL=C sort > "$ROOT/files.after"
 check "no state file is written in the state dir" "$(diff "$ROOT/files.before" "$ROOT/files.after" >/dev/null && echo same)" "same"
-check "a second run prints the same report (no seen-file hides a row)" "$(diff "$ROOT/first" "$ROOT/second" >/dev/null && echo same)" "same"
+# the got value carries the first lines of the diff, so a run that differs (seen now and then, never reproduced in three clean runs) names the line
+check "a second run prints the same report (no seen-file hides a row)" "$(diff "$ROOT/first" "$ROOT/second" >/dev/null && echo same || { echo differs; diff "$ROOT/first" "$ROOT/second" | head -6 | cut -c1-160; })" "same"
 
 # 3. a long ask is cut before it is cleaned: a 200000 character question costs the same as a short one -------------
 # Every other character is a control character: cleaning the whole string first (one gsub over 100000 matches) takes
