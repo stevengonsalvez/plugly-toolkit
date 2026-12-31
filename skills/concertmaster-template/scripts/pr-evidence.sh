@@ -97,6 +97,7 @@
 # when the policy asks for it, the review gate above.
 # Exit 0 only for MERGE_READY.
 set -euo pipefail
+shopt -u nocasematch  # an exported BASHOPTS can turn it on: every match here that permits something is exact
 umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -148,7 +149,9 @@ job_json() {
   fi
   cat "$f"
 }
-# railed <path>: true when a cfg.deploy.rails glob covers the repo path (`**` matches like `*`).
+# railed <path>: true when a cfg.deploy.rails glob covers the repo path EXACTLY (`**` matches like `*`). A rail match here permits
+# something (a trusted workflow file), and a file that differs only in case is another file in git. The wide match
+# (cm_rail_match) is for what blocks, the changed-files gate below.
 railed() {
   local g
   while IFS= read -r g; do
@@ -493,13 +496,12 @@ fi
 H2="$(gh pr view "$PR" -R "$SLUG" --json headRefOid 2>/dev/null | jq -r '.headRefOid // ""' 2>/dev/null)" || H2=""
 [ "$H2" = "$HEAD" ] || not_ready "head-moved-during-check: expected $HEAD"
 
-# Rails: a changed file matching any rail glob needs the owner (`**` matches like `*`).
+# Rails: a changed file matching any rail glob needs the owner, without regard to case (`**` matches like `*`).
 RAILS=""
 while IFS=$'\t' read -r rname rglob; do
   [ -n "$rglob" ] || continue
   while IFS= read -r f; do
-    # shellcheck disable=SC2254
-    case "$f" in $rglob) RAILS="${RAILS:+$RAILS,}$rname"; break ;; esac
+    if cm_rail_match "$f" "$rglob"; then RAILS="${RAILS:+$RAILS,}$rname"; break; fi
   done <<<"$FILES"
 done < <(jq -r '.deploy.rails[]? | .name as $n | .paths[]? | [$n, .] | @tsv' <<<"$CM_CFG_JSON")
 

@@ -1350,7 +1350,9 @@ window due ─▶ delta since last tag? ─ no ─▶ skipped
    (`git log --oneline <tag>..<pinned sha>`,
    `git diff --name-only <tag>..<pinned sha>`), so the delta and the deploy
    worker's `main_sha` cannot differ. Empty: `skipped`. If `freeze.sha` is missing at the window (the freeze step was missed), pin at window start with the same fetch and `git rev-parse origin/main`, store it as `freeze.sha` and as the window row's `deployWindows[].sha` (creating the row as in step 0), and note it in the tick table; after a stop because main moved, re-pin by re-running the freeze step.
-2. Rails: every `cfg.deploy.rails` entry, by changed path and, where given,
+2. Rails: every `cfg.deploy.rails` entry, by changed path (compared without
+   regard to case, `cm_rail_match`: the wide match is for what blocks, the
+   exact one for what permits, as in a trusted workflow or a waiver) and, where given,
    by content pattern in the changed files. Any hit: ASK, window waits. The
    delta's added migrations go through
    `scripts/deploy-migration-check.sh <tag> <pinned sha> --caps-ref <pinned sha>`

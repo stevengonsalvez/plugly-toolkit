@@ -161,6 +161,17 @@ view "$GUARD" "$GATES" "src/a.ts" OPEN 126
 expect "evidence: truncated file list is not ready" 1 "files-unverified=1/126" "$EV" 1 "$H"
 view "$GUARD" "$GATES" "mobile/ios/Podfile"
 expect "evidence: top-level mobile/ios is a rail" 1 "rail=native-mobile" "$EV" 1 "$H"
+# rails compare paths without regard to case (a capital letter in the word must not leave a file unrailed); nothing railed before stops being railed
+view "$GUARD" "$GATES" "functions/src/wearableOAuth.ts"
+expect "evidence: wearableOAuth.ts is an auth rail" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "app/RevenueCat.ts"
+expect "evidence: RevenueCat.ts is a payments rail" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "app/AuthScreen.tsx"
+expect "evidence: AuthScreen.tsx is an auth rail" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "src/author.ts"
+expect "evidence: src/author.ts stays railed (lower case, as before)" 1 "rail=auth-payments" "$EV" 1 "$H"
+view "$GUARD" "$GATES" "src/main/Readme.ts"
+expect "evidence: a capital letter in an unrailed path stays unrailed" 0 "MERGE_READY" "$EV" 1 "$H"
 view "$GUARD" "{\"authorAssociation\":\"NONE\",\"author\":{\"login\":\"someone\"},\"body\":\"Local gates @$H12: PASS\"}" ''
 expect "evidence: outsider gates comment ignored" 1 "no-local-gates" "$EV" 1 "$H"
 view "$GUARD" "{\"authorAssociation\":\"OWNER\",\"author\":{\"login\":\"acme-fleet-bot\"},\"body\":\"Local gates @$H12: PASSING except tc\"}" ''
@@ -481,6 +492,13 @@ reuse() { # reuse <path after the repo> <@part> <sha> <ref>: run 96 references o
 }
 reuse .github/workflows/railed-reuse.yml "$MERGE" "$MERGE" refs/pull/1/merge
 expect "reusable: a never-start job from a railed reusable workflow is waived" 0 "never-start 1" PL
+reuse .github/workflows/Railed-Reuse.yml "$MERGE" "$MERGE" refs/pull/1/merge
+expect "reusable: a workflow path that differs from the railed one only in case is another file, not waived (railed() is exact)" 1 "checks-not-finished=shard 1/2" PL
+export BASHOPTS
+shopt -s nocasematch
+expect "reusable: the same with nocasematch inherited through an exported BASHOPTS" 1 "checks-not-finished=shard 1/2" PL
+shopt -u nocasematch
+export -n BASHOPTS
 reuse .github/workflows/railed-reuse.yml "$H" "$H" refs/heads/feature
 expect "reusable: a reference pinned to the run head_sha is waived" 0 "never-start 1" PL
 { echo '"junk"'; cat "$GH_DIR/run-96.json"; echo; } > "$GH_DIR/run-96.json.new"; mv -f "$GH_DIR/run-96.json.new" "$GH_DIR/run-96.json"

@@ -19,6 +19,7 @@
 # telemetry, ci, unlinked_prs, tick and health blocks. Run it after every config edit.
 # shellcheck disable=SC2016  # the single-quoted filters are jq programs, not shell
 set -uo pipefail
+shopt -u nocasematch  # an exported BASHOPTS can turn it on: every match here that permits something is exact
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -97,7 +98,7 @@ if [ -z "$EXP_BAD" ]; then ok "merge.per_repo billing_fallback.expires_at is a Y
 else bad "merge.per_repo billing_fallback.expires_at is a YYYY-MM-DD date, not past (got:$EXP_BAD)"; fi
 opt "merge.per_repo test_paths are maps with a compiling docs_only_regex" '.merge.per_repo' \
   '[.[] | objects | select(has("test_paths")) | .test_paths] | all(.[]; type == "object" and ((.docs_only_regex // "") as $re | ($re | type) == "string" and (try ("" | test($re) | true) catch false)))'
-# never_start workflows must each be covered by a rail glob (pr-evidence.sh matches the same way)
+# never_start workflows must each be covered by a rail glob, matched exactly like railed() in pr-evidence.sh (a waiver is a permission)
 NSW_BAD=""
 while IFS= read -r w; do
   [ -n "$w" ] || continue

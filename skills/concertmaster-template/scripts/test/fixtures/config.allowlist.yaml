@@ -13,6 +13,8 @@ deploy:
       paths: ["config/electron-builder*", "mobile/**/ios/**"]
     - name: native-mobile
       paths: ["mobile/ios/**"]
+    - name: auth-payments
+      paths: ["**/*auth*", "**/*revenuecat*"]
     - name: fleet-gate
       paths: [".github/workflows/pr.yml", ".github/workflows/railed-reuse.yml"]
 merge:
