@@ -1,6 +1,8 @@
 # Root manifest: `apm install -g stevengonsalvez/plugly-toolkit` installs the whole toolkit.
 #   skills  : skills/ (root bundle, read natively by apm)
-#   agents  : packages/toolkit-agents (Claude format, for claude/copilot; not codex, issue #330) and packages/toolkit-agents-opencode (generated)
+#   agents  : packages/toolkit-agents (Claude format, for claude/copilot; not codex, issue #330) and packages/toolkit-agents-opencode (generated).
+#             Codex agents are not installed by apm (it cannot write sandbox_mode): packages/toolkit-agents-codex/agents holds the generated
+#             TOMLs (scripts/generate-codex-agents) and scripts/fleet-install.sh copies them to ~/.codex/agents.
 #   hooks   : godmode, through the plugins/godmode dependency below
 #   MCP     : context7 lives in apm/apm.yml, not here: a package that declares MCP makes apm exit 1 for
 #             targets with no MCP client (opencode, agent-skills) when they are the only target
