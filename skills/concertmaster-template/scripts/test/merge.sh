@@ -234,7 +234,7 @@ done
 # 4: a query that exits 0 with an answer that is refused (two JSON documents) prints a fixed message and the length, never the answer: a
 # credential-shaped string no mask pattern knows must not come out
 UNK='Zq9Xk2LmPw8RtYv4NcBd7HsGf3JaUe6o'
-cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 '{"enabledAt":"2026-12-12T00:00:00Z"}' null; sed -i "s/PR_n1/$UNK/" "$ROOT/q.json"; cat "$ROOT/q.json" "$ROOT/q.json" > "$ROOT/q2.json"; mv -- "$ROOT/q2.json" "$ROOT/q.json"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj "$UNK" '{"enabledAt":"2026-12-12T00:00:00Z"}' null; cat "$ROOT/q.json" "$ROOT/q.json" > "$ROOT/q2.json"; mv -- "$ROOT/q2.json" "$ROOT/q.json"
 N="$(printf '%s' "$(cat "$ROOT/q.json")" | wc -c | tr -d ' ')"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -qx "disarm: FAIL auto-merge and the merge queue could not be read: the answer was refused ($N characters, not shown): look now" <<<"$OUT" && ! grep -q "$UNK" <<<"$OUT" && ! grep -q -- '--disable-auto' "$L" \
@@ -250,6 +250,25 @@ OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qj PR_n1 null null
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 3 ] && grep -qx "disarm: nothing armed or queued (PR head ${H:0:12})" <<<"$OUT" && pass "explicit nulls still say nothing armed or queued" || fail "nulls" "rc=$RC $OUT"
+# 5b: ONE arm field missing names that field, still undoes what is known to be armed, and never says "nothing armed"
+qone() { printf '{"data":{"repository":{"pullRequest":{"id":"PR_n1","state":"OPEN","headRefOid":"%s",%s}}}}\n' "$H" "$1" > "$ROOT/q.json"; }
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qone '"autoMergeRequest":null'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: the merge queue field was not read (PR head ${H:0:12}): look now" <<<"$OUT" && ! grep -q 'nothing armed' <<<"$OUT" \
+  && pass "only mergeQueueEntry missing: the merge queue field is named as not read" || fail "queue missing" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qone '"mergeQueueEntry":null'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: the auto-merge field was not read (PR head ${H:0:12}): look now" <<<"$OUT" && ! grep -q 'nothing armed' <<<"$OUT" \
+  && pass "only autoMergeRequest missing: the auto-merge field is named as not read" || fail "auto missing" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qone '"autoMergeRequest":{"enabledAt":"2026-12-12T00:00:00Z"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: auto-merge turned off (PR head ${H:0:12})" <<<"$OUT" && grep -qx 'pr merge 12 -R Acme/app --disable-auto' "$L" \
+  && [ "$(tail -n 1 <<<"$(grep '^disarm' <<<"$OUT")")" = "disarm: the merge queue field was not read (PR head ${H:0:12}): look now" ] \
+  && pass "an armed auto-merge is still turned off when the queue field is missing, and the missing field is said last" || fail "armed, queue missing" "rc=$RC $OUT"
+cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; view OPEN "$H"; qone '"mergeQueueEntry":{"id":"MQE_1"}'
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 3 ] && grep -qx "disarm: removed from the merge queue (PR head ${H:0:12})" <<<"$OUT" && grep -qx "disarm: the auto-merge field was not read (PR head ${H:0:12}): look now" <<<"$OUT" \
+  && pass "a queued PR is still dequeued when the auto-merge field is missing, and the missing field is said" || fail "queued, auto missing" "rc=$RC $OUT"
 cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(GH_NOTICE=1 "$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && grep -qx "merged #12 at ${H:0:12}" <<<"$OUT" && pass "a notice gh prints on stderr does not break the PR read" || fail "gh notice" "rc=$RC $OUT"
