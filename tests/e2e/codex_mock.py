@@ -59,9 +59,11 @@ def _agent_id(req: dict) -> str | None:
     return found
 
 
-def try_to_write(codex: str, role_toml: str, attempts: tuple[str, ...] = ("shell",), model: str = "mock-model") -> dict:
-    """Start the role `probe-role` from a parent that may write; return {"written": sorted names, "offered": the child's tools}."""
-    base = Path(tempfile.mkdtemp(prefix="codex-mock."))
+def try_to_write(codex: str, role_toml: str, base: Path, attempts: tuple[str, ...] = ("shell",), model: str = "mock-model") -> dict:
+    """Start the role `probe-role` from a parent that may write; return {"written": sorted names, "offered": the child's tools}.
+
+    `base` is a fresh directory the caller owns (pytest's tmp_path), so no run leaves a home behind."""
+    base.mkdir(parents=True, exist_ok=True)
     home, work = base / "home", base / "work"
     (home / ".codex" / "agents").mkdir(parents=True)
     work.mkdir()
@@ -124,4 +126,5 @@ def try_to_write(codex: str, role_toml: str, attempts: tuple[str, ...] = ("shell
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     finally:
         srv.shutdown()
+        srv.server_close()
     return {"written": sorted(p.name for p in work.iterdir()), "offered": seen["child"]}
