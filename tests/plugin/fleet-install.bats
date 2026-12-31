@@ -1269,7 +1269,7 @@ case_setup() {
   [[ "$output" == *"Fast-Worker.toml"*"not written by the toolkit"* ]]
   bk=("$HOME"/.codex/agents.toolkit-removed-*)
   [ "${#bk[@]}" -eq 1 ] && [ "$(cat "${bk[0]}/Fast-Worker.toml")" = "my own fast worker" ]
-  [ ! -e "$d/Fast-Worker.toml" ] && [ ! -L "$d/Fast-Worker.toml" ]
+  [ -z "$(ls "$d" | grep -x Fast-Worker.toml)" ]   # the listed name: a lookup finds fast-worker.toml where case is ignored
   cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
 }
 
@@ -1280,7 +1280,7 @@ case_setup() {
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   bk=("$HOME"/.codex/agents.toolkit-removed-*)
   [ "${#bk[@]}" -eq 1 ] && [ "$(readlink "${bk[0]}/Fast-Worker.toml")" = /nonexistent/target ]
-  [ ! -L "$d/Fast-Worker.toml" ]
+  [ -z "$(ls "$d" | grep -x Fast-Worker.toml)" ]   # the listed name: a lookup finds fast-worker.toml where case is ignored
   cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
 }
 
@@ -1292,7 +1292,7 @@ case_setup() {
   chmod +x "$BATS_TEST_TMPDIR/cmp"
   PATH="$BATS_TEST_TMPDIR:$PATH" run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
-  [ ! -e "$d/Fast-Worker.toml" ]
+  [ -z "$(ls "$d" | grep -x Fast-Worker.toml)" ]   # the listed name: a lookup finds fast-worker.toml where case is ignored
   cmp -s "$ROOT/packages/toolkit-agents-codex/agents/fast-worker.toml" "$d/fast-worker.toml"
 }
 
@@ -1313,7 +1313,8 @@ case_setup() {
   printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *ls-tree*toolkit-agents-codex*) exit 128 ;; esac' "exec $(command -v git) \"\$@\"" >"$BATS_TEST_TMPDIR/g/git"
   chmod +x "$BATS_TEST_TMPDIR/g/git"
   PATH="$BATS_TEST_TMPDIR/g:$PATH" run "$FI" --ref $SHA --plugins none
-  [ "$status" -ne 0 ] && [[ "$output" == *"cannot list the generated Codex agents"* ]]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot list the generated Codex agents"* ]]
   [ "$(ls "$d")" = "$before" ]
 }
 
