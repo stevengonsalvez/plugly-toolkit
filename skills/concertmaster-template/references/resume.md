@@ -106,7 +106,15 @@ or briefs.
    host the process check below decides (no claude process in the worktree: dead,
    resumed). On a remote host, with no process check, the row is **unknown**,
    `terminal count N but no listed row (stale count?)`, with an ask line, and is
-   never resumed on it. A host whose selector is refused is **unknown** too. A row with no `liveTerminalCount` at all is
+   never resumed on it. The same holds when `liveTerminalCount` is higher than the
+   number of distinct terminals (handles) the list names for the worktree and no
+   listed one is an agent: one open terminal that no row names here may be the
+   lane's agent. Rows matched only by path that carry another worktree's id do not
+   count as this worktree's. Local: the process check decides; remote: **unknown**,
+   `terminal count N but only M listed row names this worktree and it is no agent
+   (stale count?)`, with an ask line, never resumed. The ask is written whether the
+   gap shows at the census or at the check right before the resume. A count equal
+   to the distinct terminals (one open bare shell) is still dead. A host whose selector is refused is **unknown** too. A row with no `liveTerminalCount` at all is
    not read as zero: a live-state agent counts as live, an agent entry in any other
    state is **unknown**. On the local host also count `claude` processes of this
    user whose cwd is the worktree or inside it (canonical paths; `cm_claude_pids`

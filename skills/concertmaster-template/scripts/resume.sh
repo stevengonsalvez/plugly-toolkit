@@ -366,8 +366,10 @@ live_count() {
          elif $have != 1 then "noterms"
          else [ ($tl[0].result.terminals // [])[] | select(mine($wid; $wp)) ] as $mt
               | ([ $mt[] | select(agent_term) | (.handle // "\(.tabId // ""):\(.leafId // "")") | tostring ] | unique | length) as $idt
+              | ([ $mt[] | select(((.worktreeId // "") | tostring) as $tid | ($tid == "" or $wid == "" or $tid == $wid))
+                          | (.handle // "\(.tabId // ""):\(.leafId // "")") | tostring ] | unique | length) as $nt
               | if ($mt | length) == 0 and $liveSt == 0 then "nomatch"
-                elif ([$idt, $liveSt] | max) == 0 and $ltc > ($mt | length) then "short:\($mt | length)"   # more terminals open than rows named here: the rest may be this lane'"'"'s agent
+                elif ([$idt, $liveSt] | max) == 0 and $ltc > $nt then "short:\($nt)"   # more terminals open than distinct terminals named here (a row matched by path with another worktree id is not ours): the rest may be this lane'"'"'s agent
                 else "n=\([$idt, $liveSt] | max)" end end)
       elif $liveSt > 0 then "n=\($liveSt)"
       elif ($a | length) > 0 then "unknown"
@@ -398,6 +400,14 @@ live_count() {
     n_pid="$(printf '%s\n' "$CWDS" | cwd_matches "$(canon "$path")")"
   fi
   LC_N=$n_agents; [ "$n_pid" -gt "$LC_N" ] && LC_N=$n_pid
+}
+# stale_ask <label> <host>: the ask line for a lane live_count left unknown because the terminal count is not accounted for by the listed
+# rows (LC_STALE 1: no row at all; 2: only bare shells, fewer distinct terminals than the count). One writer for the census and the re-check.
+stale_ask() {
+  case "$LC_STALE" in
+    1) printf '%s\n' "$1: unknown: terminal count $LC_TERMS but no listed row (stale count?) on $2; check the lane by hand" >> "$ASKS" ;;
+    2) printf '%s\n' "$1: unknown: terminal count $LC_TERMS but only $LC_MATCHED listed row names this worktree and it is no agent (stale count?) on $2; check the lane by hand" >> "$ASKS" ;;
+  esac
 }
 # zero_unsafe <host>: after live_count found no live agent, says why "dead" cannot be trusted
 zero_unsafe() {
@@ -461,7 +471,7 @@ resume_dead() {
   opath="$(printf '%s' "$wt2" | jq -r '.path // empty')"; [ -z "$opath" ] || path="$(normp "$opath")"
   rtf="$TMP/recheck-terms.json"; fetch_terms "$host" "$rtf" || rtf=""   # fresh list too: a terminal may have appeared since the census
   live_count "$wt2" "$host" "$path" 1 "$rtf"
-  if [ -z "$LC_N" ]; then RES_STATUS=unknown; RES_ACTION="$LC_ERR"; return; fi
+  if [ -z "$LC_N" ]; then RES_STATUS=unknown; RES_ACTION="$LC_ERR"; stale_ask "$(rf "$row" label)" "$host"; return; fi
   if [ "$LC_N" -ge 1 ]; then RES_STATUS=live; RES_ACTION="live agent appeared since the census, left alone"; return; fi
   why="$(zero_unsafe "$host")"
   if [ -n "$why" ]; then RES_STATUS=unknown; RES_ACTION="$why"; return; fi
@@ -606,8 +616,7 @@ while IFS= read -r row <&3; do
   live_count "$wt" "$host" "$path" 0 "$(printf '%s' "$line" | cut -f5)"
   if [ -z "$LC_N" ]; then
     emit "$label" unknown "$LC_ERR"
-    [ "$LC_STALE" != 1 ] || printf '%s\n' "$label: unknown: terminal count $LC_TERMS but no listed row (stale count?) on $host; check the lane by hand" >> "$ASKS"
-    [ "$LC_STALE" != 2 ] || printf '%s\n' "$label: unknown: terminal count $LC_TERMS but only $LC_MATCHED listed row names this worktree and it is no agent (stale count?) on $host; check the lane by hand" >> "$ASKS"
+    stale_ask "$label" "$host"
     continue
   fi
 
