@@ -56,3 +56,45 @@ manifest() { printf 'dependencies:\n  apm:\n    - %s\n' "$1" >"$BATS_TEST_TMPDIR
   run python3 scripts/apm-pin.py --check --wrapper apm/apm.yml
   [ "$status" -eq 0 ]
 }
+
+# Own pins after a squash merge (issue 333). A throwaway repo: commit A, a side branch with commit B that changes the package,
+# and a main branch where one squash commit C has the same package content as B but is a different commit.
+squash_repo() {
+  R="$BATS_TEST_TMPDIR/repo"; mkdir -p "$R/packages/foo"; cd "$R"
+  git init -q -b main; git config user.email t@t; git config user.name t; git config commit.gpgsign false
+  echo one >packages/foo/f.txt; git add .; git commit -qm A; A=$(git rev-parse HEAD)
+  git checkout -q -b side; echo two >packages/foo/f.txt; git commit -qam B; B=$(git rev-parse HEAD)
+  git checkout -q main; echo two >packages/foo/f.txt; git commit -qam "squash of B"; C=$(git rev-parse HEAD)
+  echo other >other.txt; git add .; git commit -qm "later change elsewhere"
+  PIN() { printf 'dependencies:\n  apm:\n    - stevengonsalvez/plugly-toolkit/packages/foo#%s\n' "$1" >"$BATS_TEST_TMPDIR/m.yml"; }
+}
+
+@test "an own pin to a commit whose package content equals main passes (a squash merge replaced that commit)" {
+  squash_repo
+  PIN "$B"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -eq 0 ]
+}
+
+@test "an own pin to the last-touch commit still passes" {
+  squash_repo
+  PIN "$C"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -eq 0 ]
+}
+
+@test "an own pin to a commit whose package content differs from main fails as stale" {
+  squash_repo
+  PIN "$A"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale own pin (want $C)"* ]]
+}
+
+@test "an own pin to a commit that is not in the checkout fails, not passes" {
+  squash_repo
+  PIN "$SHA"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale own pin"* ]]
+}
