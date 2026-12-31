@@ -22,6 +22,12 @@ t src/main/Readme.ts "$G" none "a capital letter without a rail word stays unrai
 t src/Auth.ts 'src/[[:upper:]]*' match "a bracket class that matched exactly still matches"
 t src/ax 'src/[!A-Z]x' match "a negated bracket range that matched exactly still matches"
 t src/ab 'src/[!A-Z]x' none "a bracket glob that did not match stays a miss"
+t auth.ts "$G" match "a **/ glob also matches a file at the top of the repo"
+t AuthScreen.tsx "$G" match "a top-level file, a capital letter in the word"
+t Readme.ts "$G" none "a top-level file with no rail word stays unrailed"
+t src/author.ts '**/*auth*' match "a path under a folder is still railed"
+t ios/App.swift 'ios/**' match "a glob that does not start with **/ is unchanged"
+t App.swift 'ios/**' none "a glob with a folder part does not match a top-level file"
 shopt -s nocasematch
 t src/ax 'src/[!A-Z]x' match "with nocasematch already on, the first comparison is still exact"
 shopt -q nocasematch && { PASS=$((PASS + 1)); echo "PASS nocasematch is still on after the call"; } || { FAIL=$((FAIL + 1)); echo "FAIL nocasematch was on before the call and is off after it"; }

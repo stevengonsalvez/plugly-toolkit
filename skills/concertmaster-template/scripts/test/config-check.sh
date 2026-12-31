@@ -48,6 +48,8 @@ shopt -u nocasematch
 export -n BASHOPTS
 yq '.merge.per_repo.acme.billing_fallback.never_start_workflows = [".github/workflows/prod-deploy.yml"]' "$ROOT/nsw-case.yaml" > "$ROOT/nsw-ok.yaml"
 doctor "a never_start workflow written in the case of its rail glob is railed" "$ROOT/nsw-ok.yaml" 0 'never_start_workflows are each a rail path'
+yq '.deploy.rails += [{"name": "wf2", "paths": ["**/*nightly*"]}] | .merge.per_repo.acme.billing_fallback.never_start_workflows = ["nightly.yml"]' "$ROOT/nsw-ok.yaml" > "$ROOT/nsw-top.yaml"
+doctor "a never_start workflow at the top of the repo is not railed by a **/ glob (a waiver stays exact)" "$ROOT/nsw-top.yaml" 1 'not railed: nightly.yml'
 yq '.merge.per_repo.acme.billing_fallback.never_start_workflows = [".github/workflows/Other.yml"]' "$ROOT/nsw-case.yaml" > "$ROOT/nsw-bad.yaml"
 doctor "a never_start workflow no rail glob covers still fails" "$ROOT/nsw-bad.yaml" 1 'not railed'
 variant stale-cap 's/^  approved_only_classes: \[auth, payments\]/  review_round_cap: 3\n  approved_only_classes: [auth, payments]/'
