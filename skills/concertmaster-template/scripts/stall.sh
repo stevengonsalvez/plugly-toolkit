@@ -175,7 +175,7 @@ act_append() { # <json line>: append under a lock
   # pattern: a lock over a minute old whose owner is gone was left by a killed run and is reclaimed under a reclaim lock
   # (one reclaimer at a time), judged twice, retired by rename and judged again on the tombstone; a live lock moved by
   # mistake is never deleted. The holder re-reads its pid right before the append: a lock taken away records nothing.
-  local d="$lock.d" own=0 rcl p id rc
+  local d="$lock.d" own=0 rcl p id rc hp
   while :; do
     if mkdir "$d" 2>/dev/null; then own=1; break; fi
     rcl=0
@@ -191,7 +191,7 @@ act_append() { # <json line>: append under a lock
       rm -f -- "$d.reclaim/pid"; rmdir "$d.reclaim" 2>/dev/null
     fi
     [ "$rcl" = 1 ] && continue
-    i=$((i + 1)); [ "$i" -gt 50 ] && { cm_warn "stall.sh: $d busy: nothing recorded"; return 1; }
+    i=$((i + 1)); [ "$i" -gt 50 ] && { hp="$(act_pid "$d")"; cm_warn "stall.sh: $d busy: nothing recorded (held by pid ${hp:-unknown}; if this is not a stall run, remove $d)"; return 1; }
     sleep 0.1
   done
   act_test_hook made "$d"

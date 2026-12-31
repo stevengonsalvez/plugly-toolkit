@@ -273,7 +273,7 @@ take_lock() {
   done
 }
 TERM_LOCK="$CM_HOME/cache/codemode-term.$(printf '%s' "$KEY" | tr -c 'A-Za-z0-9._-' '_').lock"
-take_lock "$TERM_LOCK" 1 || out held "another recovery of this terminal is running (or a killed one left $TERM_LOCK): nothing sent"
+take_lock "$TERM_LOCK" 1 || out held "another recovery of this terminal is running (or a killed one left $TERM_LOCK; held by pid $(cat -- "$TERM_LOCK/pid" 2>/dev/null || echo unknown); if this is not a codemode run, remove $TERM_LOCK): nothing sent"
 
 # 4. the Esc is RESERVED against the cap (at most MAXESC per terminal in 6 hours counted from the last one, kept through a recovery) under the
 # cap lock, with a unique temp file, and read back; an Esc that cannot be recorded is never sent (the cap must hold). Only AFTER the reservation

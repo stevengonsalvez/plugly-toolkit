@@ -33,6 +33,14 @@
 # Env: CM_HOME (default ~/.concertmaster), CM_RESEARCH_REPO (default the https URL of stevengonsalvez/plugly-research),
 #      CM_RESEARCH_CLONE.
 
+# _rs_pid_alive <pid>: the whole of cm_pid_alive in lib.sh (kill -0, else ps -p, else the C-locale EPERM message), copied because this file runs
+# without lib.sh (sourced by teardown.sh and salv3.sh, streamed over ssh). Keep the two in step.
+_rs_pid_alive() {
+  local p e
+  [[ "${1:-}" =~ ^0*([1-9][0-9]*)$ ]] || return 1
+  p="${BASH_REMATCH[1]}"
+  kill -0 "$p" 2>/dev/null || ps -p "$p" >/dev/null 2>&1 || e="$(LC_ALL=C kill -0 "$p" 2>&1)" || [[ $e == *'not permitted'* ]]
+}
 _rs_front() { # <file> <key>: a front matter value (first --- block), quotes stripped
   awk -v k="$2" 'NR==1 { if ($0 != "---") exit; next } /^---[[:space:]]*$/ { exit }
     index($0, k ":") == 1 { v = substr($0, length(k) + 2); sub(/^[[:space:]]+/, "", v); sub(/[[:space:]]+$/, "", v);
@@ -309,7 +317,7 @@ _rs_main() {
     # a lock whose owner (pid and host written below) is a dead process on this host is stale: take it over
     own="$(cat -- "$lock/owner" 2>/dev/null || true)"
     # only an owner marked "exact" can be judged dead: the bash 3.2 owner is the outer shell, which can die while its worker lives
-    if [ -n "$own" ] && [ "${own##* }" = exact ] && [ "$(printf '%s' "$own" | awk '{ print $2 }')" = "$host" ] && ! { kill -0 "${own%% *}" 2>/dev/null || ps -p "${own%% *}" >/dev/null 2>&1; }; then
+    if [ -n "$own" ] && [ "${own##* }" = exact ] && [ "$(printf '%s' "$own" | awk '{ print $2 }')" = "$host" ] && ! _rs_pid_alive "${own%% *}"; then
       # one taker at a time, and the owner is read AGAIN under the taker lock: a lock another run made fresh meanwhile is left alone
       if mkdir -- "$lock.takeover" 2>/dev/null; then
         [ "$(cat -- "$lock/owner" 2>/dev/null)" != "$own" ] || rm -rf -- "${lock:?}"
