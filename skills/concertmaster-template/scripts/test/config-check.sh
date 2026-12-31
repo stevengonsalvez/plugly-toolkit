@@ -48,6 +48,8 @@ shopt -u nocasematch
 export -n BASHOPTS
 yq '.merge.per_repo.acme.billing_fallback.never_start_workflows = [".github/workflows/prod-deploy.yml"]' "$ROOT/nsw-case.yaml" > "$ROOT/nsw-ok.yaml"
 doctor "a never_start workflow written in the case of its rail glob is railed" "$ROOT/nsw-ok.yaml" 0 'never_start_workflows are each a rail path'
+yq '.deploy.rails += [{"name": "wf2", "paths": ["**/*nightly*"]}] | .merge.per_repo.acme.billing_fallback.never_start_workflows = ["nightly.yml"]' "$ROOT/nsw-ok.yaml" > "$ROOT/nsw-top.yaml"
+doctor "a never_start workflow at the top of the repo is not railed by a **/ glob (a waiver stays exact)" "$ROOT/nsw-top.yaml" 1 'not railed: nightly.yml'
 yq '.merge.per_repo.acme.billing_fallback.never_start_workflows = [".github/workflows/Other.yml"]' "$ROOT/nsw-case.yaml" > "$ROOT/nsw-bad.yaml"
 doctor "a never_start workflow no rail glob covers still fails" "$ROOT/nsw-bad.yaml" 1 'not railed'
 variant stale-cap 's/^  approved_only_classes: \[auth, payments\]/  review_round_cap: 3\n  approved_only_classes: [auth, payments]/'
@@ -284,12 +286,36 @@ if env -u CM_CONFIG CM_HOME="$ROOT/home" bash "$ROOT/skill/scripts/config-check.
 # owner asks: the example ships menu; page is valid only with a pager command of the accepted shape
 yq '.owner.asks = "page"' "$ROOT/example.yaml" > "$ROOT/page-nocmd.yaml"
 doctor "owner.asks page with no page_command fails"             "$ROOT/page-nocmd.yaml" 1 'owner.asks is page but owner.page_command is empty'
-yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}"' "$ROOT/example.yaml" > "$ROOT/page-ok.yaml"
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner"]' "$ROOT/example.yaml" > "$ROOT/page-ok.yaml"
 doctor "owner.asks page with a plain pager command passes"      "$ROOT/page-ok.yaml" 0 'config-check: 0 failed'
-yq '.owner.asks = "page" | .owner.page_command = "notify {text} || true"' "$ROOT/example.yaml" > "$ROOT/page-compound.yaml"
+yq '.owner.asks = "page" | .owner.page_command = "notify {text} || true" | .owner.page_allow = ["notify"]' "$ROOT/example.yaml" > "$ROOT/page-compound.yaml"
 doctor "a compound pager command (|| true) fails"               "$ROOT/page-compound.yaml" 1 'ONE executable plus plain arguments'
-yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true"' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
+yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true" | .owner.page_allow = ["notify"]' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
 doctor "a compound pager command fails even with asks menu"     "$ROOT/menu-compound.yaml" 1 'ONE executable plus plain arguments'
+# the pager allow-list (#249): the program of the command must be on owner.page_allow, whatever owner.asks is
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}"' "$ROOT/example.yaml" > "$ROOT/page-noallow.yaml"
+doctor "owner.asks page with a pager and no page_allow fails"    "$ROOT/page-noallow.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = []' "$ROOT/example.yaml" > "$ROOT/page-emptyallow.yaml"
+doctor "an empty owner.page_allow fails"                        "$ROOT/page-emptyallow.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/other"]' "$ROOT/example.yaml" > "$ROOT/page-offlist.yaml"
+doctor "a pager program that is not on owner.page_allow fails"  "$ROOT/page-offlist.yaml" 1 'not on owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", "./relative", "a b"]' "$ROOT/example.yaml" > "$ROOT/page-badentry.yaml"
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", "a b"]' "$ROOT/example.yaml" > "$ROOT/page-onlyspace.yaml"
+doctor "a list whose only bad entry is 'a b' fails"             "$ROOT/page-onlyspace.yaml" 1 'owner.page_allow entries'
+yq '.owner.asks = "page" | .owner.page_command = "/bin/sh -c {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner /bin/sh"]' "$ROOT/example.yaml" > "$ROOT/page-onespace.yaml"
+doctor "one entry that holds a program and a space does not put the second program on the list" "$ROOT/page-onespace.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "notify {text}" | .owner.page_allow = ["*"]' "$ROOT/example.yaml" > "$ROOT/page-glob.yaml"
+mkdir -p "$ROOT/globdir"; : > "$ROOT/globdir/notify"
+if out="$(cd "$ROOT/globdir" && "$DOCTOR" --config "$ROOT/page-glob.yaml" 2>&1)"; then fail "a * entry is no entry, whatever files the folder holds" "rc 0"; elif grep -q 'owner.page_allow entries' <<<"$out"; then pass "a * entry is no entry, whatever files the folder holds"; else fail "a * entry is no entry, whatever files the folder holds" "no entries message"; fi
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", 7]' "$ROOT/example.yaml" > "$ROOT/page-num.yaml"
+doctor "an entry that is not a string fails"                    "$ROOT/page-num.yaml" 1 'owner.page_allow entries'
+doctor "an entry that is not a program name or an absolute path fails" "$ROOT/page-badentry.yaml" 1 'owner.page_allow entries'
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = "/usr/local/bin/notify-owner"' "$ROOT/example.yaml" > "$ROOT/page-notlist.yaml"
+doctor "owner.page_allow must be a list"                        "$ROOT/page-notlist.yaml" 1 'owner.page_allow must be a list'
+yq '.owner.asks = "menu" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}"' "$ROOT/example.yaml" > "$ROOT/menu-noallow.yaml"
+doctor "a pager command with no page_allow fails even with asks menu" "$ROOT/menu-noallow.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "menu" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["notify-owner"]' "$ROOT/example.yaml" > "$ROOT/menu-barename.yaml"
+doctor "a bare name on the list does not cover an absolute path command" "$ROOT/menu-barename.yaml" 1 'not on owner.page_allow'
 yq '.owner.asks = "pgae"' "$ROOT/example.yaml" > "$ROOT/asks-typo.yaml"
 doctor "owner.asks must be menu or page"                        "$ROOT/asks-typo.yaml" 1 'owner.asks must be menu or page'
 if grep -q '^  asks: menu' "$EXAMPLE"; then pass "the example ships owner.asks: menu"; else fail "the example ships owner.asks: menu" "not menu"; fi
