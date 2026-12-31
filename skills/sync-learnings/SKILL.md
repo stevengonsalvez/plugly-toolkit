@@ -143,17 +143,37 @@ Use `--out`, never `> baselines/codex/config.toml`: the shell truncates a redire
 runs, so a fail-closed refusal would leave the baseline empty and look like a clean sync. `--out`
 writes a temp file and moves it into place only on success.
 
-The filter is an **allow-list**: only `[tui]`, `[notice]`, `[features]`, `[desktop]` and a fixed set of
-top-level preference keys survive, including compact-TUI preferences (`model_verbosity`,
-`model_reasoning_summary`, `hide_agent_reasoning`). Anything else — including a
-section that postdates this script, such as `[model_providers]` with an internal `base_url`/`env_key` —
-is dropped and NAMED on stderr, so a genuinely shareable new preference gets noticed and added
-deliberately rather than published by default. Comments are emitted only when what FOLLOWS them is
-kept, so a note above `[projects."/work/acme"]` dies with its section.
+The filter reads the file with a real TOML parser (`python3` with `tomllib`, Python 3.11 or newer) and
+never slices it as text, so a trailing comment, a double key, a multiline string or a quoted or escaped
+key cannot step around it. It is an **allow-list** at every level, and the result is written fresh, with
+**no comment from the source**:
 
-`$HOME` is reverse-interpolated, and a credential-shaped value that somehow survives makes the script
-exit non-zero reporting **line numbers only** — printing the matched line would move the secret from
-the repo into the session transcript and CI logs.
+- **Keys.** Only `[tui]`, `[notice]`, `[features]`, `[desktop]` and a fixed set of top-level preference keys
+  survive. Inside a section a key passes only when its name is on the list for that section (a key name can
+  itself hold a path, a host or an address). The one exception is `[features]`, where a name matching
+  `^[a-z][a-z0-9_]*$` passes when its value is a boolean and the name is not a credential word or a token
+  shape.
+- **Values.** A value is a boolean, a whole number up to 2^31, or a text from a **fixed set of exact values for
+  its key** (models, effort, verbosity, personality, the desktop settings, and the items of `status_line`,
+  `terminal_title`, `notifications` and `project_doc_fallback_filenames`, a list of at most 32 items). No
+  pattern takes a value: free text can carry a host, an account name or a secret, so a text that is not in its
+  set is dropped. To export a new value, add its exact text to the set of its key in the script (the comment
+  above the sets says how) and add a case for it in `tests/e2e/test_codex_config_shareable.py`.
+- **What stderr says.** A known key whose value is not allowed is named, never the value
+  (`dropped values: model`, `dropped values: tui.status_line`). A key that is not on its section's list is only
+  counted, one line per section (`dropped keys in [tui]: 2`), as are the other top-level keys
+  (`dropped top-level keys: 3`). A dropped table is named only when it is a known Codex section
+  (`dropped sections: mcp_servers, projects`); any other table is counted
+  (`dropped sections not named: 2`). A line is not printed for a count of zero.
+
+A host with no `python3` that has `tomllib`, a file that does not parse, and a double key are all a
+refusal: exit code 2, the reason on stderr with a line number only, and the `--out` file left as it was.
+No allowed key holds a path, so `$HOME` is no longer rewritten; a value with a path in it is not in any set
+and is dropped.
+
+A credential-shaped line that somehow survives still makes the script exit non-zero, reporting **line
+numbers only**: printing the matched line would move the secret from the repo into the session
+transcript and CI logs.
 
 Note `[otel]` is NOT shareable: it points at a `localhost:4318` collector that exists on one machine
 and turns on `log_user_prompt`, which no one should inherit by default.
