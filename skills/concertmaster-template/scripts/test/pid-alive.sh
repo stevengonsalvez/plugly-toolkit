@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
+# shellcheck disable=SC2015  # check bodies are single-quoted on purpose (eval-ed later) and read variables set outside them
+# cm_pid_alive and the checks that must read a live process of another user as alive (issue 357). kill -0 fails with EPERM for a
+# process this user may not signal, the same way it fails for a dead one, so a check that asks kill -0 alone calls that process
+# dead. Here `kill` is a function that always fails (the EPERM case), and the pid is a real live process that ps lists. Each check
+# is taken from its script and run as written: a stale-lock check (stall.sh), the lane-health lock (lane-health.sh), the resume
+# lock (resume.sh and lib.sh), the codemode lock owner (codemode-recover.sh). A dead pid must
+# still read as dead, so the change only ever reads more things as alive.
+#
+#   scripts/test/pid-alive.sh       # exit 0 when every case passes
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPTS="$(cd "$HERE/.." && pwd)"
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_LEDGER CM_ASKS_SEEN
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-pid-alive.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
+LIVE=""; LIVE2=""
+trap '[ -n "$LIVE" ] && kill -9 "$LIVE" 2>/dev/null; [ -n "$LIVE2" ] && kill -9 "$LIVE2" 2>/dev/null; [ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
+command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
+command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
+export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
+mkdir -p "$HOME" "$CM_HOME"
+export CM_CONFIG="$HERE/fixtures/config.test.yaml"
+PASS=0; FAIL=0
+ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+check() { if (eval "$2"); then ok "$1"; else bad "$1"; fi; }
+command -v ps >/dev/null 2>&1 || { echo "SKIP: no ps"; exit 0; }
+# shellcheck source=SCRIPTDIR/../lib.sh
+. "$SCRIPTS/lib.sh"
+
+# fn_src <script> <name>: the text of the function <name> as written in <script> (one line or several), found by brace count
+fn_src() { awk -v n="$2" '$0 ~ "^" n "\\(\\) \\{" { p = 1 } p { print; o = gsub(/\{/, "{"); c = gsub(/\}/, "}"); d += o - c; if (d <= 0) exit }' "$1"; }
+
+# a live process (its command line holds "lane-health resume-x" so the lock checks that match the command line accept it) and a dead pid
+bash -c 'exec sleep 300' lane-health resume-x & LIVE=$!
+bash -c 'exec sleep 300' second-live & LIVE2=$!
+( : ) & DEAD=$!; wait "$DEAD" 2>/dev/null
+sleep 0.3
+if ! ps -p "$LIVE" >/dev/null 2>&1; then echo "SKIP: ps -p does not list a live pid here"; exit 0; fi
+if kill -0 "$DEAD" 2>/dev/null; then echo "SKIP: the dead pid $DEAD is alive again"; exit 0; fi
+# eperm: kill that always fails, as for a process of another user. Exported so child bash processes see it too.
+eperm() { kill() { return 1; }; export -f kill; }
+
+echo "--- cm_pid_alive"
+check "helper: a live pid reads alive although kill -0 fails (EPERM)" 'eperm; cm_pid_alive "$LIVE"'
+check "helper: a dead pid still reads dead when kill -0 fails" 'eperm; ! cm_pid_alive "$DEAD"'
+check "helper: empty, 0, text and a negative number are not running pids" 'eperm; ! cm_pid_alive "" && ! cm_pid_alive 0 && ! cm_pid_alive abc && ! cm_pid_alive -1'
+check "helper: a live pid reads alive with kill working" 'cm_pid_alive "$LIVE"'
+
+echo "--- lock owner: stall.sh act_lock_stale"
+eval "$(fn_src "$SCRIPTS/stall.sh" act_pid)"; eval "$(fn_src "$SCRIPTS/stall.sh" act_lock_stale)"
+mkdir -p "$ROOT/lk-live" "$ROOT/lk-dead"; printf '%s' "$LIVE" > "$ROOT/lk-live/pid"; printf '%s' "$DEAD" > "$ROOT/lk-dead/pid"
+touch -d '10 minutes ago' "$ROOT/lk-live" "$ROOT/lk-dead"
+check "stall.sh act_lock_stale: an old lock whose owner is live (kill -0 fails) is not stale" 'eperm; ! act_lock_stale "$ROOT/lk-live"'
+check "stall.sh act_lock_stale: an old lock whose owner is dead is stale" 'eperm; act_lock_stale "$ROOT/lk-dead"'
+
+echo "--- health check: lane-health.sh take_mkdir_lock"
+eval "$(fn_src "$SCRIPTS/lane-health.sh" take_mkdir_lock)"
+mkdir -p "$ROOT/hl-live" "$ROOT/hl-dead"; printf '%s\n' "$LIVE" > "$ROOT/hl-live/pid"; printf '%s\n' "$DEAD" > "$ROOT/hl-dead/pid"
+check "lane-health.sh take_mkdir_lock: a lock held by a live run (kill -0 fails) is held, not taken" 'eperm; ! take_mkdir_lock "$ROOT/hl-live" "lane-health"; [ "$(cat "$ROOT/hl-live/pid")" = "$LIVE" ]'
+check "lane-health.sh take_mkdir_lock: a lock whose owner is dead is taken" 'eperm; take_mkdir_lock "$ROOT/hl-dead" "lane-health"'
+
+echo "--- resume: resume.sh lock_held and lib.sh cm_resume_lock_held"
+eval "$(fn_src "$SCRIPTS/resume.sh" lock_pid)"; eval "$(fn_src "$SCRIPTS/resume.sh" lock_held)"
+mkdir -p "$ROOT/rs-live" "$ROOT/rs-dead"; printf '%s\n' "$LIVE" > "$ROOT/rs-live/pid"; printf '%s\n' "$DEAD" > "$ROOT/rs-dead/pid"
+check "resume.sh lock_held: a live resume holder (kill -0 fails) holds the lock" 'eperm; LOCK="$ROOT/rs-live"; lock_held'
+check "resume.sh lock_held: a dead holder does not" 'eperm; LOCK="$ROOT/rs-dead"; ! lock_held'
+mkdir -p "$CM_HOME/resume.lock"; printf '%s\n' "$LIVE" > "$CM_HOME/resume.lock/pid"
+check "lib.sh cm_resume_lock_held: a live resume holder (kill -0 fails) holds the lock" 'eperm; cm_resume_lock_held'
+printf '%s\n' "$DEAD" > "$CM_HOME/resume.lock/pid"
+check "lib.sh cm_resume_lock_held: a dead holder does not" 'eperm; ! cm_resume_lock_held'
+
+echo "--- codemode-recover.sh dead_owner"
+eval "$(fn_src "$SCRIPTS/codemode-recover.sh" dead_owner)"
+mkdir -p "$ROOT/cm-live" "$ROOT/cm-dead"; printf '%s' "$LIVE" > "$ROOT/cm-live/pid"; printf '%s' "$DEAD" > "$ROOT/cm-dead/pid"
+check "codemode-recover.sh dead_owner: a live owner (kill -0 fails) is not dead" 'eperm; ! dead_owner "$ROOT/cm-live"'
+check "codemode-recover.sh dead_owner: a dead owner is dead" 'eperm; dead_owner "$ROOT/cm-dead"'
+
+echo "passed=$PASS failed=$FAIL"
+[ "$FAIL" = 0 ]
