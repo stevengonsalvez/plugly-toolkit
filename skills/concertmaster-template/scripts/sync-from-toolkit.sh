@@ -16,7 +16,8 @@
 #                        listed otherwise, never deleted
 #
 # Never touched in the target: config.yaml, every other config.*.yaml (config.example.yaml
-# excepted, it is documentation and is refreshed), *.bak* files, anything outside the engine
+# excepted, it is documentation and is refreshed; a config.yaml under scripts/test/fixtures/ is test
+# data and is synced like any other fixture), *.bak* files, anything outside the engine
 # directories and files. SKILL.md keeps the target's own frontmatter (name, description); only
 # its body is replaced. After the copy it lists config keys the example now documents that the
 # target's config.yaml lacks, and writes <target>/.synced-from (source revision and date).
@@ -104,6 +105,7 @@ RESERVED_SECTIONS="pending-upstream"
 excluded() { # $1 = path relative to the skill root
   case "$1" in
     *.bak|*.bak-*|*.bak.*|*/.git/*|.git/*|*.orig|*.rej) return 0 ;;
+    scripts/test/fixtures/*) return 1 ;;   # test data: a config.yaml here is a fixture, not the project's config
     config.yaml|config.local.yaml) return 0 ;;
     "$OVERLAY") return 0 ;;
     config.example.yaml) return 1 ;;

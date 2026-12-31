@@ -90,7 +90,8 @@ scripts/sync-from-toolkit.sh           <repo>/.agents/skills/concertmaster   # d
 scripts/sync-from-toolkit.sh --fetch   <repo>/.agents/skills/concertmaster
 ```
 
-It never writes `config.yaml`, keeps the project's `SKILL.md` frontmatter, leaves
+It never writes the project's `config.yaml` (test fixtures named `config.yaml` under
+`scripts/test/fixtures/` are test data and are synced), keeps the project's `SKILL.md` frontmatter, leaves
 project-only files alone (`--prune` removes engine files the toolkit dropped), and
 prints the config keys that `config.example.yaml` now documents but the project's
 `config.yaml` does not set. `references/project-local.md` is created as a stub
