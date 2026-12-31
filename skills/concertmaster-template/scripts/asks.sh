@@ -40,7 +40,7 @@
 # 3 a hand run could not apply the ages a killed runner left staged (nothing is written); 4 a tick holds the tick lock (or the lock
 # file cannot be opened): the hand run is refused at once, --peek is always allowed.
 # Staging (a live run): the new ages go to $CM_TICK_OUT/asks-seen.json and the destination this run resolved (CM_ASKS_SEEN or
-# $CM_HOME/asks-seen.json) to $CM_TICK_OUT/asks-seen.dest; --commit writes to that saved destination. A staged file must be exactly
+# $CM_HOME/asks-seen.json) to $CM_TICK_OUT/asks-seen.dest; --commit writes to that saved destination. One run has one destination: a second step with another CM_ASKS_SEEN stages nothing, warns and exits 1. A staged file must be exactly
 # one JSON object; any other content is moved to asks-seen.json.bad (exit 0). A hand run closes fd 8 for the CLI children and kills
 # a CLI that ignores TERM CM_ASKS_KILL_S (default 30) seconds after the timeout. --peek inside a live run reads this run's staged ages.
 set -uo pipefail
@@ -202,7 +202,11 @@ if [ "$PEEK" -eq 0 ]; then
     # When the destination cannot be saved nothing is staged: --commit would fall back to its own path and could overwrite the
     # age history of another file. The step warns and exits 1 (after it has printed its result).
     DESTF="$CM_TICK_OUT/asks-seen.dest"
-    if [ -d "$DESTF" ] || ! { printf '%s' "$SEENABS" > "$DESTF.tmp.$$" 2>/dev/null && mv -f -- "$DESTF.tmp.$$" "$DESTF" 2>/dev/null; } || [ ! -s "$DESTF" ]; then
+    # One run, one destination: a second step with another CM_ASKS_SEEN would move the saved destination away from the ages already
+    # staged for the first one, so it stages nothing, warns and exits 1 (after it has printed its result).
+    if [ -s "$DESTF" ] && [ ! -d "$DESTF" ] && [ "$(cat -- "$DESTF" 2>/dev/null)" != "$SEENABS" ]; then
+      cm_warn "asks.sh: this run already stages ages for another destination ($(cat -- "$DESTF" 2>/dev/null)), not $SEENABS: ages not staged"; ASKS_RC=1
+    elif [ -d "$DESTF" ] || ! { printf '%s' "$SEENABS" > "$DESTF.tmp.$$" 2>/dev/null && mv -f -- "$DESTF.tmp.$$" "$DESTF" 2>/dev/null; } || [ ! -s "$DESTF" ]; then
       rm -f -- "$DESTF.tmp.$$"; cm_warn "asks.sh: could not save the destination in $DESTF: ages not staged"; ASKS_RC=1
     elif jq '.seen' "$TMP/result.json" > "$CM_TICK_OUT/asks-seen.json.tmp.$$" 2>/dev/null; then
       mv -f -- "$CM_TICK_OUT/asks-seen.json.tmp.$$" "$CM_TICK_OUT/asks-seen.json" || cm_warn "asks.sh: could not write $CM_TICK_OUT/asks-seen.json (ages not saved)"
