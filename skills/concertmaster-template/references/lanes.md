@@ -235,8 +235,10 @@ recommended option, and ends its turn. The answer arrives as a typed message.
   your Plugly worktree comment (`cm:<state>`); the concertmaster reaches you with
   `plugly terminal send`. Never `SendMessage`, cc-socks or any agent-specific
   messaging. You are identified by repo + worktree name + the host Plugly reports;
-  re-resolve terminal handles from `plugly terminal list --json` by worktree path
-  every time, never cache one. (On shared hosts a name can resolve to another
+  take a terminal handle from a live `plugly terminal list --json` lookup by worktree path, or
+  from the lane handle file only while it is fresh (SKILL.md rule 14: at most `handles.max_age_s`
+  old, no failed write on record, and for a local agent with a numeric pid, that pid still on that terminal);
+  never one held in memory. (On shared hosts a name can resolve to another
   project's concertmaster; handles go stale on restart.)
 - No ticket, no spawn (hard rule 30): before you spin ANY work, find the existing issue first
   (Lead charter, Ticket link below), then spawn with its number (`scripts/spawn-guard.sh --issue <n>`
@@ -514,8 +516,10 @@ from CI to the job log, not only to the job summary.
   your Plugly worktree comment (`cm:<state>`); the concertmaster reaches you with
   `plugly terminal send`. Never `SendMessage`, cc-socks or any agent-specific
   messaging. You are identified by repo + worktree name + the host Plugly reports;
-  re-resolve terminal handles from `plugly terminal list --json` by worktree path
-  every time, never cache one. (On shared hosts a name can resolve to another
+  take a terminal handle from a live `plugly terminal list --json` lookup by worktree path, or
+  from the lane handle file only while it is fresh (SKILL.md rule 14: at most `handles.max_age_s`
+  old, no failed write on record, and for a local agent with a numeric pid, that pid still on that terminal);
+  never one held in memory. (On shared hosts a name can resolve to another
   project's concertmaster; handles go stale on restart.)
 - Retire and ask, never by prose: post `cm:child <name>` for each worker you spawn, and when its PR is merged or
   closed tear it down yourself with `scripts/teardown.sh <host> <child-path> --owner <your-worktree>` (plan, then
@@ -867,7 +871,7 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    a compare read by the concertmaster and no review: it clears the gate honestly, in its own grammar (step 4), never as a CLEAN
    with no read behind it.
 3. Post ONE findings comment per head, after the round's reviewers returned (round 1: both families, or Codex is noted unavailable, step 4; round 2: the one reviewer): first line
-   `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass), then
+   `Review verdict @<sha>: <CLEAN|MINOR|MAJOR|BLOCKER>` (at least 12 hex of the head; only CLEAN and MINOR pass; the word ends at a space, `(`, `:` or the line end, so `CLEAN-ish` or a bare CR on the line is MALFORMED and blocks), then
    every finding of the round's reviewers, each tagged with its family and severity, and a line `reviewer: opus` when an Opus review
    is in it (round 1) or `reviewer: sonnet|agy|codex` (round 2): `scripts/review-plan.sh` counts Opus reviews from that line, and
    runs before every review (`review-plan.sh plan <repo> <pr>`). A verdict that only POINTS at another PR's combined list (one list
