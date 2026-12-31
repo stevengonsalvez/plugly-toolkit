@@ -1312,6 +1312,7 @@ case_setup() {
   case_setup
   sed -i 's|^codex_exists() .*|codex_exists() { case "$1" in */fast-worker.toml) return 0 ;; *) [ -e "$1" ] \|\| [ -L "$1" ] ;; esac; }|' "$FI"
   echo "unrelated" >"$d/odd-name.toml"
+  rm "$d/backend-developer.toml" "$d/test-engineer.toml"  # one agent sorts before the skipped name, one after it
   run "$FI" --ref $SHA --dry-run --plugins none
   [ "$status" -eq 0 ]
   [[ "$output" == *"fast-worker.toml"*"not written"* ]]
@@ -1321,7 +1322,8 @@ case_setup() {
   [ "$(echo "$output" | grep -c 'fast-worker.toml.*not written')" -eq 1 ]
   [ ! -e "$d/fast-worker.toml" ]
   [ "$(cat "$d/odd-name.toml")" = unrelated ]
-  [ -f "$d/backend-developer.toml" ]
+  cmp -s "$ROOT/packages/toolkit-agents-codex/agents/backend-developer.toml" "$d/backend-developer.toml"
+  cmp -s "$ROOT/packages/toolkit-agents-codex/agents/test-engineer.toml" "$d/test-engineer.toml"
   bk=("$HOME"/.codex/agents.toolkit-removed-*)
   [ ! -e "${bk[0]}" ]
 }
