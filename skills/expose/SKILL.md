@@ -148,30 +148,38 @@ auto_detect_dev_server() {
     fi
 }
 
-# Registry path (XDG). Migrates once from the legacy harness-home locations:
-# serialized by a lock directory, never overwrites, and fails when a move fails.
+# Registry path (XDG). Migrates once from the legacy harness-home locations, without a lock: the old file is
+# copied to a temporary name next to the registry and hard-linked into place. A hard link never overwrites and is
+# atomic, so exactly one run wins; a run that loses uses the registry the winner made and leaves the old file alone.
+# The first old registry found wins and the others stay in place. Fails, with the old file kept, when the link cannot be made.
+# (A lock folder left by an older version is ignored.)
 services_file() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
-    local lock="${f}.lock" root old status=0 tries=0
-    mkdir -p "$(dirname "$f")" || return 1
-    until mkdir "$lock" 2>/dev/null; do
-        tries=$((tries + 1))
-        [ "$tries" -lt 50 ] || { echo "expose: registry lock $lock is held; remove it if stale" >&2; return 1; }
-        sleep 0.1
-    done
+    local dir root old tmp status=0
+    dir="$(dirname "$f")"
+    mkdir -p "$dir" || return 1
     if [ ! -e "$f" ]; then
-        for root in "${AGENT_HOME:-}" "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.gemini"; do
+        for root in "${AGENT_HOME:-}" "${CLAUDE_CONFIG_DIR:-}" "${CODEX_HOME:-}" "$HOME/.claude" "$HOME/.codex" "$HOME/.copilot" "$HOME/.gemini"; do
+            case "$root" in /*) ;; *) continue ;; esac   # a relative path would be read against the current folder
             old="$root/tailscale-services.json"
-            [ -n "$root" ] && [ -f "$old" ] || continue
+            [ -f "$old" ] || continue
             if [ -e "$f" ]; then
                 echo "expose: left $old in place: $f already holds another harness's registry" >&2
-            elif ! mv -n -- "$old" "$f"; then
+                continue
+            fi
+            tmp="$(mktemp "$dir/.migrate.XXXXXX" 2>/dev/null)" || { echo "expose: could not move $old to $f" >&2; status=1; break; }
+            if cp -- "$old" "$tmp" 2>/dev/null && ln -- "$tmp" "$f" 2>/dev/null; then
+                rm -f -- "$old"
+            elif [ -e "$f" ]; then
+                echo "expose: left $old in place: $f already holds another harness's registry" >&2
+            else
                 echo "expose: could not move $old to $f" >&2
                 status=1
             fi
+            rm -f -- "$tmp"
+            [ "$status" -eq 0 ] || break   # a real failure ends the loop: a later registry must not take the first one's place
         done
     fi
-    rmdir "$lock"
     [ "$status" -eq 0 ] || return 1
     printf '%s' "$f"
 }

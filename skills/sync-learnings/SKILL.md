@@ -337,8 +337,23 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 **Two files are EXEMPT and keep literal paths: `baselines/claude-code-4.5/statusline.sh` and `baselines/claude-code-4.5/settings.json`.** They are copied verbatim and read by one harness only.
 
 ```bash
-# .md docs and skill scripts (home forms only). Run from this skill's directory, or give the script's full path.
-bash scripts/neutralize-home-paths.sh "$HOME/.claude/skills/some-skill/SKILL.md" > skills/some-skill/SKILL.md
+# .md docs and skill scripts (home forms only). Run from the checkout root and call the checkout's own helper (as Step 0b
+# does): skills live in ~/.agents/skills for some agents, so no harness home is assumed.
+# The subshell keeps its variables and cleanup to itself, and every step has its own guard. A tracked symlink is resolved first and must lie inside the checkout.
+# The result is built in a temporary file with the tracked file's mode and renamed over it only when the source is readable and the
+# result is not empty, so any failure leaves the tracked file as it was.
+src="$HOME/.claude/skills/some-skill/SKILL.md"; dest=skills/some-skill/SKILL.md
+(
+  dest="$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$dest")" || exit 1
+  case "$dest" in "$(pwd -P)"/*) ;; *) echo "not inside this checkout: $dest" >&2; exit 1 ;; esac
+  tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")" || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  if [ -e "$dest" ]; then cp -p "$dest" "$tmp" || exit 1; fi
+  [ -r "$src" ] || exit 1
+  bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp" || exit 1
+  [ -s "$tmp" ] || exit 1
+  mv "$tmp" "$dest" || exit 1
+)
 ```
 
 The script lifts every `${VAR:-...}` fallback expression out whole (for example `${AGENT_HOME:-$HOME/.claude}` or `${CODEX_HOME:-"$HOME/.codex"}`, and the resolver line) and rewrites only the bare paths around it: the fallbacks are what make a block run when `AGENT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` are all unset.
