@@ -416,6 +416,10 @@ owner:
   # command can mask a pager failure, so it is refused. Authentication lives OUTSIDE the command (the tool's own login or
   # environment); never put a token here. Example: page_command: "/usr/local/bin/notify-owner {to} {text}"
   page_command: ""
+  # The programs a pager may be (#249): names or absolute paths, matched against the first word of page_command as a whole word
+  # (a bare name stands for a bare name, a path for that path). Empty or missing: no pager is accepted, and `asks: page` is refused.
+  # Example: page_allow: ["/usr/local/bin/notify-owner"]
+  page_allow: []
   page_to: ""                      # [script] the {to} value
 
 # The review cap (scripts/review-round.sh, references/review-briefs.md). One round is one review of one head. Round 1 has

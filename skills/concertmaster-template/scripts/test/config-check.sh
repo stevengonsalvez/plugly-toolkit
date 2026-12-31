@@ -286,9 +286,9 @@ yq '.owner.asks = "page"' "$ROOT/example.yaml" > "$ROOT/page-nocmd.yaml"
 doctor "owner.asks page with no page_command fails"             "$ROOT/page-nocmd.yaml" 1 'owner.asks is page but owner.page_command is empty'
 yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner"]' "$ROOT/example.yaml" > "$ROOT/page-ok.yaml"
 doctor "owner.asks page with a plain pager command passes"      "$ROOT/page-ok.yaml" 0 'config-check: 0 failed'
-yq '.owner.asks = "page" | .owner.page_command = "notify {text} || true"' "$ROOT/example.yaml" > "$ROOT/page-compound.yaml"
+yq '.owner.asks = "page" | .owner.page_command = "notify {text} || true" | .owner.page_allow = ["notify"]' "$ROOT/example.yaml" > "$ROOT/page-compound.yaml"
 doctor "a compound pager command (|| true) fails"               "$ROOT/page-compound.yaml" 1 'ONE executable plus plain arguments'
-yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true"' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
+yq '.owner.asks = "menu" | .owner.page_command = "notify {text}; true" | .owner.page_allow = ["notify"]' "$ROOT/example.yaml" > "$ROOT/menu-compound.yaml"
 doctor "a compound pager command fails even with asks menu"     "$ROOT/menu-compound.yaml" 1 'ONE executable plus plain arguments'
 # the pager allow-list (#249): the program of the command must be on owner.page_allow, whatever owner.asks is
 yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}"' "$ROOT/example.yaml" > "$ROOT/page-noallow.yaml"

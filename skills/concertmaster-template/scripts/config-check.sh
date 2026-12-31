@@ -225,16 +225,30 @@ EOT
 if [ -n "$LEAK" ]; then bad "no secret-looking text in $(basename "$CFG") ($LEAK)"; else ok "no secret-looking text in $(basename "$CFG")"; fi
 # owner asks (scripts/owner-ask.sh, scripts/hooks/no-menu-hook.sh): `page` is valid only with a pager command of the one accepted shape
 OASK="$(printf '%s' "$JSON" | jq -r '.owner.asks // empty | strings')"; OPAGE="$(printf '%s' "$JSON" | jq -r '.owner.page_command // empty | strings')"
+# the pager allow-list (#249): owner.page_allow is a list of program names or absolute paths, and the program of the command is on it
+PAGE_BAD=""
+if printf '%s' "$JSON" | jq -e '.owner.page_allow != null and (.owner.page_allow | type) != "array"' >/dev/null 2>&1; then
+  PAGE_BAD="owner.page_allow must be a list of program names or absolute paths"
+elif [ -n "$OPAGE" ]; then
+  PALLOW="$(printf '%s' "$JSON" | jq -r '(.owner.page_allow // [])[] | tostring')"
+  BADE=""; for e in $PALLOW; do cm_page_allow_ok "$e" || BADE="$BADE $e"; done
+  if [ -n "$BADE" ]; then PAGE_BAD="owner.page_allow entries must be a plain program name or an absolute path, not:$BADE"
+  elif [ -z "$PALLOW" ]; then PAGE_BAD="owner.page_command is set but owner.page_allow is empty: name the pager program in owner.page_allow"
+  elif ! CM_OWNER_PAGE_ALLOW="$PALLOW" cm_page_command_ok "$OPAGE"; then
+    if CM_OWNER_PAGE_ALLOW="$PALLOW" cm_page_command_ok "$(printf '%s' "$OPAGE" | awk '{print $1}')"; then PAGE_BAD="owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
+    else PAGE_BAD="owner.page_command program is not on owner.page_allow (or the command is not ONE executable plus plain arguments)"; fi
+  fi
+fi
 case "$OASK" in
   ""|menu) ok "owner.asks is ${OASK:-unset}: question menus stay allowed" ;;
   page)
     if [ -z "$OPAGE" ]; then bad "owner.asks is page but owner.page_command is empty: every menu would be denied and no ask could be paged (set a pager, or use asks: menu)"
-    elif ! cm_page_command_ok "$OPAGE"; then bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"
-    else ok "owner.asks is page with a pager command of the accepted shape"; fi ;;
+    elif [ -n "$PAGE_BAD" ]; then bad "$PAGE_BAD"
+    else ok "owner.asks is page with a pager command of the accepted shape, on owner.page_allow"; fi ;;
   *) bad "owner.asks must be menu or page, got '$OASK'" ;;
 esac
 if [ "$OASK" != page ] && [ -n "$OPAGE" ]; then
-  if cm_page_command_ok "$OPAGE"; then ok "owner.page_command has the accepted shape"; else bad "owner.page_command must be ONE executable plus plain arguments (no ; && || | < > quotes or substitutions), run without a shell"; fi
+  if [ -z "$PAGE_BAD" ]; then ok "owner.page_command has the accepted shape, on owner.page_allow"; else bad "$PAGE_BAD"; fi
 fi
 # merge.review_round_cap was folded into review.max_rounds (#247): a copy that still sets it gets a warning, never a failure
 if printf '%s' "$JSON" | jq -e '.merge.review_round_cap != null' >/dev/null 2>&1; then
