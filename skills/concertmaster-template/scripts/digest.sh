@@ -239,6 +239,22 @@ OPEN_JSON="$(gh_prs --state open --json "$OPEN_FIELDS" --limit "$OPEN_LIMIT")"
 # A row that is not an object with a numeric number is a malformed answer: a failed read, never a PR.
 printf '%s' "$OPEN_JSON" | jq -e 'type == "array" and all(.[]; type == "object" and (.number | type == "number"))' >/dev/null 2>&1 || OPEN_JSON=null
 
+# redact_titles <json array>: a title that looks like a credential is replaced WHOLE, here, before the report cuts it to 60 or 90
+# characters. The line check at the end sees only the cut line, so a credential that starts inside the cut part would otherwise
+# print its first characters (#239). Anything that is not an array of objects is passed on unchanged.
+redact_titles() {
+  local j="$1" t i=0 bad=""
+  printf '%s' "$j" | jq -e 'type == "array"' >/dev/null 2>&1 || { printf '%s' "$j"; return 0; }
+  while IFS= read -r t; do
+    if [ -n "$t" ] && line_secret_fast "$t"; then bad="$bad,$i"; fi
+    i=$((i + 1))
+  done < <(printf '%s' "$j" | jq -r '.[] | if type == "object" then (.title // "" | tostring | gsub("[[:cntrl:]]+"; " ")) else "" end' 2>/dev/null)
+  [ -n "$bad" ] || { printf '%s' "$j"; return 0; }
+  printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --argjson b "[${bad#,}]" 'to_entries | map(if (.key | IN($b[])) and (.value | type) == "object" then .value + {title: $wh} else .value end)'
+}
+OPEN_JSON="$(redact_titles "$OPEN_JSON")"
+MERGED_JSON="$(redact_titles "$MERGED_JSON")"
+
 # Waiting-on names: [owner who answers asks, reviewer who approves PRs], default [the owner's name, "Reviewer"].
 WAIT_DEF="$(jq -nc --arg o "${CM_OWNER_NAME:-Owner}" '[$o, (if ($o | ascii_downcase) == "reviewer" then "Second reviewer" else "Reviewer" end)]')"
 WAIT_NAMES="$(cm_cfg_json '.digest.waiting_on' "$WAIT_DEF")"
