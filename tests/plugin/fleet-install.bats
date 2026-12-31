@@ -1296,6 +1296,8 @@ case_setup() {
 }
 
 @test "codex: where case is kept, Fast-Worker.toml is another file and stays" {
+  probe="$BATS_TEST_TMPDIR/CaseProbe"; : >"$probe"
+  [ ! -e "$BATS_TEST_TMPDIR/caseprobe" ] || skip "this temp directory ignores case"
   case_setup
   echo "mine" >"$d/Fast-Worker.toml"
   run "$FI" --ref $SHA --plugins none
