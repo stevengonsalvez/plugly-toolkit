@@ -21,16 +21,17 @@ SHELLS = ["bash", pytest.param("zsh", marks=pytest.mark.skipif(shutil.which("zsh
 TAILSCALE = f"""#!/bin/bash
 # A stand-in for the real tool: it keeps its routes in $TS_ROUTES, and like the real one it refuses `serve clear` with a path.
 echo "$*" >>"${{TS_LOG:-/dev/null}}"
+# each change of the routes file is one locked step, so runs at the same time cannot lose a route unseen
+locked() {{ perl -MFcntl=:flock -e 'open(L, ">>", shift) or die; flock(L, LOCK_EX) or die; exec @ARGV' "$TS_ROUTES.lock" "$@"; }}
 case "$*" in
   "ip -4") echo 100.64.0.1 ;;
   "status --self --peers=false") echo "100.64.0.1 host1" ;;
   "serve status --json")
     {REAL_JQ} -nR '[inputs] | {{Web: {{"host1.example.ts.net:443": {{Handlers: (map({{(.): {{Proxy: "http://localhost:1"}}}}) | add // {{}})}}}}}}' "$TS_ROUTES" ;;
-  "serve --set-path "*" --bg "*) grep -qxF "$3" "$TS_ROUTES" || echo "$3" >>"$TS_ROUTES" ;;
+  "serve --set-path "*" --bg "*) locked sh -c 'grep -qxF "$1" "$TS_ROUTES" || echo "$1" >>"$TS_ROUTES"' sh "$3" ;;
   "serve --https=443 --set-path "*" off")
     [ -z "${{TS_OFF_FAIL:-}}" ] || exit 1
-    grep -qxF "$4" "$TS_ROUTES" || {{ echo "no handler for $4" >&2; exit 1; }}
-    grep -vxF "$4" "$TS_ROUTES" >"$TS_ROUTES.new"; mv "$TS_ROUTES.new" "$TS_ROUTES" ;;
+    locked sh -c 'grep -qxF "$1" "$TS_ROUTES" || {{ echo "no handler for $1" >&2; exit 1; }}; grep -vxF "$1" "$TS_ROUTES" >"$TS_ROUTES.new"; mv "$TS_ROUTES.new" "$TS_ROUTES"' sh "$4" ;;
   "serve clear "*) echo "error: $3 is not a valid service name" >&2; exit 1 ;;
 esac
 exit 0
@@ -112,6 +113,7 @@ def test_registers_at_the_same_time_all_survive(tmp_path: Path, shell: str) -> N
 
     assert [p.returncode for p in procs] == [0] * 8, [p.err for p in procs if p.returncode]
     assert paths(home) == sorted(f"/svc-{i}" for i in range(8))
+    assert routes(tmp_path) == paths(home)
     assert {p.name for p in registry(home).parent.iterdir()} <= {"tailscale-services.json", LOCK_NAME}
 
 
@@ -126,6 +128,7 @@ def test_an_update_and_removes_during_registers_lose_nothing(tmp_path: Path) -> 
 
     assert [p.returncode for p in procs] == [0] * len(calls), [p.err for p in procs if p.returncode]
     assert paths(home) == sorted(["/seed-0", "/seed-2", "/seed-4"] + [f"/svc-{i}" for i in range(8)])
+    assert routes(tmp_path) == paths(home)
     assert json.loads(registry(home).read_text())["root_service"]["name"] == "lipi"
 
 
@@ -357,3 +360,38 @@ def test_a_wait_that_is_not_a_whole_number_of_one_or_more_becomes_thirty(tmp_pat
     for value, proc in zip(values, procs):
         assert proc.returncode != 0, value
         assert f"held for more than {2 if value == '2' else 30}s" in proc.err, (value, proc.err)
+
+
+ROOT_FORMS = ["/", "//", "/.", "/..", "/a/..", "/../", "./"]
+OTHER_FORMS = ["/svc-1", "svc", "/a/b", "/v1.2", "/a..b", "/..a"]
+ROOT_MESSAGE = "The root path belongs to the main application; it is not removed here"
+
+
+def each_form(forms: list[str]) -> str:
+    return "".join(f'unexpose_service "{f}"; echo "rc=$? form={f}"\n' for f in forms)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_root_path_is_never_taken_off_in_any_spelling(tmp_path: Path, shell: str) -> None:
+    home, env = make_env(tmp_path)
+    seed(env, 1, shell)
+    (tmp_path / "routes").write_text("/\n/seed-0\n")
+    before = registry(home).read_text()
+
+    done = finish([start(env, each_form(ROOT_FORMS), shell)])[0]
+
+    assert [l.split()[0] for l in done.out.splitlines() if l.startswith("rc=")] == ["rc=1"] * len(ROOT_FORMS), done.out
+    assert done.err.count(ROOT_MESSAGE) == len(ROOT_FORMS), done.err
+    assert routes(tmp_path) == ["/", "/seed-0"]
+    assert registry(home).read_text() == before
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_other_paths_go_past_the_root_guard(tmp_path: Path, shell: str) -> None:
+    home, env = make_env(tmp_path)
+    seed(env, 1, shell)
+
+    done = finish([start(env, each_form(OTHER_FORMS), shell)])[0]
+
+    assert [l.split()[0] for l in done.out.splitlines() if l.startswith("rc=")] == ["rc=0"] * len(OTHER_FORMS), (done.out, done.err)
+    assert ROOT_MESSAGE not in done.err
