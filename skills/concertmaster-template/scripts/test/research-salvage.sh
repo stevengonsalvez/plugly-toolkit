@@ -482,10 +482,10 @@ for mode in eperm blind; do
   rm -rf -- "${CM_RESEARCH_CLONE:?}.lock"; mkdir "$CM_RESEARCH_CLONE.lock"; printf '%s %s exact\n' "$LIVEO" "$(hostname)" > "$CM_RESEARCH_CLONE.lock/owner"
   V="$ROOT/livelane-$mode"; mklane "$V"; printf '# Live lock\n\nx\n' > "$V/.agents/research/live.md"
   if [ "$mode" = eperm ]; then
-    ( kill() { return 1; }; research_salvage --apply "$V" >/dev/null 2>&1 ) & RSB=$!
+    ( export TMPDIR="$ROOT/livetmp"; kill() { return 1; }; research_salvage --apply "$V" >/dev/null 2>&1 ) & RSB=$!
   else
     # ps lists nothing (hidepid, BusyBox) and kill -0 fails: only the C-locale EPERM message says the process runs
-    ( kill() { [ "${LC_ALL:-}" = C ] && echo "kill: ($2) - Operation not permitted" >&2; return 1; }; ps() { return 1; }; research_salvage --apply "$V" >/dev/null 2>&1 ) & RSB=$!
+    ( export TMPDIR="$ROOT/livetmp"; kill() { [ "${LC_ALL:-}" = C ] && echo "kill: ($2) - Operation not permitted" >&2; return 1; }; ps() { return 1; }; research_salvage --apply "$V" >/dev/null 2>&1 ) & RSB=$!
   fi
   sleep 4
   check "EPERM ($mode): the lock of a live owner is not taken over" "$(cut -d' ' -f1 "$CM_RESEARCH_CLONE.lock/owner" 2>/dev/null)" "$LIVEO"
