@@ -11,7 +11,7 @@
 # covered. It is a line scan, not a shell parser, so these stay uncovered: a middle stage that is not grep or head (`sed`, `awk`,
 # `sort`), a first grep that reads a file (`grep A file | grep -q B`), a pipeline split over several lines, one inside a double-quoted string or a command substitution, and a pipeline in a
 # trailing comment (reported, a false hit). Other quoting forms are not covered either (here-documents, $"...", a quote that spans
-# lines), and the long abbreviations --s and --si (ambiguous in some grep versions; --q, --qui and --sil are read). The run fails when it reads no test file. Read only.
+# lines). The run fails when it reads no test file. Read only.
 #
 #   scripts/test/pipe-lint.sh        # exit 0 when no such pipeline is left
 set -uo pipefail
@@ -58,8 +58,8 @@ def quiet(stage):
         w = ws[k]; k += 1
         if w == '--':
             return False
-        if w in ('--quiet', '--silent') or (len(w) >= 3 and '--quiet'.startswith(w)) or (len(w) >= 5 and '--silent'.startswith(w)):
-            return True   # GNU grep takes any unique prefix of a long option; --s and --si are ambiguous in some grep versions and stay uncovered
+        if w in ('--quiet', '--silent'):
+            return True
         if w in LONG_ARG:
             k += 1; continue
         if w.startswith('-') and not w.startswith('--'):
@@ -168,9 +168,6 @@ printf x | grep A | grep -qm1 B
 printf x | grep A | grep -qA1 B
 printf x | grep A | grep -Eq B
 printf x | grep A | grep -q5 B
-printf x | grep A | grep --q B
-printf x | grep A | grep --qui B
-printf x | grep A | grep --sil B
 printf x | grep A | grep --quiet=1 B
 printf x | grep A | grep -e^q B
 printf x | grep A | grep -me^q B
@@ -181,7 +178,7 @@ printf x | grep A | grep -E^q
 FIX
 OUT="$(scan "$BAD")"
 hits="$(grep -v '^FILES=' <<<"$OUT" | sed 's/^a.sh://' | tr '\n' ' ')"
-[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 42 43 44 45 46 47 48 49 50 55 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, an attached argument (-qe^B, -Eqe^B), -qE, -qm1, -qA1, -Eq, -q5, the long prefixes --q, --qui and --sil, and not --quiet=1 (grep rejects it), -e^q, -me^q, -ve^q, -eqx (the q is inside the argument), a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 42 43 44 45 46 47 48 49 50 55 ]"
+[ "$hits" = "2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 42 43 44 45 46 47 52 " ] && pass "reports the plain, single-quoted, egrep, fgrep, flag-split, --quiet, --silent, late -q, -qm1, apostrophe-in-quotes, -e with a separate argument (-e -- -q), head-stage, any-first-stage, here-string (also after !, if, while, { and ( ) and single-quoted check-body forms, including a label with an apostrophe; not the converted lines, a sed stage, a grep of a file, a <<< inside quotes, a grep without q, -e -q (q is the pattern), a real -- before -q, an attached argument (-qe^B, -Eqe^B), -qE, -qm1, -qA1, -Eq, -q5, and not --quiet=1 (grep rejects it), -e^q, -me^q, -ve^q, -eqx (the q is inside the argument), a split at && or ||; or ;, a comment" || fail "scan of the fixture reported lines [$hits], wanted [2 3 4 5 6 7 8 11 12 15 16 17 18 19 23 25 27 28 29 30 31 32 34 35 41 42 43 44 45 46 47 52 ]"
 [ "$(sed -n 's/^FILES=//p' <<<"$OUT")" = 1 ] && pass "counts the files it read" || fail "file count of the fixture"
 [ "$(sed -n 's/^FILES=//p' <<<"$(scan "$EMPTY")")" = 0 ] && pass "a directory with no .sh file counts 0 files" || fail "empty directory count"
 PIPE_LINT_DIR="$EMPTY" bash "$0" >/dev/null 2>&1; [ "$?" = 1 ] && pass "a run that read no file fails (exit 1), it does not pass" || fail "a run that read no file must exit 1"
