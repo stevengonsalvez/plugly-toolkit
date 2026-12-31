@@ -886,7 +886,7 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
 
    `<tool>` is `/codex:review` (or `/review` when Codex is out, beside a comment starting
    `Codex review unavailable @<sha12>:` with the reason; a round 2 reviewed by a Sonnet or agy reviewer is that case, reason
-   `round 2 is one review`). `<verdict>` is `APPROVED` (no finding left open) or
+   `round 2 is one review`, which the gate names `codex=PLANNED` (the reason alone, or `: detail` on one line, in every note for the head); any other reason, or an outage note beside a planned one, is named `codex=DEGRADED`; both pass and block alike). `<verdict>` is `APPROVED` (no finding left open) or
    `CHANGES_REQUESTED`. `<sha>` is the FULL 40-character head for `APPROVED`; a `CHANGES_REQUESTED` may use 7 to 40.
    Both comments come from a login in `merge.in_session_review_authors`. `scripts/review-verdict.sh` is the single
    source of this grammar.
@@ -909,7 +909,7 @@ each ran two reviews, so a head carried four, and every small follow-up push voi
    itself a compare read) and its machine line is an APPROVED `/codex:review` receipt of it, or an APPROVED `/review` receipt beside
    the unavailable note that entry names. A reviewed head with a `MAJOR` verdict or a `CHANGES_REQUESTED` receipt never carries a
    compare read, nor does a journal row for another head that shares its first 7 hex (which head it reviewed is unknown). Anything else prints `COMPARE-INVALID` and blocks. The gate reports a valid read
-   as `codex=DEGRADED` (the word the callers pin). A delta that touches code is a review, never a compare read.
+   as `codex=DEGRADED` (the word the callers pin; a compare read is neither an outage nor a planned round). A delta that touches code is a review, never a compare read.
 5. Count only your own lines: the author lanes post from the same fleet account as `merge.in_session_review_authors`,
    so the merging lane never accepts a verdict or machine line it did not
    post itself for this round, and `scripts/review-verdict.sh` counts only the comments whose ids it journaled. Record the ids of the findings comment and the machine line you posted in your lane journal

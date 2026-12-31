@@ -79,7 +79,8 @@ if [ -f "$TARGET/config.yaml" ]; then
       || die "REFUSED: $TARGET/config.yaml could not be parsed (invalid YAML). fix it (then run scripts/config-check.sh) before syncing."
     cfg_cli="$(printf '%s' "$cfg_json" | jq -r '.cli // empty | tostring' 2>/dev/null || true)"
   else
-    cfg_cli="$(awk '/^cli:[[:space:]]*/ { sub(/^cli:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/^["'\'']|["'\'']$/, ""); print; exit }' "$TARGET/config.yaml" 2>/dev/null || true)"
+    # without yq and jq neither the cli nor the repository scope (worktrees.plugly_repo) can be read: refuse, never sync on a guess
+    die "REFUSED: the repository scope of $TARGET/config.yaml cannot be verified because yq or jq is missing. install both (then run scripts/config-check.sh) before syncing."
   fi
   if [ -n "$cfg_cli" ] && [ "$cfg_cli" != "plugly" ]; then
     die "REFUSED: $TARGET/config.yaml sets unsupported cli: $cfg_cli (must be plugly or unset). migrate to cli: plugly before syncing."

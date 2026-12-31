@@ -83,7 +83,7 @@
 # The review gate is part of this result (issue #130): the script runs review-verdict.sh (its sibling,
 # same CM_REPO) for the pinned head itself, one command for both verdicts. NOT_READY with
 # review=<reason> unless that script exits 0 AND its first line is exactly
-# "CLEAN|MINOR codex=APPROVED|DEGRADED head=<this head>". Fail closed on a missing or non-executable
+# "CLEAN|MINOR codex=APPROVED|DEGRADED|PLANNED head=<this head>" (PLANNED: a planned later round, DEGRADED: a Codex outage). Fail closed on a missing or non-executable
 # script, no output, any other exit code (usage, API error, head-moved, config, scope, timeout after
 # $CM_REVIEW_VERDICT_TIMEOUT seconds, default 60), a different head or any other first line. Its WARNING
 # line, when there is one, is added to a review reason that already fails ("review=<why> [WARNING: ...]"); reason
@@ -97,6 +97,7 @@
 # when the policy asks for it, the review gate above.
 # Exit 0 only for MERGE_READY.
 set -euo pipefail
+shopt -u nocasematch  # an exported BASHOPTS can turn it on: every match here that permits something is exact
 umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -148,7 +149,9 @@ job_json() {
   fi
   cat "$f"
 }
-# railed <path>: true when a cfg.deploy.rails glob covers the repo path (`**` matches like `*`).
+# railed <path>: true when a cfg.deploy.rails glob covers the repo path EXACTLY (`**` matches like `*`). A rail match here permits
+# something (a trusted workflow file), and a file that differs only in case is another file in git. The wide match
+# (cm_rail_match) is for what blocks, the changed-files gate below.
 railed() {
   local g
   while IFS= read -r g; do
@@ -474,7 +477,7 @@ else
   # output size (${RVOUT%%$'\n'*} is quadratic on a multi-MB line), and head -c reads from a here-string,
   # not a pipe, so a huge output cannot SIGPIPE a writer into a pipefail abort. rc was read above.
   RVLINE="$(head -c 200 <<<"$RVOUT" | LC_ALL=C tr -c '[:print:]\n' '?')"; RVLINE="${RVLINE%%$'\n'*}"
-  RVRE='^(CLEAN|MINOR) codex=(APPROVED|DEGRADED) head=([0-9a-f]{40})$'
+  RVRE='^(CLEAN|MINOR) codex=(APPROVED|DEGRADED|PLANNED) head=([0-9a-f]{40})$'
   if [ "$rc" -ne 0 ]; then RVWHY="${RVLINE:-no-output} (rc=$rc)${RVHINT:+ [$RVHINT]}"
   elif [ -z "$RVLINE" ]; then RVWHY="no-output (rc=0)"
   elif ! [[ "$RVLINE" =~ $RVRE ]]; then RVWHY="bad-line: $RVLINE"
@@ -493,13 +496,12 @@ fi
 H2="$(gh pr view "$PR" -R "$SLUG" --json headRefOid 2>/dev/null | jq -r '.headRefOid // ""' 2>/dev/null)" || H2=""
 [ "$H2" = "$HEAD" ] || not_ready "head-moved-during-check: expected $HEAD"
 
-# Rails: a changed file matching any rail glob needs the owner (`**` matches like `*`).
+# Rails: a changed file matching any rail glob needs the owner, without regard to case (`**` matches like `*`).
 RAILS=""
 while IFS=$'\t' read -r rname rglob; do
   [ -n "$rglob" ] || continue
   while IFS= read -r f; do
-    # shellcheck disable=SC2254
-    case "$f" in $rglob) RAILS="${RAILS:+$RAILS,}$rname"; break ;; esac
+    if cm_rail_match "$f" "$rglob"; then RAILS="${RAILS:+$RAILS,}$rname"; break; fi
   done <<<"$FILES"
 done < <(jq -r '.deploy.rails[]? | .name as $n | .paths[]? | [$n, .] | @tsv' <<<"$CM_CFG_JSON")
 

@@ -14,7 +14,10 @@
 #    "in-session review: <tool> <APPROVED|CHANGES_REQUESTED> at <sha>" for this head (APPROVED needs
 #    the full 40-character sha). A /codex:review line decides; a /review APPROVED line counts only beside the
 #    note the entry's unavailable= names, a comment starting "Codex review unavailable @<sha12>:" (codex out
-#    of quota: the single Opus review stands in). A machine line the entry does not name never counts, a
+#    of quota: the single Opus review stands in; the word is DEGRADED). A note whose reason is "round 2 is one review"
+#    (a planned later round by a Sonnet or agy reviewer, not an outage), alone or as ": detail" on the same line, gives PLANNED
+#    instead: the same pass and the same block as DEGRADED, only the name of the reason differs. EVERY fleet note for the head must
+#    give that reason (journaled or not, in any order), so an outage note beside a planned one stays DEGRADED. A machine line the entry does not name never counts, a
 #    CHANGES_REQUESTED included: the merging lane journals the line it decided on.
 # A COMPARE READ (a delta of tests or docs only, after a review: read by the merging lane, never a review): the findings comment
 #    Review verdict @<head>: CLEAN
@@ -29,8 +32,8 @@
 # base with a MAJOR verdict or a CHANGES_REQUESTED receipt never carries a follow-up to CLEAN, and a journal row for this PR that
 # names the reviewed head but is not an exact entry (it may hide a newer MAJOR), or an exact entry of another head that shares its first 7 hex, makes the read invalid. Anything else
 # is the word COMPARE-INVALID (a failure, with a "hint: " line). A valid compare read gives codex=DEGRADED (the contract callers
-# pin; a distinct word is a follow-up). A `compare-read` machine line never counts beside a findings comment that is not one.
-# Prints "<severity> codex=<APPROVED|DEGRADED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
+# pin; a compare read is neither an outage nor a planned round). A `compare-read` machine line never counts beside a findings comment that is not one.
+# Prints "<severity> codex=<APPROVED|DEGRADED|PLANNED|CHANGES_REQUESTED|UNNOTED|NONE> head=<sha>".
 # That first line is the verdict and the contract: callers parse it and the exit code (a moved head adds a
 # "head-moved: ..." line after it; journal rows that mention this PR and head but are not an exact entry add one
 # "WARNING: ..." line after it, which never changes the verdict; scripts/pr-evidence.sh copies that line into a review
@@ -67,7 +70,7 @@
 #    "NONE codex=NONE" and a "hint: " line on stderr says why.
 #    Trust limit: any process running as the same OS user can append to the journal; the rule holds against lanes that
 #    follow the briefs, not against a hostile process on the host (references/lanes.md § Review of record step 5).
-# Exit 0 only for CLEAN or MINOR with codex APPROVED or DEGRADED; the repo must be in scope.
+# Exit 0 only for CLEAN or MINOR with codex APPROVED, DEGRADED or PLANNED; the repo must be in scope.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -199,11 +202,16 @@ RAW="$(jq -L "$HERE" -r --argjson authors "$AUTHORS" --argjson fids "$F" --argjs
        | if $cmpok == false then "COMPARE-INVALID"
          elif ($v | IN("CLEAN", "MINOR")) and ($ov.s | length) < 12 then "SHORT-SHA" else $v end end) as $opus
   | ([$uv[] | .body | select(test("^Codex review unavailable @" + $h + ":"))] | length > 0) as $noted
+  # a planned later round: EVERY fleet note for this head (journaled or not, in any order) gives exactly "round 2 is one review" as its
+  # reason, alone or as ": detail" on the same line. $noted above, not this, decides what passes: the word only names the reason, so an
+  # outage note the journal did not name can never be hidden behind a planned one
+  | ([$all[] | .body | select(test("^Codex review unavailable @" + $h + ":"))]) as $allnotes
+  | ($noted and ($allnotes | all(test("\\ACodex review unavailable @" + $h + ": *round 2 is one review(: [^\n]+)?(\r?\n)?\\z")))) as $planned
   | (if $cx != null then (if $cx.v == "APPROVED" then "APPROVED" else "CHANGES_REQUESTED" end)
      elif $cmpok == true then "DEGRADED"
      elif $rv == null then "NONE"
      elif $rv.v != "APPROVED" then "CHANGES_REQUESTED"
-     elif $noted then "DEGRADED"
+     elif $noted then (if $planned then "PLANNED" else "DEGRADED" end)
      else "UNNOTED" end) as $codex
   | (if $ov != null and $opus != "MALFORMED" and (($ov.v | ascii_upcase) | IN("APPROVE", "APPROVED", "LGTM", "OK", "PASS", "PASSED", "GOOD", "SHIP"))
      then "\nhint: the Opus line for this head used a non-canonical word (\($ov.v | ascii_upcase)); repost it with the word CLEAN (no findings) or MINOR (nits only)."
@@ -225,6 +233,6 @@ warn_nonc
 [ -z "$HINT" ] || echo "$HINT" >&2
 [ -z "$JHINT" ] || echo "hint: $JHINT, so no comment counts (scripts/lane-journal.sh append $JLANE \"review #$PRN $H12 findings=<id> line=<id> [unavailable=<id>]\")" >&2
 case "${OUT%% head=*}" in
-  "CLEAN codex=APPROVED"|"MINOR codex=APPROVED"|"CLEAN codex=DEGRADED"|"MINOR codex=DEGRADED") exit 0 ;;
+  "CLEAN codex=APPROVED"|"MINOR codex=APPROVED"|"CLEAN codex=DEGRADED"|"MINOR codex=DEGRADED"|"CLEAN codex=PLANNED"|"MINOR codex=PLANNED") exit 0 ;;
   *) exit 1 ;;
 esac
