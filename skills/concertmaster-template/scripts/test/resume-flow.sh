@@ -225,8 +225,8 @@ check "bare shell after claude --continue: failed, nothing typed" 'has_line "she
 check "no agent in the ledger: manual"              'has_line "noagent-lane +manual +agent unknown"'
 check "remote row with a working agent and no count: live" 'has_line "remote-nocount +live"'
 check "remote row with no count and no agent: unknown"     'has_line "remote-nofield +unknown"'
-check "model flag passed to claude --continue"      'printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper" | grep -q -- "--command claude --continue --model sonnet"'
-check "cm:idle lane: nudge says restore the status, not carry on" 'idle_h="$(grep -l idle-lane "$STUB"/handle-* | sed "s#.*handle-##")"; printf "%s\n" "$CALLS" | grep "^terminal send" | grep -- "--terminal $idle_h" | grep -q "restore that status"'
+check "model flag passed to claude --continue"      'grep -q -- "--command claude --continue --model sonnet" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper")"'
+check "cm:idle lane: nudge says restore the status, not carry on" 'idle_h="$(grep -l idle-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "restore that status" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send" | grep -- "--terminal $idle_h")"'
 check "needs-attention rows: exit 3"                  '[ "$RC" = 3 ]'
 check "menu only in the replayed transcript, Claude at the bottom: nudged" 'has_line "replay-lane +dead +.*nudged \(#4719\)"'
 check "live agent appeared since the census: re-check stops the create" 'has_line "late-lane +live +live agent appeared since the census"'
@@ -246,15 +246,15 @@ echo "--- calls"
 check "terminal create only for the 12 resumable dead rows (dev, menu, fail, remote, stale, blind, slow, shell, idle, inject, replay, byid)" '[ "$(creates)" = 12 ]'
 check "nudge sent to exactly 7 (dev, remote, stale, idle, inject, replay, byid; never menu, fail, blind, slow, shell)" '[ "$(sends)" = 7 ]'
 for forbidden in idshared variant wt-lag byid-live shared late-lane sub-lane pr-sweep ops-dup epic-pid research ghost offline codex-lane bad-lane remote-bare twin noagent-lane remote-nocount remote-nofield; do
-  check "no create or send touching $forbidden"    '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "$forbidden"'
+  check "no create or send touching $forbidden"    '! grep -q "$forbidden" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 done
-check "remote resume targets its environment"      'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--environment remote-1"'
-check "local resume has no --environment"          '! printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper" | grep -q -- "--environment"'
-check "resume uses the worktree id, same worktree" 'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--worktree id:wt-dev-sweeper"'
-check "no send to the blind or slow terminals"      'for l in blind-lane slow-lane shell-lane; do h="$(grep -l "$l" "$STUB"/handle-* | sed "s#.*handle-##")"; ! printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q -- "--terminal $h" || exit 1; done'
-check "nudge names current (#4612 calendar export)" 'printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q "#4612 calendar export"'
-check "the menu terminal got a read but no send"   'menu_h="$(grep -l menu-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "^terminal read --terminal $menu_h" <<<"$CALLS" && ! printf "%s\n" "$CALLS" | grep "^terminal send" | grep -q -- "--terminal $menu_h"'
-check "claude --continue is the command"           'printf "%s\n" "$CALLS" | grep "^terminal create" | grep -q -- "--command claude --continue"'
+check "remote resume targets its environment"      'grep -q -- "--environment remote-1" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
+check "local resume has no --environment"          '! grep -q -- "--environment" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create" | grep "dev-sweeper")"'
+check "resume uses the worktree id, same worktree" 'grep -q -- "--worktree id:wt-dev-sweeper" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
+check "no send to the blind or slow terminals"      'for l in blind-lane slow-lane shell-lane; do h="$(grep -l "$l" "$STUB"/handle-* | sed "s#.*handle-##")"; ! grep -q -- "--terminal $h" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")" || exit 1; done'
+check "nudge names current (#4612 calendar export)" 'grep -q "#4612 calendar export" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")"'
+check "the menu terminal got a read but no send"   'menu_h="$(grep -l menu-lane "$STUB"/handle-* | sed "s#.*handle-##")"; grep -q "^terminal read --terminal $menu_h" <<<"$CALLS" && ! grep -q -- "--terminal $menu_h" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal send")"'
+check "claude --continue is the command"           'grep -q -- "--command claude --continue" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal create")"'
 
 echo "--- a failed resume is not repeated every tick"
 : > "$STUB/calls.log"
@@ -266,7 +266,7 @@ echo "--- dry run"
 OUT="$("$SCRIPTS/resume.sh" --dry-run 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "dry run: no create, no send"                '[ "$(creates)" = 0 ] && [ "$(sends)" = 0 ]'
 check "dry run: dead row reported as would resume" 'has_line "dev-sweeper +dead +would claude --continue --model sonnet, nudge \(#4612\)"'
-check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -q -- "--environment remote-1 --limit 500" && printf "%s\n" "$CALLS" | grep "^terminal list" | grep -vq -- "--environment"'
+check "terminal list read once per reachable host (local, remote-1), not once per row" '[ "$(printf "%s\n" "$CALLS" | grep -c "^terminal list")" = 2 ] && grep -q -- "--environment remote-1 --limit 500" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal list")" && grep -vq -- "--environment" <<<"$(printf "%s\n" "$CALLS" | grep "^terminal list")"'
 
 echo "--- roster.sh"
 FAKE_TOK="ghp""_abcdefghijkl1234"   # built at run time from two pieces: no token-shaped literal in this file
@@ -328,7 +328,7 @@ touch -d '2 hours ago' "$R" 2>/dev/null || touch -t 202610130600 "$R"
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
 OUT="$("$SCRIPTS/resume.sh" 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 check "stale roster rewritten: retired worker left out" '! has_line "ghost-retired" && has_line "dev-sweeper +dead"'
-check "retired worker's tree got no create or send"   '! printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)" | grep -q "blind-lane"'
+check "retired worker's tree got no create or send"   '! grep -q "blind-lane" <<<"$(printf "%s\n" "$CALLS" | grep -E "^terminal (create|send)")"'
 
 echo "--- roster.sh: a row with a field of the wrong type is left out and named"
 # a host or an agent that is a list is not text: roster.sh must not pass the row on (a reader further on would join the list into text and read it as a plain host or agent)
