@@ -638,7 +638,7 @@ BEFORE asking, and only when the rule below allows it. A blocking picker also wa
      (`scripts/lane-health.sh sleep <id> --apply`), never retired (hard rule 27). (8) Two copies of one session (or one health row with `dup: true`, two processes in one worktree, or rows of one session id under two processes, flagged or not) are a blocked row only, and are read FIRST: a lane with a copy is left out whole, and `--apply` without a fresh, readable health document (`last-health.json`, newer than `reap.max_input_age_s`) exits 3 and acts on nothing.
      (9) Exit 5: a reap, adopt, nudge or SPAWN row showed in two runs with neither an action nor a named blocker, or the repeat state could not
      be saved: the tick fails; act on it or name why it waits (a `statusAt` on the ledger row counts). Exit 3: an input could not be read or is
-     stale, nothing was acted on. Exit 4: another run holds the lock. `/cm-status` shows each lane's idle time and verdict (`reap now`,
+     stale, nothing was acted on (one exception: an `UNREAD` line of the saved wake check is dropped and printed to stderr; one that names a host holds that host's lanes as BLOCKED rows, and a live ledger row with no path holds every adoption). Exit 4: another run holds the lock. `/cm-status` shows each lane's idle time and verdict (`reap now`,
      `keep: <reason>`). Reports of a lane with no PR, stopping a lane by pid and the restart check are not done by this script yet.
    - **done-merged**: single-task workers only: teardown worktree (§ Retire
      and teardown), once first boot is complete and the beads gate passes; `scripts/auto-reap.sh` above does it every tick.
