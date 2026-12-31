@@ -9,7 +9,8 @@
 set -uo pipefail
 HOOK="$(cd "$(dirname "$0")/../hooks" && pwd)/agent-model-guard-hook.sh"
 fail=0
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" || { echo "cannot create a temp dir" >&2; exit 1; }
+[ -n "$TMP" ] && [ -d "$TMP" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $TMP" >&2 || rm -rf -- "${TMP:?}"' EXIT
 export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
 unset CM_ALLOW_OPUS_AGENT CM_OPUS_PINNED_TYPES CM_OPUS_REVIEW_TYPES
@@ -56,7 +57,7 @@ mkdir -p "$CM_HOME"; printf '%s\t%s\t%s\t%s\n' "$now" "?#80" "aaa1111" "code-rev
 want allow "a recorded review of PR 80 is not a repeat" code-reviewer opus "Review PR #80 head aaa1111"
 want allow "a recorded no-sha review of PR 81 is not a repeat" code-reviewer opus "Review PR #81"
 # nothing is written: no ledger, no lock, no temp file, under any umask
-rm -rf -- "$CM_HOME"; mkdir -p "$CM_HOME"
+rm -rf -- "${CM_HOME:?}"; mkdir -p "$CM_HOME"
 run code-reviewer opus "Review PR #82 at abc1234" >/dev/null; run code-reviewer opus "Review PR #82 at abc1234" >/dev/null
 [ -z "$(ls -A "$CM_HOME")" ] && echo "ok   a review leaves nothing behind (no ledger, no lock)" || { echo "FAIL the hook wrote: $(ls -A "$CM_HOME")"; fail=1; }
 ( umask 0400; run code-reviewer opus "Review PR #83 at abc1234" >/dev/null; run code-reviewer opus "Review PR #83 at abc1234" >/dev/null )
