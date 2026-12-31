@@ -141,8 +141,9 @@ def lib_function(tmp_path: Path, pane: str, timeout: int) -> subprocess.Complete
     return subprocess.run(["bash", "-c", f'source "{lib}"; wait_for_claude_ready sess-x {timeout}'], env=env, capture_output=True, text=True, timeout=60)
 
 
-def test_the_library_ready_check_accepts_the_ascii_rule_line_too(tmp_path: Path) -> None:
-    assert lib_function(tmp_path, "------", 3).returncode == 0
+def test_the_library_ready_check_does_not_take_six_ascii_hyphens_for_a_ready_pane(tmp_path: Path) -> None:
+    """Any shell prompt or banner can hold six hyphens: a slow start must not send the task text to the shell."""
+    assert lib_function(tmp_path, "------", 1).returncode == 1
     assert lib_function(tmp_path, "──────", 3).returncode == 0
 
 
@@ -167,3 +168,24 @@ def test_a_missing_jq_is_reported_on_stderr(tmp_path: Path) -> None:
     assert result.returncode != 0
     assert "jq is required" in result.stderr
     assert result.stdout == ""
+
+
+def test_a_helper_that_links_elsewhere_in_the_config_folder_is_refused_when_the_library_is_a_link(tmp_path: Path) -> None:
+    """The trusted folder is the skills folder from the resolver's own list, not the grandparent of the resolved library."""
+    home, project, env = spawn_env(tmp_path)
+    skills = home / ".claude" / "skills"
+    shared = skills / "shared"
+    shared.mkdir()
+    lib = skills / "spawn-agent" / "scripts" / "spawn-agent-lib.sh"
+    shutil.move(str(lib), str(shared / "spawn-agent-lib.sh"))
+    lib.symlink_to("../../shared/spawn-agent-lib.sh")
+    planted = home / ".claude" / "planted.sh"
+    planted.write_text("echo planted >&2\n")
+    (shared / "git-worktree-utils.sh").symlink_to(planted)
+
+    result = run_spawn(tmp_path, env, project, "do the thing")
+
+    assert result.returncode != 0
+    assert "git-worktree-utils.sh" in result.stderr
+    assert "planted" not in result.stderr
+    assert not (tmp_path / "tmux.log").exists() or "new-session" not in (tmp_path / "tmux.log").read_text()
