@@ -6,6 +6,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCES = REPO_ROOT / "packages" / "toolkit-agents" / ".apm" / "agents"
+# the QE agent pack holds a vendored copy of test-engineer.md (scripts/sync-qe-agent-pack)
+COPIES = REPO_ROOT / "packages" / "qe-agent-pack" / ".apm" / "agents"
 GENERATED = [
     REPO_ROOT / "packages" / "toolkit-agents-codex" / "agents",
     REPO_ROOT / "packages" / "toolkit-agents-opencode",
@@ -20,6 +22,11 @@ def _holders(root: Path, pattern: str) -> list[str]:
 def test_no_claude_agent_source_has_an_em_dash() -> None:
     assert SOURCES.is_dir()
     assert _holders(SOURCES, "*.md") == []
+
+
+def test_no_vendored_agent_copy_has_an_em_dash() -> None:
+    assert COPIES.is_dir()
+    assert _holders(COPIES, "*.md") == []
 
 
 def test_no_generated_agent_has_an_em_dash() -> None:
