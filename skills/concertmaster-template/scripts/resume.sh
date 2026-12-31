@@ -486,18 +486,19 @@ resume_dead() {
     # Three counts over the live rows that can be this worktree (the rows at this host and path, AND every row whose host or path is not text or blank, which could be any): rows asleep, rows
     # with an unknown state, and rows that CANNOT be read (such a wild row, a field of the wrong type or a control character in a name: cm_row_fields_ok, or a row that is not an object). An
     # unreadable row could be this worktree, so it is never "no row": the resume is refused.
-    nasleep="$(jq -r --arg h "$host" --arg p "$path" "$NORMP$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'(.workers) as $ws
+    nasleep="$(jq -r --arg h "$host" --arg p "$path" --arg w "$wid" "$NORMP$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'(.workers) as $ws
         | if $ws != null and ($ws | type) != "object" then "0 0 1" else
           def wild: ((.host != null and (.host | type) != "string") or (.host | type) == "string" and (.host | cm_nonblank | not))
                     or ([.path, .worktree, .worktreePath] | any(. != null and (type != "string" or (cm_nonblank | not))));   # each field on its own: `//` would read a path of false as absent and the row as no row
           [ ($ws // {}) | to_entries[] | select(.value | type == "object") | select(.value.state | cm_state_dead | not)
-            | select((.value | wild) or (((.value.host // "local") == $h) and ((.value.path // .value.worktree // .value.worktreePath // "") | normp) == $p)) ] as $r
+            | select((.value | wild) or (((.value.host // "local") == $h) and ((.value.path // .value.worktree // .value.worktreePath // "") | normp) == $p) or ($w != "" and (((.value.worktreeId // "") | tostring) == $w))) ] as $r
           | [ ($ws // {}) | to_entries[] | select((.value | type) != "object") ] as $nonobj
-          | "\([$r[] | select((.value | wild | not) and (.value.state | cm_state_asleep))] | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown))] | length) \(([$r[] | select((.value | wild) or ((.value | cm_row_fields_ok) | not) or ((.key | cm_name_ok) | not))] + $nonobj) | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown | not) and (.value.state | cm_state_asleep | not) and (.value.state | cm_state_resumable | not))] | length)" end' "$LEDGER" 2>/dev/null)" || nasleep=""
+          | "\([$r[] | select((.value | wild | not) and (.value.state | cm_state_asleep))] | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown))] | length) \(([$r[] | select((.value | wild) or ((.value | cm_row_fields_ok) | not) or ((.key | cm_name_ok) | not))] + $nonobj) | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown | not) and (.value.state | cm_state_asleep | not) and (.value.state | cm_state_resumable | not))] | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_resumable))] | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown | not) and (.value.state | cm_state_asleep | not) and (.value.state | cm_state_resumable | not)) | (.value.state | cm_state_eff | cm_state_norm | tostring)] | unique | join(","))" end' "$LEDGER" 2>/dev/null)" || nasleep=""
     case "$nasleep" in
-      "0 0 0 0") ;;
+      "0 0 0 0 "*) ;;
       '') RES_STATUS=unknown; RES_ACTION="ledger unreadable at the re-check, left alone"; return ;;
-      "0 0 0 "[1-9]*) RES_STATUS=parked; RES_ACTION="no longer resumable since the census (ledger state parked, queued, spawning, done, retired or teardown), left alone"; return ;;
+      "0 0 0 "[1-9]" "[1-9]*) RES_STATUS=unknown; RES_ACTION="the ledger holds a resumable row and a not resumable row (state ${nasleep##* }) on this worktree: left alone, it needs a look"; return ;;
+      "0 0 0 "[1-9]*) RES_STATUS=parked; RES_ACTION="no longer resumable since the census (ledger state ${nasleep##* }), left alone"; return ;;
       "0 0 "*) RES_STATUS=unknown; RES_ACTION="the ledger holds a worker row that cannot be read at the re-check (not an object, or a host or path that is not text): left alone, fix the ledger row"; return ;;
       "0 "*) RES_STATUS=unknown; RES_ACTION="the ledger state of this worktree is not a known state (a near miss or a wrong type): left alone, fix the ledger row"; return ;;
       *) RES_STATUS=asleep; RES_ACTION="put to sleep since the census (ledger state asleep), left alone"; return ;;
