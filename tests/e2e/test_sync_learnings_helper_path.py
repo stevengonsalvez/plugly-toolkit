@@ -96,3 +96,17 @@ def test_a_stale_file_named_like_the_old_shared_temporary_is_left_alone(tmp_path
 
     assert result.returncode != 0
     assert other.read_text() == "another run's file\n"
+
+
+def test_a_replaced_file_keeps_its_mode(tmp_path: Path) -> None:
+    """A tracked script keeps its executable bit: the content goes into the existing file, it is not swapped for the temporary one."""
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    tracked.chmod(0o755)
+
+    result = run_in(checkout, home)
+
+    assert result.returncode == 0, result.stderr
+    assert "$AGENT_HOME" in tracked.read_text()
+    assert tracked.stat().st_mode & 0o777 == 0o755
+    assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
