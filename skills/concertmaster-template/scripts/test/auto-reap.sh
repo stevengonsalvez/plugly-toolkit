@@ -165,6 +165,34 @@ for src in saved flag; do
   has "wake check UNREAD ($src): the other lane is still REAPED" "$(rowof REAPED w-ok)" "removed"
   check "wake check UNREAD ($src): only the other lane went to teardown, exit 0" "$(tdcalls w-odd)$(tdcalls w-ok)$RC" "030"
 done
+# a live ledger row with no path, worktree or worktreePath is a standing lane the sweep cannot match to a folder: nothing is adopted while one
+# exists, whatever the wake check says (with the UNREAD line, with none, or with "standing not boolean" printed first for the same row)
+for wk in 'UNREAD foo: no path' '' 'UNREAD foo: standing not boolean'; do
+  reset; classify "$(item foo done-merged MERGED)"; comments "$(cmt foo 'cm:done x')"
+  ledger "$(jq -cn '{key: "foo", value: {host: "local", standing: true, state: "running"}}')"
+  printf '%s\n' "$wk" > "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"
+  has "row with no path (wake: ${wk:-none}): BLOCKED, never adopted" "$(rowof BLOCKED foo)" "no-ledger-row"
+  check "row with no path (wake: ${wk:-none}): nothing adopted, nothing torn down" "$(jq -r '.workers | keys | join(",")' "$L")$(tdcalls foo)" "foo0"
+done
+# an UNREAD line that names a host holds that host's lanes (one BLOCKED row each, no close, no removal); lanes of hosts that were read go on
+for src in saved flag; do
+  reset; classify "$(item w-near done-merged MERGED)" "$(item w-far done-merged MERGED box-b)"; comments "$(cmt w-near 'cm:done x')" "$(cmt w-far 'cm:done x' box-b)"
+  ledger "$(worker w-near w-near)" "$(worker w-far w-far '{"host":"box-b"}')"
+  printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+  if [ "$src" = saved ]; then cp "$ROOT/wake-host.txt" "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"; else run --apply --wake "$ROOT/wake-host.txt"; fi
+  has "unread host ($src): its lane is BLOCKED" "$(rowof BLOCKED w-far)" "wake check"
+  has "unread host ($src): the lane of a read host is still REAPED" "$(rowof REAPED w-near)" "removed"
+  check "unread host ($src): only the read host's lane went to teardown, exit 0" "$(tdcalls w-far)$(tdcalls w-near)$RC" "030"
+done
+# the dropped lines go to stderr, not stdout (stdout is TSV under --verdicts), and the exit text no longer says nothing was read
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"; printf 'UNREAD w-odd: standing not boolean\n' > "$CM_HOME/last-wake.txt"
+run --apply; : > "$CM_HOME/last-wake.txt"
+has "dropped wake lines are named on stderr" "$(cat "$ROOT/err")" "UNREAD w-odd: standing not boolean"
+check "dropped wake lines are not on stdout" "$(printf '%s\n' "$OUT" | grep -c 'UNREAD w-odd')" "0"
+# a grep failure (not "no line left") is CHECK INCOMPLETE, exit 3: a directory as the wake file is readable-by-test but cannot be grepped
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"; mkdir -p "$ROOT/wakedir"
+run --apply --wake "$ROOT/wakedir"
+check "a wake file that cannot be filtered: exit 3, nothing torn down" "$RC$(tdcalls w-ok)" "30"
 reset; classify "$(item w-keep done-merged MERGED)"; ledger "$(worker w-keep w-keep)"; comments "$(cmt w-keep 'cm:keep until Friday')"
 run --apply
 check "cm:keep: the sweep says keep, teardown is never called" "$(tdcalls w-keep)" "0"
