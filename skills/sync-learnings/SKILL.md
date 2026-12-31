@@ -339,21 +339,20 @@ User-level files have resolved paths (`~/.claude`, `$HOME/.claude`, other harnes
 ```bash
 # .md docs and skill scripts (home forms only). Run from the checkout root and call the checkout's own helper (as Step 0b
 # does): skills live in ~/.agents/skills for some agents, so no harness home is assumed.
-# The subshell keeps its variables, set -eu and cleanup to itself. A tracked symlink is resolved first and must lie inside the checkout.
+# The subshell keeps its variables and cleanup to itself, and every step has its own guard. A tracked symlink is resolved first and must lie inside the checkout.
 # The result is built in a temporary file with the tracked file's mode and renamed over it only when the source is readable and the
 # result is not empty, so any failure leaves the tracked file as it was.
 src="$HOME/.claude/skills/some-skill/SKILL.md"; dest=skills/some-skill/SKILL.md
 (
-  set -eu
-  dest="$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$dest")"
+  dest="$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$dest")" || exit 1
   case "$dest" in "$(pwd -P)"/*) ;; *) echo "not inside this checkout: $dest" >&2; exit 1 ;; esac
-  tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")"
+  tmp="$(mktemp "$(dirname "$dest")/.SKILL.XXXXXX")" || exit 1
   trap 'rm -f "$tmp"' EXIT
-  [ ! -e "$dest" ] || cp -p "$dest" "$tmp"
-  [ -r "$src" ]
-  bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp"
-  [ -s "$tmp" ]
-  mv "$tmp" "$dest"
+  if [ -e "$dest" ]; then cp -p "$dest" "$tmp" || exit 1; fi
+  [ -r "$src" ] || exit 1
+  bash skills/sync-learnings/scripts/neutralize-home-paths.sh "$src" > "$tmp" || exit 1
+  [ -s "$tmp" ] || exit 1
+  mv "$tmp" "$dest" || exit 1
 )
 ```
 
