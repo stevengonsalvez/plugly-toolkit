@@ -151,7 +151,7 @@ and a fixed set of top-level preference keys survive, including compact-TUI pref
 the result is written fresh, with **no comment from the source**: a boolean, a small number, a string, or
 a flat list of those. A string passes only when it is short (64 characters at most), one line, plain
 ASCII, and holds no path, URL, address, `@` or secret-looking text. A value that fails is dropped and
-NAMED by its key on stderr (`dropped values: tui.status_line`), never by its value. Anything else, including a
+NAMED by its key on stderr for a top-level key (`dropped values: model`), never by its value. Anything else, including a
 section that postdates this script, such as `[model_providers]` with an internal `base_url`/`env_key`,
 is dropped and NAMED on stderr (`dropped sections:`), so a genuinely shareable new preference gets
 noticed and added deliberately rather than published by default.
@@ -159,8 +159,12 @@ noticed and added deliberately rather than published by default.
 A host with no `python3` that has `tomllib`, a file that does not parse, and a double key are all a
 refusal: exit code 2, the reason on stderr with a line number only, and the `--out` file left as it was.
 No allowed key holds a path, so `$HOME` is no longer rewritten; a value with a path in it is dropped.
-A key inside an allowed section is checked for shape and for credential names, but it is not
-allow-listed by name.
+A key inside an allowed section is allow-listed by name too, because a key name can itself hold a
+path, a host or an address: it passes only when its name is on the list for its section and its value
+has the expected type. The one exception is `[features]`, where any key matching `^[a-z][a-z0-9_]*$`
+passes when its value is a boolean. Every other key is dropped, and stderr gives one line per section
+(`dropped keys in [tui]: 2`) with a number only, never the name or the value. To export a new
+preference, add its name to the `ALLOW_SECTIONS` table in the script.
 
 A credential-shaped line that somehow survives still makes the script exit non-zero, reporting **line
 numbers only**: printing the matched line would move the secret from the repo into the session
