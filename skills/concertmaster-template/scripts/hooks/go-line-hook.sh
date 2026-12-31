@@ -32,7 +32,12 @@ input="$(cat 2>/dev/null || true)"
 deny_hard() { printf 'go-line-hook: a comment command is denied because this hook cannot decide: %s\n' "$1" >&2; exit 2; }
 # de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
 # quotes and backslashes are removed, so `gh issue<TAB>comment` is the words gh issue comment
-dequote() { printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\""; }
+dequote() {
+  local t; t="$(printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\"")"
+  # a brace list ({comment,99}) is split into its words, so the words a shell would build are seen by the filter (the parser refuses the brace itself)
+  if printf '%s' "$t" | grep -Eq '\{[^[:space:]{}]*,[^[:space:]{}]*\}'; then t="$(printf '%s' "$t" | tr '{},' '   ')"; fi
+  printf '%s' "$t"
+}
 GH_RE='(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)'
 GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment
   local t; t="$(dequote "$1")"
@@ -41,16 +46,20 @@ GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments pat
   return 1
 }
 # a review or a body edit: gh pr review, gh issue|pr edit (an -R pair may stand between the words), or a pull request reviews path
+# the repo flag in any spelling: attached (-Rowner/repo), =, spaced, repeated; one pattern for the guard and the no-jq path
+REPOFLAG='((-R|--repo)[[:space:]=]*[^[:space:]]+[[:space:]]+)*'
 GUARDED_WRITE() {
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" || return 1
-  printf '%s' "$t" | grep -Eq '(^|[[:space:]])(pr|issue)([[:space:]]+(-R|--repo)([[:space:]]+|=)[^[:space:]]+)?[[:space:]]+(review|edit)($|[[:space:]])|(^|[[:space:]/])reviews($|[[:space:]/?])'
+  printf '%s' "$t" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${REPOFLAG}(review|edit)($|[[:space:]])" && return 0
+  # the bare word reviews guards only with a write flag or a method (a read, a --json reviews, a pipe into jq, is not this hook's business)
+  printf '%s' "$t" | grep -Eq '(^|[[:space:]/])reviews($|[[:space:]/?])' && printf '%s' "$t" | grep -Eq '[[:space:]](-X|--method|-f|-F|--field|--raw-field|--input)'
 }
 GUARDED() { GUARDED_COMMENT "$1" || GUARDED_WRITE "$1"; }
 CANPOST() { # without jq: only a command that can post
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(issue|pr)[[:space:]]+comment|addComment|api[^|;&]*([[:space:]]-X[[:space:]]*(POST|PUT|PATCH|DELETE)|--method|[[:space:]]-[fF]|--(raw-)?field|--input)' && return 0
-  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+review($|[[:space:]])|(issue|pr)[[:space:]]+edit[^|;&]*([[:space:]]-[bF]|--body)' && return 0
+  printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]])pr[[:space:]]+'"${REPOFLAG}"'review($|[[:space:]])|(issue|pr)[[:space:]]+'"${REPOFLAG}"'edit[^|;&]*([[:space:]]-[bF]|--body)' && return 0
   printf '%s' "$t" | grep -q 'cm-post\.sh' && return 0
   return 1
 }

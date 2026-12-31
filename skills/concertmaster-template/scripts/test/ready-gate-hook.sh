@@ -179,6 +179,8 @@ B "$ROOT/fake/cm-post.sh ready --step cutover acme-app 12 text"     | want deny-
 B 'scripts/cm-post.sh ready --step cutover acme-app 12 text'        | want deny-exit2 "a relative path that resolves to nothing of the skill's" "$P"
 B 'cm-post.sh ready --step cutover acme-app 12 text'                | want deny-exit2 "a bare cm-post.sh that is not on PATH" "$P"
 B "$INST/cm-post.sh ready --step cutover acme-app 12 \"gh pr ready done\"" | want deny-exit2 "the helper, but the command also holds gh with ready (denied before the helper was recognised: stays denied)" "$P"
+B 'gh pr {ready,x} 12'                                              | want deny-exit2 "a brace list that builds the verb" "$P"
+B 'gh {pr,x} ready 12'                                              | want deny-exit2 "a brace list that builds the noun" "$P"
 B 'gh pr ready {12,99}'                                             | want deny-exit2 "an unquoted brace list as the target" "$P"
 B 'gh pr ready 12 --repo {a,b}/x'                                   | want deny-exit2 "an unquoted brace in the repository" "$P"
 B "gh pr view 12 --json title,body"                                 | want allow "an unrelated gh command" "$P"

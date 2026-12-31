@@ -23,7 +23,12 @@ input="$(cat 2>/dev/null || true)"
 deny_hard() { printf 'ready-gate-hook: a ready call is denied: %s\n' "$1" >&2; exit 2; }
 # de-quote: JSON escapes for a tab, newline or return (a raw payload) and the characters themselves (a decoded command) become spaces, then
 # quotes and backslashes are removed, so `gh pr<TAB>ready` is the words gh pr ready
-dequote() { printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\""; }
+dequote() {
+  local t; t="$(printf '%s' "$1" | sed -e 's/\\[tnr]/ /g' | tr '\t\r\n' '   ' | tr -d "\\\\'\"")"
+  # a brace list ({ready,12}) is split into its words (the parser refuses the brace itself)
+  if printf '%s' "$t" | grep -Eq '\{[^[:space:]{}]*,[^[:space:]{}]*\}'; then t="$(printf '%s' "$t" | tr '{},' '   ')"; fi
+  printf '%s' "$t"
+}
 GUARDED_GH() { # the de-quoted text holds gh with ready, or the ready mutation
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -q 'markPullRequestReadyForReview' && return 0

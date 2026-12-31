@@ -205,7 +205,7 @@ is denied. A `~` in an unquoted word was and is refused by the glob rule, so it 
   here-document, a variable or an editor, and a GraphQL comment or a GraphQL call that reads its query from a file or stdin, are denied.
   A review body (`gh pr review -b/-F`, `gh api .../pulls/N/reviews` with a body) and a body edit (`gh issue edit` or `gh pr edit` with
   `--body` or `--body-file`) are read by the same rules; one that carries no body (an approval, a label, a title, an assignee, a milestone)
-  passes. A command that names a comment and was denied as unclassified before reviews and edits were read stays denied.
+  passes. In a review or an edit, a target that is not a plain literal (a variable, a substitution, a word that starts with `-` once unquoted) or any word with an unquoted `$`, backtick or backslash makes the command unreadable, so it is denied: this also refuses `gh issue edit "$N" --add-label x`, which is accepted as the price of reading what gh will really get. An unquoted `{owner}/{repo}` is refused like any brace: quote it. A reviews-API field the reader cannot read (`comments[][body]`) makes the body unreadable, and `message` counts as the body of a dismissal. A target URL that does not parse, or several targets one of which is a URL, is unreadable; the repository of an API path comes from the path, never from the working directory. A command that names a comment and was denied as unclassified before reviews and edits were read stays denied.
   Another number (compared as an integer: `099` is `99`) or another repository (`-R [HOST/]OWNER/REPO` or a URL; another host is another
   repository) passes. An empty `CM_GO_LINE_THREAD` or `CM_GO_LINE_PATTERN` falls back to the config. Off while either config key is empty.
   Without `jq` only a command that can post is denied. Test: `scripts/test/go-line-hook.sh`.
@@ -221,12 +221,13 @@ or a repository resolved from another remote is outside what it can see. The hoo
 guards that do not depend on spelling are inside the helper: the receipt check in `scripts/cm-post.sh ready` and the go-line check in
 `scripts/cm-post.sh comment`. Do not chase another spelling in the hooks; fix the rule or use the helper.
 
-Install per host; idempotent, keeps every other hook. The ready-gate hook needs `ready-gate.sh`, `parity.sh` and `cmd-parse.py` beside it:
+Install per host; idempotent, keeps every other hook. The ready-gate hook needs `ready-gate.sh`, `parity.sh` and `cmd-parse.py` beside it, and both hooks accept `cm-post.sh` only as the checkout's file or the link below (the installed `cm-post.sh` is a symlink to the checkout's, so the hooks, the link and the checkout's helper all resolve to the same file):
 ```bash
 SRC="$(git rev-parse --show-toplevel)/.agents/skills/concertmaster/scripts"
 mkdir -p ~/.concertmaster/bin
 cp "$SRC/lib.sh" "$SRC/ready-gate.sh" "$SRC/parity.sh" "$SRC/hooks/go-line-hook.sh" "$SRC/hooks/ready-gate-hook.sh" "$SRC/hooks/cmd-parse.py" ~/.concertmaster/bin/
 chmod +x ~/.concertmaster/bin/*.sh
+ln -sf "$SRC/cm-post.sh" ~/.concertmaster/bin/cm-post.sh   # a link, not a copy: cm-post.sh finds lib.sh and ready-gate.sh from the file it links to
 SETTINGS="$(readlink -f ~/.claude/settings.json 2>/dev/null || echo ~/.claude/settings.json)"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 [ -f "$SETTINGS.bak-gates" ] || cp "$SETTINGS" "$SETTINGS.bak-gates"

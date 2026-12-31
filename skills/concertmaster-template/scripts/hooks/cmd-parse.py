@@ -103,7 +103,7 @@ if not all(quote_shape_ok(t) for t in toks):
 if any(t.startswith("#") for t in toks):
     done("a comment character")
 if any(unquoted_has(t, "*?[~{") for t in toks):
-    done("a glob or brace character in an unquoted word")
+    done("a glob or brace character in an unquoted word (quote it: '{owner}/{repo}' is plain text, {a,b} is not)")
 if re.search(r"`|\$\(", cmd):
     pass  # a substitution inside a word makes that value unreadable (below); it does not make the command unreadable by itself
 
@@ -235,6 +235,7 @@ def target(word):
     if m:
         out["host"] = norm_host(m.group(1))
         out["owner"], out["repo"], out["number"] = m.group(2), m.group(3), int_str(m.group(4)); return
+    if "://" in word: done("a target URL that is not an issue or pull request URL this reader can parse (https://HOST/OWNER/REPO/issues|pull/N)")
     out["unknown"] = True
 
 args = toks[1:]
@@ -298,8 +299,14 @@ elif sub in ("issue comment", "pr comment"):
 elif sub in ("pr review", "issue edit", "pr edit"):
     review = sub == "pr review"
     out["kind"] = "review" if review else "edit"
+    # a word the shell would change before gh sees it (an unquoted $, backtick or backslash) can hide a flag: not read
+    if any(unquoted_has(t, "$`\\") for t in rest): done("a word with an unquoted $, backtick or backslash in a review or an edit")
     flags, pos, bad = parse_flags(rest, REVIEW_SPEC if review else EDIT_SPEC)
     if bad: done(bad)
+    # a positional is a plain literal that does not start with - (a quoted or escaped flag such as "--body=go" is a flag to gh, not a target)
+    for t in pos:
+        lit, ok = unquote(t)
+        if not ok or lit.startswith("-"): done("a target that is not a plain literal (a quoted flag, a variable or a substitution)")
     body = {"kind": "none", "text": ""}; sources = 0
     for n, v in flags:
         if n in ("R", "repo"):
@@ -312,6 +319,7 @@ elif sub in ("pr review", "issue edit", "pr edit"):
             body = {"kind": "stdin" if (ok and lit == "-") else "file", "text": ""}
     if sources > 1: done("more than one body source")
     out["body"] = body
+    if len(pos) > 1 and any("://" in t for t in pos): done("several targets, one of them a URL")
     if len(pos) > 1 and not review: out["unknown"] = True       # gh issue|pr edit takes several numbers: no single target
     elif len(pos) > 1: done("more than one target")
     elif pos: target(pos[0])
@@ -323,7 +331,14 @@ elif words and words[0] == "api":
     path_tok = words[1] if len(words) > 1 else (pos.pop(0) if pos else "")
     if pos: done("more than one path")
     path = unquote(path_tok)[0] if path_tok else ""
+    if "://" in path:
+        # a full API URL: the host and the path are read from it (never the working directory's repository)
+        mu = re.fullmatch(r"https://([A-Za-z0-9.-]+)/(?:api/v3/)?((?:repos/.*)|graphql)", path)
+        if not mu: done("an API URL this reader cannot parse (https://HOST/repos/OWNER/REPO/... or https://HOST/graphql)")
+        if norm_host(mu.group(1)): done("an API URL on a host other than the default one (read only with the default host)")
+        path = mu.group(2)
     posts = False; body = {"kind": "none", "text": ""}; query = "none"; has_input = False; input_val = ""
+    badfield = False; msgbody = None
     for n, v in flags:
         if n in ("X", "method"):
             if unquote(v)[0].upper() in ("POST", "PUT", "PATCH", "DELETE"): posts = True
@@ -336,6 +351,7 @@ elif words and words[0] == "api":
             m = re.match(r"^(['\"]?)([A-Za-z_][A-Za-z0-9_]*)=(.*)$", v, re.S)
             if not m:
                 body = {"kind": "var", "text": ""} if "$" in v else body
+                badfield = True      # a field whose name this reader cannot read (comments[][body]=x, bo\\dy=x): the body is unreadable on a reviews path
                 continue
             key = m.group(2); raw = m.group(3)
             if m.group(1):
@@ -347,6 +363,7 @@ elif words and words[0] == "api":
             special = n in ("F", "field") and lit.startswith("@")
             kind_here = ("stdin" if lit == "@-" else "file") if special else ("inline" if ok else "var")
             if key == "body": body = {"kind": kind_here, "text": lit if kind_here == "inline" else ""}
+            if key == "message": msgbody = {"kind": kind_here, "text": lit if kind_here == "inline" else ""}
             if key == "query":
                 # a query that starts with @ is read from a file (@-: stdin) whichever flag carried it: refuse to guess
                 query = ("stdin" if lit == "@-" else "file") if lit.startswith("@") else kind_here
@@ -370,6 +387,15 @@ elif words and words[0] == "api":
             out["kind"] = "api-comment"; out["owner"], out["repo"], out["number"] = m.group(1), m.group(2), int_str(m.group(3))
         elif re.search(r"(^|/)comments?(/|$|\?)", path) or re.search(r"[$`]", path):
             out["kind"] = "api-comment"; out["unknown"] = True
+        if out["kind"] == "api-review":
+            if badfield: out["body"] = {"kind": "var", "text": ""}
+            elif msgbody is not None and out["body"]["kind"] == "none" and re.search(r"/dismissals(\?|$)", path): out["body"] = msgbody   # message is the body of a dismissal
+        if out["kind"] in ("api-comment", "api-review") and out["posts"] and not (out["owner"] and out["repo"]):
+            # a write whose number cannot be read still names its repository in the path; if that cannot be read either, the call is not read
+            # (never the repository of the working directory)
+            mo = re.match(r"/?repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/", path)
+            if not mo: done("a write to a comments or reviews path whose repository cannot be read from the path")
+            out["owner"], out["repo"] = mo.group(1), mo.group(2)
     out["readable"] = True; done()
 else:
     out["readable"] = True; done()
