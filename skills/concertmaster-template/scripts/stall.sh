@@ -109,6 +109,7 @@
 # a failed open PR list (the rows it could judge still print, with the NO-ACTION line when there is one), 2 usage;
 # --act: 0 recorded, 1 refused, 2 usage. scripts/test/stall-fuzz.sh mutates every value of every input to check this.
 set -uo pipefail
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"
