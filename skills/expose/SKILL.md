@@ -184,6 +184,14 @@ services_file() {
     printf '%s' "$f"
 }
 
+# Takes a path off Tailscale. True when the route is gone, also when it was gone before; false when it is still there or that cannot be told.
+# (`tailscale serve clear` takes a service name, not a path.)
+route_off() {
+    tailscale serve --https=443 --set-path "$1" off >/dev/null 2>&1 && return 0
+    tailscale serve status --json 2>/dev/null | jq -e --arg p "$1" \
+        '[.Web // {} | to_entries[] | select(.key | endswith(":443")) | .value.Handlers // {} | has($p)] | any | not' >/dev/null
+}
+
 # Every registry write goes through here: read, change and write are one locked step, so two runs at once never lose an entry.
 # Usage: registry_update <registry> <jq filter> [jq options...]. A missing or empty registry starts as {"root_service": null, "services": []}.
 # perl (macOS has no flock tool) takes an exclusive flock on <registry>.flock and then becomes the writer itself (exec). The writer and its
@@ -283,7 +291,7 @@ expose_service() {
         '{port: $port, path: $path, name: $name, url: $url, direct: $direct, created: $created}')
 
     registry_update "$SERVICES_FILE" '.services += [$svc]' --argjson svc "$NEW_SERVICE" || {
-        if tailscale serve clear ${PATH_NAME}; then
+        if route_off "$PATH_NAME"; then
             echo "❌ Could not save the service to the registry; ${PATH_NAME} was removed from Tailscale again" >&2
         else
             echo "❌ Could not save the service to the registry; ${PATH_NAME} is still live in Tailscale but not tracked" >&2
@@ -339,7 +347,7 @@ unexpose_service() {
     fi
 
     # Remove from Tailscale
-    tailscale serve clear ${PATH_NAME}
+    route_off "$PATH_NAME" || { echo "❌ Could not remove ${PATH_NAME} from Tailscale; it is still live and still in the registry" >&2; return 1; }
 
     # Remove from tracking
     registry_update "$SERVICES_FILE" 'del(.services[] | select(.path == $p))' --arg p "$PATH_NAME" || { echo "❌ ${PATH_NAME} was removed from Tailscale but is still in the registry; run the same command again" >&2; return 1; }
