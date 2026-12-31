@@ -466,6 +466,11 @@ B 'gh issue close 99 $FLAG go'                               | want deny-exit2 "
 B 'gh issue reopen 99 "$FLAG" go'                            | want deny-exit2 "a flag from an expansion in a reopen" "$ON"
 B 'gh issue reopen 99 -{c..c} go'                            | want deny-exit2 "a flag from a brace range in a reopen" "$ON"
 B 'gh issue close 99 {-c,go}'                                | want deny-exit2 "a flag from a brace list in a close" "$ON"
+B 'gh pr close 99 -{cgo,d}'                                  | want deny-exit2 "an attached value from a brace list in a close" "$ON"
+B 'gh pr close 99 -{"c go",d}'                               | want deny-exit2 "a quoted space in a brace list in a close" "$ON"
+B 'gh issue reopen 99 -{c..c} go; ls {a,b}'                  | want deny-exit2 "a brace list in another part hides no brace range" "$ON"
+B 'gh issue close 99 && ls {a,b}'                            | want allow "a brace list in another part only" "$ON"
+B 'gh issue close 99 --reason "{a,b}" && echo done'          | want allow "a quoted brace list is text" "$ON"
 B "gh issue close 99 \$'-\\x63' go"                          | want deny-exit2 "a flag from an escape in a close" "$ON"
 B "gh pr reopen 99 \$'-c' go"                                | want deny-exit2 "a flag in a \$'..' word in a reopen" "$ON"
 B 'gh issue close 99 -Racme/repo && echo done'               | want allow "a c in an attached -R value is no comment flag" "$ON"
@@ -505,6 +510,9 @@ echo "--- fails closed: a broken install denies a command that can post, and all
 mkdir -p "$ROOT/noawk"; for t in bash env cat grep sed tr dirname basename printf git head sort wc date id mktemp rm mkdir python3 yq jq; do p="$(command -v "$t" 2>/dev/null)" && [ -n "$p" ] && ln -sf "$p" "$ROOT/noawk/$t"; done
 HOOKRUN=(env PATH="$ROOT/noawk" bash "$HOOK")
 B 'gh pr review 99 --approve -b go'                        | want deny-json "no awk: a review is still read" "$ON"
+B "gh issue close 99 \$'-\\x63' go"                          | want deny-exit2 "no awk: a flag from an escape in a close" "$ON"
+B 'gh pr close 99 -{cgo,d}'                                  | want deny-exit2 "no awk: a flag from a brace list in a close" "$ON"
+B 'gh issue close 99'                                        | want allow "no awk: a close with no comment" "$ON"
 B 'gh api repos/AcmeOrg/acme-app/pulls/99/reviews -f body=go' | want deny-json "no awk: a write to the reviews path is still read" "$ON"
 HOOKRUN=(bash "$HOOK")
 B "$(printf 'echo x\n%.0s' {1..320})
@@ -541,6 +549,7 @@ B 'gh issue reopen 99'                                       | want allow "no jq
 B 'gh issue close 99 "$FLAG" go'                             | want deny-exit2 "no jq: a flag from an expansion in a close" "$ON"
 B 'gh issue reopen 99 $FLAG'                                 | want deny-exit2 "no jq: an expansion in a reopen" "$ON"
 B 'gh issue reopen 99 -{c..c} go'                            | want deny-exit2 "no jq: a flag from a brace range in a reopen" "$ON"
+B 'gh pr close 99 -{cgo,d}'                                  | want deny-exit2 "no jq: a flag from a brace list in a close" "$ON"
 B "gh issue close 99 \$'-\\x63' go"                          | want deny-exit2 "no jq: a flag from an escape in a close" "$ON"
 B 'gh issue close 99 -Racme/repo && echo done'               | want allow "no jq: a c in an attached -R value is no comment flag" "$ON"
 B 'gh issue --comment go close 99'                           | want deny-exit2 "no jq: a comment flag between the noun and the verb" "$ON"
