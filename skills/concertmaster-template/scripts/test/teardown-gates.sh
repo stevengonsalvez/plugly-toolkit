@@ -96,7 +96,8 @@ case "$1 $2" in
   # STUB_XSTORE=<instance id>: the worktree row carries that instance id, host list adds remote-1, and remote-1 holds a
   # top-level worktree whose show names that instance as its cross-store parent (STUB_XSTORE_READ_FAIL=1: remote-1 unreadable)
   # STUB_HOSTS2=1: a second environment host, remote-2 (id e2); its worktree list is STUB_XSTORE_PS2, unreadable with STUB_XSTORE_READ_FAIL2=1
-  "host list") R1="${STUB_R1:-remote-1}"   # STUB_R1: the name of the first environment host (a hostile name in a test)
+  "host list") [ -n "${STUB_HL_BODY_SET:-}" ] && { printf '%b' "${STUB_HL_BODY:-}"; exit 0; }
+    R1="${STUB_R1:-remote-1}"   # STUB_R1: the name of the first environment host (a hostile name in a test)
     if [ "${STUB_HOSTS2:-0}" = 1 ]; then jq -cn --arg r "$R1" '{ok:true,result:{hosts:[{kind:"local",id:"local",name:"this machine"},{kind:"environment",id:"e1",name:$r},{kind:"environment",id:"e2",name:"remote-2"}]}}'
     else jq -cn --arg r "$R1" '{ok:true,result:{hosts:[{kind:"local",id:"local",name:"this machine"},{kind:"environment",id:"e1",name:$r}]}}'; fi ;;
   "worktree show") printf 'show %s\n' "$*" >> "${STUB_SHOW_LOG:-/dev/null}"
@@ -120,7 +121,8 @@ case "$1 $2" in
     '{result:{installationId:"inst-local",worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0} + (if $x != "" then {worktreeInstanceId:$x} else {} end)]}}' ;;
   # STUB_TERM_FILE present = one live claude terminal; close removes it
   # unless STUB_TERM_STICKY=1. Closes are logged to STUB_BD_LOG for ordering.
-  "terminal list") if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
+  "terminal list") [ -n "${STUB_TERM_BODY_SET:-}" ] && { printf '%b' "${STUB_TERM_BODY:-}"; exit 0; }
+    if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
       echo '{"result":{"terminals":[{"handle":"term_a","agentIdentity":"claude"}]}}'
     else echo '{"result":{"terminals":[]}}'; fi ;;
   "terminal close") printf 'plugly|terminal close %s\n' "$4" >> "${STUB_BD_LOG:-/dev/null}"
@@ -234,6 +236,11 @@ for tc in '"3"' '"0"' true null '[]'; do
   STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"totalCount\":$tc}" run "remote list with totalCount $tc (not a number): refused" 3 'could not read every other host' "$W1"
 done
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"truncated":false,"totalCount":0}' run "remote list with a false flag and a zero count: clear" 0 'no cross-store children' "$W1"
+# the host list is read whole too: a cut-off one leaves hosts unread, so the scan cannot call itself clear
+for extra in '"truncated":true' '"totalCount":9'; do
+  STUB_HL_BODY_SET=1 STUB_HL_BODY='{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"}],'"$extra"'}}' \
+    STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"truncated":false,"totalCount":0}' run "host list with $extra: refused (state unknown)" 3 'could not read every other host' "$W1"
+done
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":["e2"]}}' run "remote list omits a host: refused" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' STUB_XSTORE_UNRELATED=1 run "remote list complete and empty: clear" 0 'no cross-store children' "$W1"
 # a remote lists the control planes it paired with as runtime:<env id>. One passes only when it is the env id of a host this
@@ -362,6 +369,8 @@ if [ "$RC6" = 3 ] && grep -q 'could not read every other host' <<<"$OUT6"; then 
 cat > "$ROOT/xs-harness.sh" <<HARNESS
 set -uo pipefail
 . "$HERE/../lib.sh"
+. "$HERE/../fleet-read.sh"
+$(grep '^CENSUS_JQ=' "$TD")
 PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
 $(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
 printf() { local me=\$BASHPID; case "\$(readlink /proc/\$me/fd/1 2>/dev/null)" in *.kids) return 1 ;; esac; builtin printf "\$@"; }
@@ -376,12 +385,24 @@ for KIND in kids cand; do
   cat > "$ROOT/xs-harness-$KIND.sh" <<HARNESS
 set -uo pipefail
 . "$HERE/../lib.sh"
+. "$HERE/../fleet-read.sh"
+$(grep '^CENSUS_JQ=' "$TD")
 PLUGLY="$ROOT/bin/plugly-stub"; HOST=local
 $(sed -n '/^xstore_children() {/,/^}/p;/^xstore_scan() {/,/^}/p' "$TD")
 cat() { case "\$1" in *.$KIND) return 1 ;; esac; command cat "\$@"; }
 xstore_children inst-wt-1 inst-local; echo "rc=\$?"
 HARNESS
 done
+# controls: the same harnesses without the injected fault must not return rc=2 (an unbound variable would), so the rc=2 below is the fault's
+sed '/^printf() /d' "$ROOT/xs-harness.sh" > "$ROOT/xs-harness-ctl.sh"
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-ctl.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=0" ]; then PASS=$((PASS + 1)); echo "PASS control: the harness without the fault reads the lists (rc=0, not the rc=2 of an unbound variable)"; else FAIL=$((FAIL + 1)); echo "FAIL control harness: $XRES (want rc=0)"; fi
+sed '/^cat() /d' "$ROOT/xs-harness-kids.sh" > "$ROOT/xs-harness-kids-ctl.sh"
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-kids-ctl.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=0" ]; then PASS=$((PASS + 1)); echo "PASS control: the kids harness without the fault reads the lists (rc=0)"; else FAIL=$((FAIL + 1)); echo "FAIL control kids harness: $XRES (want rc=0)"; fi
+sed '/^cat() /d' "$ROOT/xs-harness-cand.sh" > "$ROOT/xs-harness-cand-ctl.sh"
+XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand-ctl.sh" 2>/dev/null | tail -1)"
+if [ "$XRES" = "rc=0" ]; then PASS=$((PASS + 1)); echo "PASS control: the candidates harness without the fault is clear (rc=0)"; else FAIL=$((FAIL + 1)); echo "FAIL control candidates harness: $XRES (want rc=0)"; fi
 XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS="$(xrows 3 "$CHILD")" bash "$ROOT/xs-harness-kids.sh" 2>/dev/null | tail -1)"
 if [ "$XRES" = "rc=2" ]; then PASS=$((PASS + 1)); echo "PASS a read of the kids file that fails is unknown (rc=2), not clear"; else FAIL=$((FAIL + 1)); echo "FAIL a read of the kids file that fails: $XRES (want rc=2)"; fi
 XRES="$(STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="$(xrowsnk 3)" bash "$ROOT/xs-harness-cand.sh" 2>/dev/null | tail -1)"
@@ -718,6 +739,10 @@ fi
 SALV16="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-m-*/.beads/embeddeddolt' 2>/dev/null | head -n 1)"
 exists "agent terminal case: store salvaged" "${SALV16:-$ROOT/none}" yes
 bdrt "$W17"; one "$W17" '"standing":false'
+# the terminal list is read whole too: a flag or count of the wrong type, an empty body, garbage and two documents never read as "none open"
+for body in '{"result":{"terminals":["term_a"]}}' '{"result":{"terminals":[{"handle":""}]}}' '{"result":{"terminals":[{"agentIdentity":"claude"}]}}' '{"ok":false,"result":{"terminals":[]}}' '{"result":{"terminals":[],"truncated":true}}' '{"result":{"terminals":[],"truncated":"true"}}' '{"result":{"terminals":[],"totalCount":"2"}}' '' 'not json' '{"result":{"terminals":[]}}\n{"result":{"terminals":[]}}'; do
+  STUB_TERM_BODY_SET=1 STUB_TERM_BODY="$body" run "terminal list body [$body]: refused, state unknown" 3 'could not list terminals' "$W1"
+done
 # a worktree with no Plugly row is "no comment" only when the census was one whole document (site: parent-of-children check)
 for body in '' 'not json' '{"result":{"worktrees":[]}}\n{"result":{"worktrees":[]}}' '{"result":{"worktrees":[],"truncated":"true"}}' '{"result":{"worktrees":[],"totalCount":"3"}}' '{"result":{"worktrees":[],"truncated":null}}'; do
   STUB_PS_BODY_SET=1 STUB_PS_BODY="$body" run "no row, census body [$body]: refused, children unknown" 3 'Plugly census incomplete' "$W17"
