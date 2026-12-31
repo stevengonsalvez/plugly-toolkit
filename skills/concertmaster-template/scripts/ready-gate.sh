@@ -28,6 +28,7 @@
 # Clock: CM_NOW (epoch seconds) overrides now, for tests.
 # Exit: 0 clean (run) or fresh and clean (--check); 1 red, or refused by --check (the reason on stdout); 2 usage.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SKILL="$(cd "$HERE/.." && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh

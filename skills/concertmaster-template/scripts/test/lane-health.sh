@@ -226,7 +226,7 @@ check "(a) a probe that runs out marks the host timeout, with a plain hint" \
   '[ "$(jq -r ".hosts[] | select(.host == \"local\") | [.ok, .kind] | @tsv" <<<"$OUT")" = "$(printf "false\ttimeout")" ] && jq -r ".hosts[0].hint" <<<"$OUT" | grep -q "probe timed out: the machine is busy"' "$OUT"
 V="$(CM_HEALTH_PROBE_S=1 "$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?
 check "(a) cm-status: a timed-out local probe is ONE row in NEEDS A LOOK (3 sessions, 1 row), exit 3" \
-  '[ "$VRC" = 3 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (1)$" && [ "$(box "$V" | wc -l)" = 1 ] && box "$V" | grep -q "^  local .*✗ down .*probe timed out.*; 3 sessions not checked" && ! box "$V" | grep -q "task-"' "$V"
+  '[ "$VRC" = 3 ] && grep -q "^NEEDS A LOOK (1)$" <<<"$(printf "%s\n" "$V" | head -n 1)" && [ "$(box "$V" | wc -l)" = 1 ] && box "$V" | grep -q "^  local .*✗ down .*probe timed out.*; 3 sessions not checked" && ! box "$V" | grep -q "task-"' "$V"
 check "(a) the timed-out sessions are counted under the host line, not listed" \
   'grep -q "^  host offline: 3 sessions not checked (lead lead-a)" <<<"$V" && ! grep -qE "^ +(task-1|task-2) " <<<"$V"' "$V"
 # the same probe, the old 40 s ssh bound shrunk to 1 s: the probe has its own, longer bound, so it still answers
@@ -273,7 +273,7 @@ check "(d) retired work that is running again is still reported (it is not expec
   '[ "$(word "$OUT" w-retired-2)" = unknown ] && meaning "$OUT" w-retired-2 | grep -q "retired work came back"'
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?
 check "(4) cm-status: each stale host is ONE row (2 rows for 5 sessions), exit 3" \
-  '[ "$VRC" = 3 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (3)$" && [ "$(box "$V" | wc -l)" = 3 ]' "$V"
+  '[ "$VRC" = 3 ] && grep -q "^NEEDS A LOOK (3)$" <<<"$(printf "%s\n" "$V" | head -n 1)" && [ "$(box "$V" | wc -l)" = 3 ]' "$V"
 check "(4) the rows say what is wrong and how many sessions were not checked" \
   'box "$V" | grep -q "^  host-m .*✗ down .*does not resolve: stale name in config, check hosts.*; 4 sessions not checked" && box "$V" | grep -q "^  host-g .*✗ down .*host key verification failed.*; 1 session not checked"' "$V"
 check "(4) the host row names the leads it could not check" \
@@ -291,7 +291,7 @@ jq -n '{generatedAt: "2026-11-19T10:00:00Z", mode: "all", hosts: [{host: "local"
                    {key: "b", name: "lead-a", host: "local", isLead: true, state: "running", word: "running", mark: "●", pids: [1], task: "ok"}]}' > "$ROOT/old-doc.json"
 V="$("$SCRIPTS/cm-status.sh" --from "$ROOT/old-doc.json" 2>&1)"; VRC=$?
 check "(d) cm-status --from: a done worker on a host that did not answer, in an older document, is hidden: all clear, exit 0" \
-  '[ "$VRC" = 0 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (0): all clear" && ! grep -q deploy-2026 <<<"$V"' "$V"
+  '[ "$VRC" = 0 ] && grep -q "^NEEDS A LOOK (0): all clear" <<<"$(printf "%s\n" "$V" | head -n 1)" && ! grep -q deploy-2026 <<<"$V"' "$V"
 rm -f "$STUB/ssh-down-host-m" "$STUB/ssh-down-host-g"
 
 # (b) host identity: the name a host answers as is not always its Plugly name
@@ -307,7 +307,7 @@ check "(b) a name that is neither the expected one nor an alias is a wrong machi
   '[ "$(word "$OUT" w-d)" = unknown ] && [ "$(jq -r ".hosts[] | select(.host == \"host-d\") | .kind" <<<"$OUT")" = identity ] && jq -r ".hosts[] | select(.host == \"host-d\") | .hint" <<<"$OUT" | grep -q "answered as ip-d-1, expected host-d: add that name to health.host_aliases"' "$INFO"
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"
 check "(b) cm-status: only the wrong machine is a row, once" \
-  'printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (1)$" && box "$V" | grep -q "^  host-d .*✗ down .*health.host_aliases.*; 1 session not checked"' "$V"
+  'grep -q "^NEEDS A LOOK (1)$" <<<"$(printf "%s\n" "$V" | head -n 1)" && box "$V" | grep -q "^  host-d .*✗ down .*health.host_aliases.*; 1 session not checked"' "$V"
 # no ledger hostname: hosts.per_host.<h>.hostname is expected (the same file teardown.sh reads), case ignored
 reset_world
 ledger "{\"w-e\":$(row "$T2" '{"host":"host-e"}')}"
@@ -351,7 +351,7 @@ FAKE_TTY=0 mkproc "$P" 107 1000 "$W/retired-h" "" claude -p hi
 OUT="$(lhj --all --no-write)"
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"; VRC=$?
 check "a live HEADLESS agent in a retired worktree (host answered, no pid in the document) is reported by lane-health and by cm-status, exit 3" \
-  '[ "$(word "$OUT" w-retired-h)" = unknown ] && meaning "$OUT" w-retired-h | grep -q "no terminal" && [ "$VRC" = 3 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (1)$" && box "$V" | grep -q "retired-h"' "$V"
+  '[ "$(word "$OUT" w-retired-h)" = unknown ] && meaning "$OUT" w-retired-h | grep -q "no terminal" && [ "$VRC" = 3 ] && grep -q "^NEEDS A LOOK (1)$" <<<"$(printf "%s\n" "$V" | head -n 1)" && box "$V" | grep -q "retired-h"' "$V"
 jq -n '{generatedAt: "2026-11-19T16:00:00Z", mode: "all", hosts: [{host: "local", ok: true}],
         sessions: [{key: "w1", name: "w1", host: "local", isLead: false, state: "retired", word: "unknown", mark: "·", pids: [], meaning: "an agent with no terminal runs in this worktree: not judged, never resumed beside it"},
                    {key: "L", name: "lead1", host: "local", isLead: true, state: "done", word: "unknown", mark: "·", pids: [], meaning: "an agent with no terminal runs in this worktree"}]}' > "$ROOT/doc-headless.json"
@@ -359,7 +359,7 @@ V="$("$SCRIPTS/cm-status.sh" --from "$ROOT/doc-headless.json" 2>&1)"
 # shellcheck disable=SC2034  # VRC is read inside the eval of check()
 VRC=$?
 check "cm-status --from: retired and done rows on a host that answered are shown, the exit code counts them (NEED uses the same rule)" \
-  '[ "$VRC" = 3 ] && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (2)$" && box "$V" | grep -q " w1 " && box "$V" | grep -q " lead1 "' "$V"
+  '[ "$VRC" = 3 ] && grep -q "^NEEDS A LOOK (2)$" <<<"$(printf "%s\n" "$V" | head -n 1)" && box "$V" | grep -q " w1 " && box "$V" | grep -q " lead1 "' "$V"
 jq -n '{generatedAt: "2026-11-19T16:00:00Z", mode: "all", hosts: [{host: "host-m", ok: false, hint: "does not resolve"}],
         sessions: [{key: "w1", name: "w1", host: "host-m", isLead: false, state: "retired", word: "unknown", mark: "·", pids: [], meaning: "host did not answer"},
                    {key: "L", name: "lead1", host: "host-m", isLead: true, state: "done", word: "unknown", mark: "·", pids: [], meaning: "host did not answer"}]}' > "$ROOT/doc-lead-down.json"
@@ -467,6 +467,7 @@ check "waiting on you: a question menu" '[ "$(word "$OUT" w-task-2)" = "waiting 
 check "stuck: a usage limit with the credits menu" '[ "$(word "$OUT" w-task-3)" = stuck ] && meaning "$OUT" w-task-3 | grep -q "account limit"'
 check "asleep: an asleep row with no process" '[ "$(word "$OUT" w-task-4)" = asleep ]'
 check "unknown: an agent in a project worktree no ledger row holds" '[ "$(word "$OUT" stray-1)" = unknown ]'
+check "#377 item 1: a row with no headless copy says headless is false" '[ "$(jq -r ".sessions[] | select(.key == \"w-lead-a\") | .headless" <<<"$OUT")" = false ]' "$OUT"
 check "exit 3: something needs a look" '[ "$RC" = 3 ]'
 check "nothing typed into any pane, nothing created without --act" '! grep -q "terminal send" "$STUB/calls.log" && [ "$(creates)" = 0 ]'
 check "facts recorded in the ledger through cm_ledger_write (a backup in the ring)" \
@@ -774,6 +775,31 @@ transcript "$T1" "$SID_1" $((NOW - 1800))
 FAKE_TTY=0 mkproc "$P" 501 1000 "$T1" "" claude -p --resume "$SID_1" "summarise"
 OUT="$(lhj --all --act)"
 check "a headless agent on the session (no terminal) is a copy: not judged, never resumed beside it" '[ "$(creates)" = 0 ] && [ "$(word "$OUT" w-task-1)" = unknown ]' "$OUT"
+check "#377 item 1: ...and the row says so in a structured field: headless is true" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
+# a session no ledger row holds, with a headless copy of the same session: the unknown row says headless too (it has no ledger meaning text)
+reset_world
+ledger "{}"
+mkproc "$P" 107 1000 "$W/stray-1" "PLUGLY_TERMINAL_HANDLE=term_s" claude --resume "$SID_1"
+FAKE_TTY=0 mkproc "$P" 108 1000 "$W/stray-1" "" claude -p --resume "$SID_1" "summarise"
+OUT="$(lhj --all)"
+check "#377 item 1: an unknown session with a headless copy: headless is true on its row" '[ "$(jq -r ".sessions[] | select(.name == \"stray-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
+# a headless copy of the same session in ANOTHER directory (the session id half of the field): the row is headless too; a headless agent
+# of another session there is not a copy
+reset_world
+ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
+transcript "$T1" "$SID_1" $((NOW - 1800))
+mkdir -p "$W/elsewhere"
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
+FAKE_TTY=0 mkproc "$P" 108 1000 "$W/elsewhere" "" claude -p --resume "$SID_1" "summarise"
+OUT="$(lhj --all)"
+check "#377 round 1: a headless copy of the same session in another directory: headless is true on the row" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = true ]' "$OUT"
+reset_world
+ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
+transcript "$T1" "$SID_1" $((NOW - 1800))
+mkproc "$P" 102 1000 "$T1" "PLUGLY_TERMINAL_HANDLE=term_1" claude --resume "$SID_1"; printf '> \n  ? for shortcuts\n' > "$STUB/pane-term_1.txt"
+FAKE_TTY=0 mkproc "$P" 108 1000 "$W/elsewhere" "" claude -p --resume "bbbbbbbb-0000-4000-8000-0000000000ff" "summarise"
+OUT="$(lhj --all)"
+check "#377 round 1: control, a headless agent of ANOTHER session in another directory: headless is false" '[ "$(jq -r ".sessions[] | select(.key == \"w-task-1\") | .headless" <<<"$OUT")" = false ]' "$OUT"
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}'),\"w-lead-b\":$(row "$T3" '{"host":"host-b","standing":true,"lane":"lead-b"}')}"
 transcript "$T1" "$SID_1" $((NOW - 1800))
@@ -1192,7 +1218,7 @@ check "no /proc: a zombie agent is not a copy, and a process name with spaces do
   '[ "$(word "$OUT_M" w-task-4)" = asleep ] && [ "$(jq -r ".hosts[0].incomplete" <<<"$OUT_M")" = false ]' "$OUT_M"
 V="$(mac "$SCRIPTS/cm-status.sh" 2>&1)"
 check "no /proc: cm-status shows the lead running and only real problems in NEEDS A LOOK" \
-  'grep -q "^  lead-a .*● running" <<<"$V" && printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (3)"' "$V"
+  'grep -q "^  lead-a .*● running" <<<"$V" && grep -q "^NEEDS A LOOK (3)" <<<"$(printf "%s\n" "$V" | head -n 1)"' "$V"
 
 reset_world
 ledger "{\"w-task-1\":$(row "$T1" '{"health":{"word":"running"},"live":{"sessionId":"'"$SID_1"'"}}')}"
@@ -1509,7 +1535,7 @@ transcript "$T1" "$SID_1" $((NOW - 3600)); transcript "$T2" "$SID_1" $((NOW - 36
 cp "$CM_HOME/ledger.json" "$ROOT/before.json"
 V="$("$SCRIPTS/cm-status.sh" 2>&1)"
 check "cm-status: NEEDS A LOOK box first, with the stopped child and its meaning" \
-  'printf "%s\n" "$V" | head -n 1 | grep -q "^NEEDS A LOOK (1)" && printf "%s\n" "$V" | sed -n 2p | grep -q "✗ task-2 .*stopped"' "$V"
+  'grep -q "^NEEDS A LOOK (1)" <<<"$(printf "%s\n" "$V" | head -n 1)" && printf "%s\n" "$V" | sed -n 2p | grep -q "✗ task-2 .*stopped"' "$V"
 check "cm-status: a tree of host, lead and the sessions it owns" \
   'grep -q "^local" <<<"$V" && grep -q "^  lead-a .*● running" <<<"$V" && grep -q "├ task-1 .*○ idle" <<<"$V" && grep -q "└ task-2 .*✗ stopped" <<<"$V"' "$V"
 check "cm-status writes nothing" 'cmp -s "$ROOT/before.json" "$CM_HOME/ledger.json"'

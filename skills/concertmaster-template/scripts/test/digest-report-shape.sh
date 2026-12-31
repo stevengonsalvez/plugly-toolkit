@@ -22,7 +22,7 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 STUB="$ROOT/stub"
 mkdir -p "$ROOT/bin" "$ROOT/home" "$ROOT/cm" "$STUB"
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
+unset CM_NOW CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL CM_NEVER_TOUCH CM_PATH_MATCH CM_SELF_WORKTREE CM_EXTRA_REPOS
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$STUB" PATH="$ROOT/bin:$PATH"
 cp "$HERE/fixtures/config.test.yaml" "$ROOT/config.yaml"
 # the delegated release and deploy classes: none by default, so the config lists the usual ones

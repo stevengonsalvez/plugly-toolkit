@@ -30,6 +30,7 @@
 #
 # Install: references/prompt-stalls.md. Exit code is always 0; the verdict is the JSON.
 set -u
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 input="$(cat 2>/dev/null || true)"
 command -v jq >/dev/null 2>&1 || exit 0
 case "$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)" in Agent|Task) ;; *) exit 0 ;; esac

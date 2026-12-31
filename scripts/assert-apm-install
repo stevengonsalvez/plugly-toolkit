@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# assert-apm-install <target> <home> [apm-install.log]: check that an `apm install -g` of the root package into <home>
+# assert-apm-install [--generated-codex-agents] <target> <home> [apm-install.log]: check that an `apm install -g` of the root package into <home>
 # put the toolkit skills, agents and hooks where that harness reads them.
 # Skills: every dir under skills/ with a SKILL.md. Agents: every file of the target's agent package under packages/. Hooks: the
-# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. Codex gets skills only (interim, issue
-# #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold nothing but directories (absent is fine; a symlink there, or a scan error, fails). The resolver snippet in
-# each SKILL.md must find the shipped libs from a project directory. With an apm log, an OpenCode agent warning fails the check.
+# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. Codex gets no agents from apm (issue
+# #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold nothing but directories (absent is fine;
+# a symlink there, or a scan error, fails). Only the wrapper check passes --generated-codex-agents, which also accepts the files of packages/toolkit-agents-codex that
+# scripts/fleet-install.sh copies, byte for byte; a plain apm install must put nothing there. The resolver snippet in
+# each SKILL.md must find the shipped libs from a project directory. With an apm log, apm's "OpenCode will reject this agent at load time" diagnostic fails the check.
 set -euo pipefail
 
-target="${1:?usage: assert-apm-install <target> <home> [apm-install.log]}"
-home="${2:?usage: assert-apm-install <target> <home> [apm-install.log]}"
+allow_generated=0
+if [ "${1:-}" = "--generated-codex-agents" ]; then allow_generated=1; shift; fi
+target="${1:?usage: assert-apm-install [--generated-codex-agents] <target> <home> [apm-install.log]}"
+home="${2:?usage: assert-apm-install [--generated-codex-agents] <target> <home> [apm-install.log]}"
 log="${3:-}"
 tmpdirs=()
 trap '[ "${#tmpdirs[@]}" -eq 0 ] || rm -rf "${tmpdirs[@]}"' EXIT
@@ -62,8 +66,17 @@ if [ -n "$agents_none" ]; then
     if ! listing="$(find "$adir" -mindepth 1 ! -type d -print 2>"$scan_err")"; then
       miss "scanning ~/$agents_dir failed: $(head -1 "$scan_err" | cut -c1-160)"
     fi
-    stray="$(sed "s|^$home/||" <<<"$listing" | sort | tr '\n' ' ')"
-    [ -z "${stray// /}" ] || miss "$target must get no agents (interim, issue #330) but ~/$agents_dir holds: $stray"
+    # The one thing allowed there is what scripts/fleet-install.sh copies: a file of packages/toolkit-agents-codex/agents, byte for byte.
+    kept=""
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      rel="${p#"$adir"/}"
+      if [ "$allow_generated" = 1 ] && [ "$target" = codex ] && [ -f "$p" ] && [ ! -L "$p" ] && [ -f "$root/packages/toolkit-agents-codex/agents/$rel" ] \
+         && cmp -s "$p" "$root/packages/toolkit-agents-codex/agents/$rel"; then continue; fi
+      kept="$kept$p"$'\n'
+    done <<<"$listing"
+    stray="$(sed "s|^$home/||" <<<"$kept" | sort | tr '\n' ' ')"
+    [ -z "${stray// /}" ] || miss "$target must get no agents from apm (only the generated ones fleet-install copies, issue #330) but ~/$agents_dir holds: $stray"
   fi
 elif [ -n "$agents_dir" ]; then
   while IFS= read -r f; do
@@ -161,7 +174,8 @@ done
 
 if [ -n "$log" ]; then
   [ -f "$log" ] || miss "apm log $log not found"
-  warn="$(grep -E 'OpenCode agent' "$log" || true)"
+  # apm wraps its output at 80 columns when piped, so join the whitespace before matching
+  warn="$(tr -s '[:space:]' ' ' <"$log" | grep -oF 'OpenCode will reject this agent at load time' || true)"
   if [ -n "$agents_none" ]; then
     integrated="$(grep -E 'agents? integrated -> .*\.codex' "$log" || true)"
     [ -z "$integrated" ] || miss "apm log shows agents integrated for $target (interim, issue #330): $(head -1 <<<"$integrated" | cut -c1-120)"

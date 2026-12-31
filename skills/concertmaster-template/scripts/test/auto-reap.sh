@@ -85,7 +85,11 @@ esac
 E
 # ssh stub: runs the remote command on this machine (the host names are fictional)
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$FAKE/ssh.log"\nshift 5\nbash -c "$*"\n' > "$ROOT/bin/ssh"
-chmod +x "$ROOT/bin/"*
+# git stub (in its own folder, put on PATH for the one run that needs it): while RACE_ROW is set, the first "rev-parse --show-toplevel" (the lane's own check, made after the sweep) adds one row to the
+# ledger RACE_L, as a second writer would; every call is then passed on to the real git
+REALGIT="$(command -v git)"; mkdir -p "$ROOT/racebin"
+printf '#!/usr/bin/env bash\nif [ -n "${RACE_ROW:-}" ] && [ "$1" = rev-parse ] && [ "${2:-}" = --show-toplevel ] && [ ! -e "$RACE_MARK" ]; then\n  : > "$RACE_MARK"; jq -c --argjson r "$RACE_ROW" ".workers[\\$r.id] = \\$r.v" "$RACE_L" > "$RACE_MARK.l" && mv "$RACE_MARK.l" "$RACE_L"\nfi\nexec %s "$@"\n' "$REALGIT" > "$ROOT/racebin/git"
+chmod +x "$ROOT/racebin/git" "$ROOT/bin/"*
 export PATH="$ROOT/bin:$PATH" CM_TEARDOWN="$ROOT/bin/teardown" 
 REPO="$ROOT/repo"; git init -q -b main "$REPO"; git -C "$REPO" commit -q --allow-empty -m base
 
@@ -155,6 +159,82 @@ reset; classify "$(item w-odd done-merged MERGED)" "$(item w-lead idle MERGED)";
 run --apply
 has "a standing flag that is not false: BLOCKED standing" "$(rowof BLOCKED w-odd)" "standing"
 check "a standing lane is held by the sweep and never sent to teardown" "$(tdcalls w-lead)$(tdcalls w-odd)" "00"
+# the saved wake check says UNREAD (one ledger row it cannot judge, or a host it could not read): that lane is its own BLOCKED standing row and
+# the other lane is still reaped, whether the lines come from the saved file or from --wake
+for src in saved flag; do
+  reset; classify "$(item w-odd done-merged MERGED)" "$(item w-ok done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')" "$(worker w-ok w-ok)"
+  printf 'UNREAD w-odd: standing not boolean\nUNREAD other-host: terminals not read\n' > "$ROOT/wake-unread.txt"
+  if [ "$src" = saved ]; then cp "$ROOT/wake-unread.txt" "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"; else run --apply --wake "$ROOT/wake-unread.txt"; fi
+  has "wake check UNREAD ($src): the odd row is BLOCKED standing" "$(rowof BLOCKED w-odd)" "standing"
+  has "wake check UNREAD ($src): the other lane is still REAPED" "$(rowof REAPED w-ok)" "removed"
+  check "wake check UNREAD ($src): only the other lane went to teardown, exit 0" "$(tdcalls w-odd)$(tdcalls w-ok)$RC" "030"
+done
+# a live ledger row with no path, worktree or worktreePath is a standing lane the sweep cannot match to a folder: nothing is adopted while one
+# exists, whatever the wake check says (with the UNREAD line, with none, or with "standing not boolean" printed first for the same row)
+for wk in 'UNREAD foo: no path' '' 'UNREAD foo: standing not boolean'; do
+  reset; classify "$(item foo done-merged MERGED)"; comments "$(cmt foo 'cm:done x')"
+  ledger "$(jq -cn '{key: "foo", value: {host: "local", standing: true, state: "running"}}')"
+  printf '%s\n' "$wk" > "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"
+  has "row with no path (wake: ${wk:-none}): BLOCKED, never adopted" "$(rowof BLOCKED foo)" "no-ledger-row"
+  check "row with no path (wake: ${wk:-none}): nothing adopted, nothing torn down" "$(jq -r '.workers | keys | join(",")' "$L")$(tdcalls foo)" "foo0"
+done
+# an UNREAD line that names a host holds that host's lanes (one BLOCKED row each, no close, no removal); lanes of hosts that were read go on
+for src in saved flag; do
+  reset; classify "$(item w-near done-merged MERGED)" "$(item w-far done-merged MERGED box-b)"; comments "$(cmt w-near 'cm:done x')" "$(cmt w-far 'cm:done x' box-b)"
+  ledger "$(worker w-near w-near)" "$(worker w-far w-far '{"host":"box-b"}')"
+  printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+  if [ "$src" = saved ]; then cp "$ROOT/wake-host.txt" "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"; else run --apply --wake "$ROOT/wake-host.txt"; fi
+  has "unread host ($src): its lane is BLOCKED" "$(rowof BLOCKED w-far)" "wake check"
+  has "unread host ($src): the lane of a read host is still REAPED" "$(rowof REAPED w-near)" "removed"
+  check "unread host ($src): only the read host's lane went to teardown, exit 0" "$(tdcalls w-far)$(tdcalls w-near)$RC" "030"
+done
+# the dropped lines go to stderr, not stdout (stdout is TSV under --verdicts), and the exit text no longer says nothing was read
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"; printf 'UNREAD w-odd: standing not boolean\n' > "$CM_HOME/last-wake.txt"
+run --apply; : > "$CM_HOME/last-wake.txt"
+has "dropped wake lines are named on stderr" "$(cat "$ROOT/err")" "UNREAD w-odd: standing not boolean"
+check "dropped wake lines are not on stdout" "$(printf '%s\n' "$OUT" | grep -c 'UNREAD w-odd')" "0"
+# gap 1: the no-path check is made again inside the locked write: a row that appears after the first check still stops the adoption
+reset; classify "$(item foo done-merged MERGED)"; comments "$(cmt foo 'cm:done x')"; ledger
+PATH="$ROOT/racebin:$PATH" RACE_ROW='{"id":"late","v":{"host":"local","standing":true,"state":"running"}}' RACE_L="$L" RACE_MARK="$ROOT/raced-1" run --apply
+has "row without a path added after the first check: BLOCKED, not adopted" "$(rowof BLOCKED foo)" "no-ledger-row"
+check "row without a path added after the first check: only that row is in the ledger, no teardown" "$(jq -r '.workers | keys | join(",")' "$L")$(tdcalls foo)" "late0"
+# gap 2: a path of only slashes is no path, as in lane-wake-check.sh
+for pp in / ///; do
+  reset; classify "$(item foo done-merged MERGED)"; comments "$(cmt foo 'cm:done x')"
+  ledger "$(jq -cn --arg p "$pp" '{key: "slash", value: {host: "local", standing: true, state: "running", path: $p}}')"
+  run --apply
+  has "row with path $pp: BLOCKED, never adopted" "$(rowof BLOCKED foo)" "no-ledger-row"
+  check "row with path $pp: nothing adopted, nothing torn down" "$(jq -r '.workers | keys | join(",")' "$L")$(tdcalls foo)" "slash0"
+done
+# gap 3: a lead on an unread host is held too: no retire check, no LEAD-DONE, one BLOCKED row
+for src in saved flag; do
+  reset; classify; ledger "$(worker w-lead-r lead-r '{"standing":true,"beadsEpic":"x-9","host":"box-b"}')"
+  td_set lead-r retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+  printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+  if [ "$src" = saved ]; then cp "$ROOT/wake-host.txt" "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"; else run --apply --wake "$ROOT/wake-host.txt"; fi
+  check "lead on an unread host ($src): no LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE')" "0"
+  has "lead on an unread host ($src): BLOCKED row" "$(rowof BLOCKED w-lead-r)" "wake check"
+  check "lead on an unread host ($src): no retire check was run" "$(tdcalls lead-r)" "0"
+done
+# gap 4: only the reasons lane-wake-check.sh prints for a ledger row mean a row; a worker whose id is a host name does not hold the host,
+# and a reason this script does not know is a host line and holds
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"
+printf 'UNREAD local: standing not boolean\n' > "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"
+has "a row whose id is a host name (known row reason): the host's lane is still REAPED" "$(rowof REAPED w-ok)" "removed"
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"
+printf 'UNREAD local: a reason nobody knows\n' > "$CM_HOME/last-wake.txt"; run --apply; : > "$CM_HOME/last-wake.txt"
+has "an unknown reason is a host line: the host's lane is BLOCKED" "$(rowof BLOCKED w-ok)" "wake check"
+check "an unknown reason: nothing torn down" "$(tdcalls w-ok)" "0"
+# the status view (--verdicts) does not call a lane of an unread host "reap now"
+reset; classify "$(item w-far done-merged MERGED box-b)"; ledger "$(worker w-far w-far '{"host":"box-b"}')"
+printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+V="$(bash "$AR" --verdicts --classify "$C" --discover "$D" --ledger "$L" --wake "$ROOT/wake-host.txt" 2>/dev/null)"
+has "--verdicts: a lane of an unread host is keep, not reap now" "$V" "keep: the wake check could not read this host"
+# a grep failure (not "no line left") is CHECK INCOMPLETE, exit 3: a directory as the wake file is readable-by-test but cannot be grepped
+reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"; mkdir -p "$ROOT/wakedir"
+run --apply --wake "$ROOT/wakedir"
+check "a wake file that cannot be filtered: exit 3, nothing torn down" "$RC$(tdcalls w-ok)" "30"
 reset; classify "$(item w-keep done-merged MERGED)"; ledger "$(worker w-keep w-keep)"; comments "$(cmt w-keep 'cm:keep until Friday')"
 run --apply
 check "cm:keep: the sweep says keep, teardown is never called" "$(tdcalls w-keep)" "0"
@@ -702,6 +782,15 @@ has "...and a BLOCKED dup-tie row names it" "$(printf '%s\n' "$OUT" | grep '^BLO
 mkhealth
 run --apply --health "$H"
 check "control: the same lead with no duplicate gets its LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE w-lead-a')" "1"
+# a lead with two copies on an unread host: the duplicate check comes first, so exactly one BLOCKED row, no LEAD-DONE, no retire check
+reset; classify; ledger "$(worker w-lead-r lead-r '{"standing":true,"beadsEpic":"x-9","host":"box-b"}')"
+td_set lead-r retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+mkhealth "$(sessrow lead-r box-b sid-LR 4000051 2026-12-22T10:00:00Z term_r1)" "$(sessrow lead-r local sid-LR 4000052 2026-12-22T11:00:00Z term_r2)"
+printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+run --apply --health "$H" --wake "$ROOT/wake-host.txt"
+check "lead with two copies on an unread host: exactly one BLOCKED row for it" "$(printf '%s\n' "$OUT" | grep -cE '^BLOCKED (w-)?lead-r box-b ')" "1"
+check "lead with two copies on an unread host: no LEAD-DONE and no retire check" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE')$(tdcalls lead-r)" "00"
 # #373 item 3: the read-only calls get a short kill grace (counted in the time left); the removal and the close get none
 reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"
 sess w-open term_1 "$EMPTY_PROMPT"
@@ -727,6 +816,25 @@ mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --
 run --apply --health "$H"
 has "two alias rows of one process plus a headless copy of the session: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
 check "...and teardown never ran for it" "$(tdcalls w-ship)" "0"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+# #377 item 1: the same, but the row carries the structured headless field and its meaning holds no such text (an unknown or adopted session)
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+NHM='not in the ledger and a lead'
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$NHM" '.meaning = $m | .headless = true')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$NHM" '.meaning = $m | .headless = true')"
+run --apply --health "$H"
+has "#377 item 1: two alias rows plus a headless copy, said by the headless field alone: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "...and teardown never ran for it" "$(tdcalls w-ship)" "0"
+# #377 item 3: a duplicate whose second copy runs on another host is not called two processes in one worktree
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11] | .headless = true')"
+run --apply --health "$H"
+has "#377 item 3: a single row duplicated by a copy elsewhere: BLOCKED dup-tie" "$(rowof BLOCKED w-ship)" "dup-tie"
+check "...and it does not say two processes in one worktree" "$(rowof BLOCKED w-ship | grep -c 'two processes in one worktree')" "0"
+has "...it says the session runs more than once, perhaps on another host" "$(rowof BLOCKED w-ship)" "runs more than once"
+reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
+mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c '.pids = [11, 12]')"
+run --apply --health "$H"
+has "control: a row listing two pids still says two processes in one worktree" "$(rowof BLOCKED w-ship)" "two processes in one worktree"
 reset; classify "$(item w-ship done-merged MERGED)"; ledger "$(worker w-ship w-ship)"
 PLM='session sid-1 already runs somewhere else'
 mkhealth "$(sessrow w-ship local sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$PLM" '.meaning = $m')" "$(sessrow w-ship-alias "$ME" sid-1 11 2026-12-22T10:00:00Z term_a | jq -c --arg m "$PLM" '.meaning = $m')"
@@ -841,6 +949,9 @@ mutant "a main checkout is sent to teardown" 's/case "\$\{kind%% \*\}" in/case l
 m_stand() { classify "$(item w-odd done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')"; }
 mutant "a standing ledger row is sent to teardown" 's/\[ "\$standing" != false \] && \{ blk/[ "\$standing" = never ] \&\& { blk/' m_stand '[ "$(tdcalls w-odd)" = 0 ]'
 m_closed() { classify "$(item w-closed done-selfreported CLOSED)"; ledger "$(worker w-closed w-closed)"; }
+m_wake() { printf 'UNREAD w-odd: standing not boolean\n' > "$CM_HOME/last-wake.txt"; classify "$(item w-odd done-merged MERGED)" "$(item w-ok done-merged MERGED)"; ledger "$(worker w-odd w-odd '{"standing":"yes"}')" "$(worker w-ok w-ok)"; }
+mutant "an UNREAD wake line stops every lane" 's/ --ledger "\$LEDGER" --wake "\$WAKE_IN"\)/ --ledger "\$LEDGER" --wake "\$WAKE")/' m_wake '[ "$(tdcalls w-ok)" = 3 ]'
+: > "$CM_HOME/last-wake.txt"
 mutant "a closed PR is removed" 's/\[ "\$pr" = MERGED \] \|\| \{ blk/[ "\$pr" = never ] \&\& { blk/' m_closed '[ "$(tdcalls w-closed)" = 0 ]'
 m_order() { classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"; sess w-open term_1 "$EMPTY_PROMPT"; td_set w-open dry 3 "REFUSED:
   - terminal term_1 runs agent 'claude': pass --close-handle term_1 to close it

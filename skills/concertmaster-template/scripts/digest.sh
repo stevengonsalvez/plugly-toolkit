@@ -45,6 +45,8 @@
 # Waiting on name 1: every cm:ask / cm:blocked / cm:waiting-owner line (a name found in the text moves it to that name),
 # every open ledger ask and every blocked-on-owner lane. Waiting on name 2 also carries the open non-draft PRs that
 # still need review (one line of numbers). An unreachable host or a failed gh read says so; it is never a silent zero.
+# Clock: read once per report (every age and the window share one instant). CM_NOW (epoch seconds) pins it for tests and is honoured
+# only with CM_TEST=1; otherwise it is ignored with a warning. An age is never negative (a file written while gh runs reads 0m).
 # Window: --since-hours <n>, else the time since ledger digests.lastSentAt, else 12h
 # (a lastSentAt that is missing, unparseable or in the future counts as missing). The
 # window starts exactly there: a PR merged before lastSentAt is not listed twice; the header
@@ -72,6 +74,7 @@
 # text, chat friendly, no em-dashes. Read-only: it never writes the ledger (the
 # digests.lastSentAt write after a send is the concertmaster's, through cm_ledger_write).
 set -euo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -159,16 +162,26 @@ if [ -n "$SINCE_H" ] && ! printf '%s' "$SINCE_H" | grep -Eq '^[0-9]+(\.[0-9]+)?$
   cm_warn "--since-hours needs a number"; exit 2
 fi
 
+# The clock: read once, so every age and the window in one report share one instant (two runs over the same inputs must print
+# the same report, which two reads of the clock cannot promise: an age such as "open 1h4m" flips when the clock crosses a minute
+# between them). CM_NOW (epoch seconds) pins it, only under CM_TEST=1 like every test seam (this script writes the text that is really
+# sent: a leaked value would move the window and list sent PRs again); without CM_TEST=1 it is ignored with a warning. A value that
+# is not whole seconds is ignored.
+NOW_E=""
+if [ -n "${CM_NOW:-}" ]; then
+  if [ "${CM_TEST:-}" = 1 ]; then NOW_E="$CM_NOW"; else cm_warn "digest: CM_NOW is set but CM_TEST is not 1: the real clock is used"; fi
+fi
+case "$NOW_E" in ''|*[!0-9]*) NOW_E="$(date +%s)" ;; esac
 # Window start, an exact epoch: --since-hours (now minus n hours), else digests.lastSentAt, else 12h
 # ago (a lastSentAt that is missing, unparseable or in the future counts as missing). SINCE_H is
 # only the header's hours: as given, else the gap rounded up (at least 1). Every section and the gh
 # search use SINCE_EPOCH, so a PR merged before lastSentAt is never listed twice.
-WIN="$(jq -r --arg h "$SINCE_H" 'def ts: try (tostring | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null;
-  now as $n
+WIN="$(jq -r --arg h "$SINCE_H" --argjson now "$NOW_E" 'def ts: try (tostring | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) catch null;
+  $now as $n
   | (if $h != "" then $n - ($h | tonumber) * 3600
      else (((.digests.lastSentAt // null) | ts) as $t | if $t == null or $t > $n then $n - 12 * 3600 else $t end) end) as $e
   | "\($e | floor) \(if $h != "" then $h else ([(($n - $e) / 3600 | ceil), 1] | max) end)"' "$LEDGER" 2>/dev/null || true)"
-if [ -n "$WIN" ]; then SINCE_EPOCH="${WIN% *}"; SINCE_H="${WIN#* }"; else SINCE_EPOCH=$(( $(date +%s) - 12 * 3600 )); SINCE_H=12; fi
+if [ -n "$WIN" ]; then SINCE_EPOCH="${WIN% *}"; SINCE_H="${WIN#* }"; else SINCE_EPOCH=$(( NOW_E - 12 * 3600 )); SINCE_H=12; fi
 
 # GitHub: merged PRs since the window start, and the open PR count. A failed read prints "null",
 # which the filter turns into "unknown (gh failed)". Merged PRs are filtered again on mergedAt, so
@@ -350,7 +363,7 @@ REPORT_RC=0
 # in front of the report, so a test can list every field the program reads
 JQ_FLAGS=""; if [ "${CM_TEST:-}" = 1 ]; then JQ_FLAGS="${CM_TEST_JQ_FLAGS:-}"; fi
 # shellcheck disable=SC2086  # JQ_FLAGS is empty or one flag word
-REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson since "$SINCE_EPOCH" \
+REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$SINCE_H" --argjson since "$SINCE_EPOCH" \
   --slurpfile ghMergedF <(printf '%s' "$MERGED_JSON") --slurpfile ghOpenF <(printf '%s' "$OPEN_JSON") --slurpfile ghDeploysF <(printf '%s' "$GH_DEPLOYS") \
   --slurpfile lanesF <(printf '%s' "$LANES_JSON") --argjson waitNames "$WAIT_NAMES" \
   --slurpfile progF <(printf '%s' "$PROG_DOC") --slurpfile censusF <(printf '%s' "$CENSUS_DOC") \
@@ -363,7 +376,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
   def uk: if . == null then "?" else (localtime | strflocaltime("%a %H:%M")) end;
   def recent: (ts) as $t | $t != null and $t >= $since;
   def ago: (ts) as $t | if $t == null then "?" else
-             ((now - $t) / 60 | floor) as $m
+             ([(($now - $t) / 60 | floor), 0] | max) as $m
              | if $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end end;
   def ref: if . == null or . == "" then "?" else "#\(.)" end;
   # a PR row: #N (a row that carries a repo name is shown as Repo#N; the digest reads one repository, so none does today)
@@ -565,7 +578,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
      then ["check digest.deploy_job: none of the \($done | length) finished runs updated in the window has a job named \"\($deployJob)\""] else [] end) as $drift
   | ([ $wins[] | select(.state == "stopped" and ((.finishedAt // .at) | recent))
        | "STOPPED \(.id): \(.blockedReason // "no reason recorded")" ]) as $stopped
-  | "\($project) concertmaster digest, \(now | uk) \($tzl) (last \($sinceH)h)",
+  | "\($project) concertmaster digest, \($now | uk) \($tzl) (last \($sinceH)h)",
     "",
     # Priorities come first: the ledger .priorities rows not done or dropped, lowest rank first,
     # at most 10 lines, text cleaned like every other agent-written line.
@@ -666,7 +679,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
               else ("- " + (d_sumkeys | map("\($s[.] // 0) \(.)") | join(", "))) end),
              ( [ (.hostEvents // [])[] | select(((.at | ts) // 0) >= $since and (.watched != false) and (.kind | IN("reboot", "preemption", "daemon-restart"))) ] as $ev
                | if ($ev | length) > 0 then "- restarts in the window: \([$ev[] | select(.kind == "reboot")] | length) reboot(s), \([$ev[] | select(.kind == "preemption")] | length) preemption(s), \([$ev[] | select(.kind == "daemon-restart")] | length) daemon restart(s)" else empty end ),
-             (if (now - $hc) > $healthStaleS then "- concertmaster check missing: last run \($hl.checkedAt | ago) ago" else empty end),
+             (if ($now - $hc) > $healthStaleS then "- concertmaster check missing: last run \($hl.checkedAt | ago) ago" else empty end),
              (if $full then (($hl.attention // [])[] | "- \(.name // "?" | tostring) on \(.host // "?" | tostring): \(.word // "?" | tostring), \(.meaning // "" | tostring | gsub("[[:cntrl:]]+"; " ") | .[0:90])") else empty end) ) end),
         # --full only: a host whose worktree comments were not read (its cm:blocked lines are not in Blocked on you).
         # A fleet-health fact the concertmaster acts on (a Moved this tick row in the tick report), not an owner item.
@@ -687,8 +700,8 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     ( if $full | not then empty else
       def cell: clean | gsub("^\\s+|\\s+$"; "");
       (if has("decisions") then .decisions else [] end) as $dRaw
-      | ([$since, (now - 43200)] | min) as $dSince
-      | (((now - $dSince) / 3600 + 0.5) | floor | if . < 1 then 1 else . end) as $dH
+      | ([$since, ($now - 43200)] | min) as $dSince
+      | ((($now - $dSince) / 3600 + 0.5) | floor | if . < 1 then 1 else . end) as $dH
       | if ($dRaw | type) != "array" then "Decided while you were away: unreadable (ledger .decisions is not a list)", ""
         else
           ([ $dRaw[] | select(type == "object") | . + {t: (.at | ts)} ]) as $dObj
@@ -725,8 +738,8 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson sinceH "$SINCE_H" --argjson sinc
     ( if $full | not then empty else
       def filesec($title; $doc; $what):
         if $doc == null then "\($title): not written yet (\($what))", ""
-        else ((now - ($doc.mtime // 0)) / 60 | floor) as $m
-          | "\($title) (written \(if $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end) ago\(if (now - ($doc.mtime // 0)) > $healthStaleS then ", stale" else "" end))",
+        else ([(($now - ($doc.mtime // 0)) / 60 | floor), 0] | max) as $m
+          | "\($title) (written \(if $m >= 60 then "\($m / 60 | floor)h\($m % 60)m" else "\($m)m" end) ago\(if ($now - ($doc.mtime // 0)) > $healthStaleS then ", stale" else "" end))",
             ($doc.text // "" | tostring | split("\n") | map(gsub("[[:cntrl:]]"; " ") | sub("\\s+$"; "") | select(test("\\S"))) | if length == 0 then ["- empty file"] else . end | .[]),
             "" end;
       filesec("Programmes"; $progF[0]; "tick step 5 writes programmes.md in the state dir"),

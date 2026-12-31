@@ -39,6 +39,7 @@
 # Exit: 0 report produced (stamp written unless --dry-run); 1 crash (unreadable ledger, journal or jq failure:
 # stamp NOT advanced, the tick posts cm:blocked and reruns next tick); 2 usage.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

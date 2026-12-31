@@ -16,7 +16,8 @@
 #                        listed otherwise, never deleted
 #
 # Never touched in the target: config.yaml, every other config.*.yaml (config.example.yaml
-# excepted, it is documentation and is refreshed), *.bak* files, anything outside the engine
+# excepted, it is documentation and is refreshed; a config.yaml under scripts/test/fixtures/ is test
+# data and is synced like any other fixture), *.bak* files, anything outside the engine
 # directories and files. SKILL.md keeps the target's own frontmatter (name, description); only
 # its body is replaced. After the copy it lists config keys the example now documents that the
 # target's config.yaml lacks, and writes <target>/.synced-from (source revision and date).
@@ -61,7 +62,7 @@ trap cleanup EXIT
 
 if [ "$FETCH" = 1 ]; then
   command -v git >/dev/null 2>&1 || die "git is required for --fetch"
-  TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-sync.XXXXXX")" || die "cannot create a temp dir"
+  TMP="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-sync.XXXXXX")" || die "cannot create a temp dir"
   git clone -q --depth 1 --branch "$REF" "$URL" "$TMP/toolkit" 2>/dev/null || die "cannot clone $URL at $REF"
   SRC="$TMP/toolkit/skills/concertmaster-template"
 fi
@@ -104,6 +105,7 @@ RESERVED_SECTIONS="pending-upstream"
 excluded() { # $1 = path relative to the skill root
   case "$1" in
     *.bak|*.bak-*|*.bak.*|*/.git/*|.git/*|*.orig|*.rej) return 0 ;;
+    scripts/test/fixtures/*) return 1 ;;   # test data: a config.yaml here is a fixture, not the project's config
     config.yaml|config.local.yaml) return 0 ;;
     "$OVERLAY") return 0 ;;
     config.example.yaml) return 1 ;;
@@ -195,7 +197,7 @@ overlay_report() { # hook points with no section, sections with no hook point
 fm_end() { awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{print NR; exit}' "$1"; }
 
 added=0; updated=0; same=0; skipped=0
-PLAN="$(mktemp "${TMPDIR:-/tmp}/cm-sync-plan.XXXXXX")" || die "cannot create a temp file"
+PLAN="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-sync-plan.XXXXXX")" || die "cannot create a temp file"
 trap 'cleanup; rm -f -- "${PLAN:?}"' EXIT
 
 while IFS= read -r rel; do

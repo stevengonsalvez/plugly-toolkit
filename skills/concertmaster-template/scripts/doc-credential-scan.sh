@@ -56,6 +56,7 @@
 # project makes the CI step a required status check, a red job is only a signal a human reads; the pre-commit hook is the
 # only layer that stops a commit.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 export LC_ALL=C
 
 usage() { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }

@@ -147,7 +147,7 @@ blocked() { # <reason> <why>
   exit 1
 }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-wtsync.XXXXXX")" || { cm_warn "cm-worktree-sync.sh: cannot create a temp dir"; exit 1; }
+TMP="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-wtsync.XXXXXX")" || { cm_warn "cm-worktree-sync.sh: cannot create a temp dir"; exit 1; }
 trap 'rm -rf -- "${TMP:?}"' EXIT
 
 left() { echo $(( ${CM_SYNC_BUDGET:-80} - ( $(date +%s) - T0 ) )); }   # seconds of the time budget still unspent

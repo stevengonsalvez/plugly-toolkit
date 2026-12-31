@@ -14,7 +14,7 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 STUB="$ROOT/stub"
 mkdir -p "$ROOT/bin" "$ROOT/home" "$ROOT/cm" "$STUB"
-unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL
+unset CM_NOW CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_DIGEST_GH_TIMEOUT CM_TZ CM_TZ_LABEL
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" STUB_DIR="$STUB" PATH="$ROOT/bin:$PATH"
 cp "$HERE/fixtures/config.test.yaml" "$ROOT/config.yaml"
 export CM_CONFIG="$ROOT/config.yaml"
@@ -146,7 +146,7 @@ T0=$SECONDS; OUT="$(CM_DIGEST_GH_TIMEOUT=1 run)"; T1=$SECONDS
 has "hung gh: timed out to unknown" "$OUT" "Merged: unknown (gh failed)"
 check "hung gh: ended by the timeout, not the stub ($(( T1 - T0 ))s)" "$(( T1 - T0 < 60 ))" "1"
 reset; ledger; echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
-OUT="$(CM_ORG="" CM_REPO="" CM_CONFIG=/nonexistent run)"
+OUT="$(CM_ORG="" CM_REPO="" CM_CONFIG=none run)"
 has "no repo configured: unknown, gh not called" "$OUT" "Merged: unknown (gh failed)"
 check "no repo configured: gh not called" "$(test -e "$STUB/gh.args" && echo called || echo none)" "none"
 

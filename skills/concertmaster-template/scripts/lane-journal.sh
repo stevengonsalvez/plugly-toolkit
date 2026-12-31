@@ -36,6 +36,7 @@
 # Exit: 0 done; 1 could not do it (lock busy, write failed, a symlink where a file belongs); 2 usage or a
 # bad lane name; 3 the text looks like a secret (nothing written).
 set -uo pipefail
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

@@ -20,6 +20,11 @@ command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1 && command -v pyt
 INST="$ROOT/noproj/scripts"; mkdir -p "$INST/hooks"
 cp "$SCRIPTS/lib.sh" "$SCRIPTS/ready-gate.sh" "$SCRIPTS/parity.sh" "$INST/"; cp "$SCRIPTS/hooks/ready-gate-hook.sh" "$SCRIPTS/hooks/cmd-parse.py" "$INST/hooks/"
 HOOK="$INST/hooks/ready-gate-hook.sh"
+# cm-post.sh counts by the file it resolves to: the skill's own copy (next to the hooks folder) and the installed copy; a look-alike by name is not
+printf '#!/bin/sh\nexit 0\n' > "$INST/cm-post.sh"; chmod +x "$INST/cm-post.sh"
+mkdir -p "$ROOT/fake" "$ROOT/h/.concertmaster/bin"
+printf '#!/bin/sh\nexit 0\n' > "$ROOT/fake/cm-post.sh"; chmod +x "$ROOT/fake/cm-post.sh"
+printf '#!/bin/sh\nexit 0\n' > "$ROOT/h/.concertmaster/bin/cm-post.sh"; chmod +x "$ROOT/h/.concertmaster/bin/cm-post.sh"
 export CM_HOME="$ROOT/home" HOME="$ROOT/h" CM_TEST=1; mkdir -p "$CM_HOME/receipts" "$HOME" "$ROOT/bin"
 H1="$(printf '1%.0s' $(seq 1 40))"; H2="$(printf '2%.0s' $(seq 1 40))"
 cat > "$ROOT/bin/gh" <<STUB
@@ -65,6 +70,8 @@ B 'gh pr -R AcmeOrg/acme-app ready 12'                    | want deny-json  "-R 
 B 'gh pr ready --repo=AcmeOrg/acme-app 12'                | want deny-json  "--repo=" "$P"
 B 'gh pr ready https://github.com/AcmeOrg/acme-app/pull/12' | want deny-json "the pull request URL form" "$P"
 echo "--- fails closed: the call cannot be read"
+B $'gh pr re\\\nady 12'                                   | want deny-json "a backslash-newline inside the word ready" "$P"
+B 'scripts/cm-post.sh ready acme-app 12 --step cutover "$(/tmp/other/cm-post.sh ready acme-app 12 --step cutover text)"' | want deny-exit2 "a ready call in a substitution of the helper" "$P"
 B 'gh pr ready'                                           | want deny-exit2 "no argument (the current branch)" "$P"
 B 'gh pr ready $N'                                        | want deny-exit2 "a variable" "$P"
 B 'gh pr ready my-branch'                                 | want deny-exit2 "a branch name" "$P"
@@ -165,6 +172,23 @@ for d in nolib noparse nogate; do
   B 'gh pr view 12'  | want allow "$d: a command that is not a ready call" "$P"
 done
 HOOKRUN=("$HOOK")
+echo "--- cm-post.sh ready counts only by the file it resolves to; an unquoted { is refused"
+noreceipts
+B "$INST/cm-post.sh ready acme-app 12 --step cutover text"          | want allow "the skill's own cm-post.sh ready (the helper holds the receipt check)" "$P"
+B 'scripts/cm-post.sh ready acme-app 12 --step cutover text' "$ROOT/noproj" | want allow "a relative path that resolves to the skill's own copy" "$P"
+B "$ROOT/h/.concertmaster/bin/cm-post.sh ready acme-app 12 --step cutover text" | want allow "the installed copy" "$P"
+B "$ROOT/fake/cm-post.sh ready acme-app 12 --step cutover text"     | want deny-exit2 "ANOTHER file named cm-post.sh: a ready call that skips the gate" "$P"
+B 'scripts/cm-post.sh ready acme-app 12 --step cutover text'        | want deny-exit2 "a relative path that resolves to nothing of the skill's" "$P"
+B 'cm-post.sh ready acme-app 12 --step cutover text'                | want deny-exit2 "a bare cm-post.sh that is not on PATH" "$P"
+B "$INST/cm-post.sh ready acme-app 12 --step cutover \"gh pr ready done\"" | want deny-exit2 "the helper, but the command also holds gh with ready (denied before the helper was recognised: stays denied)" "$P"
+B 'gh pr {ready,x} 12'                                              | want deny-exit2 "a brace list that builds the verb" "$P"
+B 'gh {pr,x} ready 12'                                              | want deny-exit2 "a brace list that builds the noun" "$P"
+B 'gh pr ready {12,99}'                                             | want deny-exit2 "an unquoted brace list as the target" "$P"
+B 'gh pr ready 12 --repo {a,b}/x'                                   | want deny-exit2 "an unquoted brace in the repository" "$P"
+B './cm-post.sh \ready acme-app 12 --step cutover text'                | want deny-exit2 "an escaped letter in ready does not skip the helper check" "$P"
+B "gh pr view 12 --json title,body"                                 | want allow "an unrelated gh command" "$P"
+out="$(CM_CONFIG="$P" "$SCRIPTS/cm-post.sh" ready acme-app 12 --step cutover text 2>&1 </dev/null)"; rc=$?
+if [ "$rc" = 2 ] && printf '%s' "$out" | grep -q 'refused: no ready call'; then echo "ok   the call the hook lets through reaches the helper's receipt check and is refused there"; else echo "FAIL the helper did not refuse (rc=$rc): $out" | cut -c1-300; fail=1; : > "$ROOT/failed"; fi
 echo "--- the refusal"
 noreceipts
 out="$(B 'gh pr ready 12' | CM_CONFIG="$P" "$HOOK")"

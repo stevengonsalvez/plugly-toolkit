@@ -225,6 +225,8 @@ wait_for_claude_ready() {
         if [ $ELAPSED -gt $TIMEOUT ]; then
             # Save debug output
             tmux capture-pane -t "$SESSION" -p > "/tmp/spawn-agent-${SESSION}-failure.log" 2>&1 || true
+            echo "Timeout: Claude did not initialize within ${TIMEOUT}s"
+            echo "Debug output saved to /tmp/spawn-agent-${SESSION}-failure.log"
             return 1
         fi
 

@@ -384,7 +384,7 @@ cm_resume_lock_held() {
   [ -d "$rl" ] || return 1
   rp="$(cat "$rl/pid" 2>/dev/null || true)"
   if [ -z "$rp" ]; then [ -n "$(find "$rl" -maxdepth 0 -mmin -1 2>/dev/null)" ]; return; fi
-  kill -0 "$rp" 2>/dev/null || return 1
+  cm_pid_alive "$rp" || return 1
   if ps -p "$rp" -o args= >/dev/null 2>&1; then ps -p "$rp" -o args= 2>/dev/null | grep -qE 'resume[.-]|lane-health'; return; fi
   return 0   # ps cannot answer: assume held
 }
@@ -857,7 +857,9 @@ cm_ledger_lock() {
   lock="$(cm_ledger_path).lock"
   if _cm_ledger_lock_held; then return 0; fi
   if [ ! -d "$(dirname "$lock")" ]; then cm_warn "ledger directory $(dirname "$lock") missing: nothing written"; return 1; fi
-  until mkdir "$lock" 2>/dev/null; do
+  # -m 700 and a private umask for the pid: under umask 0400 a plain mkdir and redirect leave a folder and a pid file the owner cannot read,
+  # and a default ACL on the parent makes the kernel ignore the umask for a new folder
+  until mkdir -m 700 "$lock" 2>/dev/null; do
     if [ -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ] && mv "$lock" "$lock.stale.$$.$RANDOM" 2>/dev/null; then
       rm -rf -- "${lock:?}".stale.*; continue
     fi
@@ -866,7 +868,8 @@ cm_ledger_lock() {
     sleep 0.1
   done
   tok="$$.$RANDOM$RANDOM.$(date +%s)"
-  printf '%s\n' "$tok" > "$lock/pid"
+  # a pid that cannot be written (full disk) leaves no lock: it would block every writer until it is two minutes old
+  if ! (umask 077; printf '%s\n' "$tok" > "$lock/pid"); then rm -f -- "$lock/pid"; rmdir "$lock" 2>/dev/null; return 1; fi
   _CM_LEDGER_LOCK_TOKEN="$tok"
   _CM_LEDGER_LOCK_SHELL="${BASHPID:-$$}"
 }
@@ -956,7 +959,7 @@ _cm_ledger_write_locked() {
     return 1
   fi
 
-  tmp="$(mktemp "$L.tmp.XXXXXX")" || { cm_warn "ledger write refused: cannot create a temp file next to $L: ledger untouched"; return 1; }
+  tmp="$(umask 077; mktemp "$L.tmp.XXXXXX")" || { cm_warn "ledger write refused: cannot create a temp file next to $L: ledger untouched"; return 1; }
   if [ "$init" = 1 ]; then
     if ! err="$(jq -n ${@+"$@"} "$filter" 2>&1 >"$tmp")"; then
       rm -f -- "$tmp"; cm_warn "ledger write refused: jq failed (${err%%$'\n'*}): ledger untouched"; return 1
@@ -970,7 +973,7 @@ _cm_ledger_write_locked() {
   # Stamp the ledger with this project's id when it has none (first boot, or a legacy file under this
   # project's state dir). A project field the filter set itself is left alone.
   if [ -n "${CM_PROJECT_ID:-}" ] && jq -e -s 'length == 1 and (.[0] | type == "object")' "$tmp" >/dev/null 2>&1; then
-    if jq --arg p "$CM_PROJECT_ID" '.project //= $p' "$tmp" > "$tmp.stamp" 2>/dev/null; then mv -f -- "$tmp.stamp" "$tmp"; else rm -f -- "$tmp.stamp"; fi
+    if (umask 077; jq --arg p "$CM_PROJECT_ID" '.project //= $p' "$tmp" > "$tmp.stamp") 2>/dev/null; then mv -f -- "$tmp.stamp" "$tmp"; else rm -f -- "$tmp.stamp"; fi
   fi
 
   # (a) one object with a workers object (consumers read .workers as an object). jq -e exits non-zero on false; the exit code is tested here.
@@ -1009,7 +1012,7 @@ _cm_ledger_write_locked() {
       if [ "$last" = "$ring/$ts.json" ]; then seq=1; else seq="${seq%.json}"; fi
       bak="$ring/${ts}_$(printf '%03d' $((10#$seq + 1))).json"
     fi
-    if ! { mkdir -p -- "$ring" && chmod 700 "$ring" && cp -- "$L" "$bak.part" && cmp -s -- "$L" "$bak.part" && mv -f -- "$bak.part" "$bak"; }; then
+    if ! { mkdir -p -- "$ring" && chmod 700 "$ring" && (umask 077; cp -- "$L" "$bak.part") && cmp -s -- "$L" "$bak.part" && mv -f -- "$bak.part" "$bak"; }; then
       rm -f -- "$tmp" "$bak.part"
       cm_warn "ledger write refused: cannot back up $L to $ring: ledger untouched"; return 1
     fi
@@ -1671,7 +1674,7 @@ cm_ledger_schema_version() {
   [ -r "$L" ] || { printf 'unreadable\n'; return 2; }
   # the bytes are read ONCE into a private snapshot and scanned, as the typed view does: a scan that fails, or a decimal that is not a whole number but
   # rounds to one, is an unreadable ledger; a schemaVersion written twice is invalid (jq would keep only the last)
-  snap="$(mktemp "${TMPDIR:-/tmp}/cm-version.XXXXXX")" || { printf 'unreadable\n'; return 2; }
+  snap="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-version.XXXXXX")" || { printf 'unreadable\n'; return 2; }
   if ! cat -- "$L" > "$snap" 2>/dev/null || ! dups="$(cm_input_dupkeys "$snap")"; then rm -f -- "$snap"; printf 'unreadable\n'; return 2; fi
   if ! out="$(jq -r -s --arg dups "$dups" 'if length != 1 or (.[0] | type) != "object" then "unreadable"
       elif ($dups | split("\n") | index("[\"schemaVersion\"]")) != null then "invalid"
@@ -1703,7 +1706,7 @@ cm_input_cfg() {
 # the duplicate-key scan never see two different reads. Any failure (read, scan, parse, not exactly one object) is readable:false, rc 1.
 cm_input_bundle() {
   local f="${1:-$(cm_ledger_path)}" snap dups out
-  snap="$(mktemp "${TMPDIR:-/tmp}/cm-input.XXXXXX")" || { printf '{"readable":false,"doc":null,"dups":[]}\n'; return 1; }
+  snap="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-input.XXXXXX")" || { printf '{"readable":false,"doc":null,"dups":[]}\n'; return 1; }
   if cat -- "$f" > "$snap" 2>/dev/null \
      && dups="$(cm_input_dupkeys "$snap")" \
      && dups="$(printf '%s' "$dups" | jq -sc '.' 2>/dev/null)" \
@@ -1854,7 +1857,7 @@ cm_input_live() {
   cfg="$(cm_input_cfg)" || { printf '{"complete":false,"reason":"cfg unreadable"}\n'; return 1; }
   # the reply is read ONCE into a private file; the repeated-key scan and the parse see the same bytes. A scan that fails (not JSON, empty, no python3)
   # is an unreadable reply, never a complete one.
-  snap="$(mktemp "${TMPDIR:-/tmp}/cm-live.XXXXXX")" || { printf '{"complete":false,"reason":"no temp file"}\n'; return 1; }
+  snap="$(umask 077; mktemp "${TMPDIR:-/tmp}/cm-live.XXXXXX")" || { printf '{"complete":false,"reason":"no temp file"}\n'; return 1; }
   # the copy status counts: a copy that read part of the reply and then failed is not the reply (the bytes it got may scan and parse as a complete list)
   if cat > "$snap" 2>/dev/null; then rc=0; else rc=1; fi
   if [ "$rc" = 0 ]; then dups="$(cm_input_dupkeys "$snap")"; rc=$?; fi

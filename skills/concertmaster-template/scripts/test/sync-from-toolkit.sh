@@ -169,6 +169,30 @@ check "an unparsable config.yaml leaves the scripts untouched" "$(cksum < "$T4/s
 printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T4/config.yaml"
 "$SYNC" "$T4" >/dev/null 2>&1; check "with worktrees.plugly_repo the sync runs (exit 0)" "$?" "0"
 
+# --- a config.yaml under scripts/test/fixtures/ is test data, not the project's config -------
+FX=scripts/test/fixtures/ownership/config.yaml
+T5="$ROOT/project5/.agents/skills/concertmaster"; mkdir -p "$T5"
+printf 'schema: concertmaster.config/v1\nproject:\n  name: Acme\nworktrees:\n  plugly_repo: acme-app\n' > "$T5/config.yaml"
+"$SYNC" "$T5" >/dev/null 2>&1; check "fixture config: first sync exit 0" "$?" "0"
+check "fixture config: a missing fixture config.yaml is added" "$(cmp -s "$SRC/$FX" "$T5/$FX" && echo same)" "same"
+mkdir -p "$T5/scripts/local"; printf 'project: nested\n' > "$T5/scripts/local/config.yaml"
+ROOTCFG5="$(cksum < "$T5/config.yaml")"; NEST5="$(cksum < "$T5/scripts/local/config.yaml")"
+printf 'stale: true\n' > "$T5/$FX"
+"$SYNC" "$T5" >/dev/null 2>&1
+check "fixture config: one that differs is updated" "$(cmp -s "$SRC/$FX" "$T5/$FX" && echo same)" "same"
+check "fixture config: the root config.yaml is byte for byte the same" "$(cksum < "$T5/config.yaml")" "$ROOTCFG5"
+check "fixture config: a project-only nested config.yaml outside fixtures is the same" "$(cksum < "$T5/scripts/local/config.yaml")" "$NEST5"
+printf 'stale: true\n' > "$T5/$FX"; printf 'x\n' > "$T5/$FX.bak"; printf 'x\n' > "$T5/$FX.orig"; printf 'x\n' > "$T5/$FX.rej"
+"$SYNC" --prune "$T5" >/dev/null 2>&1
+check "fixture config: --prune keeps the root config.yaml" "$(cksum < "$T5/config.yaml")" "$ROOTCFG5"
+check "fixture config: --prune keeps a project-only nested config.yaml outside fixtures" "$(cksum < "$T5/scripts/local/config.yaml")" "$NEST5"
+check "fixture config: --prune still updates the fixture" "$(cmp -s "$SRC/$FX" "$T5/$FX" && echo same)" "same"
+check "fixture config: .bak, .orig and .rej next to it stay excluded (kept)" "$(ls "$T5/$FX.bak" "$T5/$FX.orig" "$T5/$FX.rej" 2>/dev/null | wc -l | tr -d ' ')" "3"
+mv "$T5/$FX" "$ROOT/fixture-moved"; BEFORE5="$(tree_hash "$T5")"
+out="$("$SYNC" --dry-run "$T5" 2>&1)"
+check "fixture config: --dry-run writes nothing" "$(tree_hash "$T5")" "$BEFORE5"
+case "$out" in *"$FX"*) echo "ok   fixture config: --dry-run lists the fixture" ;; *) echo "FAIL dry-run does not list $FX: $out"; fail=1 ;; esac
+
 "$SYNC" "$ROOT/nope" >/dev/null 2>&1; check "missing target refused (exit 2)" "$?" "2"
 "$SYNC" "$SRC" >/dev/null 2>&1; check "source as target refused (exit 2)" "$?" "2"
 "$SYNC" --source "$ROOT" "$T" >/dev/null 2>&1; check "non-template source refused (exit 2)" "$?" "2"

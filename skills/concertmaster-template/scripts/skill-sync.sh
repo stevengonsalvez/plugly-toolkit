@@ -59,7 +59,7 @@ case "$REMOTE" in -*) cm_warn "skill-sync.sh: the remote name must not start wit
 case "$BRANCH" in -*) cm_warn "skill-sync.sh: the branch name must not start with '-'"; exit 2 ;; esac
 git -C "$REPO" remote get-url -- "$REMOTE" >/dev/null 2>&1 || { cm_warn "skill-sync.sh: no such remote: $REMOTE"; exit 2; }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-skillsync.XXXXXX")" || { cm_warn "skill-sync.sh: cannot create a temp dir"; exit 1; }
+TMP="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-skillsync.XXXXXX")" || { cm_warn "skill-sync.sh: cannot create a temp dir"; exit 1; }
 trap 'rm -rf -- "${TMP:?}"' EXIT
 g() { git -C "$REPO" "$@"; }
 blocked() { echo "BLOCKED: cm:blocked skill-sync $*"; exit 1; }

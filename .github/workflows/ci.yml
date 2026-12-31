@@ -78,6 +78,10 @@ jobs:
       - name: Check the OpenCode agents are in sync with the Claude agents
         run: scripts/generate-opencode-agents --check
 
+      # apm cannot write sandbox_mode for Codex, so the Codex agents are generated too (installed by scripts/fleet-install.sh).
+      - name: Check the Codex agents are in sync with the Claude agents
+        run: scripts/generate-codex-agents --check
+
       - name: pytest
         working-directory: tests
         run: python -m pytest e2e -m "not heavy"
@@ -109,6 +113,7 @@ jobs:
     env:
       APM_VERSION: 0.29.0
       OPENCODE_VERSION: 1.19.6
+      CODEX_VERSION: 0.175.0
       GITHUB_TOKEN: ${{ github.token }}
       ROOT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -141,7 +146,7 @@ jobs:
           fi
           echo "assert-apm-install correctly rejected an empty HOME"
 
-      # Codex gets skills only (interim, issue #330): the same assert must fail once an agent reaches it.
+      # apm deploys no agents to Codex (it cannot write sandbox_mode, issue #330): the same assert must fail once one reaches it.
       - name: Prove the assertion fails when an agent is deployed to codex
         if: matrix.target == 'codex'
         run: |
@@ -160,7 +165,7 @@ jobs:
 
       # OpenCode runs headless, so the check is the real CLI: it aborts on one agent that fails its schema.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: matrix.target == 'opencode'
+        if: matrix.target == 'opencode' || matrix.target == 'codex'
         with:
           node-version: '22'
 
@@ -188,6 +193,49 @@ jobs:
       - name: Prove the OpenCode check rejects Bash or Edit added to a read-only agent, and scoped allows
         if: matrix.target == 'opencode'
         run: scripts/check-opencode-policy-mutations "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
+
+      # Codex needs no sign-in to read its agents: `codex doctor --json` reports a role it cannot read, and
+      # `codex debug prompt-input` lists the roles it loaded. This proves the generated agents load; it says nothing about what
+      # an agent can write, and none is claimed read-only (Codex ignores sandbox_mode in a role file, issue #330).
+      - name: Install the Codex CLI
+        if: matrix.target == 'codex'
+        run: npm install --prefix "$RUNNER_TEMP/codex" "@openai/codex@${CODEX_VERSION}" --no-audit --no-fund
+
+      - name: Codex lists every generated agent
+        if: matrix.target == 'codex'
+        run: |
+          home="$RUNNER_TEMP/home-codex-agents"
+          mkdir -p "$home/.codex/agents"
+          cp packages/toolkit-agents-codex/agents/*.toml "$home/.codex/agents/"
+          scripts/assert-codex-agents "$home" "$RUNNER_TEMP/codex/node_modules/.bin/codex"
+
+      - name: Prove the Codex check fails on a missing, edited or read-only agent and on a role Codex rejects
+        if: matrix.target == 'codex'
+        run: |
+          codex="$RUNNER_TEMP/codex/node_modules/.bin/codex"
+          mk() { d="$(mktemp -d)"; mkdir -p "$d/.codex/agents"; cp packages/toolkit-agents-codex/agents/*.toml "$d/.codex/agents/"; echo "$d"; }
+          expect_fail() { # <home> <text the diagnostic must contain>
+            if out="$(scripts/assert-codex-agents "$1" "$codex" 2>&1)"; then echo "assert-codex-agents passed: $2" >&2; exit 1; fi
+            grep -q -- "$2" <<<"$out" || { echo "diagnostic lacks '$2': $out" >&2; exit 1; }
+          }
+          bad="$(mk)"; rm "$bad/.codex/agents/fast-worker.toml"
+          expect_fail "$bad" "fast-worker: codex does not list it as an available role"
+          bad="$(mk)"; echo '# my addition' >>"$bad/.codex/agents/backend-developer.toml"
+          expect_fail "$bad" "backend-developer: .* was edited after it was generated"
+          bad="$(mk)"; cp "$bad/.codex/agents/backend-developer.toml" "$bad/.codex/agents/code-reviewer.toml"
+          expect_fail "$bad" "code-reviewer: a read-only agent must not be installed for Codex"
+          bad="$(mk)"; echo 'this is = = not toml' >>"$bad/.codex/agents/backend-developer.toml"
+          expect_fail "$bad" "malformed agent role"
+          echo "assert-codex-agents rejected a missing agent, an edited one, an installed read-only one and a role Codex rejects"
+
+      # Why no read-only agent is shipped: with the real CLI and a mock model that tries to write, sandbox_mode in a role file
+      # changes nothing, and a role with its features off can still write through the apply_patch tool.
+      - name: Codex ignores sandbox_mode, and a role with its features off can still write
+        if: matrix.target == 'codex'
+        run: |
+          pip install "pytest>=7.0"
+          cd tests
+          CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex" python -m pytest e2e/test_codex_agents.py -q -k "sandbox_mode_does_not_stop or features_off_leaves"
 
   apm-pins:
     name: APM manifest pins
@@ -245,7 +293,7 @@ jobs:
       - name: Exact agent sets and formats on the wrapper HOME
         run: |
           for t in claude codex copilot opencode; do
-            scripts/assert-apm-install "$t" "$RUNNER_TEMP/home-wrapper"
+            scripts/assert-apm-install --generated-codex-agents "$t" "$RUNNER_TEMP/home-wrapper"
           done
 
   apm-audit:

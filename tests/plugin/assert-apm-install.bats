@@ -58,6 +58,26 @@ codex_home() {
   done
 }
 
+@test "codex: a plain apm install must put no agent there, even a generated one; only --generated-codex-agents accepts exactly those files" {
+  codex_home
+  mkdir -p "$H/.codex/agents"
+  cp "$BATS_TEST_DIRNAME/../../packages/toolkit-agents-codex/agents/"*.toml "$H/.codex/agents/"
+  run "$AI" codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"must get no agents"*"fast-worker.toml"* ]]
+  run "$AI" --generated-codex-agents codex "$H"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  echo "# my addition" >>"$H/.codex/agents/fast-worker.toml"
+  run "$AI" --generated-codex-agents codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"fast-worker.toml"* ]]
+  cp "$BATS_TEST_DIRNAME/../../packages/toolkit-agents-codex/agents/fast-worker.toml" "$H/.codex/agents/fast-worker.toml"
+  cp "$H/.codex/agents/fast-worker.toml" "$H/.codex/agents/code-reviewer.toml"
+  run "$AI" --generated-codex-agents codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"code-reviewer.toml"* ]]
+}
+
 @test "codex: a symlinked agents dir or .codex dir fails" {
   codex_home
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere"; echo x >"$BATS_TEST_TMPDIR/elsewhere/a.toml"
@@ -169,4 +189,27 @@ codex_home() {
   echo x >"$H/.claude/agents/sub/x.md"
   run "$AI" claude "$H"
   [ "$status" -ne 0 ]
+}
+
+@test "an apm log passes with an unrelated OpenCode agent line and fails on the quoted load-time diagnostic" {
+  opencode_home
+  echo "  |-- 16 OpenCode agent files integrated -> .config/opencode/agents/" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  echo "  [!] agents/foo.md: OpenCode will reject this agent at load time. tools must be a mapping" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"OpenCode will reject"* ]]
+}
+
+@test "an apm log wraps its lines at 80 columns: a diagnostic split over two lines still fails the check" {
+  opencode_home
+  printf '%s\n' "  [!] agents/foo.md: OpenCode will reject this" "      agent at load time. tools must be a mapping" >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"OpenCode will reject"* ]]
+  printf '%s\n' "  [!] a.md: OpenCode will reject this agent at load time." "  [!] b.md: OpenCode will" "      reject this agent at" "      load time." >"$BATS_TEST_TMPDIR/apm.log"
+  run "$AI" opencode "$H" "$BATS_TEST_TMPDIR/apm.log"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"2 agent(s)"* ]]
 }

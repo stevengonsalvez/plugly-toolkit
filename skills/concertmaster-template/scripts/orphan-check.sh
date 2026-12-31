@@ -16,6 +16,7 @@
 #   scripts/orphan-check.sh        # check every reachable host (env CM_ENVS overrides host discovery)
 #   CM_ENVS="local mbp5" scripts/orphan-check.sh
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

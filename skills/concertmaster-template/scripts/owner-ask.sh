@@ -26,6 +26,7 @@
 #
 # Exit: 0 done; 1 recorded but NOT paged (no command, or it failed), or a write failed; 2 usage or a refused pager command; 3 refused text.
 set -uo pipefail
+umask 077   # owner-only files and folders: its locks, pids, temp files and logs must stay readable by it under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

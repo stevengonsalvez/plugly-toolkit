@@ -9,6 +9,7 @@
 # in the document keep every field. Always bumps tick.count and tick.lastAt. The write goes through cm_ledger_write only.
 # Exit 0 written; 1 unreadable discover document or a refused write; 3 foreign ledger.
 set -uo pipefail
+umask 077   # owner-only files, folders and temp files: they must stay readable by this script under any umask (#403); it starts no long-lived child
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$HERE/lib.sh"

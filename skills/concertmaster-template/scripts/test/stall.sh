@@ -201,6 +201,10 @@ check "nothing stalled: exit 0" "$RC" "0"
 has "nothing stalled: summary" "$OUT" "stall: 0 stalled"
 
 # ---- 5. PR head sha first seen ------------------------------------------------------------------------------------
+# under umask 0400 the judge's own temp files are readable by it (it used to exit 3 on the first one) and the first-seen file lands readable (#403)
+reset; W="$ROOT/c5u"; PRS="$(arr "$(pr 7 aaaa111 180)")"; gen "$W"
+( umask 0400; runj "$W" >/dev/null 2>&1 ); RCU=$?
+check "umask 0400: the judge runs (no exit 3) and writes the first-seen file readable" "$RCU/$(jq -r '.prs["repo#7"].sha' "$W/cm/stall-seen.json" 2>/dev/null)" "0/aaaa111"
 reset; W="$ROOT/c5"
 PRS="$(arr "$(pr 7 aaaa111 180)")"
 gen "$W"; runj "$W"
@@ -2054,10 +2058,25 @@ reset; W="$ROOT/f24"; LED='{"workers":{}}'; gen "$W"; mkdir -p "$W/cm"
 mkdir "$W/cm/stall-actions.lock.d"; echo "$DEADPID" > "$W/cm/stall-actions.lock.d/pid"; touch -t 202001010000 "$W/cm/stall-actions.lock.d"
 PATH="$NOFLOCK" act "$W" "$T0" lane l60 nudge "nudged: after a killed run"; RCA=$?
 check "F25 a stale lock (old, owner dead) is reclaimed: recorded, lock released" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(find "$W/cm" -maxdepth 1 -name "stall-actions.lock.d*" | wc -l | tr -d ' ')" "0/1/0"
+# the same under umask 0400 (#403): the pid must be readable by its writer and the log by its reader, with and without flock
+reset; W="$ROOT/f25u"; LED='{"workers":{}}'; gen "$W"; mkdir -p "$W/cm"
+( umask 0400; PATH="$NOFLOCK" act "$W" "$T0" lane l61 nudge "nudged: under umask 0400, no flock" ); RCA=$?
+check "F25 umask 0400, no flock: recorded, lock released, log readable" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(find "$W/cm" -maxdepth 1 -name "stall-actions.lock.d*" | wc -l | tr -d ' ')" "0/1/0"
+check "F25 umask 0400, no flock: the log is 0600" "$(stat -c %a "$W/cm/stall-actions.ndjson" 2>/dev/null || stat -f %Lp "$W/cm/stall-actions.ndjson")" "600"
+if command -v flock >/dev/null 2>&1; then
+  # a fresh folder: a log that already exists as 0600 would hide a log created under the hostile umask
+  W="$ROOT/f25v"; gen "$W"; mkdir -p "$W/cm"
+  ( umask 0400; act "$W" "$T0" lane l62 nudge "nudged: under umask 0400, flock" ); RCA=$?
+  check "F25 umask 0400, flock: recorded in a new log, readable, 0600" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(stat -c %a "$W/cm/stall-actions.ndjson" 2>/dev/null || stat -f %Lp "$W/cm/stall-actions.ndjson")" "0/1/600"
+fi
+W="$ROOT/f25u"
+W="$ROOT/f24"
 mkdir "$W/cm/stall-actions.lock.d"; echo "$$" > "$W/cm/stall-actions.lock.d/pid"; touch -t 202001010000 "$W/cm/stall-actions.lock.d"
 PATH="$NOFLOCK" act "$W" "$T0" lane l90 nudge "nudged: lock held"; RCA=$?
 check "F25 an old lock whose owner is alive stays busy: nothing recorded, the lock is left" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$(cat "$W/cm/stall-actions.lock.d/pid")" "1/1/$$"
 has "F25 ...and the refusal says busy" "$(cat "$W/act.err")" "busy: nothing recorded"
+has "F25 ...and names the holder pid" "$(cat "$W/act.err")" "held by pid $$"
+has "F25 ...and says what to do if it is not a stall run" "$(cat "$W/act.err")" "if this is not a stall run, remove $W/cm/stall-actions.lock.d"
 rm -rf -- "${W:?}/cm/stall-actions.lock.d"
 
 # F26 the reclaim race: the stale lock is judged, then (staged at the rename) a killed lock is replaced by a live
