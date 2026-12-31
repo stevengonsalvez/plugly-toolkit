@@ -1,4 +1,4 @@
-"""The Codex agents are generated from the Claude ones: in sync, read-only where the source is read-only, loadable by Codex."""
+"""The Codex agents are generated from the Claude ones: in sync, only the agents that may write, no sandbox claim, loadable by Codex."""
 
 from __future__ import annotations
 
@@ -76,17 +76,29 @@ def test_one_toml_per_claude_agent_with_its_description_and_prompt() -> None:
         assert (CODEX_AGENTS / f"{name}.toml").read_text(encoding="utf-8").startswith(MARK)
 
 
-def test_read_only_agents_run_in_the_read_only_sandbox_and_writers_do_not() -> None:
+def test_read_only_agents_are_not_shipped_and_no_file_claims_a_sandbox() -> None:
+    """Codex ignores sandbox_mode in a role file (see test_sandbox_mode_does_not_stop_a_write), so a read-only agent cannot be shipped."""
     sources = claude_sources()
     assert READ_ONLY <= set(sources)
     for name, (_, tools) in sources.items():
-        mode = load_toml(CODEX_AGENTS / f"{name}.toml").get("sandbox_mode")
         if EDIT_TOOLS & set(tools):
-            assert mode == "workspace-write", f"{name} lists an edit tool but runs as {mode!r}"
+            assert (CODEX_AGENTS / f"{name}.toml").is_file(), f"{name} may write and must be shipped"
         else:
-            assert mode == "read-only", f"{name} lists no edit tool but runs as {mode!r}"
+            assert not (CODEX_AGENTS / f"{name}.toml").exists(), f"{name} is read-only in its source and must not be shipped to Codex"
     for name in READ_ONLY:
-        assert not EDIT_TOOLS & set(sources[name][1]), f"{name} must stay read-only"
+        assert not EDIT_TOOLS & set(sources[name][1]), f"{name} must stay read-only in its Claude source"
+        assert not (CODEX_AGENTS / f"{name}.toml").exists()
+    for f in CODEX_AGENTS.glob("*.toml"):
+        assert "sandbox_mode" not in load_toml(f), f"{f.name} carries sandbox_mode"
+        assert "sandbox_mode" not in f.read_text(encoding="utf-8").split("developer_instructions", 1)[0]
+
+
+def test_each_file_carries_the_hash_of_its_own_content() -> None:
+    import hashlib
+
+    for f in CODEX_AGENTS.glob("*.toml"):
+        first, _, rest = f.read_text(encoding="utf-8").partition("\n")
+        assert first.startswith(MARK) and first.endswith(" sha256=" + hashlib.sha256(rest.encode("utf-8")).hexdigest()), f.name
 
 
 def test_the_generator_refuses_a_tool_it_cannot_place(tmp_path: Path) -> None:
@@ -105,14 +117,21 @@ def populate(home: Path) -> Path:
     return d
 
 
-def test_assert_files_only_passes_a_good_home_and_names_a_read_only_agent_without_sandbox_mode(tmp_path: Path) -> None:
+def test_assert_files_only_passes_a_good_home_and_names_an_edited_file(tmp_path: Path) -> None:
     d = populate(tmp_path)
     ok = run(str(ASSERT), "--files-only", str(tmp_path))
     assert ok.returncode == 0, ok.stderr
-    f = d / "code-reviewer.toml"
-    f.write_text("".join(ln for ln in f.read_text(encoding="utf-8").splitlines(True) if not ln.startswith("sandbox_mode")), encoding="utf-8")
+    f = d / "backend-developer.toml"
+    f.write_text(f.read_text(encoding="utf-8").replace('name = "backend-developer"', 'name = "backend-developer"\nsandbox_mode = "read-only"'), encoding="utf-8")
     bad = run(str(ASSERT), "--files-only", str(tmp_path))
-    assert bad.returncode != 0 and "code-reviewer" in bad.stderr and "sandbox_mode" in bad.stderr
+    assert bad.returncode != 0 and "backend-developer" in bad.stderr
+
+
+def test_assert_files_only_fails_on_an_installed_read_only_agent(tmp_path: Path) -> None:
+    d = populate(tmp_path)
+    shutil.copy(d / "backend-developer.toml", d / "code-reviewer.toml")
+    bad = run(str(ASSERT), "--files-only", str(tmp_path))
+    assert bad.returncode != 0 and "code-reviewer" in bad.stderr and "read-only" in bad.stderr
 
 
 def test_assert_files_only_fails_on_a_missing_agent(tmp_path: Path) -> None:
@@ -127,7 +146,35 @@ def test_the_real_codex_cli_lists_every_agent_and_rejects_a_malformed_one(tmp_pa
     d = populate(tmp_path)
     ok = run(str(ASSERT), str(tmp_path), shutil.which("codex") or "codex")
     assert ok.returncode == 0, ok.stderr
-    f = d / "code-reviewer.toml"
-    f.write_text(f.read_text(encoding="utf-8").replace('sandbox_mode = "read-only"', 'sandbox_mode = "nonsense"'), encoding="utf-8")
+    f = d / "backend-developer.toml"
+    f.write_text(f.read_text(encoding="utf-8") + "this is = = not toml\n", encoding="utf-8")
     bad = run(str(ASSERT), str(tmp_path), shutil.which("codex") or "codex")
-    assert bad.returncode != 0 and "code-reviewer" in bad.stderr
+    assert bad.returncode != 0 and "backend-developer" in bad.stderr
+
+
+CODEX = shutil.which("codex") or os.environ.get("CODEX_BIN")
+WRITER = 'name = "probe-role"\ndescription = "probe"\ndeveloper_instructions = "x"\n'
+
+
+@pytest.mark.skipif(CODEX is None, reason="the Codex CLI is not installed")
+def test_sandbox_mode_does_not_stop_a_write() -> None:
+    """The reason no read-only agent is shipped: a role file's sandbox_mode is read and dropped, so a write by the role succeeds."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import codex_mock
+
+    control = codex_mock.try_to_write(CODEX, WRITER)
+    claimed = codex_mock.try_to_write(CODEX, WRITER.replace("developer_instructions", 'sandbox_mode = "read-only"\ndeveloper_instructions'))
+    assert "shell.txt" in control["written"]
+    assert "shell.txt" in claimed["written"], "Codex now honours sandbox_mode in a role file: the read-only agents could be shipped again"
+
+
+@pytest.mark.skipif(CODEX is None, reason="the Codex CLI is not installed")
+def test_switching_features_off_leaves_the_apply_patch_tool() -> None:
+    """The other way to restrict a role is not enough either: with shell_tool off the shell path is gone, apply_patch still writes."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import codex_mock
+
+    off = WRITER + "[features]\nshell_tool = false\napps = false\nplugins = false\nmemories = false\nrequest_permissions_tool = false\n"
+    r = codex_mock.try_to_write(CODEX, off, attempts=("shell", "apply_patch"), model="gpt-5.5")
+    assert "exec_command" not in r["offered"] and "shell.txt" not in r["written"]
+    assert "patch.txt" in r["written"], "a role with its features off can no longer write: reconsider shipping the read-only agents"
