@@ -493,10 +493,11 @@ resume_dead() {
           [ ($ws // {}) | to_entries[] | select(.value | type == "object") | select(.value.state | cm_state_dead | not)
             | select((.value | wild) or (((.value.host // "local") == $h) and ((.value.path // .value.worktree // .value.worktreePath // "") | normp) == $p)) ] as $r
           | [ ($ws // {}) | to_entries[] | select((.value | type) != "object") ] as $nonobj
-          | "\([$r[] | select((.value | wild | not) and (.value.state | cm_state_asleep))] | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown))] | length) \(([$r[] | select((.value | wild) or ((.value | cm_row_fields_ok) | not) or ((.key | cm_name_ok) | not))] + $nonobj) | length)" end' "$LEDGER" 2>/dev/null)" || nasleep=""
+          | "\([$r[] | select((.value | wild | not) and (.value.state | cm_state_asleep))] | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown))] | length) \(([$r[] | select((.value | wild) or ((.value | cm_row_fields_ok) | not) or ((.key | cm_name_ok) | not))] + $nonobj) | length) \([$r[] | select((.value | wild | not) and (.value.state | cm_state_unknown | not) and (.value.state | cm_state_asleep | not) and (.value.state | cm_state_resumable | not))] | length)" end' "$LEDGER" 2>/dev/null)" || nasleep=""
     case "$nasleep" in
-      "0 0 0") ;;
+      "0 0 0 0") ;;
       '') RES_STATUS=unknown; RES_ACTION="ledger unreadable at the re-check, left alone"; return ;;
+      "0 0 0 "[1-9]*) RES_STATUS=parked; RES_ACTION="no longer resumable since the census (ledger state parked, queued, spawning, done, retired or teardown), left alone"; return ;;
       "0 0 "*) RES_STATUS=unknown; RES_ACTION="the ledger holds a worker row that cannot be read at the re-check (not an object, or a host or path that is not text): left alone, fix the ledger row"; return ;;
       "0 "*) RES_STATUS=unknown; RES_ACTION="the ledger state of this worktree is not a known state (a near miss or a wrong type): left alone, fix the ledger row"; return ;;
       *) RES_STATUS=asleep; RES_ACTION="put to sleep since the census (ledger state asleep), left alone"; return ;;
