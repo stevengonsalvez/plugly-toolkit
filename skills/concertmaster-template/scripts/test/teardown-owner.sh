@@ -68,7 +68,7 @@ case "$1 $2" in
     jq -cn --arg h "${STUB_HOSTS:-}" '{ok:true,result:{hosts:([{kind:"local",name:"this machine"}] + [$h | split(" ")[] | select(length > 0) | {kind:"ssh",name:.}])}}' ;;
   "worktree ps") [ "${STUB_PS_FAIL:-0}" = 1 ] && exit 1
     jq -cn --arg p "$STUB_PATH" --arg n "${STUB_NAME:-x}" --arg id "${STUB_WID:-r::x}" --arg c "${STUB_COMMENT:-}" \
-    --argjson two "${STUB_PS_TWO:-0}" --argjson cut "${STUB_PS_CUT:-0}" --argjson tr "${STUB_PS_TRUNC_WITH_ROW:-0}" '{result:((if $tr == 1 then {truncated:true,totalCount:900} else {} end) + ({worktrees:([{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]
+    --argjson two "${STUB_PS_TWO:-0}" --argjson cut "${STUB_PS_CUT:-0}" --argjson tr "${STUB_PS_TRUNC_WITH_ROW:-0}" --argjson rawtr "${STUB_PS_RAW_TR:-null}" '{result:((if $rawtr != null then {truncated:$rawtr} else {} end) + (if $tr == 1 then {truncated:true,totalCount:900} else {} end) + ({worktrees:([{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]
       + (if $two == 1 then [{path:"/elsewhere/kid-1",worktreeId:"r::y",displayName:$n,comment:"",status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}] else [] end))} + (if $cut == 1 then {truncated:true,totalCount:900,worktrees:[{path:"/elsewhere/other",worktreeId:"r::z",displayName:"other",comment:"",status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0}]} else {} end)))}' ;;
   "worktree list")
     repo=""; envh=0
@@ -292,6 +292,17 @@ if [ "$rc" = 0 ]; then ok "no configured repo: the list is not filtered (unchang
 jq -cn '{result:{truncated:true,totalCount:900,worktrees:[{path:"/lead/lane-a",displayName:"lane-a",comment:"cm:running\ncm:child kid-1"}]}}' > "$LIST"
 OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && grep -q 'worktree list on local was truncated' <<<"$OUT"; then ok "truncated owner list: refused"; else bad "truncated owner list accepted" "$OUT"; fi
+# a flag of the wrong type is a malformed census, never a whole one: the string "true" is not false either
+for rt in '"true"' '"yes"' 1; do
+  lists $'cm:running\ncm:child kid-1'
+  OUT="$(STUB_PS_RAW_TR="$rt" STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
+  if [ "$rc" = 3 ] && grep -q 'census on local was truncated' <<<"$OUT"; then ok "child census with truncated $rt (not a boolean): refused"; else bad "child census truncated $rt accepted" "rc=$rc $OUT"; fi
+done
+for rt in '"true"' '"yes"' 1; do
+  jq -cn --argjson t "$rt" '{result:{truncated:$t,worktrees:[{path:"/lead/lane-a",displayName:"lane-a",comment:"cm:running\ncm:child kid-1"}]}}' > "$LIST"
+  OUT="$(STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
+  if [ "$rc" = 3 ] && grep -q 'worktree list on local was truncated' <<<"$OUT"; then ok "owner list with truncated $rt (not a boolean): refused"; else bad "owner list truncated $rt accepted" "rc=$rc $OUT"; fi
+done
 lists $'cm:running\ncm:child kid-1'
 OUT="$(STUB_PS_TRUNC_WITH_ROW=1 STUB_PATH="$K1" STUB_NAME=kid-1 "$TD" local "$K1" --owner lane-a 2>&1)"; rc=$?
 if [ "$rc" = 3 ] && grep -q 'census on local was truncated' <<<"$OUT"; then ok "truncated child census that includes the row: refused"; else bad "truncated census with row accepted" "$OUT"; fi

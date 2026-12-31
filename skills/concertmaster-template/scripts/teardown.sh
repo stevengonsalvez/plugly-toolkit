@@ -233,6 +233,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/fleet-read.sh
 . "$HERE/fleet-read.sh"
 
+# CENSUS_JQ: jq definitions shared by every read of a `worktree ps` or `worktree list` answer. A census counts as whole only when its
+# rows are an array, `truncated` is absent or the boolean false, and `totalCount` is absent or a number that the rows reach. A
+# flag or count of any other type (the string "true", "3", null, 1) is a malformed answer: never whole, always cut. `census_cut`
+# is the opposite for a caller that refuses on a cut census; a read that fails counts as cut. Use as: jq -e "$CENSUS_JQ"'(.result | census_whole)'.
+CENSUS_JQ='def census_whole: ((.worktrees | type) == "array") and ((has("truncated") | not) or .truncated == false) and ((has("totalCount") | not) or (((.totalCount | type) == "number") and .totalCount <= (.worktrees | length))); def census_cut: (try (.result | census_whole | not) catch true); '
+
 # ledger_guard: the ledger at $CM_HOME/ledger.json must be this project's (cm_ledger_guard, lib.sh).
 # Asked before EVERY ledger read below, once (memoised); a foreign ledger is never read: the
 # hostname lookup is skipped and the ledger gate refuses (exit 3) with the reason, which names the
@@ -539,9 +545,8 @@ xstore_scan() {
     # exactly one JSON document: two (or none) leave the rows ambiguous
     printf '%s' "$ps" | jq -s -e 'length == 1' >/dev/null 2>&1 || return 2
     # a partial list must never clear the gate: no rows, a truncated list or an omitted non-runtime host leaves a child unseen
-    printf '%s' "$ps" | jq -e --argjson ok "$rtok" '
-      (.result.worktrees | type == "array") and (.result.truncated != true)
-      and ((.result.totalCount | type) != "number" or .result.totalCount <= (.result.worktrees | length))
+    printf '%s' "$ps" | jq -e --argjson ok "$rtok" "$CENSUS_JQ"'
+      (.result | census_whole)
       and (if (.result | has("hostScope")) then
              (.result.hostScope | type == "object" and (if has("omittedHostIds")
                then (.omittedHostIds | type == "array" and all(type == "string" and test("\\Aruntime:[A-Za-z0-9._~%-]+\\z") and ((ltrimstr("runtime:") | ascii_downcase) as $e | $ok | index($e)) != null))
@@ -1270,7 +1275,7 @@ if [ -n "$WT" ] && [ "$RETIRE_CHECK" -eq 0 ]; then
                  printf '%s\n' "$SB_GITLIST" | sed -n 's/^worktree //p'; } \
                | canon_paths 2>/dev/null | CM_WT="$WT" awk -F '\t' '$2 != "" && $2 != ENVIRON["CM_WT"] { print $2 }' | sort -u)"
   [ -n "${PS:-}" ] || SB_PARTIAL=1   # no Plugly list (the call failed): the other Plugly worktrees are unknown
-  [ -z "${PS:-}" ] || ! printf '%s' "$PS" | jq -e '(.result.truncated == true) or ((.result.totalCount // 0) > ((.result.worktrees // []) | length))' >/dev/null 2>&1 || SB_PARTIAL=1
+  [ -z "${PS:-}" ] || ! printf '%s' "$PS" | jq -e "$CENSUS_JQ"'census_cut' >/dev/null 2>&1 || SB_PARTIAL=1
   # This worktree is a linked one, so `git worktree list` always names at least the main checkout: an empty
   # list of OTHER worktrees means a source failed (ssh timeout, git error), and "nobody else has this id" can
   # not be proved from it.
@@ -1455,7 +1460,7 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
      || ! printf '%s' "$OL" | jq -e '.result.worktrees | type == "array"' >/dev/null 2>&1; then
     check owner "UNREACHABLE: cannot read the lead's comment on $OWNER_HOST"
     refuse "owner host $OWNER_HOST unreachable or its worktree list unreadable: ownership unproven, nothing torn down"
-  elif printf '%s' "$OL" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
+  elif printf '%s' "$OL" | jq -e "$CENSUS_JQ"'census_cut' >/dev/null 2>&1; then
     check owner "INCOMPLETE: the worktree list on $OWNER_HOST was cut off"
     refuse "the worktree list on $OWNER_HOST was truncated: the lead and the child's name cannot be proven unique, ownership unproven"
   else
@@ -1464,7 +1469,7 @@ if [ "$OWNER_MODE" -eq 1 ] && [ -n "$WT" ]; then
       listed) check owner "listed in the comment of $OWNER on $OWNER_HOST"
             # The listing names a child, not a path: if two worktrees on the CHILD's host carry that name,
             # the lead has not said which it owns, so nothing is torn down (the lead host was checked above).
-            if printf '%s' "${PS:-}" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
+            if printf '%s' "${PS:-}" | jq -e "$CENSUS_JQ"'census_cut' >/dev/null 2>&1; then
               check owner "INCOMPLETE: the worktree census on $HOST was cut off"
               refuse "the worktree census on $HOST was truncated: the child's name cannot be proven unique there, ownership unproven"
             fi
@@ -2293,8 +2298,7 @@ if [ "$OWNER_MODE" -eq 0 ] && [ -n "$WT" ]; then
       check descendants "the worktree's comment declares children: $GK"
       refuse "the worktree's comment declares its own children ($GK): tear those down and remove their cm:child lines first"
     fi
-  elif ! printf '%s' "${PS:-}" | jq -e '(.result.worktrees | type) == "array" and .result.truncated != true
-         and ((.result.totalCount // 0) <= (.result.worktrees | length))' >/dev/null 2>&1; then
+  elif ! printf '%s' "${PS:-}" | jq -e "$CENSUS_JQ"'(.result | census_whole)' >/dev/null 2>&1; then
     # No row means "no comment" only when the census was read whole.
     KIDS_SEEN=1
     check descendants "UNKNOWN (the Plugly census has no row for this worktree and is unreadable or cut off)"
@@ -2347,7 +2351,7 @@ if [ "$OWNER_MODE" -eq 1 ]; then
   elif [ -n "$WT" ]; then
     # No row is "git-only, no comment" only when the census was complete; a census cut off at the limit
     # proves nothing about this worktree, and its comment may hold an open follow-up.
-    if printf '%s' "${PS:-}" | jq -e '.result.truncated == true or ((.result.totalCount // 0) > (.result.worktrees | length))' >/dev/null 2>&1; then
+    if printf '%s' "${PS:-}" | jq -e "$CENSUS_JQ"'census_cut' >/dev/null 2>&1; then
       check followups "UNKNOWN (the Plugly census was cut off and has no row for this worktree: comment unread)"
       gate "Plugly census truncated and this worktree's row is missing: open follow-up state unknown"
     else

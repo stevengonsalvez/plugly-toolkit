@@ -224,6 +224,14 @@ STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "an unrelated remote worktree 
 # a partial remote list never clears the gate, even with no rows
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"truncated":true}' run "remote list truncated, no rows: refused (state unknown)" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"totalCount":3}' run "remote list shorter than its totalCount: refused" 3 'could not read every other host' "$W1"
+# a flag or count of the wrong type is a malformed list, never a clear one (a string is not false, and not a count)
+for tr in '"true"' '"false"' 1 0 null '[]'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"truncated\":$tr}" run "remote list with truncated $tr (not a boolean): refused" 3 'could not read every other host' "$W1"
+done
+for tc in '"3"' '"0"' true null '[]'; do
+  STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS="{\"worktrees\":[],\"totalCount\":$tc}" run "remote list with totalCount $tc (not a number): refused" 3 'could not read every other host' "$W1"
+done
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"truncated":false,"totalCount":0}' run "remote list with a false flag and a zero count: clear" 0 'no cross-store children' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":["e2"]}}' run "remote list omits a host: refused" 3 'could not read every other host' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' STUB_XSTORE_UNRELATED=1 run "remote list complete and empty: clear" 0 'no cross-store children' "$W1"
 # a remote lists the control planes it paired with as runtime:<env id>. One passes only when it is the env id of a host this
