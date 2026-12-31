@@ -98,3 +98,38 @@ squash_repo() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"stale own pin"* ]]
 }
+
+@test "an own pin set to a tree id is refused, even when that tree holds the same package content (point 2)" {
+  squash_repo
+  PIN "$(git rev-parse "$C^{tree}")"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale own pin"* ]]
+}
+
+@test "an own pin to a commit that only the origin holds is fetched and passes (the pull request branch is gone from the clone)" {
+  squash_repo
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q origin main side
+  # file:// so the clone copies only what it needs: a plain path would hard-link every object, the missing commit included
+  git clone -q --single-branch --branch main "file://$BATS_TEST_TMPDIR/origin.git" "$BATS_TEST_TMPDIR/clone"
+  cd "$BATS_TEST_TMPDIR/clone"
+  if git cat-file -e "$B" 2>/dev/null; then echo "the clone already holds the pinned commit" >&2; false; fi
+  PIN "$B"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -eq 0 ]
+  git cat-file -e "$B"
+}
+
+@test "an own pin to a commit the origin does not hold fails and says the fetch failed" {
+  squash_repo
+  git init -q --bare "$BATS_TEST_TMPDIR/origin.git"
+  git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+  git push -q origin main
+  PIN "$SHA"
+  run python3 "$ROOT/scripts/apm-pin.py" --check "$BATS_TEST_TMPDIR/m.yml"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"stale own pin"* ]]
+  [[ "$output" == *"fetch"* ]]
+}
