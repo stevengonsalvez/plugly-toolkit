@@ -46,7 +46,10 @@
 # never dead. A list with no row matched to the worktree and no live-state entry (a stale count after a reboot, rows
 # with no worktree fields) is left to the process backstop on the local host (no claude process there: dead, as
 # before); on a remote host it is `unknown` with "terminal count N but no listed row (stale count?)" and an ask line,
-# never resumed. A refused host selector is `unknown`. Every unreadable input fails closed, never toward a second
+# never resumed. The same when the count is HIGHER than the rows matched
+# to the worktree and every matched row is a bare shell (one terminal is open that no row names here): local, the process
+# backstop decides; remote, `unknown` with "terminal count N but only M listed row names this worktree and it is no agent"
+# and an ask line, never resumed. A count equal to the matched rows (one open bare shell) keeps its meaning: dead. A refused host selector is `unknown`. Every unreadable input fails closed, never toward a second
 # agent. The process backstop is local only. The roster is rewritten from the ledger on every run (roster.sh) so a row the tick just retired is never
 # resumed; no readable ledger: the roster is used as is. One acting run at a time per CM_HOME (lock dir).
 #
@@ -343,7 +346,7 @@ CWDS=""; CWDS_DONE=0; CWDS_OK=1
 # list, or with no terminal row matched to this worktree and no live-state entry, such a row is unreadable. liveTerminalCount 0 is 0; no liveTerminalCount keeps the agents[]-state rule.
 live_count() {
   local wt="$1" host="$2" path="$3" fresh="$4" tf="${5:-}" have=1 verdict n_agents n_pid
-  LC_N=""; LC_ERR=""; LC_STALE=0; LC_TERMS=0; LC_ENTRIES=0
+  LC_N=""; LC_ERR=""; LC_STALE=0; LC_MATCHED=0; LC_TERMS=0; LC_ENTRIES=0
   if [ -z "$tf" ] || [ ! -s "$tf" ]; then tf="$TMP/terms-none.json"; have=0; fi
   verdict="$(printf '%s' "$wt" | jq -r --slurpfile tl "$tf" --argjson have "$have" "$NORMP"'
     def live_states: ["working", "waiting", "permission", "blocked", "running"];
@@ -363,7 +366,9 @@ live_count() {
          elif $have != 1 then "noterms"
          else [ ($tl[0].result.terminals // [])[] | select(mine($wid; $wp)) ] as $mt
               | ([ $mt[] | select(agent_term) | (.handle // "\(.tabId // ""):\(.leafId // "")") | tostring ] | unique | length) as $idt
-              | if ($mt | length) == 0 and $liveSt == 0 then "nomatch" else "n=\([$idt, $liveSt] | max)" end end)
+              | if ($mt | length) == 0 and $liveSt == 0 then "nomatch"
+                elif ([$idt, $liveSt] | max) == 0 and $ltc > ($mt | length) then "short:\($mt | length)"   # more terminals open than rows named here: the rest may be this lane'"'"'s agent
+                else "n=\([$idt, $liveSt] | max)" end end)
       elif $liveSt > 0 then "n=\($liveSt)"
       elif ($a | length) > 0 then "unknown"
       else "empty" end' 2>/dev/null)"
@@ -375,11 +380,13 @@ live_count() {
     n=[0-9]*) n_agents="${verdict#n=}" ;;
     empty) if [ "$host" = local ]; then n_agents=0; fi ;;   # remote rows often lack fields: unknown
     nomatch) if [ "$host" = local ]; then n_agents=0; fi ;;   # local: the process backstop below decides
+    short:*) if [ "$host" = local ]; then n_agents=0; fi ;;   # the same: count above the matched rows, every matched row a bare shell
   esac
   if [ -z "$n_agents" ]; then
     LC_ERR="live count unreadable, left alone"
     [ "$verdict" != noterms ] || LC_ERR="live count unreadable, left alone (terminal list unreadable or cut off)"
     [ "$verdict" != nomatch ] || { LC_ERR="terminal count $LC_TERMS but no listed row (stale count?), left alone, never resumed on it"; LC_STALE=1; }
+    case "$verdict" in short:*) LC_ERR="terminal count $LC_TERMS but only ${verdict#short:} listed row names this worktree and it is no agent (stale count?), left alone, never resumed on it"; LC_STALE=2; LC_MATCHED="${verdict#short:}" ;; esac
     return
   fi
   n_pid=0
@@ -599,7 +606,8 @@ while IFS= read -r row <&3; do
   live_count "$wt" "$host" "$path" 0 "$(printf '%s' "$line" | cut -f5)"
   if [ -z "$LC_N" ]; then
     emit "$label" unknown "$LC_ERR"
-    [ "$LC_STALE" = 0 ] || printf '%s\n' "$label: unknown: terminal count $LC_TERMS but no listed row (stale count?) on $host; check the lane by hand" >> "$ASKS"
+    [ "$LC_STALE" != 1 ] || printf '%s\n' "$label: unknown: terminal count $LC_TERMS but no listed row (stale count?) on $host; check the lane by hand" >> "$ASKS"
+    [ "$LC_STALE" != 2 ] || printf '%s\n' "$label: unknown: terminal count $LC_TERMS but only $LC_MATCHED listed row names this worktree and it is no agent (stale count?) on $host; check the lane by hand" >> "$ASKS"
     continue
   fi
 
