@@ -76,6 +76,13 @@ check "the same head started twice at once records ONE round" '[ "$(( $(lines) -
 check "two NEW heads started at once with one round left record exactly one (the cap holds)" '[ "$(( $(lines) - N1 ))" = 1 ]'
 check "the lock directory is gone afterwards" '[ ! -e "$F.lock" ]'
 
+echo "--- three starts at once, a dead lock in the way, one round left (#249): the cap holds"
+"$R" acme-app 33 "$(h 1)" --round 1 >/dev/null; "$R" acme-app 33 "$(h 2)" --round 2 >/dev/null; N3="$(lines)"
+DEAD3="$(sh -c 'echo $$')"; rm -rf "${F:?}.lock"; mkdir "$F.lock"; printf '%s\n' "$DEAD3" > "$F.lock/pid"
+( "$R" acme-app 33 "$(h 8)" --round 3 >/dev/null 2>&1 & "$R" acme-app 33 "$(h 9)" --round 3 >/dev/null 2>&1 & "$R" acme-app 33 "$(h 10)" --round 3 >/dev/null 2>&1 & wait )
+check "three NEW heads started at once over a dead lock with one round left record exactly one (a guard: it passes on the code before #249 too, since a break renames only the pid file)" '[ "$(( $(lines) - N3 ))" = 1 ]'
+check "the lock directory is gone afterwards (three starts)" '[ ! -e "$F.lock" ]'
+
 echo "--- --round N: a lost state does not restart the cap"
 rm -f "$F"
 N2="$(lines)"

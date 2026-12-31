@@ -572,16 +572,31 @@ cm_repo_excluded() {
   return 1
 }
 
-# cm_page_command_ok <command> [check-exec]: true when an owner pager command (config owner.page_command) has the one
-# accepted shape: ONE executable plus plain arguments, run without a shell. The words split on white space; each word is
-# `{text}`, `{to}` or plain characters (letters, digits and . _ / : = @ + , % -), or a plain word with a placeholder inside
-# it (`--message={text}`). No operator can occur in such a word, so `a; b`, `a || true`, a pipe, a redirect, a quote, a
-# substitution and an environment prefix are all refused (a masked pager failure was the reason). The first word is the
-# executable, never a placeholder and never a shell, a launcher or an interpreter (sh, bash, rbash, zsh, env, xargs, eval,
-# exec, sudo, nohup, timeout, python*, perl, ruby, node, php, lua, awk, pwsh, osascript and the like: `bash -c {text}` or
-# `python3 -c {text}` would make the question text executable). With check-exec=1 it must also exist (an absolute path that is executable, or a name on PATH).
-# Authentication lives outside the command: in the tool's own configuration or environment, never in this text.
-cm_page_command_ok() {
+# cm_page_allow_ok <entry>: true when a page_allow entry is a plain program name (letters, digits . _ + -) or an absolute
+# path of such characters with no `..` segment. A relative path, a glob, a space or a quote is no entry and matches nothing.
+cm_page_allow_ok() {
+  local e="${1:-}"
+  [ -n "$e" ] || return 1
+  case "$e" in
+    /*) [[ $e =~ ^/[A-Za-z0-9._+/-]+$ ]] && [[ "/$e/" != *"/../"* ]] && [[ "$e" != */ ]] ;;
+    *) [[ $e =~ ^[A-Za-z0-9._+-]+$ ]] && [ "$e" != . ] && [ "$e" != .. ] ;;
+  esac
+}
+
+# cm_page_allow_list: the entries of owner.page_allow, one per line. Read from the JSON array one string per line, so an entry
+# that holds a space stays ONE entry (it matches nothing). A value that is no array is an empty list. Only a test run
+# (CM_TEST=1) may replace it with the space-separated env CM_OWNER_PAGE_ALLOW; outside one the env is ignored, so it cannot widen the list.
+cm_page_allow_list() {
+  if [ "${CM_TEST:-}" = 1 ] && [ "${CM_OWNER_PAGE_ALLOW+set}" = set ]; then (set -f; printf '%s\n' $CM_OWNER_PAGE_ALLOW); return 0; fi
+  printf '%s' "$CM_CFG_JSON" | jq -r 'if (.owner.page_allow | type) == "array" then .owner.page_allow[] | select(type == "string") else empty end' 2>/dev/null || true
+}
+
+# cm_page_shape_ok <command>: true when an owner pager command (config owner.page_command) has the one accepted shape: ONE
+# executable plus plain arguments, run without a shell. The words split on white space; each word is `{text}`, `{to}` or plain
+# characters (letters, digits and . _ / : = @ + , % -), or a plain word with a placeholder inside it (`--message={text}`). No
+# operator can occur in such a word, so `a; b`, `a || true`, a pipe, a redirect, a quote, a substitution and an environment
+# prefix are all refused (a masked pager failure was the reason). The first word is the executable, never a placeholder.
+cm_page_shape_ok() {
   local c="$1" w first="" rest ok=0
   [ -n "$c" ] || return 1
   case "$c" in *[$'\n\r\t']*) return 1 ;; esac
@@ -595,16 +610,31 @@ cm_page_command_ok() {
   set +f
   [ "$ok" = 1 ] || return 1
   case "$first" in *'{'*|*'}'*|*=*) return 1 ;; esac   # a placeholder or a VAR=value prefix is not an executable
-  # a shell or a launcher as the executable would turn the question text into code (`bash -c {text}`, `env sh -c ...`)
-  case "${first##*/}" in
-    sh|bash|rbash|zsh|dash|ash|ksh|mksh|csh|tcsh|fish|busybox|env|xargs|eval|exec|command|builtin|sudo|doas|su|nohup|nice|ionice|time|timeout|setsid|stdbuf|script|expect) return 1 ;;
-    python|python[0-9]*|pypy|pypy[0-9]*|perl|perl[0-9]*|ruby|ruby[0-9]*|node|nodejs|php|php[0-9]*|lua|lua[0-9]*|luajit|awk|gawk|mawk|nawk|pwsh|powershell|osascript) return 1 ;;   # an interpreter runs the ask text as code (`python3 -c {text}`, `awk {text}`)
-  esac
-  if [ "${2:-0}" = 1 ]; then
+  return 0
+}
+
+# cm_page_command_in <command> <check-exec> <allow-list, one entry per line>: the shape, and the first word equals a valid entry
+# as a whole word: a bare name stands for a bare name, an absolute path for that path only (no prefix, no PATH lookup standing
+# in for a path). Only the first word is checked, so a shell, an interpreter or a launcher on the list opens every command: never list one.
+cm_page_command_in() {
+  local c="$1" chk="${2:-0}" allow="${3:-}" first w e hit=0
+  cm_page_shape_ok "$c" || return 1
+  set -f; for w in $c; do first="$w"; break; done; set +f
+  while IFS= read -r e; do
+    if [ -n "$e" ] && [ "$e" = "$first" ] && cm_page_allow_ok "$e"; then hit=1; break; fi
+  done <<< "$allow"
+  [ "$hit" = 1 ] || return 1
+  if [ "$chk" = 1 ]; then
     case "$first" in /*) [ -x "$first" ] && [ -f "$first" ] || return 1 ;; *) command -v "$first" >/dev/null 2>&1 || return 1 ;; esac
   fi
   return 0
 }
+
+# cm_page_command_ok <command> [check-exec]: true when the pager command has the accepted shape AND its program is named in
+# owner.page_allow (#249). An empty list or a missing key refuses every pager. With check-exec=1 the program must also exist
+# (an absolute path that is executable, or a name on PATH). Authentication lives outside the command: in the tool's own
+# configuration or environment, never in this text.
+cm_page_command_ok() { cm_page_command_in "$1" "${2:-0}" "$(cm_page_allow_list)"; }
 
 # cm_in_project_scope <cwd>: true when a session in <cwd> is inside this project's checkouts: the path matches
 # worktrees.path_match (CM_PATH_MATCH), or its git origin is a repo of github.org (exclude patterns left out). Used by the
