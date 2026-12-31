@@ -90,7 +90,7 @@ for c in "$ROOT/bin/pager {text}; touch $ROOT/pwned2" "$ROOT/bin/pager {text} ||
 done
 check "each compound, piped, redirected, quoted, substituted or env-prefixed command is refused with exit 2" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 2 " ]'
 check "none recorded an ask and the shell tail never ran" '[ "$(wc -l < "$F" | tr -d " ")" = "$N1" ] && [ ! -e "$ROOT/pwned2" ] && [ ! -e "$ROOT/out" ]'
-check "the same shape is what lib.sh accepts: a plain path, flags and a placeholder inside a word" '. "$SCRIPTS/lib.sh"; CM_OWNER_PAGE_ALLOW="/usr/bin/true"; cm_page_command_ok "/usr/bin/true --to={to} --message={text} -q" && ! cm_page_command_ok "" && ! cm_page_command_ok "a;b"'
+check "the same shape is what lib.sh accepts: a plain path, flags and a placeholder inside a word" '. "$SCRIPTS/lib.sh"; CM_TEST=1 CM_OWNER_PAGE_ALLOW="/usr/bin/true"; cm_page_command_ok "/usr/bin/true --to={to} --message={text} -q" && ! cm_page_command_ok "" && ! cm_page_command_ok "a;b"'
 
 echo "--- a shell or launcher is not a pager (round 2 fix 2)"
 N5="$(wc -l < "$F" | tr -d ' ')"; RCS=""
@@ -98,7 +98,7 @@ for c in "bash -c {text}" "/bin/sh -c {text}" "zsh -c {text}" "dash -c {text}" "
   CM_OWNER_PAGE_COMMAND="$c" "$A" add "q" --default "d" --deadline 5 >/dev/null 2>&1; RCS="$RCS$? "
 done
 check "a shell, env, xargs, eval, sudo, nohup, timeout and busybox as the executable are refused (exit 2) and record nothing" '[ "$RCS" = "2 2 2 2 2 2 2 2 2 2 2 2 " ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N5" ]'
-check "lib.sh refuses them too, so config-check does" '. "$SCRIPTS/lib.sh"; CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify"; ! cm_page_command_ok "bash -c {text}" && ! cm_page_command_ok "/usr/bin/env sh {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
+check "lib.sh refuses them too, so config-check does" '. "$SCRIPTS/lib.sh"; CM_TEST=1 CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify"; ! cm_page_command_ok "bash -c {text}" && ! cm_page_command_ok "/usr/bin/env sh {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
 
 echo "--- round 3 fix 2: interpreters are not pagers either"
 N7="$(wc -l < "$F" | tr -d ' ')"; RCS=""; NAMES=""
@@ -108,34 +108,40 @@ for x in rbash python python2 python3 python3.11 pypy3 perl perl5 ruby ruby3.2 n
 done
 check "rbash, python*, pypy, perl, ruby, node, php, lua, awk variants, pwsh and osascript as the executable are each refused (exit 2)" '[ -z "$NAMES" ]'
 check "none of them recorded an ask" '[ "$(wc -l < "$F" | tr -d " ")" = "$N7" ]'
-check "lib.sh refuses them too (so config-check does), and still accepts an ordinary notifier" '. "$SCRIPTS/lib.sh"; CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify-owner notify"; ! cm_page_command_ok "python3 -c {text}" && ! cm_page_command_ok "/usr/bin/perl -e {text}" && ! cm_page_command_ok "awk {text}" && ! cm_page_command_ok "rbash -c {text}" && cm_page_command_ok "/usr/local/bin/notify-owner --to={to} {text}" && cm_page_command_ok "notify {text}"'
+check "lib.sh refuses them too (so config-check does), and still accepts an ordinary notifier" '. "$SCRIPTS/lib.sh"; CM_TEST=1 CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify-owner notify"; ! cm_page_command_ok "python3 -c {text}" && ! cm_page_command_ok "/usr/bin/perl -e {text}" && ! cm_page_command_ok "awk {text}" && ! cm_page_command_ok "rbash -c {text}" && cm_page_command_ok "/usr/local/bin/notify-owner --to={to} {text}" && cm_page_command_ok "notify {text}"'
 
 echo "--- an allow-list, not a deny list (#249): owner.page_allow names the programs a pager may be"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/bin/other"; chmod +x "$ROOT/bin/other"
+# refused <name> <env...>: add with those env words; the ask is recorded, then an unpaged line naming owner.page_allow, exit 1 (never a silent refusal)
+refused() { local name="$1" N; shift; N="$(wc -l < "$F" | tr -d ' ')"
+  env "$@" "$A" add "q $name" --default "d" --deadline 5 >"$ROOT/o.txt" 2>&1; RC=$?
+  [ "$RC" = 1 ] && [ "$(wc -l < "$F" | tr -d ' ')" = "$((N + 2))" ] && [ "$(tail -n 1 "$F" | jq -r .ev)" = unpaged ] && tail -n 1 "$F" | jq -r .err | grep -q "owner.page_allow" && grep -q "NOT paged" "$ROOT/o.txt"; }
+check "a program that is not on the list: the ask is recorded as unpaged naming owner.page_allow, exit 1, so every tick prints NOT PAGED" 'refused a CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}"'
+check "an empty list does the same for every pager" 'refused b CM_TEST=1 CM_OWNER_PAGE_ALLOW= CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}"'
+check "and the tick prints NOT PAGED for it, never apply default" 'CM_NOW=$(( $(date +%s) + 200000 )) "$A" overdue 2>&1 | grep -q "^NOT PAGED:"'
 N9="$(wc -l < "$F" | tr -d ' ')"
-CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}" "$A" add "q" --default "d" --deadline 5 >"$ROOT/o9.txt" 2>&1; RC=$?
-check "an ordinary program that is not on the list is refused (exit 2), names owner.page_allow, and records nothing" '[ "$RC" = 2 ] && grep -q "owner.page_allow" "$ROOT/o9.txt" && [ "$(wc -l < "$F" | tr -d " ")" = "$N9" ]'
-CM_OWNER_PAGE_ALLOW="" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
-check "an empty list refuses every pager (exit 2), nothing recorded" '[ "$RC" = 2 ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N9" ]'
-CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q on the list" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
+CM_TEST=1 CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q on the list" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
 check "a program on the list (an absolute path) is accepted and paged" '[ "$RC" = 0 ] && [ "$(wc -l < "$F" | tr -d " ")" -gt "$N9" ]'
-CM_OWNER_PAGE_ALLOW="$ROOT/bin/other $ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}" "$A" add "q2" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
+CM_TEST=1 CM_OWNER_PAGE_ALLOW="$ROOT/bin/other $ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}" "$A" add "q2" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
 check "the list holds several programs: each one on it is accepted" '[ "$RC" = 0 ]'
-N10="$(wc -l < "$F" | tr -d ' ')"
-CM_OWNER_PAGE_ALLOW="pager" PATH="$ROOT/bin:$PATH" CM_OWNER_PAGE_COMMAND="pager {to} {text}" "$A" add "q3 bare" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
+CM_TEST=1 CM_OWNER_PAGE_ALLOW="pager" PATH="$ROOT/bin:$PATH" CM_OWNER_PAGE_COMMAND="pager {to} {text}" "$A" add "q3 bare" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
 check "a bare name on the list accepts that bare name" '[ "$RC" = 0 ]'
-N11="$(wc -l < "$F" | tr -d ' ')"
-CM_OWNER_PAGE_ALLOW="pager" PATH="$ROOT/bin:$PATH" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}" "$A" add "q4" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
-check "a bare name on the list does not accept an absolute path of that name (it could be any folder)" '[ "$RC" = 2 ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N11" ]'
-CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" PATH="$ROOT/bin:$PATH" CM_OWNER_PAGE_COMMAND="pager {to} {text}" "$A" add "q5" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
-check "an absolute path on the list does not accept the bare name (PATH could resolve it anywhere)" '[ "$RC" = 2 ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N11" ]'
-CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager/../other {text}" "$A" add "q6" --default "d" --deadline 5 >/dev/null 2>&1; RC=$?
-check "a path that only starts with an entry (a .. detour) is refused" '[ "$RC" = 2 ]'
-check "a program name that is not the list entry is refused by the whole word, not a prefix" '. "$SCRIPTS/lib.sh"; CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify" ; ! cm_page_command_ok "/usr/local/bin/notify-extra {text}" && ! cm_page_command_ok "/usr/local/bin/notif {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
-check "an entry that is not a plain program name or absolute path matches nothing (a relative path, a space, a glob)" '. "$SCRIPTS/lib.sh"; for e in "./pager" "bin/pager" "*" "/usr/local/bin/*" "pa ger"; do CM_OWNER_PAGE_ALLOW="$e"; ! cm_page_command_ok "$ROOT/bin/pager {text}" || exit 1; ! cm_page_command_ok "pager {text}" || exit 1; done'
-check "the shape rules still hold with the program on the list" '. "$SCRIPTS/lib.sh"; CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify"; ! cm_page_command_ok "/usr/local/bin/notify {text}; true" && ! cm_page_command_ok "/usr/local/bin/notify {text} || true" && ! cm_page_command_ok "FOO=1 /usr/local/bin/notify {text}"'
-check "the list is read from owner.page_allow in the config when no env is set, and a program off it is refused" 'unset CM_OWNER_PAGE_ALLOW; CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}" "$A" add "q7" --default "d" --deadline 5 >/dev/null 2>&1; [ "$?" = 2 ]'
-check "a config without the key refuses any pager (exit 2)" '{ cat "$HERE/fixtures/config.test.yaml"; printf "owner:\n  page_to: x\n  page_command: \"%s/bin/pager {to} {text}\"\n" "$ROOT"; } > "$ROOT/nolist.yaml"; CM_CONFIG="$ROOT/nolist.yaml" "$A" add "q8" --default "d" --deadline 5 >/dev/null 2>&1; [ "$?" = 2 ]'
+check "a bare name on the list does not accept an absolute path of that name (it could be any folder)" 'refused c CM_TEST=1 CM_OWNER_PAGE_ALLOW=pager PATH="$ROOT/bin:$PATH" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {to} {text}"'
+check "an absolute path on the list does not accept the bare name (PATH could resolve it anywhere)" 'refused d CM_TEST=1 CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" PATH="$ROOT/bin:$PATH" CM_OWNER_PAGE_COMMAND="pager {to} {text}"'
+check "a path that only starts with an entry (a .. detour) is refused" 'refused e CM_TEST=1 CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager/../other {text}"'
+check "a program name that is not the list entry is refused by the whole word, not a prefix" '. "$SCRIPTS/lib.sh"; CM_TEST=1 CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify" ; ! cm_page_command_ok "/usr/local/bin/notify-extra {text}" && ! cm_page_command_ok "/usr/local/bin/notif {text}" && cm_page_command_ok "/usr/local/bin/notify {to} {text}"'
+check "an entry that is not a plain program name or absolute path matches nothing (a relative path, a space, a glob)" '. "$SCRIPTS/lib.sh"; CM_TEST=1; for e in "./pager" "bin/pager" "*" "/usr/local/bin/*" "pa ger"; do CM_OWNER_PAGE_ALLOW="$e"; ! cm_page_command_ok "$ROOT/bin/pager {text}" || exit 1; ! cm_page_command_ok "pager {text}" || exit 1; done'
+check "the shape rules still hold with the program on the list" '. "$SCRIPTS/lib.sh"; CM_TEST=1 CM_OWNER_PAGE_ALLOW="/usr/local/bin/notify"; ! cm_page_command_ok "/usr/local/bin/notify {text}; true" && ! cm_page_command_ok "/usr/local/bin/notify {text} || true" && ! cm_page_command_ok "FOO=1 /usr/local/bin/notify {text}"'
+check "a shape error is still refused outright (exit 2, nothing recorded)" 'N="$(wc -l < "$F" | tr -d " ")"; CM_TEST=1 CM_OWNER_PAGE_ALLOW="$ROOT/bin/pager" CM_OWNER_PAGE_COMMAND="$ROOT/bin/pager {text}; true" "$A" add "q9" --default "d" --deadline 5 >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(wc -l < "$F" | tr -d " ")" = "$N" ]'
+check "the list is read from owner.page_allow in the config when no env is set, and a program off it is unpaged" 'refused f CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}"'
+check "a config without the key leaves every pager unpaged" '{ cat "$HERE/fixtures/config.test.yaml"; printf "owner:\n  page_to: x\n  page_command: \"%s/bin/pager {to} {text}\"\n" "$ROOT"; } > "$ROOT/nolist.yaml"; refused g CM_CONFIG="$ROOT/nolist.yaml"'
+# point 1 of round 1: one config entry that holds a space is one entry, never two
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: x\n  page_command: "/bin/sh -c {text}"\n  page_allow:\n    - "%s/bin/pager /bin/sh"\n' "$ROOT"; } > "$ROOT/spacelist.yaml"
+check "one list entry that holds a space ('<pager> /bin/sh') does not put /bin/sh on the list" 'refused h CM_CONFIG="$ROOT/spacelist.yaml" CM_OWNER_PAGE_COMMAND="/bin/sh -c {text}"'
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: x\n  page_command: "%s/bin/pager {to} {text}"\n  page_allow: "%s/bin/pager"\n' "$ROOT" "$ROOT"; } > "$ROOT/stringlist.yaml"
+check "a plain string in place of the list counts as an empty list at run time" 'refused i CM_CONFIG="$ROOT/stringlist.yaml"'
+# point 4: the env list is a test hook
+check "CM_OWNER_PAGE_ALLOW is ignored outside a test run (it cannot widen the config list)" 'refused j CM_TEST= CM_OWNER_PAGE_ALLOW="$ROOT/bin/other" CM_OWNER_PAGE_COMMAND="$ROOT/bin/other {text}"'
 
 echo "--- a failed JSON encode writes nothing and exits non-zero (round 2 fix 2)"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/badjq"

@@ -298,6 +298,15 @@ doctor "an empty owner.page_allow fails"                        "$ROOT/page-empt
 yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/other"]' "$ROOT/example.yaml" > "$ROOT/page-offlist.yaml"
 doctor "a pager program that is not on owner.page_allow fails"  "$ROOT/page-offlist.yaml" 1 'not on owner.page_allow'
 yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", "./relative", "a b"]' "$ROOT/example.yaml" > "$ROOT/page-badentry.yaml"
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", "a b"]' "$ROOT/example.yaml" > "$ROOT/page-onlyspace.yaml"
+doctor "a list whose only bad entry is 'a b' fails"             "$ROOT/page-onlyspace.yaml" 1 'owner.page_allow entries'
+yq '.owner.asks = "page" | .owner.page_command = "/bin/sh -c {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner /bin/sh"]' "$ROOT/example.yaml" > "$ROOT/page-onespace.yaml"
+doctor "one entry that holds a program and a space does not put the second program on the list" "$ROOT/page-onespace.yaml" 1 'owner.page_allow'
+yq '.owner.asks = "page" | .owner.page_command = "notify {text}" | .owner.page_allow = ["*"]' "$ROOT/example.yaml" > "$ROOT/page-glob.yaml"
+mkdir -p "$ROOT/globdir"; : > "$ROOT/globdir/notify"
+if out="$(cd "$ROOT/globdir" && "$DOCTOR" --config "$ROOT/page-glob.yaml" 2>&1)"; then fail "a * entry is no entry, whatever files the folder holds" "rc 0"; elif grep -q 'owner.page_allow entries' <<<"$out"; then pass "a * entry is no entry, whatever files the folder holds"; else fail "a * entry is no entry, whatever files the folder holds" "no entries message"; fi
+yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = ["/usr/local/bin/notify-owner", 7]' "$ROOT/example.yaml" > "$ROOT/page-num.yaml"
+doctor "an entry that is not a string fails"                    "$ROOT/page-num.yaml" 1 'owner.page_allow entries'
 doctor "an entry that is not a program name or an absolute path fails" "$ROOT/page-badentry.yaml" 1 'owner.page_allow entries'
 yq '.owner.asks = "page" | .owner.page_command = "/usr/local/bin/notify-owner {to} {text}" | .owner.page_allow = "/usr/local/bin/notify-owner"' "$ROOT/example.yaml" > "$ROOT/page-notlist.yaml"
 doctor "owner.page_allow must be a list"                        "$ROOT/page-notlist.yaml" 1 'owner.page_allow must be a list'
