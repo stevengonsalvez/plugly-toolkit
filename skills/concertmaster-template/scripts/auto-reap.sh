@@ -553,10 +553,10 @@ lead() { # <host> <json>
   local host="$1" j="$2" id path epic out rc lines
   id="$(jq -r .id <<<"$j")"; path="$(jq -r .path <<<"$j")"; epic="$(jq -r .epic <<<"$j")"
   [ "$(left)" -gt 0 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline is used up; next run"; return; }
-  # the same hold as a lane: an unread host is unknown, so no retire check runs there and no LEAD-DONE is said
-  if grep -qxF -- "$host" "$TMP/unreadhosts.txt" 2>/dev/null; then row "BLOCKED $id $host other: the wake check could not read this host (UNREAD line); nothing is closed or removed there this run"; return 0; fi
   # a lead with a second copy of its session is left out (the duplicate report names it): never LEAD-DONE for it
   awk -F '\t' -v h="$host" -v p="${path%/}" -v n="${path##*/}" -v i="$id" '$1 == h && ($2 == p || $3 == n || $3 == i) { found = 1 } END { exit found ? 0 : 1 }' "$TMP/duplanes.tsv" && return 0
+  # the same hold as a lane: an unread host is unknown, so no retire check runs there and no LEAD-DONE is said
+  if grep -qxF -- "$host" "$TMP/unreadhosts.txt" 2>/dev/null; then row "BLOCKED $id $host other: the wake check could not read this host (UNREAD line); nothing is closed or removed there this run"; return 0; fi
   out="$(td "$(left)" "$host" "$path" --retire-check)"; rc=$?
   [ "$rc" != 124 ] || { row "DEFERRED $id $host the ${BUDGET}s deadline ran out during the retire check; next run"; return; }
   [ "$rc" = 3 ] || return 0

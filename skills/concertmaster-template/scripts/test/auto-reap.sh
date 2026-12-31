@@ -782,6 +782,15 @@ has "...and a BLOCKED dup-tie row names it" "$(printf '%s\n' "$OUT" | grep '^BLO
 mkhealth
 run --apply --health "$H"
 check "control: the same lead with no duplicate gets its LEAD-DONE row" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE w-lead-a')" "1"
+# a lead with two copies on an unread host: the duplicate check comes first, so exactly one BLOCKED row, no LEAD-DONE, no retire check
+reset; classify; ledger "$(worker w-lead-r lead-r '{"standing":true,"beadsEpic":"x-9","host":"box-b"}')"
+td_set lead-r retire 3 "RETIRE REFUSED:
+  - standing lane (state running): idle is not done, never torn down."
+mkhealth "$(sessrow lead-r box-b sid-LR 4000051 2026-12-22T10:00:00Z term_r1)" "$(sessrow lead-r local sid-LR 4000052 2026-12-22T11:00:00Z term_r2)"
+printf 'UNREAD box-b: terminal list not read\n' > "$ROOT/wake-host.txt"
+run --apply --health "$H" --wake "$ROOT/wake-host.txt"
+check "lead with two copies on an unread host: exactly one BLOCKED row for it" "$(printf '%s\n' "$OUT" | grep -cE '^BLOCKED (w-)?lead-r box-b ')" "1"
+check "lead with two copies on an unread host: no LEAD-DONE and no retire check" "$(printf '%s\n' "$OUT" | grep -c 'LEAD-DONE')$(tdcalls lead-r)" "00"
 # #373 item 3: the read-only calls get a short kill grace (counted in the time left); the removal and the close get none
 reset; classify "$(item w-open done-merged MERGED)"; ledger "$(worker w-open w-open)"
 sess w-open term_1 "$EMPTY_PROMPT"
