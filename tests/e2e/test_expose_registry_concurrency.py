@@ -22,16 +22,16 @@ TAILSCALE = f"""#!/bin/bash
 # A stand-in for the real tool: it keeps its routes in $TS_ROUTES, and like the real one it refuses `serve clear` with a path.
 echo "$*" >>"${{TS_LOG:-/dev/null}}"
 # each change of the routes file is one locked step, so runs at the same time cannot lose a route unseen
-locked() {{ perl -MFcntl=:flock -e 'open(L, ">>", shift) or die; flock(L, LOCK_EX) or die; exec @ARGV' "$TS_ROUTES.lock" "$@"; }}
+locked() {{ perl -MFcntl=:flock -e '$^F = 255; open(L, ">>", shift) or die; flock(L, LOCK_EX) or die; exec @ARGV' "$TS_ROUTES.lock" "$@"; }}
 case "$*" in
   "ip -4") echo 100.64.0.1 ;;
   "status --self --peers=false") echo "100.64.0.1 host1" ;;
   "serve status --json")
     {REAL_JQ} -nR '[inputs] | {{Web: {{"host1.example.ts.net:443": {{Handlers: (map({{(.): {{Proxy: "http://localhost:1"}}}}) | add // {{}})}}}}}}' "$TS_ROUTES" ;;
-  "serve --set-path "*" --bg "*) locked sh -c 'grep -qxF "$1" "$TS_ROUTES" || echo "$1" >>"$TS_ROUTES"' sh "$3" ;;
+  "serve --set-path "*" --bg "*) locked sh -c 'grep -qxF "$1" "$TS_ROUTES" || echo "$1" >>"$TS_ROUTES"' sh "$3" || exit 1 ;;
   "serve --https=443 --set-path "*" off")
     [ -z "${{TS_OFF_FAIL:-}}" ] || exit 1
-    locked sh -c 'grep -qxF "$1" "$TS_ROUTES" || {{ echo "no handler for $1" >&2; exit 1; }}; grep -vxF "$1" "$TS_ROUTES" >"$TS_ROUTES.new"; mv "$TS_ROUTES.new" "$TS_ROUTES"' sh "$4" ;;
+    locked sh -c 'grep -qxF "$1" "$TS_ROUTES" || {{ echo "no handler for $1" >&2; exit 1; }}; grep -vxF "$1" "$TS_ROUTES" >"$TS_ROUTES.new"; mv "$TS_ROUTES.new" "$TS_ROUTES"' sh "$4" || exit 1 ;;
   "serve clear "*) echo "error: $3 is not a valid service name" >&2; exit 1 ;;
 esac
 exit 0
