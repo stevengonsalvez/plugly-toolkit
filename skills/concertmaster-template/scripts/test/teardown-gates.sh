@@ -120,7 +120,8 @@ case "$1 $2" in
     '{result:{installationId:"inst-local",worktrees:[{path:$p,worktreeId:$id,displayName:$n,comment:$c,status:"idle",agents:[],childWorktreeIds:[],liveTerminalCount:0} + (if $x != "" then {worktreeInstanceId:$x} else {} end)]}}' ;;
   # STUB_TERM_FILE present = one live claude terminal; close removes it
   # unless STUB_TERM_STICKY=1. Closes are logged to STUB_BD_LOG for ordering.
-  "terminal list") if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
+  "terminal list") [ -n "${STUB_TERM_BODY_SET:-}" ] && { printf '%b' "${STUB_TERM_BODY:-}"; exit 0; }
+    if [ -n "${STUB_TERM_FILE:-}" ] && [ -e "$STUB_TERM_FILE" ]; then
       echo '{"result":{"terminals":[{"handle":"term_a","agentIdentity":"claude"}]}}'
     else echo '{"result":{"terminals":[]}}'; fi ;;
   "terminal close") printf 'plugly|terminal close %s\n' "$4" >> "${STUB_BD_LOG:-/dev/null}"
@@ -718,6 +719,10 @@ fi
 SALV16="$(find "$HOME/.concertmaster/salvage" -path '*b-ops-m-*/.beads/embeddeddolt' 2>/dev/null | head -n 1)"
 exists "agent terminal case: store salvaged" "${SALV16:-$ROOT/none}" yes
 bdrt "$W17"; one "$W17" '"standing":false'
+# the terminal list is read whole too: a flag or count of the wrong type, an empty body, garbage and two documents never read as "none open"
+for body in '{"result":{"terminals":[],"truncated":true}}' '{"result":{"terminals":[],"truncated":"true"}}' '{"result":{"terminals":[],"totalCount":"2"}}' '' 'not json' '{"result":{"terminals":[]}}\n{"result":{"terminals":[]}}'; do
+  STUB_TERM_BODY_SET=1 STUB_TERM_BODY="$body" run "terminal list body [$body]: refused, state unknown" 3 'could not list terminals' "$W1"
+done
 # a worktree with no Plugly row is "no comment" only when the census was one whole document (site: parent-of-children check)
 for body in '' 'not json' '{"result":{"worktrees":[]}}\n{"result":{"worktrees":[]}}' '{"result":{"worktrees":[],"truncated":"true"}}' '{"result":{"worktrees":[],"totalCount":"3"}}' '{"result":{"worktrees":[],"truncated":null}}'; do
   STUB_PS_BODY_SET=1 STUB_PS_BODY="$body" run "no row, census body [$body]: refused, children unknown" 3 'Plugly census incomplete' "$W17"
