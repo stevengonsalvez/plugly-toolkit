@@ -474,6 +474,25 @@ OUT="$(research_salvage --apply "$U" 2>&1)"; RC=$?
 check "stale lock: taken over" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
 check "lock released after a run" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
 
+# a lock whose owner is alive but kill -0 fails for it (EPERM): not taken over. Run in the background; after a few seconds the owner file
+# must still name that process, and the run is then stopped.
+sleep 120 & LIVEO=$!
+for mode in eperm blind; do
+  rm -rf -- "${CM_RESEARCH_CLONE:?}.lock"; mkdir "$CM_RESEARCH_CLONE.lock"; printf '%s %s exact\n' "$LIVEO" "$(hostname)" > "$CM_RESEARCH_CLONE.lock/owner"
+  V="$ROOT/livelane-$mode"; mklane "$V"; printf '# Live lock\n\nx\n' > "$V/.agents/research/live.md"
+  if [ "$mode" = eperm ]; then
+    ( kill() { return 1; }; research_salvage --apply "$V" >/dev/null 2>&1 ) & RSB=$!
+  else
+    # ps lists nothing (hidepid, BusyBox) and kill -0 fails: only the C-locale EPERM message says the process runs
+    ( kill() { [ "${LC_ALL:-}" = C ] && echo "kill: ($2) - Operation not permitted" >&2; return 1; }; ps() { return 1; }; research_salvage --apply "$V" >/dev/null 2>&1 ) & RSB=$!
+  fi
+  sleep 4
+  check "EPERM ($mode): the lock of a live owner is not taken over" "$(cut -d' ' -f1 "$CM_RESEARCH_CLONE.lock/owner" 2>/dev/null)" "$LIVEO"
+  kill "$RSB" 2>/dev/null; wait "$RSB" 2>/dev/null
+done
+kill "$LIVEO" 2>/dev/null; wait "$LIVEO" 2>/dev/null
+rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
+
 # the ssh path: rrun streams the library on stdin and %q-quotes every argument; emulate it with a path full of metacharacters
 Q="$ROOT/we ird'dir \$x"; mklane "$Q"; printf '# Remote\n\nx\n' > "$Q/.agents/research/remote.md"
 SCRIPT_TXT='bash -s -- "$@"'

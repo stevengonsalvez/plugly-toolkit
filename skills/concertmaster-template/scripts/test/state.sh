@@ -189,7 +189,7 @@ kill_de() { export KILL_DE_C="${1:-}"; kill() { builtin kill "$@" 2>/dev/null &&
 ps_fail() { ps() { return 1; }; export -f ps; }
 # kill_late: a kill -0 that fails in the user's locale and succeeds when asked again in the C locale (the pid became one
 # this user may signal between the two asks). Exported like the two above
-kill_late() { kill() { [ "${LC_ALL:-}" = C ]; }; export -f kill; }
+kill_late() { unset LC_ALL; kill() { [ "${LC_ALL:-}" = C ]; }; export -f kill; }
 # a pid written with leading zeros is the pid kill reads (01 is pid 1, always running): held, never cleared
 mkdir "$F.lock"; printf '01\n' > "$F.lock/pid"
 ERR8="$(timeout 60 env CM_STATE_LOCK_TRIES=3 "$S" set pins.lead0 1 2>&1 >/dev/null)"; A=$?

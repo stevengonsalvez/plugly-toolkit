@@ -175,6 +175,29 @@ reset
 echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"orphan"},"queuedAt":1}' > "$CM_HOME/outbox.flushing.999999"
 emit worker.done fresh >/dev/null
 check "orphaned flushing file from a dead pid: adopted and sent" "$(jq -r '.type' "$STUB/bodies.jsonl" | paste -sd' ' -) $(find "$CM_HOME" -name 'outbox.flushing.*' | wc -l | tr -d ' ')" "orphan worker.done 0"
+# an orphan whose pid is a live process kill -0 cannot signal (EPERM): left alone, and the skip is said
+sleep 60 & LIVEP=$!
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"live-orphan"},"queuedAt":1}' > "$CM_HOME/outbox.flushing.$LIVEP"
+( kill() { return 1; }; export -f kill; "$EMIT" worker.done fresh >/dev/null 2>> "$STUB/stderr" )
+check "EPERM: an orphan of a live pid is not adopted (file kept, not sent)" "$(jq -r '.type' "$STUB/bodies.jsonl" | paste -sd' ' -) $(find "$CM_HOME" -name 'outbox.flushing.*' | wc -l | tr -d ' ')" "worker.done 1"
+check "EPERM: ...and the skip is said on stderr" "$(grep -c "outbox.flushing.$LIVEP.*alive" "$STUB/stderr")" "1"
+# where ps cannot see the process either (hidepid, BusyBox ps): the C-locale EPERM message still says it runs
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"live-orphan"},"queuedAt":1}' > "$CM_HOME/outbox.flushing.$LIVEP"
+( kill() { [ "${LC_ALL:-}" = C ] && echo "kill: ($2) - Operation not permitted" >&2; return 1; }; ps() { return 1; }; export -f kill ps; "$EMIT" worker.done fresh >/dev/null 2>> "$STUB/stderr" )
+check "EPERM and ps sees nothing: an orphan of a live pid is not adopted" "$(jq -r '.type' "$STUB/bodies.jsonl" | paste -sd' ' -) $(find "$CM_HOME" -name 'outbox.flushing.*' | wc -l | tr -d ' ')" "worker.done 1"
+# the same two cases for a copy of the script that runs WITHOUT lib.sh (it then has its own copy of the check)
+mkdir -p "$ROOT/solo"; cp "$EMIT" "$ROOT/solo/mc-emit.sh"; SOLO="$ROOT/solo/mc-emit.sh"
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"live-orphan"},"queuedAt":1}' > "$CM_HOME/outbox.flushing.$LIVEP"
+( kill() { return 1; }; export -f kill; "$SOLO" worker.done fresh >/dev/null 2>> "$STUB/stderr" )
+check "no lib.sh, EPERM: an orphan of a live pid is not adopted" "$(jq -r '.type' "$STUB/bodies.jsonl" | paste -sd' ' -) $(find "$CM_HOME" -name 'outbox.flushing.*' | wc -l | tr -d ' ')" "worker.done 1"
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"live-orphan"},"queuedAt":1}' > "$CM_HOME/outbox.flushing.$LIVEP"
+( kill() { [ "${LC_ALL:-}" = C ] && echo "kill: ($2) - Operation not permitted" >&2; return 1; }; ps() { return 1; }; export -f kill ps; "$SOLO" worker.done fresh >/dev/null 2>> "$STUB/stderr" )
+check "no lib.sh, EPERM and ps sees nothing: an orphan of a live pid is not adopted" "$(jq -r '.type' "$STUB/bodies.jsonl" | paste -sd' ' -) $(find "$CM_HOME" -name 'outbox.flushing.*' | wc -l | tr -d ' ')" "worker.done 1"
+# a file that carries the pid of THIS run is an orphan of an earlier process with that pid: merged back, not written over
+reset
+bash -c 'echo "{\"endpoint\":\"/api/events\",\"body\":{\"tenantId\":\"t-test\",\"type\":\"own-pid-orphan\"},\"queuedAt\":1}" > "$CM_HOME/outbox.flushing.$$"; exec "$0" worker.done fresh' "$EMIT" >/dev/null 2>> "$STUB/stderr"
+check "an orphan file with this run's own pid is merged back and sent (not written over)" "$(jq -r '.type' "$STUB/bodies.jsonl" | sort | paste -sd' ' -)" "own-pid-orphan worker.done"
+kill "$LIVEP" 2>/dev/null; wait "$LIVEP" 2>/dev/null
 reset; : > "$CM_HOME/outbox.wlock"; touch -t 202001010000 "$CM_HOME/outbox.wlock"
 unset MC_TENANT_ID; T0=$(date +%s); MC_QUIET=1 "$EMIT" worker.done w; T1=$(date +%s); export MC_TENANT_ID="t-test"
 check "write lock that cannot be stolen: gives up in seconds, line still queued" "$([ $((T1 - T0)) -le 10 ] && echo fast) $(lines "$CM_HOME/outbox.jsonl")" "fast 1"

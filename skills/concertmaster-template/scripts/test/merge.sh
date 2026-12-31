@@ -537,7 +537,7 @@ kill_de() { export KILL_DE_C="${1:-}"; kill() { builtin kill "$@" 2>/dev/null &&
 ps_fail() { ps() { return 1; }; export -f ps; }
 # kill_late: a kill -0 that fails in the user's locale and succeeds when asked again in the C locale (the pid became one
 # this user may signal between the two asks). Exported like the two above
-kill_late() { kill() { [ "${LC_ALL:-}" = C ]; }; export -f kill; }
+kill_late() { unset LC_ALL; kill() { [ "${LC_ALL:-}" = C ]; }; export -f kill; }
 # a gone pid for which the C-locale retry of kill -0 succeeds (ps seeing nothing) is a held lock, never named gone
 DO8="$(sh -c 'echo $$')"; ln -sfn "$DO8" "$LOCKD"
 OUT="$(kill_late; ps_fail; "$M" 12 "$H" 2>&1)"; RC=$?

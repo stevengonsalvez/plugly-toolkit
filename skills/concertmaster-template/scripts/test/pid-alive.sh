@@ -26,7 +26,7 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 check() { if (eval "$2"); then ok "$1"; else bad "$1"; fi; }
-command -v ps >/dev/null 2>&1 || { echo "SKIP: no ps"; exit 0; }
+command -v ps >/dev/null 2>&1 || { echo "FAIL fixture: this test needs ps"; exit 1; }
 # shellcheck source=SCRIPTDIR/../lib.sh
 . "$SCRIPTS/lib.sh"
 
@@ -38,8 +38,8 @@ bash -c 'exec -a "lane-health resume-x" sleep 300' & LIVE=$!
 bash -c 'exec -a second-live sleep 300' & LIVE2=$!
 ( : ) & DEAD=$!; wait "$DEAD" 2>/dev/null
 sleep 0.3
-if ! ps -p "$LIVE" >/dev/null 2>&1; then echo "SKIP: ps -p does not list a live pid here"; exit 0; fi
-if kill -0 "$DEAD" 2>/dev/null; then echo "SKIP: the dead pid $DEAD is alive again"; exit 0; fi
+if ! ps -p "$LIVE" >/dev/null 2>&1; then echo "FAIL fixture: the helper process did not start, or ps -p does not list a live pid here"; exit 1; fi
+if kill -0 "$DEAD" 2>/dev/null; then echo "FAIL fixture: the dead pid $DEAD is alive again"; exit 1; fi
 # eperm: kill that always fails, as for a process of another user. Exported so child bash processes see it too.
 eperm() { kill() { return 1; }; export -f kill; }
 
@@ -52,7 +52,7 @@ check "helper: a live pid reads alive with kill working" 'cm_pid_alive "$LIVE"'
 echo "--- lock owner: stall.sh act_lock_stale"
 eval "$(fn_src "$SCRIPTS/stall.sh" act_pid)"; eval "$(fn_src "$SCRIPTS/stall.sh" act_lock_stale)"
 mkdir -p "$ROOT/lk-live" "$ROOT/lk-dead"; printf '%s' "$LIVE" > "$ROOT/lk-live/pid"; printf '%s' "$DEAD" > "$ROOT/lk-dead/pid"
-touch -d '10 minutes ago' "$ROOT/lk-live" "$ROOT/lk-dead"
+touch -t 202001010000 "$ROOT/lk-live" "$ROOT/lk-dead"
 check "stall.sh act_lock_stale: an old lock whose owner is live (kill -0 fails) is not stale" 'eperm; ! act_lock_stale "$ROOT/lk-live"'
 check "stall.sh act_lock_stale: an old lock whose owner is dead is stale" 'eperm; act_lock_stale "$ROOT/lk-dead"'
 
@@ -77,6 +77,24 @@ eval "$(fn_src "$SCRIPTS/codemode-recover.sh" dead_owner)"
 mkdir -p "$ROOT/cm-live" "$ROOT/cm-dead"; printf '%s' "$LIVE" > "$ROOT/cm-live/pid"; printf '%s' "$DEAD" > "$ROOT/cm-dead/pid"
 check "codemode-recover.sh dead_owner: a live owner (kill -0 fails) is not dead" 'eperm; ! dead_owner "$ROOT/cm-live"'
 check "codemode-recover.sh dead_owner: a dead owner is dead" 'eperm; dead_owner "$ROOT/cm-dead"'
+
+echo "--- codemode-recover.sh clear_stale_reclaim"
+for fn in old_dir dir_id sweep_dead retire_stale drop_lock clear_stale_reclaim; do eval "$(fn_src "$SCRIPTS/codemode-recover.sh" $fn)"; done
+LOCKS_HELD=()
+mkdir -p "$ROOT/cr-live.reclaim" "$ROOT/cr-dead.reclaim"; printf '%s\n' "$LIVE" > "$ROOT/cr-live.reclaim/pid"; printf '%s\n' "$DEAD" > "$ROOT/cr-dead.reclaim/pid"
+touch -t 202001010000 "$ROOT/cr-live.reclaim" "$ROOT/cr-dead.reclaim"
+check "codemode-recover.sh clear_stale_reclaim: an old reclaim lock whose owner is live (kill -0 fails) is left" 'eperm; clear_stale_reclaim "$ROOT/cr-live.reclaim"; [ -d "$ROOT/cr-live.reclaim" ]'
+check "codemode-recover.sh clear_stale_reclaim: an old reclaim lock whose owner is dead is cleared" 'eperm; clear_stale_reclaim "$ROOT/cr-dead.reclaim"; [ ! -d "$ROOT/cr-dead.reclaim" ]'
+
+echo "--- the refusal names the holder and what to do (issue 357)"
+mkdir -p "$ROOT/cmh/cache"
+# a plugly stub whose screen is the Code Mode dialog, and a lane handle file that confirms the terminal, so the run reaches the lock
+printf '#!/bin/sh\nprintf '"'"'%%s\\n'"'"' '"'"'{"ok":true,"result":{"terminal":{"tail":["Code Mode","  1. Yes","enter to confirm · esc to start without it"]}}}'"'"'\n' > "$ROOT/plugly"; chmod +x "$ROOT/plugly"
+( export CM_HOME="$ROOT/cmh" PLUGLY_CLI_COMMAND="$ROOT/plugly"; mkdir -p "$CM_HOME/lanes/w-x"
+  printf 't_x\tlocal\tclaude\t-\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$CM_HOME/lanes/w-x/handle"
+  L="$CM_HOME/cache/codemode-term.local_t_x.lock"; mkdir -p "$L"; printf '%s\n' "$LIVE" > "$L/pid"
+  "$SCRIPTS/codemode-recover.sh" --terminal t_x --lane w-x --text hi > "$ROOT/cm-held.out" 2> "$ROOT/cm-held.err" ) 
+check "codemode-recover.sh: a lock held by a live pid is refused with that pid and the dir to remove" 'grep -q "^held" "$ROOT/cm-held.out" && grep -qF "pid $LIVE" "$ROOT/cm-held.out" && grep -qF "if this is not a codemode run, remove $ROOT/cmh/cache/codemode-term.local_t_x.lock" "$ROOT/cm-held.out"'
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
