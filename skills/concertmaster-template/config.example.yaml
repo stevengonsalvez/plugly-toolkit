@@ -418,7 +418,9 @@ owner:
   page_command: ""
   # The programs a pager may be (#249): names or absolute paths, matched against the first word of page_command as a whole word
   # (a bare name stands for a bare name, a path for that path). Empty or missing: no pager is accepted, and `asks: page` is refused.
-  # Example: page_allow: ["/usr/local/bin/notify-owner"]
+  # Only the FIRST word of page_command is checked, so never list a shell, an interpreter or a launcher (sh, bash, python, env,
+  # xargs, timeout, nohup, sudo): one such entry lets any command run. A program that is not listed is not run: the ask is
+  # recorded as unpaged and every tick prints NOT PAGED. Example: page_allow: ["/usr/local/bin/notify-owner"]
   page_allow: []
   page_to: ""                      # [script] the {to} value
 
