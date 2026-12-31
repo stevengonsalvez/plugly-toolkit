@@ -291,13 +291,13 @@ JU='https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9000'
 JC() { c OWNER acme-fleet-bot "$1" | jq -c --arg u "$JU" '. + {url: $u}'; }
 JIDS="findings=9000 line=9001" view "$GUARD" "$(JC "Review verdict @$H12: CLEAN"),$(JC "Review verdict @$H12: CLEAN-ish"),$(c OWNER acme-fleet-bot "in-session review: /codex:review APPROVED at $H" | jq -c '. + {url: "https://github.com/AcmeOrg/acme-app/pull/1#issuecomment-9001"}')" ''
 expect "verdict word: two comments under one journaled id, the newest run-on word blocks the older CLEAN" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
-view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\t'"x"),$CODEX_OK" ''
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12:"$'\r'"CLEAN"),$CODEX_OK" ''
 expect "verdict word: a CR before the word is MALFORMED, not NONE" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: "$'\r'"CLEAN"),$CODEX_OK" ''
 expect "verdict word: a space, a CR, then the word is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN "$'\r'"BLOCKER"),$CODEX_OK" ''
 if [ "$(rv_err 1 "$H")" = "hint: the Opus line for this head has no whole word: the word must end at a space, (, : or the line end, and the line must hold no bare carriage return; repost it with the word CLEAN (no findings) or MINOR (nits only)." ]; then ok "hint: CLEAN, a space, a bare CR says the line must hold no bare carriage return (whole line)"; else bad "hint: bare CR hint ($(rv_err 1 "$H"))"; fi
+view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: CLEAN"$'\t'"x"),$CODEX_OK" ''
 expect "verdict word: CLEAN then a tab is MALFORMED" 1 "MALFORMED codex=APPROVED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: clean"),$CODEX_OK" ''
 expect "verdict word: lower case clean passes as CLEAN" 0 "CLEAN codex=APPROVED head=$H" "$RV" 1 "$H"
