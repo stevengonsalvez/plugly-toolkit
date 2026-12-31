@@ -179,3 +179,23 @@ def test_a_failing_helper_leaves_the_tracked_file_and_its_folder_as_they_were(tm
     assert tracked.read_text() == "tracked content\n"
     assert tracked.stat().st_mode & 0o777 == 0o755
     assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
+
+
+def test_a_link_that_leaves_the_checkout_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    """The resolved target must lie inside the checkout: a link out of it must not get its outside file overwritten."""
+    checkout, home = make(tmp_path, with_helper=True)
+    tracked = checkout / "skills" / "some-skill" / "SKILL.md"
+    outside = tmp_path / "outside" / "SKILL.md"
+    outside.parent.mkdir()
+    outside.write_text("outside content\n")
+    tracked.unlink()
+    tracked.symlink_to(outside)
+
+    result = run_in(checkout, home)
+
+    assert result.returncode != 0
+    assert "not inside this checkout" in result.stderr
+    assert outside.read_text() == "outside content\n"
+    assert [p.name for p in outside.parent.iterdir()] == ["SKILL.md"]
+    assert [p.name for p in tracked.parent.iterdir()] == ["SKILL.md"]
+    assert tracked.is_symlink()
