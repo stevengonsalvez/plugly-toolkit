@@ -12,9 +12,12 @@ matching nothing.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -164,3 +167,37 @@ def test_unreadable_file_fails(tmp_path: Path) -> None:
             scan_root(tmp_path)
     finally:
         locked.chmod(0o644)
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX modes and a non-root user")
+def test_unreadable_directory_fails_instead_of_being_skipped(tmp_path: Path) -> None:
+    (tmp_path / "ok.md").write_text("fine\n")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (locked / "hidden.md").write_text("{{TOOL_DIR}}\n")
+    locked.chmod(0)
+    try:
+        with pytest.raises(ScanError, match="cannot read"):
+            scan_root(tmp_path)
+    finally:
+        locked.chmod(0o755)
+
+
+def test_module_imports_where_the_os_has_no_geteuid() -> None:
+    """The root-user gate must not break collection on a platform without os.geteuid (Windows)."""
+    code = (
+        "import importlib.util, os, sys\n"
+        "del os.geteuid\n"
+        f"spec = importlib.util.spec_from_file_location('m', {__file__!r})\n"
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-400:]
+
+
+def test_every_package_skill_file_is_under_a_scanned_root() -> None:
+    """The package roots are checked against the skill files the packages really ship, not against themselves."""
+    roots = [r.resolve() for r in shipped_roots().values()]
+    shipped = sorted((REPO_ROOT / "packages").rglob("SKILL.md"))
+    assert shipped, "no SKILL.md under packages/: the inventory is empty"
+    assert [str(p) for p in shipped if not any(p.resolve().is_relative_to(r) for r in roots)] == []

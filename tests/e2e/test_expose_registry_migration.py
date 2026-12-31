@@ -13,7 +13,7 @@ FUNCTION = SKILL_TEXT[START : SKILL_TEXT.index("expose_service() {")]
 
 
 def run_services_file(home: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "XDG_CONFIG_HOME"}}
+    env = {k: v for k, v in os.environ.items() if k not in {"AGENT_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}}
     env["HOME"] = str(home)
     env.update(extra_env or {})
     return subprocess.run(
@@ -82,3 +82,49 @@ def test_held_lock_fails_instead_of_hanging(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "is held" in result.stderr
+
+
+def test_a_lock_left_by_a_process_that_no_longer_exists_is_taken_over(tmp_path: Path) -> None:
+    """The lock must not outlive its owner: a killed run leaves a lock directory, and the next run cannot wait for ever."""
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "tailscale-services.json").write_text('{"from": "claude"}')
+    lock = tmp_path / ".config" / "expose" / "tailscale-services.json.lock"
+    lock.mkdir(parents=True)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    (lock / "pid").write_text(str(gone.pid))
+
+    result = run_services_file(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / ".config" / "expose" / "tailscale-services.json").read_text() == '{"from": "claude"}'
+    assert not lock.exists()
+
+
+def test_a_lock_held_by_a_live_process_is_not_taken_over(tmp_path: Path) -> None:
+    lock = tmp_path / ".config" / "expose" / "tailscale-services.json.lock"
+    lock.mkdir(parents=True)
+    (lock / "pid").write_text(str(os.getpid()))
+
+    result = run_services_file(tmp_path)
+
+    assert result.returncode == 1
+    assert "is held" in result.stderr
+    assert lock.exists()
+
+
+def test_registries_in_claude_config_dir_and_codex_home_are_migrated(tmp_path: Path) -> None:
+    """A harness home moved by CLAUDE_CONFIG_DIR or CODEX_HOME is a legacy root too."""
+    claude, codex = tmp_path / "elsewhere" / "claude", tmp_path / "elsewhere" / "codex"
+    claude.mkdir(parents=True)
+    codex.mkdir(parents=True)
+    (claude / "tailscale-services.json").write_text('{"from": "claude-dir"}')
+    (codex / "tailscale-services.json").write_text('{"from": "codex-home"}')
+
+    result = run_services_file(tmp_path, {"CLAUDE_CONFIG_DIR": str(claude), "CODEX_HOME": str(codex)})
+
+    registry = tmp_path / ".config" / "expose" / "tailscale-services.json"
+    assert result.returncode == 0, result.stderr
+    assert registry.read_text() == '{"from": "claude-dir"}'
+    assert (codex / "tailscale-services.json").read_text() == '{"from": "codex-home"}'
+    assert not (claude / "tailscale-services.json").exists()
