@@ -213,7 +213,7 @@ wait_for_claude_ready() {
         PANE_OUTPUT=$(tmux capture-pane -t "$SESSION" -p 2>/dev/null || echo "")
 
         # Check for Claude prompt/splash (any of these indicates readiness)
-        if echo "$PANE_OUTPUT" | grep -qE "Claude Code|Welcome back|──────|------|Style:|bypass permissions"; then
+        if echo "$PANE_OUTPUT" | grep -qE "Claude Code|Welcome back|──────|Style:|bypass permissions"; then
             # Verify not in error state
             if ! echo "$PANE_OUTPUT" | grep -qiE "error|crash|failed|command not found"; then
                 return 0
