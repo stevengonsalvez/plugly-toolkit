@@ -155,7 +155,7 @@ auto_detect_dev_server() {
 # (A lock folder left by an older version is ignored.)
 services_file() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/expose/tailscale-services.json"
-    local dir root old tmp status=0
+    local dir root old tmp rc=0
     dir="$(dirname "$f")"
     mkdir -p "$dir" || return 1
     if [ ! -e "$f" ]; then
@@ -167,21 +167,63 @@ services_file() {
                 echo "expose: left $old in place: $f already holds another harness's registry" >&2
                 continue
             fi
-            tmp="$(mktemp "$dir/.migrate.XXXXXX" 2>/dev/null)" || { echo "expose: could not move $old to $f" >&2; status=1; break; }
+            tmp="$(mktemp "$dir/.migrate.XXXXXX" 2>/dev/null)" || { echo "expose: could not move $old to $f" >&2; rc=1; break; }
             if cp -- "$old" "$tmp" 2>/dev/null && ln -- "$tmp" "$f" 2>/dev/null; then
                 rm -f -- "$old"
             elif [ -e "$f" ]; then
                 echo "expose: left $old in place: $f already holds another harness's registry" >&2
             else
                 echo "expose: could not move $old to $f" >&2
-                status=1
+                rc=1
             fi
             rm -f -- "$tmp"
-            [ "$status" -eq 0 ] || break   # a real failure ends the loop: a later registry must not take the first one's place
+            [ "$rc" -eq 0 ] || break   # a real failure ends the loop: a later registry must not take the first one's place
         done
     fi
-    [ "$status" -eq 0 ] || return 1
+    [ "$rc" -eq 0 ] || return 1
     printf '%s' "$f"
+}
+
+# Takes a path off Tailscale. True when the route is gone, also when it was gone before; false when it is still there or that cannot be told.
+# (`tailscale serve clear` takes a service name, not a path.)
+route_off() {
+    tailscale serve --https=443 --set-path "$1" off >/dev/null 2>&1 && return 0
+    tailscale serve status --json 2>/dev/null | jq -e --arg p "$1" \
+        '[.Web // {} | to_entries[] | select(.key | endswith(":443")) | .value.Handlers // {} | has($p)] | any | not' >/dev/null
+}
+
+# Every registry write goes through here: read, change and write are one locked step, so two runs at once never lose an entry.
+# Usage: registry_update <registry> <jq filter> [jq options...]. A missing or empty registry starts as {"root_service": null, "services": []}.
+# perl (macOS has no flock tool) takes an exclusive flock on <registry>.flock and then becomes the writer itself (exec). The writer and its
+# children keep the lock open until the rename, so killing the run does not free the lock while the writer is still working, and the system
+# frees it when the last of them ends: a lock left by a dead run never blocks. A run that waits longer than EXPOSE_LOCK_WAIT seconds (a whole
+# number of 1 or more, anything else means 30) stops with "registry is busy". The result is built in a temporary file that takes the registry's
+# mode (cp -p) and is renamed over the registry only when jq worked and the result is not empty, so a failed step leaves the registry as it
+# was and a failed first save leaves no file. A writer killed in the middle leaves its temporary file behind, which is accepted.
+registry_update() {
+    local f="$1" filter="$2" empty='{"root_service": null, "services": []}'
+    shift 2
+    perl -MFcntl=:flock -e '
+        my ($lock, $wait, @cmd) = @ARGV;
+        $wait = 30 unless $wait =~ /^[1-9][0-9]*$/;
+        $^F = 255;   # the writer started below keeps the lock open, so the lock lasts until the rename even when this process is killed
+        open(my $fh, ">>", $lock) or die "expose: cannot open $lock: $!\n";
+        local $SIG{ALRM} = sub { die "expose: registry is busy (lock $lock held for more than ${wait}s)\n" };
+        alarm $wait;
+        flock($fh, LOCK_EX) or die "expose: cannot lock $lock: $!\n";
+        alarm 0;
+        exec { $cmd[0] } @cmd or die "expose: cannot run $cmd[0]: $!\n";
+    ' "$f.flock" "${EXPOSE_LOCK_WAIT:-30}" sh -c '
+        f=$1; empty=$2; filter=$3; shift 3
+        tmp=$(mktemp "$f.XXXXXX") || exit 1
+        if [ -s "$f" ]; then
+            cp -p "$f" "$tmp" && jq "$@" "$filter" "$f" > "$tmp"
+        else
+            printf "%s\n" "$empty" | jq "$@" "$filter" > "$tmp"
+        fi && [ -s "$tmp" ] && mv "$tmp" "$f" && exit 0
+        rm -f "$tmp"
+        exit 1
+    ' sh "$f" "$empty" "$filter" "$@"
 }
 
 expose_service() {
@@ -238,11 +280,6 @@ expose_service() {
     local SERVICES_FILE
     SERVICES_FILE="$(services_file)" || return 1
 
-    # Create file if doesn't exist
-    if [ ! -f "$SERVICES_FILE" ]; then
-        echo '{"root_service": null, "services": []}' > "$SERVICES_FILE"
-    fi
-
     # Add service to tracking
     NEW_SERVICE=$(jq -n \
         --arg port "$PORT" \
@@ -253,7 +290,14 @@ expose_service() {
         --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         '{port: $port, path: $path, name: $name, url: $url, direct: $direct, created: $created}')
 
-    jq ".services += [$NEW_SERVICE]" "$SERVICES_FILE" > "${SERVICES_FILE}.tmp" && mv "${SERVICES_FILE}.tmp" "$SERVICES_FILE"
+    registry_update "$SERVICES_FILE" '.services += [$svc]' --argjson svc "$NEW_SERVICE" || {
+        if route_off "$PATH_NAME"; then
+            echo "❌ Could not save the service to the registry; ${PATH_NAME} was removed from Tailscale again" >&2
+        else
+            echo "❌ Could not save the service to the registry; ${PATH_NAME} is still live in Tailscale but not tracked" >&2
+        fi
+        return 1
+    }
 
     # Display results
     echo "✅ Service exposed successfully!"
@@ -302,11 +346,17 @@ unexpose_service() {
         return 1
     fi
 
+    # The root path belongs to the main application: never take it off, in any spelling ("/", "//", "/.", "/a/..").
+    if ! jq -en --arg path "$PATH_NAME" 'reduce ($path | split("/")[]) as $s ([]; if $s == "" or $s == "." then . elif $s == ".." then .[:-1] else . + [$s] end) | length > 0' >/dev/null; then
+        echo "❌ The root path belongs to the main application; it is not removed here" >&2
+        return 1
+    fi
+
     # Remove from Tailscale
-    tailscale serve clear ${PATH_NAME}
+    route_off "$PATH_NAME" || { echo "❌ Could not remove ${PATH_NAME} from Tailscale; it is still live and still in the registry" >&2; return 1; }
 
     # Remove from tracking
-    jq "del(.services[] | select(.path == \"$PATH_NAME\"))" "$SERVICES_FILE" > "${SERVICES_FILE}.tmp" && mv "${SERVICES_FILE}.tmp" "$SERVICES_FILE"
+    registry_update "$SERVICES_FILE" 'del(.services[] | select(.path == $p))' --arg p "$PATH_NAME" || { echo "❌ ${PATH_NAME} was removed from Tailscale but is still in the registry; run the same command again" >&2; return 1; }
 
     echo "✅ Service removed from ${PATH_NAME}"
 }
@@ -317,6 +367,7 @@ unexpose_service() {
 - **Auto-generates unique paths** to avoid conflicts
 - **Preserves root path** for main application
 - **Tracks all exposed services** in JSON file
+- **Safe with several runs at once**: every registry write is one locked read-and-write step (`registry_update`), so no entry is lost
 - **Provides both HTTPS and direct access URLs**
 - **Handles SPAs correctly** by recommending direct port access
 - **Supports custom service names** or auto-generation
