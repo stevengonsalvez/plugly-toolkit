@@ -58,6 +58,26 @@ codex_home() {
   done
 }
 
+@test "codex: a plain apm install must put no agent there, even a generated one; only --generated-codex-agents accepts exactly those files" {
+  codex_home
+  mkdir -p "$H/.codex/agents"
+  cp "$BATS_TEST_DIRNAME/../../packages/toolkit-agents-codex/agents/"*.toml "$H/.codex/agents/"
+  run "$AI" codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"must get no agents"*"fast-worker.toml"* ]]
+  run "$AI" --generated-codex-agents codex "$H"
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
+  echo "# my addition" >>"$H/.codex/agents/fast-worker.toml"
+  run "$AI" --generated-codex-agents codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"fast-worker.toml"* ]]
+  cp "$BATS_TEST_DIRNAME/../../packages/toolkit-agents-codex/agents/fast-worker.toml" "$H/.codex/agents/fast-worker.toml"
+  cp "$H/.codex/agents/fast-worker.toml" "$H/.codex/agents/code-reviewer.toml"
+  run "$AI" --generated-codex-agents codex "$H"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"code-reviewer.toml"* ]]
+}
+
 @test "codex: a symlinked agents dir or .codex dir fails" {
   codex_home
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere"; echo x >"$BATS_TEST_TMPDIR/elsewhere/a.toml"

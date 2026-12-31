@@ -271,7 +271,7 @@ Browser automation: invoke the `browser-harness` skill (lazy-loaded; it reads `~
 <orchestration_workflow>
 The main session model (Fable/Opus) is the ORCHESTRATOR: plan, decompose, synthesize. Keep the orchestrator's context lean, delegate the heavy lifting, and run independent delegations in a single message.
 
-Routing:
+Routing (when an agent named here does not exist in your harness, do that step in the main session):
 - Reasoning-heavy phases (architecture, complex/non-obvious debugging, algorithm design, trade-off calls) → `deep-reasoner` subagent (pinned opus). It thinks thoroughly and returns a concise conclusion to act on.
 - Mechanical work (boilerplate, scaffolding tests from a pattern, formatting, renames, applying an already-decided fix) → `fast-worker` subagent (pinned sonnet). Executes efficiently, no judgment calls.
 - Full-feature implementation at the highest quality bar → `superstar-engineer`; follow with `code-reviewer` (opus) before merge.
