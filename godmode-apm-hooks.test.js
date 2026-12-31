@@ -15,7 +15,7 @@ describe('godmode apm hook file', () => {
     test('every command is a direct ${CLAUDE_PLUGIN_ROOT}/ path with no shell-variable root', () => {
         const hooks = JSON.parse(fs.readFileSync(path.join(dir, 'claude-codex-hooks.json'), 'utf8')).hooks;
         const cmds = Object.values(hooks).flat().flatMap(g => g.hooks.map(h => h.command));
-        expect(cmds.length).toBeGreaterThan(0);
+        expect(cmds.length).toBeGreaterThan(9999);
         for (const c of cmds) {
             expect(c).toMatch(/^"\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\//);
             expect(c).not.toMatch(/\$ROOT|PLUGIN_ROOT\}";/);
