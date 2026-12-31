@@ -78,6 +78,10 @@ jobs:
       - name: Check the OpenCode agents are in sync with the Claude agents
         run: scripts/generate-opencode-agents --check
 
+      # apm cannot write sandbox_mode for Codex, so the Codex agents are generated too (installed by scripts/fleet-install.sh).
+      - name: Check the Codex agents are in sync with the Claude agents
+        run: scripts/generate-codex-agents --check
+
       - name: pytest
         working-directory: tests
         run: python -m pytest e2e -m "not heavy"
@@ -109,6 +113,7 @@ jobs:
     env:
       APM_VERSION: 0.29.0
       OPENCODE_VERSION: 1.19.6
+      CODEX_VERSION: 0.175.0
       GITHUB_TOKEN: ${{ github.token }}
       ROOT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -141,7 +146,7 @@ jobs:
           fi
           echo "assert-apm-install correctly rejected an empty HOME"
 
-      # Codex gets skills only (interim, issue #330): the same assert must fail once an agent reaches it.
+      # apm deploys no agents to Codex (it cannot write sandbox_mode, issue #330): the same assert must fail once one reaches it.
       - name: Prove the assertion fails when an agent is deployed to codex
         if: matrix.target == 'codex'
         run: |
@@ -160,7 +165,7 @@ jobs:
 
       # OpenCode runs headless, so the check is the real CLI: it aborts on one agent that fails its schema.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: matrix.target == 'opencode'
+        if: matrix.target == 'opencode' || matrix.target == 'codex'
         with:
           node-version: '22'
 
@@ -188,6 +193,37 @@ jobs:
       - name: Prove the OpenCode check rejects Bash or Edit added to a read-only agent, and scoped allows
         if: matrix.target == 'opencode'
         run: scripts/check-opencode-policy-mutations "$RUNNER_TEMP/opencode/node_modules/.bin/opencode"
+
+      # Codex needs no sign-in to read its agents: `codex doctor --json` reports a role it cannot read, and
+      # `codex debug prompt-input` lists the roles it loaded. The generated agents are put where fleet-install puts them.
+      - name: Install the Codex CLI
+        if: matrix.target == 'codex'
+        run: npm install --prefix "$RUNNER_TEMP/codex" "@openai/codex@${CODEX_VERSION}" --no-audit --no-fund
+
+      - name: Codex lists every generated agent, read-only ones stay read-only
+        if: matrix.target == 'codex'
+        run: |
+          home="$RUNNER_TEMP/home-codex-agents"
+          mkdir -p "$home/.codex/agents"
+          cp packages/toolkit-agents-codex/agents/*.toml "$home/.codex/agents/"
+          scripts/assert-codex-agents "$home" "$RUNNER_TEMP/codex/node_modules/.bin/codex"
+
+      - name: Prove the Codex check fails on a missing agent, a read-only agent without sandbox_mode, and a role Codex rejects
+        if: matrix.target == 'codex'
+        run: |
+          codex="$RUNNER_TEMP/codex/node_modules/.bin/codex"
+          mk() { d="$(mktemp -d)"; mkdir -p "$d/.codex/agents"; cp packages/toolkit-agents-codex/agents/*.toml "$d/.codex/agents/"; echo "$d"; }
+          expect_fail() { # <home> <text the diagnostic must contain>
+            if out="$(scripts/assert-codex-agents "$1" "$codex" 2>&1)"; then echo "assert-codex-agents passed: $2" >&2; exit 1; fi
+            grep -q -- "$2" <<<"$out" || { echo "diagnostic lacks '$2': $out" >&2; exit 1; }
+          }
+          bad="$(mk)"; rm "$bad/.codex/agents/deep-reasoner.toml"
+          expect_fail "$bad" "deep-reasoner: codex does not list it as an available role"
+          bad="$(mk)"; sed -i '/^sandbox_mode/d' "$bad/.codex/agents/code-reviewer.toml"
+          expect_fail "$bad" "code-reviewer: sandbox_mode is missing"
+          bad="$(mk)"; sed -i 's/^sandbox_mode = "read-only"/sandbox_mode = "nonsense"/' "$bad/.codex/agents/code-reviewer.toml"
+          expect_fail "$bad" "malformed agent role"
+          echo "assert-codex-agents rejected a missing agent, a read-only agent without sandbox_mode and a role Codex rejects"
 
   apm-pins:
     name: APM manifest pins
