@@ -315,14 +315,18 @@ case "$1 $2" in
 esac
 STUB2
   chmod +x "$BIN2/plugly"; mkdir -p "$ROOT/home4"; : > "$ROOT/stub.pids"
-  # the kill time needs a timeout(1) with -k (the Perl alarm fallback cannot stop a child that holds the pipe): checked only there
-  if { command -v timeout >/dev/null 2>&1 && timeout -k 1 1 true 2>/dev/null; } || { command -v gtimeout >/dev/null 2>&1 && gtimeout -k 1 1 true 2>/dev/null; }; then
+  # the kill time needs the timeout cm_timeout would take (timeout when present, else gtimeout) to accept -k (the Perl alarm fallback
+  # cannot stop a child that holds the pipe). It passes only when the stub really started (it wrote its pid file); no start is a failure.
+  TMOCMD=""; if command -v timeout >/dev/null 2>&1; then TMOCMD=timeout; elif command -v gtimeout >/dev/null 2>&1; then TMOCMD=gtimeout; fi
+  if [ -n "$TMOCMD" ] && "$TMOCMD" -k 1 1 true 2>/dev/null; then
     t0=$SECONDS
     ( unset CM_TIMEOUT_KILL_S; export CM_HOME="$ROOT/home4" CM_HOST_TIMEOUT=1 CM_ASKS_KILL_S=1 PLUGLY_CLI_COMMAND="$BIN2/plugly" STUBPIDS="$ROOT/stub.pids" CM_ASKS_SEEN="$ROOT/seen4.json"; "$S/asks.sh" --json >/dev/null 2>&1 )
     el4=$((SECONDS - t0))
-    [ "$el4" -le 15 ] && pass "r1.4: a CLI that ignores TERM is killed after the kill time (hand run took ${el4}s, not 25s+)" || fail "r1.4 kill time" "took ${el4}s"
+    if [ ! -s "$ROOT/stub.pids" ]; then fail "r1.4 kill time" "the stub never started (no pid file), so the ${el4}s proves nothing"
+    elif [ "$el4" -le 15 ]; then pass "r1.4: a CLI that ignores TERM is killed after the kill time (hand run took ${el4}s, not 25s+)"
+    else fail "r1.4 kill time" "took ${el4}s"; fi
   else
-    echo "SKIP r1.4 kill time: no timeout or gtimeout with -k here (the lock check below still runs)"
+    echo "SKIP r1.4 kill time: the timeout that cm_timeout uses (${TMOCMD:-none}) does not accept -k here (the lock check below still runs)"
   fi
   # the stub holds the read; the hand run is killed (SIGKILL, no trap): the lock must be free although the stub still runs
   : > "$ROOT/stub.pids"
