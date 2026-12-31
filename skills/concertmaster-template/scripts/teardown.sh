@@ -1098,7 +1098,7 @@ fi
 # ---- processes with cwd in the worktree --------------------------------------
 # Scan cwds on the host (lsof, else /proc) and map each process to its Plugly
 # terminal through PLUGLY_TERMINAL_HANDLE in its environ (ps eww fallback when environ is
-# unreadable). A non-shell process is exempt ONLY when its handle was named with --close-handle;
+# unreadable; ps -E on macOS). A non-shell process is exempt ONLY when its handle was named with --close-handle;
 # with no handle (started outside a Plugly terminal, or the mapping failed) it always refuses.
 # handle_of reads the whole environ NUL-safe (a value may hold a newline), takes the FIRST value
 # and applies the lib.sh cm_environ_handle rule (kept as a plain token only, no leading "-",
@@ -1196,11 +1196,18 @@ pick() {
   esac
 }
 handle_of() {
-  local hp="" sp=0 kv e h
+  local hp="" sp=0 kv e h p f
   if [ -r "/proc/$1/environ" ]; then
     while IFS= read -r -d "" kv || [ -n "$kv" ]; do pick "$kv"; done < "/proc/$1/environ"
   else
-    e=$(ps eww -o command= -p "$1" 2>/dev/null)
+    # macOS: `ps -E` shows the environment (its `e` and `-e` differ), read only when the plain command is its prefix, as lane-health.sh does;
+    # elsewhere `ps eww`. Anything else leaves the handle empty, so the process has no terminal and teardown refuses (fail safe).
+    case "$(uname -s 2>/dev/null)" in
+      Darwin)
+        p=$(ps -ww -o command= -p "$1" 2>/dev/null); f=$(ps -E -ww -o command= -p "$1" 2>/dev/null)
+        case "$f" in "$p"?*) e="${f#"$p"}" ;; *) e="" ;; esac ;;
+      *) e=$(ps eww -o command= -p "$1" 2>/dev/null) ;;
+    esac
     while IFS= read -r -d "" kv || [ -n "$kv" ]; do pick "$kv"; done < <(printf "%s" "$e" | tr " " "\000")
   fi
   h="$hp"
