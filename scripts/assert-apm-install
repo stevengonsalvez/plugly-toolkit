@@ -2,8 +2,8 @@
 # assert-apm-install <target> <home> [apm-install.log]: check that an `apm install -g` of the root package into <home>
 # put the toolkit skills, agents and hooks where that harness reads them.
 # Skills: every dir under skills/ with a SKILL.md. Agents: every file of the target's agent package under packages/. Hooks: the
-# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. Codex gets skills only (interim, issue
-# #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold nothing but directories (absent is fine; a symlink there, or a scan error, fails). The resolver snippet in
+# godmode SessionStart sync.sh pull. A target without agents or hooks at user scope asserts none. Codex gets no agents from apm (issue
+# #330: apm compiles the Claude-format agents for Codex without their tools restriction), so its agent dir must hold nothing but directories and, byte for byte, the generated files of packages/toolkit-agents-codex that scripts/fleet-install.sh copies (absent is fine; a symlink there, or a scan error, fails). The resolver snippet in
 # each SKILL.md must find the shipped libs from a project directory. With an apm log, an OpenCode agent warning fails the check.
 set -euo pipefail
 
@@ -62,8 +62,17 @@ if [ -n "$agents_none" ]; then
     if ! listing="$(find "$adir" -mindepth 1 ! -type d -print 2>"$scan_err")"; then
       miss "scanning ~/$agents_dir failed: $(head -1 "$scan_err" | cut -c1-160)"
     fi
-    stray="$(sed "s|^$home/||" <<<"$listing" | sort | tr '\n' ' ')"
-    [ -z "${stray// /}" ] || miss "$target must get no agents (interim, issue #330) but ~/$agents_dir holds: $stray"
+    # The one thing allowed there is what scripts/fleet-install.sh copies: a file of packages/toolkit-agents-codex/agents, byte for byte.
+    kept=""
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      rel="${p#"$adir"/}"
+      if [ "$target" = codex ] && [ -f "$p" ] && [ ! -L "$p" ] && [ -f "$root/packages/toolkit-agents-codex/agents/$rel" ] \
+         && cmp -s "$p" "$root/packages/toolkit-agents-codex/agents/$rel"; then continue; fi
+      kept="$kept$p"$'\n'
+    done <<<"$listing"
+    stray="$(sed "s|^$home/||" <<<"$kept" | sort | tr '\n' ' ')"
+    [ -z "${stray// /}" ] || miss "$target must get no agents from apm (only the generated ones fleet-install copies, issue #330) but ~/$agents_dir holds: $stray"
   fi
 elif [ -n "$agents_dir" ]; then
   while IFS= read -r f; do
