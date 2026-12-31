@@ -211,6 +211,24 @@ view "$GUARD" "$OPUS_CLEAN,$(PN "quota out"),$RVL" ''
 expect "planned (#319): an ordinary outage reason stays DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$(PN "quota out"),$RVL" ''
 expect "planned (#319): a planned note beside an outage note is DEGRADED, the outage is not hidden" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+# the order of the notes does not matter, and the journal's unavailable= id does not hide an outage note: every fleet note for the head is read
+JIDS="findings=9000 line=9003 unavailable=9002" view "$GUARD" "$OPUS_CLEAN,$(PN "weekly quota out"),$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): an outage note first and the journaled planned note second is DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+JIDS="findings=9000 line=9003 unavailable=9001" view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$(PN "weekly quota out"),$RVL" ''
+expect "planned (#319): the journaled planned note first and an unjournaled outage note second is DEGRADED" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+JIDS="findings=9000 line=9002 unavailable=9001" view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$RVL" ''
+expect "planned (#319): the journaled planned note alone is PLANNED (control)" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+# the reason ends there, or goes on as ": detail" on one line: any other text after it is not a planned round
+for rt in "round 2 is one review short because quota ran out" "round 2 is one review, quota also out" "round 2 is one review
+quota also out" "round 2 is one review:no space" "round 2 is one review:"; do
+  view "$GUARD" "$OPUS_CLEAN,$(PN "$rt"),$RVL" ''
+  expect "planned (#319): the reason '${rt//$'\n'/<NL>}' is an outage (DEGRADED)" 0 "CLEAN codex=DEGRADED head=$H" "$RV" 1 "$H"
+done
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review
+"),$RVL" ''
+expect "planned (#319): the reason with a trailing newline is PLANNED" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
+view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review: docs only (Sonnet), no code"),$RVL" ''
+expect "planned (#319): ': detail' on one line is PLANNED" 0 "CLEAN codex=PLANNED head=$H" "$RV" 1 "$H"
 view "$GUARD" "$OPUS_CLEAN,$(PN "round 2 is one review"),$(c OWNER acme-fleet-bot "in-session review: /review CHANGES_REQUESTED at $H12")" ''
 expect "planned (#319): a CHANGES_REQUESTED receipt still blocks" 1 "CHANGES_REQUESTED" "$RV" 1 "$H"
 view "$GUARD" "$(c OWNER acme-fleet-bot "Review verdict @$H12: MAJOR"),$(PN "round 2 is one review"),$RVL" ''
