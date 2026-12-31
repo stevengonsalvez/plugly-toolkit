@@ -53,11 +53,15 @@ GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments pat
 # gh takes flags (the repository, a body) between the noun and the verb too; one pattern for the guard and the no-jq path
 FLAGS_BETWEEN='(-.*[[:space:]])?'
 # one line per part of a pipeline or a list, cut only at a | ; or & that no quote and no backslash protects and that is no part of a
-# redirection (2>&1, &>f, >|f), or at a newline. A part with a $'..' string, or a brace list or range outside quotes, starts with \001. A comment is left out. Where the quotes cannot be followed (an open quote,
+# redirection (2>&1, &>f, >|f), or at a newline. A part with a $'..' string starts with \001, one with a brace list or range outside quotes with \004, one with a brace in the text of a shell with \005 (read for a close only). A comment is left out. Where the quotes cannot be followed (an open quote,
 # a here-document, a substitution inside double quotes) the whole text is a part too, marked \002.
 segments() { local o; o="$(cutparts "$1")" && [ -n "$o" ] && printf '%s\n' "$o" || printf '\002%s\n' "$(printf '%s' "$1" | tr '\n\r' '  ')"; } # no awk, or it failed: one whole part
 cutparts() {
-  set -o pipefail; printf '%s' "$1" | tr '\n\r\001\002' '\002   ' | awk '{ n = length($0); o = ""; q = ""; p = " "; m = ""; whole = 0
+  set -o pipefail; printf '%s' "$1" | tr '\n\r\001\002\004\005' '\002     ' | awk 'function mark(o, m,   t) { # a shell reads its text once more (sh -c, eval): any brace, or a $ with a quote, counts inside its quotes too. Its inner parts are not read one by one: a close beside an unrelated brace is refused as well
+      if (m != "" || o !~ /[{]|[$]\047/) return m
+      t = o; gsub(/["\047\\]/, "", t)
+      return (t ~ /(^|[^A-Za-z0-9_-])(eval|(ba|da|k|z)?sh)[ \t]/ && t ~ /(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)/) ? "\005" : m }
+    { n = length($0); o = ""; q = ""; p = " "; m = ""; whole = 0
     for (i = 1; i <= n; i++) { c = substr($0, i, 1); x = substr($0, i + 1, 1)
       if (q == "\047") { if (c == q) q = "" }
       else if (c == "\\" && x == "\002" && q != "A") { i++; continue } # a line that goes on
@@ -68,7 +72,7 @@ cutparts() {
         whole = 1 } }
       else if (c == "\047") { if (p == "$") { q = "A"; m = "\001" } else q = c }
       else if (c == "\"") q = c
-      else if (c == "{" && match(substr($0, i), /^[{]([^ \t\002{}"\047\\]|\\.|"[^"]*"|\047[^\047]*\047)*(,|[.][.])([^ \t\002{}"\047\\]|\\.|"[^"]*"|\047[^\047]*\047)*[}]/)) m = "\001" # a brace list or range
+      else if (c == "{" && match(substr($0, i), /^[{]([^ \t\002{}"\047\\]|\\.|"[^"]*"|\047[^\047]*\047)*(,|[.][.])([^ \t\002{}"\047\\]|\\.|"[^"]*"|\047[^\047]*\047)*[}]/)) { if (m == "") m = "\004" } # a brace list or range
       else if (c == "#" && p ~ /[ \t;&|()\002]/) { while (i < n && substr($0, i + 1, 1) != "\002") i++; continue } # a comment: to the end of its line
       else if ((c == "<" && x == "<" && substr($0, i + 2, 1) != "<") || ((c == "<" || c == ">") && x == "(")) whole = 1
       else if (c == "<" || c == ">") { # a redirection goes, with its number and its target: the shell takes it out before gh sees the words
@@ -85,9 +89,9 @@ cutparts() {
           else if (q == "" && (x == "\047" || x == "\"")) q = x
           else if (q != "\047" && (x == "`" || x == "$")) whole = 1 }
         o = o " "; p = " "; continue }
-      else if (c == ";" || c == "\002" || (c == "|" && p != ">") || (c == "&" && p != ">" && p != "<" && x != ">")) { printf "%s%s\n", m, o; o = ""; m = ""; p = c; continue }
+      else if (c == ";" || c == "\002" || (c == "|" && p != ">") || (c == "&" && p != ">" && p != "<" && x != ">")) { printf "%s%s\n", mark(o, m), o; o = ""; m = ""; p = c; continue }
       o = o c; p = c }
-    print m o; if (q != "" || whole) print "\002" $0 }' | sed $'s/\\(.\\)\002/\\1 /g'
+    print mark(o, m) o; if (q != "" || whole) print "\002" $0 }' | sed $'s/\\(.\\)\002/\\1 /g'
 }
 EXPANDS='(^|[[:space:]])(""|'"''"')*-*[A-Za-z-]*=?(\$\(|`|\$[^/[:space:]"]*($|[[:space:]]))|"\$(@|\{@|\{[A-Za-z_0-9]+\[@\])'
 EXPANDED() { # <text> <the same without quotes>: a gh api call on a reviews path, or an edit, with such a word
@@ -108,11 +112,12 @@ SUBST='^([^$`(]*)[$][(](.*)[)]"?[[:space:]]*$'; SUBST1='^([^$`(]*)[$][(]([^)]*)$
 NOTREAD() { # a gh api part on a reviews path that is not shown to be a read: the parser must read it, whatever the spelling of its flags
   local l a t pre in n=0; while IFS= read -r l; do [[ ${l//[\\\'\"]/} =~ $GH_RE ]] || continue   # without a fork: a long command has many parts
     n=$((n+1)); [ $n -le 25 ] || return 0                                                 # too many to read inside the time limit of the hook
-    a=0; case "$l" in $'\001'*) a=1; l="${l#?}" ;; $'\002'*) l="${l#?}" ;; esac
+    a=0; case "$l" in $'\001'*) a=1; l="${l#?}" ;; [$'\002\005']*) l="${l#?}" ;; $'\004'*) a=4; l="${l#?}" ;; esac
     # what stands before the command: a word of the shell (for ..; do gh api ..), a subshell, a plain X=y, timeout 30
     in=; while [[ $l =~ $BEFORE ]]; do [[ ${BASH_REMATCH[1]} != \(* ]] || in=')'; l="${BASH_REMATCH[4]}"; [ -z "$in" ] || { l="${l%"${l##*[![:space:]]}"}"; l="${l%)}"; in=; }; done
     t="$(dequote "$l")"; printf '%s' "$t" | grep -Eq "$GH_RE" || continue
     [ "$a" = 1 ] && return 0
+    if [ "$a" = 4 ]; then [[ $l =~ ^[[:space:]]*gh[[:space:]]+(pr|issue|repo|run|release|search)[[:space:]]+(list|view|status|diff|checks|prs|issues)[[:space:]] && $l != *[\$\`\(]* ]] && continue; return 0; fi   # braces: only a read verb written out in full, with no substitution behind it, is shown to be a read
     # only a part that names the reviews path, or whose words are known at run time only, is this rule's business
     printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])api($|[^A-Za-z0-9_-])|[$`]' || continue
     printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])reviews($|[^A-Za-z0-9_-])|[$`]' || continue
@@ -143,7 +148,7 @@ ENCODED='(^|[^A-Za-z0-9_-])(gh|pr|issue)[[:space:]]+[$]'"'[^']*\\\\"   # an esca
 # a close or a reopen that can carry a comment, in ONE part (the parts are the lines of $1): a comment flag anywhere in it (a short
 # cluster takes its value attached: -cgo, -dcgo, -c"go"; only -d can stand before the c, -R and -r take the rest as their value;
 # --comment needs a space, = or the end), or an expansion, which can be the flag: a $ or a backtick, a brace list or range, a word
-# in $'..' (segments marks its part with \001; where the parts are not known, a raw payload or \002, the text of $2 is read). A close with no comment posts nothing and is not this
+# in $'..' (segments marks its part with \001, \004 or \005; where the parts are not known, a raw payload or \002, the text of $2 is read). A close with no comment posts nothing and is not this
 # hook's business.
 CLOSEPART() {
   local l
@@ -151,7 +156,7 @@ CLOSEPART() {
     [[ $l =~ $GH_RE ]] || continue
     printf '%s' "$l" | grep -Eq "(^|[[:space:]])(pr|issue)[[:space:]]+${FLAGS_BETWEEN}(close|reopen)($|[^A-Za-z0-9_-])" || continue
     printf '%s' "$l" | grep -Eq '(^|[[:space:]])(-d*c|--comment($|[[:space:]=]))|[$`]' && return 0
-    [[ $l == *$'\001'* ]] && return 0
+    [[ $l == *[$'\001\004\005']* ]] && return 0
     if [ "$RAW" = 1 ] || [[ $l == *$'\002'* ]]; then
       [[ $2 == *"$'"* ]] && return 0
       printf '%s' "$2" | grep -Eq '\{[^[:space:]]*(,|\.\.)[^[:space:]]*\}' && return 0
