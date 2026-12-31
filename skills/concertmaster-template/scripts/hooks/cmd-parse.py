@@ -387,11 +387,10 @@ elif sub in ("pr review", "issue edit", "pr edit"):
             body = {"kind": "stdin" if (ok and lit == "-") else "file", "text": ""}
     if sources > 1: done("more than one body source")
     # with no flag but the repository, gh asks for the text itself (a prompt or an editor)
-    # An action counts by its last value, and only a plain true selects it (--approve=false, --approve="$A" do not count)
-    acts = {"a": "approve", "approve": "approve", "c": "comment", "comment": "comment", "r": "request-changes", "request-changes": "request-changes", "remove-milestone": "remove-milestone", "remove-parent": "remove-parent", "remove-type": "remove-type"}
-    last = {acts[n]: v for n, v in flags if n in acts}
-    yes = ("true", "True", "TRUE", "t", "T", "1")   # --help=false is no help
-    if not any(v in yes for v in last.values()) and all(n in ("R", "repo") or n in acts or (n in ("h", "help") and v not in yes) for n, v in flags): body = {"kind": "editor", "text": ""}
+    # An action, and help, counts by its last value, and only a plain true selects it (--approve=false, --approve="$A", --help --help=false do not count)
+    acts = {"a": "approve", "approve": "approve", "c": "comment", "comment": "comment", "r": "request-changes", "request-changes": "request-changes", "remove-milestone": "remove-milestone", "remove-parent": "remove-parent", "remove-type": "remove-type", "h": "help", "help": "help"}
+    last = {acts[n]: unquote(v) for n, v in flags if n in acts}
+    if not any(ok and v in ("true", "True", "TRUE", "t", "T", "1") for v, ok in last.values()) and all(n in ("R", "repo") or n in acts for n, _ in flags): body = {"kind": "editor", "text": ""}
     out["body"] = body
     if len(pos) > 1 and any("://" in t for t in pos): done("several targets, one of them a URL")
     if len(pos) > 1 and not review:       # gh issue|pr edit takes several numbers: no single target, but the numbers are known when all are literals

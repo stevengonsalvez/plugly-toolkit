@@ -101,11 +101,15 @@ EXPANDED() { # <text> <the same without quotes>: a gh api call on a reviews path
   printf '%s' "$s" | grep -Eq "$EXPANDS" && return 0
   printf '%s' "$s" | sed -E "s/[[:space:]]($flags)([[:space:]]+|=)\"[^\"]*\"/ /g" | grep -Eq '[[:space:]]"\$[^"/]*"([[:space:]]|$)'
 }
+SUBST2='^([^$`(]*)[$][(]([^()]*)[)](.*)$'
+BEFORE='^[[:space:]]*(([(]|(do|then|else|if|elif|while|until|time|!|[{]|nice|command|timeout[[:space:]]+[0-9]+[smh]?|[A-Za-z_][A-Za-z_0-9]*=[A-Za-z0-9_./:-]*)[[:space:]])[[:space:]]*)(.*)$'
 SUBST='^([^$`(]*)[$][(](.*)[)]"?[[:space:]]*$'; SUBST1='^([^$`(]*)[$][(]([^)]*)$'
 NOTREAD() { # a gh api part on a reviews path that is not shown to be a read: the parser must read it, whatever the spelling of its flags
   local l a t pre in n=0; while IFS= read -r l; do [[ ${l//[\\\'\"]/} =~ $GH_RE ]] || continue   # without a fork: a long command has many parts
     n=$((n+1)); [ $n -le 25 ] || return 0                                                 # too many to read inside the time limit of the hook
     a=0; case "$l" in $'\001'*) a=1; l="${l#?}" ;; $'\002'*) l="${l#?}" ;; esac
+    # what stands before the command: a word of the shell (for ..; do gh api ..), a subshell, a plain X=y, timeout 30
+    in=; while [[ $l =~ $BEFORE ]]; do [[ ${BASH_REMATCH[1]} != \(* ]] || in=')'; l="${BASH_REMATCH[4]}"; [ -z "$in" ] || { l="${l%"${l##*[![:space:]]}"}"; l="${l%)}"; in=; }; done
     t="$(dequote "$l")"; printf '%s' "$t" | grep -Eq "$GH_RE" || continue
     [ "$a" = 1 ] && return 0
     # only a part that names the reviews path, or whose words are known at run time only, is this rule's business
@@ -113,6 +117,8 @@ NOTREAD() { # a gh api part on a reviews path that is not shown to be a read: th
     printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])reviews($|[^A-Za-z0-9_-])|[$`]' || continue
     # x=$(gh api ..): the command inside is read on its own, when nothing but plain text stands before it and nothing behind it
     if [[ $l =~ $SUBST ]]; then pre="${BASH_REMATCH[1]}"; in="${BASH_REMATCH[2]}"; if ! [[ $pre =~ $GH_RE ]]; then NOTREAD "$in" && return 0; continue; fi; fi
+    if [[ $l =~ $SUBST2 ]]; then pre="${BASH_REMATCH[1]}"; in="${BASH_REMATCH[2]}"; a="${BASH_REMATCH[3]}"   # [ "$(gh api ..)" -gt 0 ]: the same, with other words behind it
+      if [[ $in =~ $GH_RE && $in == *api*reviews* && ! $pre$a =~ $GH_RE && $pre$a != *api* && $pre$a != *reviews* && $pre$a != *[\$\`\\]* ]]; then NOTREAD "$in" && return 0; continue; fi; fi
     if [[ $l =~ $SUBST1 ]]; then pre="${BASH_REMATCH[1]}"; in="${BASH_REMATCH[2]}"; [[ $pre =~ $GH_RE ]] || l="$in"; fi   # its first part, before a pipe
     # the reader of commands knows the method (an explicit GET with fields is a read) and a literal path that is no review; a part it cannot read counts as a write
     pre="$(printf '%s' "$l" | python3 -I "$PARSER" 2>/dev/null)"; printf '%s' "$pre" | jq -e '.prog == "gh" and .readable == true and (.kind == "none" or (.kind == "api-review" and .posts == false))' >/dev/null 2>&1 || return 0
