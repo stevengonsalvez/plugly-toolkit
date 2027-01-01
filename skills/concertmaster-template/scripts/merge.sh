@@ -13,9 +13,9 @@
 #                 record at this head counted only on the ids the merging lane journaled.
 #   2. ci gate    cfg.merge.gates.ci_gate, filled: exit 0. It must be set: the literal "none" skips it and says so; empty or
 #                 absent is refused.
-#   2b. base      only with cfg.merge.gates.require_current_base true (default false; any other value is refused): the PR's base
-#                 branch (gh pr view) and a compare of it with <head> (gh api): behind_by must be 0. A read that fails or answers
-#                 something else refuses. The base can still advance between this read and the merge; the pin covers the head only.
+#   2b. base      only with cfg.merge.gates.require_current_base true (default false, and only an absent key or false is off: any other value, an empty one or null
+#                 included, is refused): the PR's base branch (gh pr view) and a compare of it with <head> (gh api): behind_by must be 0. A read that fails or answers
+#                 something else refuses, and each read runs under the step timeout like every other step. The base can still advance between this read and the merge; the pin covers the head only.
 #   3. merge      cfg.merge.env_prefix + cfg.merge.command, filled, then ` --match-head-commit <head>` appended by this script
 #                 as the last two words, so a push after step 1 fails the merge at gh. Both fields are checked before step 1
 #                 by the allowlist in scripts/lib.sh cm_merge_line_check (config-check.sh runs the same one): read its
@@ -112,8 +112,9 @@ MCMD="$(cm_merge_str "$CM_CFG_JSON" .merge.command)" || { echo "merge: FAIL merg
 PREFIX="$(cm_merge_str "$CM_CFG_JSON" .merge.env_prefix)" || { echo "merge: FAIL merge.env_prefix is not a string"; echo "REFUSED #$PR: merge"; exit 1; }
 [ -n "${MCMD//[[:space:]]/}" ] || { echo "merge: FAIL merge.command is empty"; echo "REFUSED #$PR: merge"; exit 1; }
 if ! why="$(cm_merge_line_check "$MCMD" "$PREFIX")"; then echo "merge: FAIL $(show "$why")"; echo "REFUSED #$PR: merge"; exit 1; fi
-# absent or false is off; anything else that is not true is refused, never read as off
-BASEREQ="$(cm_cfg_json .merge.gates.require_current_base false)"
+# an absent key or false is off; anything else that is not true, an empty value and null included, is refused, never read as off
+# (cm_cfg_json drops a null, so the key is asked for here)
+BASEREQ="$(printf '%s' "$CM_CFG_JSON" | jq -r '.merge.gates | if type == "object" and has("require_current_base") then .require_current_base | tojson else "false" end' 2>/dev/null)"
 case "$BASEREQ" in true|false) ;; *) echo "base: FAIL merge.gates.require_current_base is not true or false"; echo "REFUSED #$PR: base"; exit 1 ;; esac
 # One merge.sh per PR at a time: $CM_HOME/merge-<org>-<repo>-<pr>.lock, a symlink to the holder's pid (creating a symlink is
 # atomic and fails when the name exists), removed on every exit. A run that does not get it touches nothing and leaves the
@@ -166,9 +167,12 @@ else echo "ci gate: FAIL $(show "$OUT")"; echo "REFUSED #$PR: ci gate"; exit 1; 
 # custom evidence command cannot skip it. Any read that fails or answers something else refuses.
 base_no() { echo "base: FAIL $1"; echo "REFUSED #$PR: base"; exit 1; }
 if [ "$BASEREQ" = true ]; then
-  base="$(cm_timeout 60 gh pr view "$PR" -R "$CM_ORG/$CM_REPO" --json baseRefName 2>/dev/null | jq -r '.baseRefName | strings' 2>/dev/null)" || base_no "the base branch of the PR could not be read"
+  run_out "gh pr view $PR -R $CM_ORG/$CM_REPO --json baseRefName" || base_no "the base branch of the PR could not be read: $(show "$OUT${ERR:+ stderr: $ERR}")"
+  base="$(jq -r '.baseRefName | strings' <<<"$OUT" 2>/dev/null)" || base_no "the base branch of the PR could not be read"
   [[ "$base" =~ ^[A-Za-z0-9._/-]+$ && "$base" != *..* ]] || base_no "the base branch of the PR could not be read as a plain ref name"
-  behind="$(cm_timeout 60 gh api "repos/$CM_ORG/$CM_REPO/compare/$base...$HEAD" --jq .behind_by 2>/dev/null)" || base_no "the compare of the head with $base failed"
+  # the base name is checked above, so it can go into the command line
+  run_out "gh api repos/$CM_ORG/$CM_REPO/compare/$base...$HEAD --jq .behind_by" || base_no "the compare of the head with $base failed: $(show "$OUT${ERR:+ stderr: $ERR}")"
+  behind="$OUT"
   [[ "$behind" =~ ^(0|[1-9][0-9]*)$ ]] || base_no "the compare of the head with $base gave no commit count"
   [ "$behind" = 0 ] || base_no "the head is $behind commits behind $base: merge $base into the branch and gate the new head"
   echo "base: ok $base is in the head"
