@@ -32,6 +32,8 @@ lanes:
   - { name: lane-c, standing: true }
   - { name: lane-h, standing: true, issue: 13 }
   - { name: lane-hh, standing: true, issue: 13 }
+  - { name: lane-hs, standing: true, issue: 14 }
+  - { name: lane-hx, standing: true, issue: 15 }
 EOF
 yq '.github.record_repo = "ops-records" | .lanes[0].issue = 12' "$ROOT/config.yaml" > "$ROOT/other.yaml"
 export CM_CONFIG="$ROOT/config.yaml"
@@ -124,6 +126,28 @@ hp "$BLOCK $(printf 'gh''p_%s' "$(printf 'a%.0s' $(seq 1 36))")"
 touch "$STUB/gh-fail"; hp "${BLOCK/queue: next/queue: after}"
 [ "$RC" = 1 ] && ok "handover-post: a gh failure is exit 1 and nothing is posted" || bad "handover gh fail" "rc=$RC $OUT"
 mv "$STUB/gh-fail" "$STUB/gh-fail.off2"
+
+# ---- review of the handover block: one shape rule for the read and the compare, and a post by an account that is not trusted ----
+FULL=$'prs: #1 head 0123456789ab\nqueue: next is row 3\nrules: gates comment at the head'
+hp "$FULL" lane-hs
+jq '. + [{id: 20, created_at: "2026-11-24T14:00:00Z", body: "cm247-handover lane-hs", author_association: "OWNER"},
+         {id: 21, created_at: "2026-11-24T14:01:00Z", body: "cm247-handover lane-hs\nprs: x\nqueue: y", author_association: "OWNER"}]' \
+  "$STUB/issue-14.json" > "$STUB/x" && mv "$STUB/x" "$STUB/issue-14.json"
+AT1="$(jq -r '.[0].created_at' "$STUB/issue-14.json")"
+lr handover-read lane-hs
+[ "$RC" = 0 ] && [ "$OUT" = "$AT1 cm247-handover lane-hs"$'\n'"$FULL" ] \
+  && ok "handover-read: a newer trusted comment with only the marker, or with a section missing, does not hide the older complete block" || bad "shape read" "rc=$RC $OUT"
+P0="$(posts)"; hp "$FULL" lane-hs
+[ "$RC" = 0 ] && [ "$(posts)" = "$P0" ] && case "$OUT" in *unchanged*) true ;; *) false ;; esac \
+  && ok "handover-post: the compare uses the same rule, so the complete block is unchanged and nothing is posted" || bad "shape compare" "rc=$RC posts=$(posts) $OUT"
+echo NONE > "$STUB/assoc"
+P0="$(posts)"; hp "$FULL" lane-hx
+[ "$RC" = 1 ] && [ "$(( $(posts) - P0 ))" = 1 ] && case "$OUT" in *"cannot record a handover"*) true ;; *) false ;; esac \
+  && ok "handover-post by an account outside owner, member and collaborator: exit 1, says this account cannot record a handover" || bad "untrusted first pass" "rc=$RC posts=$(( $(posts) - P0 )) $OUT"
+hp "$FULL" lane-hx
+[ "$RC" = 1 ] && [ "$(( $(posts) - P0 ))" = 1 ] && [ "$(jq 'length' "$STUB/issue-15.json")" = 1 ] && case "$OUT" in *"cannot record a handover"*) true ;; *) false ;; esac \
+  && ok "...and the second pass posts nothing (one comment in total): exit 1 with the same reason" || bad "untrusted second pass" "rc=$RC comments=$(jq 'length' "$STUB/issue-15.json") $OUT"
+mv "$STUB/assoc" "$STUB/assoc.off"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

@@ -2,7 +2,8 @@
 # Stub gh for the lane-record and ledger-rebuild tests: issue comments kept in $STUB/issue-<n>.json.
 #   gh api [--paginate] repos/<o>/<r>/issues/<n>/comments[?..]       prints the list, in pages of 2 with --paginate
 #   gh api -X POST repos/<o>/<r>/issues/<n>/comments -f body=<text>  appends an OWNER comment, prints it
-# created_at is $STUB/clock when that file exists, else the real UTC time. $STUB/gh-fail makes every call fail.
+# created_at is $STUB/clock when that file exists, else the real UTC time; author_association is $STUB/assoc when that file
+# exists (an account outside OWNER, MEMBER, COLLABORATOR), else OWNER. $STUB/gh-fail makes every call fail.
 # Every call is logged to $STUB/gh.log as "<METHOD> <path>".
 set -uo pipefail
 method=GET; path=""; body=""; pages=0
@@ -24,8 +25,9 @@ f="$STUB/issue-$n.json"
 [ -s "$f" ] || echo '[]' > "$f"
 if [ "$method" = POST ]; then
   at="$(cat "$STUB/clock" 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"
-  jq --arg b "$body" --arg at "$at" --arg n "$n" \
-    '. + [{id: (length + 1), created_at: $at, body: $b, author_association: "OWNER",
+  assoc="$(cat "$STUB/assoc" 2>/dev/null || echo OWNER)"
+  jq --arg b "$body" --arg at "$at" --arg n "$n" --arg a "$assoc" \
+    '. + [{id: (length + 1), created_at: $at, body: $b, author_association: $a,
            html_url: "https://github.example/issues/\($n)#issuecomment-\(length + 1)"}]' "$f" > "$f.new" && mv "$f.new" "$f"
   jq -c 'last' "$f"
 elif [ "$pages" = 1 ]; then
