@@ -25,7 +25,8 @@ T="$ROOT/project/.agents/skills/concertmaster"
 mkdir -p "$T"
 printf 'schema: concertmaster.config/v1\nproject:\n  name: Acme\nworktrees:\n  plugly_repo: acme-app\n' > "$T/config.yaml"
 printf 'project:\n  name: Acme Staging\n' > "$T/config.staging.yaml"
-CFG_BEFORE="$(cksum < "$T/config.yaml")"; CFG2_BEFORE="$(cksum < "$T/config.staging.yaml")"
+printf 'project:\n  name: Acme\n' > "$T/features.yaml"
+CFG_BEFORE="$(cksum < "$T/config.yaml")"; CFG2_BEFORE="$(cksum < "$T/config.staging.yaml")"; FEAT_BEFORE="$(cksum < "$T/features.yaml")"
 
 # --- fresh project: only a config.yaml so far -----------------------------------------------
 out="$("$SYNC" "$T" 2>&1)"; rc=$?
@@ -35,6 +36,8 @@ check "fresh target: executable bit kept" "$([ -x "$T/scripts/mc-emit.sh" ] && e
 check "fresh target: references copied" "$([ -f "$T/references/lanes.md" ] && echo yes)" "yes"
 check "fresh target: example config copied" "$([ -f "$T/config.example.yaml" ] && echo yes)" "yes"
 check "fresh target: config.yaml untouched" "$(cksum < "$T/config.yaml")" "$CFG_BEFORE"
+check "fresh target: status example and how-to copied" "$([ -f "$T/features.example.yaml" ] && [ -f "$T/HOW-TO-ADOPT-STATUS.md" ] && [ -f "$T/scripts/status/run.mjs" ] && echo yes)" "yes"
+check "fresh target: the project's own features.yaml untouched" "$(cksum < "$T/features.yaml")" "$FEAT_BEFORE"
 check "fresh target: config.staging.yaml untouched" "$(cksum < "$T/config.staging.yaml")" "$CFG2_BEFORE"
 check "fresh target: no config.yaml created from the example" "$([ -f "$T/config.yaml" ] && grep -c Acme "$T/config.yaml")" "1"
 check "fresh target: provenance file written" "$(grep -c '^synced:' "$T/.synced-from")" "1"

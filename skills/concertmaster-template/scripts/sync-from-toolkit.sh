@@ -15,9 +15,9 @@
 #                        that the toolkit no longer ships; files only the project has are
 #                        listed otherwise, never deleted
 #
-# Never touched in the target: config.yaml, every other config.*.yaml (config.example.yaml
-# excepted, it is documentation and is refreshed; a config.yaml under scripts/test/fixtures/ is test
-# data and is synced like any other fixture), *.bak* files, anything outside the engine
+# Never touched in the target: config.yaml, features.yaml, every other config.*.yaml (config.example.yaml
+# and features.example.yaml excepted, they are documentation and are refreshed; a config.yaml under
+# scripts/test/fixtures/ is test data and is synced like any other fixture), *.bak* files, anything outside the engine
 # directories and files. SKILL.md keeps the target's own frontmatter (name, description); only
 # its body is replaced. After the copy it lists config keys the example now documents that the
 # target's config.yaml lacks, and writes <target>/.synced-from (source revision and date).
@@ -125,7 +125,7 @@ done
 # Directories copied whole, and the top-level files copied one by one. Everything else in the
 # source (and anything the project keeps beside them) is out of scope.
 ENGINE_DIRS="scripts references companions"
-ENGINE_FILES="SKILL.md README.md config.example.yaml"
+ENGINE_FILES="SKILL.md README.md config.example.yaml features.example.yaml HOW-TO-ADOPT-STATUS.md"
 # The project's overlay: owned by the project, never copied, overwritten or pruned.
 OVERLAY="references/project-local.md"
 QUALIFIED_HOOKS="lane"          # sections named "## <hook>: <qualifier>" only, no stub heading
