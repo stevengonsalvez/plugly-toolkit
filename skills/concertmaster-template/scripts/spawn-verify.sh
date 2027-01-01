@@ -101,8 +101,8 @@ screen_win() {
   local pre='^(([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]-' sep='[[:space:]]+(·|•|\|)[[:space:]]+[Ee][Ff][Ff]([Oo][Rr][Tt])?[[:space:]]'   # any case, as screen_live reads it (sed has no portable flag for it)
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
     sed -E -e "s/$pre($api)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?(\\[1[Mm]\\])?([[:space:]]|\$)/\\1\\4-\\5.\\6\\9/" \
-      -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?$sep/b" \
-      -e "s/$pre($api|${fam}[ -]?[0-9]).*$sep/\\1unread-0 · eff /"
+      -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($sep|[^[:alnum:]]+[Ww][Ii][Tt][Hh] +[[:alpha:]]+ +[Ee][Ff][Ff][Oo][Rr][Tt])/b" \
+      -e "s/$pre($api|$fam).*$sep/\\1unread-0 · eff /"
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
