@@ -1,0 +1,8 @@
+{
+  "name": "ci-opencode-cli",
+  "private": true,
+  "description": "Pins the opencode CLI that CI installs with npm ci",
+  "dependencies": {
+    "opencode-ai": "1.19.6"
+  }
+}
