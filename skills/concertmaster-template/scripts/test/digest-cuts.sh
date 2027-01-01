@@ -157,13 +157,15 @@ check "an askRaw that stands in the ledger decides nothing" "$(wkcase "dev-sweep
 check "an askRaw that is a text does not stop the digest" "$(wkcase "ops-sweeper" '"x"')" "2"
 # 4e. a large comment of text and control characters in turn is cleaned in linear time
 BIGC="$(jq -nr '[range(40000) | "a\\t"] | join("")')"; L0="$(date +%s)"
-printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{}}' > "$L"; STUB_LANE_TEXT="$BIGC" run --full > /dev/null; RC=$?
+printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{}}' > "$L"; OUT="$(STUB_LANE_TEXT="$BIGC" run --full)"; RC=$?
 check "an 80000 character comment of letters and tabs: built within 8 s" "$RC:$([ $(( $(date +%s) - L0 )) -le 8 ] && echo yes || echo no)" "0:yes"
+has "the same comment of letters and tabs is in the report" "$OUT" "a a a a a a"
 
 # 4f. the cheap gate is linear too: letters and dots in turn, as in a URL scheme that never ends; and a URL with a login in it is still caught
 DOTS="$(jq -nr '[range(20000) | "a."] | join("")')"; L0="$(date +%s)"
-printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{}}' > "$L"; STUB_LANE_TEXT="$DOTS" run --full > /dev/null; RC=$?
+printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{}}' > "$L"; OUT="$(STUB_LANE_TEXT="$DOTS" run --full)"; RC=$?
 check "a 40000 character comment of letters and dots: built within 5 s" "$RC:$([ $(( $(date +%s) - L0 )) -le 5 ] && echo yes || echo no)" "0:yes"
+has "the same comment of letters and dots is in the report" "$OUT" "a.a.a.a.a.a."
 leak_case ".task with a login in a URL (scheme://name:value@host)" task "$(fill 40)db://bob:""$PW""@h.example" "hunter"
 # 4g. a name that stands in the ledger as if this pass had made it decides nothing: the text says who is waited on
 for pair in "asks question" "workers blockedQuestion"; do
@@ -284,6 +286,11 @@ check "the JSON check fails once on a valid ledger: no digest (exit non-zero)" "
 lacks "the JSON check fails once on a valid ledger: none of the text is printed" "$OUT" "hunter"
 lacks "the JSON check fails once on a valid ledger: none of the text is on stderr" "$(cat "$ROOT/err")" "hunter"
 chmod -R u+rw "$ROOT" 2>/dev/null
+
+# 12. a ledger that can be read and not written (mode 0444): the snapshot is this run's own file, so the digest is built
+chmod 0444 "$L"; OUT="$(run --full)"; RC=$?; chmod 0644 "$L"
+check "a read-only ledger: the digest is built" "$RC" "0"
+lacks "a read-only ledger: its texts are still checked" "$OUT" "hunter"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

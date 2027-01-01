@@ -315,7 +315,7 @@ redact_json_strings() {
 redact_ledger_fields() {
   local snap="${DTMP:-}/ledger.snap.json" txt red rc
   if [ -z "${DTMP:-}" ] || [ ! -d "$DTMP" ]; then cm_warn "digest: no temp dir, the ledger texts cannot be checked for a credential: no digest built"; return 1; fi
-  cp "$LEDGER" "$snap" 2>/dev/null || { cm_warn "digest: cannot copy the ledger to check its texts: no digest built"; return 1; }
+  { cp "$LEDGER" "$snap" && chmod u+w "$snap"; } 2>/dev/null || { cm_warn "digest: cannot copy the ledger to check its texts: no digest built"; return 1; }
   # not the exit number of jq (it is 5 for text that is not JSON and 2 for a file it cannot open): first check that the snapshot can be read,
   # then any jq failure is the unreadable-ledger case, which the report names itself
   txt="$(cat "$snap" 2>/dev/null)" || { cm_warn "digest: the ledger snapshot cannot be read: no digest built"; return 1; }
