@@ -753,5 +753,19 @@ check "a deploy list with a text to withhold: the digest is built" "$RC" "0"
 lacks "a deploy list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
 export CM_CONFIG="$ROOT/config.yaml"
 
+# 104. round 3 of #444, point 2: two deployments whose branch names are both withheld are both in the report (the report joins on that name)
+reset; ledger
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+TOKC="Hp3Rt8Yc2N""vK6wLq9ZdX""f4BmS7jA1e""UgT5oO0Xi"
+{ runrec 4401 "v9.4.401-$TOKB" failure 4 3.5; runrec 4402 "v9.4.402-$TOKC" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"
+runjobs 4401 3.6 "Ship to Prod=failure"; runjobs 4402 2.6 "Ship to Prod=success"
+OUT="$(run --full)"; RC=$?
+check "two deployments with withheld names: the digest is built" "$RC" "0"
+lacks "two deployments with withheld names: none of either text is printed" "$OUT" "Zq7Kd2"
+lacks "two deployments with withheld names: none of the second text is printed" "$OUT" "Hp3Rt8"
+check "two deployments with withheld names: each has its own number (#1 and #2)" "$(printf '%s\n' "$OUT" | grep -Ec 'withheld: looks like a credential\] #[12]')" "2"
+export CM_CONFIG="$ROOT/config.yaml"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

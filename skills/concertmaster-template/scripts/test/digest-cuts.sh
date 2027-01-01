@@ -206,5 +206,26 @@ lacks "a snapshot that cannot be read: nothing of the text is printed" "$OUT" "Z
 has "a snapshot that cannot be read: the pass says so" "$(cat "$ROOT/err")" "snapshot cannot be read"
 chmod -R u+rw "$ROOT" 2>/dev/null
 
+# 11. round 3, point 1: the JSON check of the snapshot fails for a reason other than bad JSON (a jq stub fails its `empty` once, on the ledger
+# that holds the token): the report must never read the unchecked snapshot
+mkdir -p "$ROOT/jqstub"; REALJQ="$(command -v jq)"
+cat > "$ROOT/jqstub/jq" <<STUB
+#!/bin/sh
+if [ "\$1" = empty ]; then
+  in="\$(cat)"
+  case "\$in" in *hunter2xyz99*) if [ ! -e "$ROOT/jqstub/failed-once" ]; then : > "$ROOT/jqstub/failed-once"; exit 3; fi ;; esac
+  printf '%s' "\$in" | "$REALJQ" "\$@"; exit \$?
+fi
+exec "$REALJQ" "\$@"
+STUB
+chmod +x "$ROOT/jqstub/jq"; rm -f "$ROOT/jqstub/failed-once"
+jq -n --arg t "$(fill 144)password:@@NL@@$PW" '($t | gsub("@@NL@@"; "\n")) as $v | {schema: "concertmaster.ledger/v1", prs: {}, workers: {"w1": {state: "blocked-on-owner", lane: "L1", task: "t", blockedQuestion: $v}}}' > "$L"
+OUT="$(PATH="$ROOT/jqstub:$PATH" run --full)"; RC=$?
+check "the JSON check fails once on a valid ledger: the stub did fail" "$([ -e "$ROOT/jqstub/failed-once" ] && echo yes || echo no)" "yes"
+check "the JSON check fails once on a valid ledger: no digest (exit non-zero)" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
+lacks "the JSON check fails once on a valid ledger: none of the text is printed" "$OUT" "hunter"
+lacks "the JSON check fails once on a valid ledger: none of the text is on stderr" "$(cat "$ROOT/err")" "hunter"
+chmod -R u+rw "$ROOT" 2>/dev/null
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
