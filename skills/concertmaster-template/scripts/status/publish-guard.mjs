@@ -1,50 +1,36 @@
-// publish-guard.mjs: one publish of one page at a time. A lock file holds the process id of its owner; a lock whose owner
-// is gone is taken over, one whose owner lives refuses the second run.
-import { openSync, closeSync, writeSync, readFileSync, unlinkSync } from 'node:fs'
+// publish-guard.mjs: one publish of one page at a time. The lock is a folder made with mkdir, which only one run can do.
+// A lock left behind is never taken over by a script: the message says who held it and since when, and how to remove it.
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 
-export function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false
-  }
+function holder(lock) {
   try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return e.code === 'EPERM'
+    const { pid, at } = JSON.parse(readFileSync(join(lock, 'owner'), 'utf8'))
+    return `process ${pid} since ${at}`
+  } catch {
+    return 'a run that has not written its name yet'
   }
 }
 
-/** Runs `fn` while `file` is locked. Throws when another live process holds it. */
-export async function withLock(file, fn) {
-  let fd = null
-  for (let attempt = 0; attempt < 2 && fd === null; attempt++) {
-    try {
-      fd = openSync(file, 'wx')
-    } catch (e) {
-      if (e.code !== 'EEXIST') {
-        throw e
-      }
-      const owner = Number.parseInt(readFileSync(file, 'utf8'), 10)
-      if (pidAlive(owner)) {
-        throw new Error(
-          `another run is publishing this page (process ${owner}); try again when it is done`
-        )
-      }
-      unlinkSync(file)
+/** Runs `fn` while `lock` (a folder path) is held. Throws when it is held already. */
+export async function withLock(lock, fn) {
+  try {
+    mkdirSync(lock)
+  } catch (e) {
+    if (e.code === 'EEXIST') {
+      throw new Error(
+        `the publish lock ${lock} is held by ${holder(lock)}. If that run is gone, remove the folder by hand: rm -r ${lock}`
+      )
     }
-  }
-  if (fd === null) {
-    throw new Error('could not take the publish lock')
+    throw e
   }
   try {
-    writeSync(fd, String(process.pid))
-    closeSync(fd)
+    writeFileSync(
+      join(lock, 'owner'),
+      JSON.stringify({ pid: process.pid, at: new Date().toISOString() })
+    )
     return await fn()
   } finally {
-    try {
-      unlinkSync(file)
-    } catch {
-      // already gone
-    }
+    rmSync(lock, { recursive: true, force: true })
   }
 }

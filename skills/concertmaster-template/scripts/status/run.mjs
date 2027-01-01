@@ -2,12 +2,12 @@
 // run.mjs: the glue of /cm-status. scripts/status.sh calls it; it holds no rule of its own.
 //   collect (collect.mjs) -> model (model.mjs) -> page / chat / explain (page.mjs) -> check or publish -> snapshot
 //
-//   node run.mjs page    --config <json> --home <dir> [--facts <file>] [--out <file>] [--publish] [--save] [--no-fetch]
+//   node run.mjs page    --config <json> --home <dir> [--facts <file>] [--out <file>] [--publish] [--save] [--no-fetch] [--item <id> | --new]
 //   node run.mjs chat    --config <json> --home <dir> [--facts <file>]
 //   node run.mjs explain <feature> --config <json> --home <dir> [--facts <file>] [--publish]
 //   node run.mjs words   --config <json> --home <dir> [--facts <file>] [--limit <n>]
 //
-// State under <home>/status/: facts.json, words.json, snapshots/<time>.json, item-<name>.json (the published item id).
+// State under <home>/status/: facts.json, words.json, snapshots/<time>.json, item-<name>-<project>.json (the published item id of that project).
 import {
   readFileSync,
   writeFileSync,
@@ -17,6 +17,7 @@ import {
   unlinkSync,
   rmSync
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { collect, run } from './collect.mjs'
 import { buildModel } from './model.mjs'
@@ -38,7 +39,7 @@ const featureArg = argv
       !(
         i > 0 &&
         all[i - 1].startsWith('--') &&
-        !['--publish', '--save', '--no-fetch'].includes(all[i - 1])
+        !['--publish', '--save', '--no-fetch', '--new'].includes(all[i - 1])
       )
   )
 const opt = (n, d = null) => {
@@ -123,53 +124,66 @@ async function itemCall(args, file) {
   }
 }
 
-/** The item this page was published as before, found by its title; undefined when the host could not be asked. */
-async function findByTitle(scope, title) {
-  try {
-    const out = await run(
-      cli,
-      ['item', 'list', '--project', scope.projectId, '--query', title, '--json', '--limit', '100'],
-      { timeout: 30000 }
-    )
-    const items = JSON.parse(out).result?.items ?? []
-    return items.find((i) => i.title === title) ?? null
-  } catch {
-    return undefined
+// One set of state files for each page of each project: switching `project.item_scope` under one home never reuses the
+// other project's item or lock.
+const tag = createHash('sha1').update(String(config.project?.item_scope)).digest('hex').slice(0, 8)
+const stateFile = (name, ext) => join(dir, `${name}-${tag}.${ext}`)
+
+/** A file of the first release, kept in one piece for one project, is moved into the file of this project once. */
+function moveLegacy(legacy, file) {
+  if (!existsSync(file) && existsSync(legacy)) {
+    writeFileSync(file, readFileSync(legacy, 'utf8'))
+    rmSync(legacy)
   }
 }
+
+/** The revision of a page the owner named with --item. */
+async function revisionOf(scope, itemId) {
+  const listed = JSON.parse(
+    await run(cli, ['item', 'list', '--project', scope.projectId, '--json', '--limit', '100'], {
+      timeout: 30000
+    })
+  ).result?.items
+  const found = (Array.isArray(listed) ? listed : []).find((i) => i.ref?.itemId === itemId)
+  if (!found) {
+    throw new Error(`the page ${itemId} is not among the items of ${scope.projectId}`)
+  }
+  return found.revision
+}
+
+const refusal = (file, error) => ({
+  file,
+  checked: false,
+  published: false,
+  problems: { ok: false, error }
+})
 
 /** Check (always) and publish (only with --publish) one page file. The same item is revised in place, one run at a time. */
 function deliver(name, body, file) {
   const one = () => deliverOne(name, body, file)
-  return has('publish') ? withLock(join(dir, `item-${name}.lock`), one) : one()
+  return has('publish') ? withLock(stateFile(`item-${name}`, 'lock'), one) : one()
 }
 
 async function deliverOne(name, body, file) {
   const scope = { type: 'project', projectId: config.project.item_scope }
-  const key = join(dir, `item-${name}.json`)
-  // Written before the first publish and removed when its answer is known: what is left says a page may exist.
-  const pendingKey = join(dir, `item-${name}.pending.json`)
+  const key = stateFile(`item-${name}`, 'json')
+  // Written before the first publish and removed when its answer is clear. A script never guesses what a lost answer was.
+  const pendingKey = stateFile(`item-${name}`, 'pending')
+  moveLegacy(join(dir, `item-${name}.json`), key)
   let known = readJson(key, null)
-  if (!known && has('publish') && existsSync(pendingKey)) {
-    const earlier = readJson(pendingKey, {})
-    const found = await findByTitle(scope, earlier.title)
-    if (found === undefined) {
-      return {
+  if (has('publish')) {
+    if (opt('item')) {
+      known = { itemId: opt('item'), revision: await revisionOf(scope, opt('item')) }
+      writeFileSync(key, JSON.stringify({ scope: scope.projectId, ...known }))
+    } else if (has('new')) {
+      rmSync(pendingKey, { force: true })
+    } else if (!known && existsSync(pendingKey)) {
+      const since = readJson(pendingKey, {}).at ?? 'an unknown time'
+      return refusal(
         file,
-        checked: false,
-        published: false,
-        problems: {
-          ok: false,
-          error:
-            'an earlier first publish of this page has no known answer and the host could not be asked, so nothing was published'
-        }
-      }
+        `a first publish of this page at ${since} has no known answer, so nothing was published. Look for the page in the app or with plugly item list. If it is there, run with --item <id>; if it is not, run with --new.`
+      )
     }
-    if (found) {
-      known = { itemId: found.ref.itemId, revision: found.revision }
-      writeFileSync(key, JSON.stringify(known))
-    }
-    rmSync(pendingKey, { force: true })
   }
   const doc = known
     ? { itemId: known.itemId, baseRevision: known.revision, ...body }
@@ -195,26 +209,32 @@ async function deliverOne(name, body, file) {
     return { file, checked: false, problems }
   }
   if (!known) {
-    writeFileSync(pendingKey, JSON.stringify({ title: body.title, at: iso() }))
+    writeFileSync(pendingKey, JSON.stringify({ at: iso() }))
   }
   const pub = await itemCall(['publish'], file)
   if (pub.ok === false) {
-    // An answer that could not be read may still be a created page: the marker stays and the next run looks for it.
-    const uncertain = 'raw' in pub
-    if (!uncertain) {
-      rmSync(pendingKey, { force: true })
-    }
-    return { file, checked: true, published: false, uncertain, problems: pub }
+    return { file, checked: true, published: false, problems: pub }
   }
   const { itemId, revision } = readPublished(pub)
-  writeFileSync(key, JSON.stringify({ itemId, revision }))
+  writeFileSync(key, JSON.stringify({ scope: scope.projectId, itemId, revision }))
   rmSync(pendingKey, { force: true })
   return { file, checked: true, published: true, itemId, revision }
 }
 
+/** The sentences of this project's pages: one file for each project, so one project's words never show in another. */
+function wordsFile() {
+  const file = join(dir, `words-${tag}.json`)
+  moveLegacy(join(dir, 'words.json'), file)
+  return file
+}
+
 async function words() {
+  if (!config.words?.command) {
+    process.stderr.write('words is off: set words.command in features.yaml to turn it on\n')
+    return
+  }
   const facts = await loadFacts()
-  const store = join(dir, 'words.json')
+  const store = wordsFile()
   const have = readJson(store, {})
   const model = buildModel({ facts, config, words: have, prev: null, now: iso() })
   // only what the page shows: the first `list` changes of each feature in each group it opens
@@ -257,10 +277,13 @@ async function words() {
         )
         return {
           number: c.number,
-          title: c.title,
-          text: String(pr.body ?? '')
-            .replace(/\r/g, '')
-            .slice(0, 1800)
+          // Nothing of a credential goes to the model: redacted before the model sees a word of it.
+          title: redact(c.title),
+          text: redact(
+            String(pr.body ?? '')
+              .slice(0, 8000)
+              .replace(/\r/g, '')
+          ).slice(0, 1800)
         }
       })
     )
@@ -298,19 +321,29 @@ async function words() {
     }).catch((e) => {
       process.stderr.write(`words: batch failed: ${e.message}\n`)
       process.exitCode = 1
-      return ''
+      return null
     })
-    Object.assign(
-      have,
-      wordsFromReply(
-        reply,
-        part.map((c) => c.number),
-        config.features.map((f) => f.id),
-        iso()
-      )
+    if (reply === null) {
+      return
+    }
+    const got = wordsFromReply(
+      reply,
+      part.map((c) => c.number),
+      config.features.map((f) => f.id),
+      iso()
     )
+    Object.assign(have, got)
     writeFileSync(store, JSON.stringify(have))
-    doneN += part.length
+    const kept = Object.keys(got).length
+    if (kept === 0) {
+      process.stderr.write(
+        reply.trim() === ''
+          ? 'words: the model answered nothing\n'
+          : 'words: the model answered, but nothing of it could be used\n'
+      )
+      process.exitCode = 1
+    }
+    doneN += kept
     process.stderr.write(`words: ${doneN} of ${texts.length}\n`)
   }
   // three model calls at a time
@@ -334,7 +367,7 @@ async function main() {
     return words()
   }
   const facts = await loadFacts()
-  const wordsStore = readJson(join(dir, 'words.json'), {})
+  const wordsStore = readJson(wordsFile(), {})
   const now = iso()
   const prev = lastSnapshot()
   const { base, cmp } = baseline(prev, now)
@@ -366,7 +399,7 @@ async function main() {
       }
     }
     // The next page compares with this one only when this one was published, or the owner said to keep it.
-    const snapshot = res.published === true || has('save')
+    const snapshot = res.published === true || (has('save') && !has('publish'))
     if (snapshot) {
       saveSnapshot(model.snapshot)
     }

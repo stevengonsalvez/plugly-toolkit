@@ -2,15 +2,17 @@
 // writes, a last pass), so a stored sentence or an agent's task cannot carry one either.
 // The shapes of lib.sh (CM_JQ_TOKEN_RE): a known key prefix, or a long random word.
 const TOKEN =
-  /(?:sk-|sk_live_|sk_test_|rk_live_|rk_test_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|xapp-|glpat-|whsec_|sbp_|sb_secret_|sntrys_|sntryu_|AKIA|ASIA|AIza|npm_|hf_|e2b_|cfut_|cfat_|eyJ)[A-Za-z0-9_\-.]{6,}|\b[A-Za-z0-9_\-+/=]{40,}\b/g
-const USERINFO = /\b[\w.+-]*:[^\s@/]*@(?=[\w.-]+)/g
+  /(?:sk-|sk_live_|sk_test_|rk_live_|rk_test_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|xapp-|glpat-|whsec_|sbp_|sb_secret_|sntrys_|sntryu_|AKIA|ASIA|AIza|npm_|hf_|e2b_|cfut_|cfat_|eyJ)[A-Za-z0-9_\-.]{6,}|(?<![A-Za-z0-9_\-+/=])[A-Za-z0-9_\-+/=]{40,}/g
+// Every run is bounded, so no input makes a pattern cost more than a fixed amount per position.
+const USERINFO = /\b[\w.+-]{0,64}:[^\s/]{0,2048}@(?=[\w.-]+)/g
 export const WITHHELD = '(withheld)'
 
 // A name that says it is secret, then = or :, then the value. The value is withheld to the end of its line; a value that
 // opens a quote is withheld through the line that holds the closing quote (a backslash escapes the next character, even a
 // line break). A quote that never closes ends its line, so the lines after it stay. Spans may overlap: the union goes.
 const KEY = '(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key)'
-const ASSIGN = new RegExp(`[\\w-]*${KEY}[\\w-]*["']?[ \\t]*[=:][ \\t]*`, 'gi')
+// Bounded on both sides of the name, so a long run of word characters costs a fixed amount per position.
+const ASSIGN = new RegExp(`${KEY}[\\w-]{0,64}["']?[ \\t]{0,16}[=:][ \\t]*`, 'gi')
 const QUOTE_SCAN_MAX = 20_000
 
 const lineEnd = (text, from) => {
@@ -68,7 +70,7 @@ const withholdAssigned = (text) => {
 export const redact = (t) =>
   withholdAssigned(String(t ?? ''))
     .replace(/\bBearer\s+\S+/gi, `Bearer ${WITHHELD}`)
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, `$1${WITHHELD}@`)
+    .replace(/([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/]{0,2048}@/gi, `$1${WITHHELD}@`)
     .replace(USERINFO, `${WITHHELD}@`)
     .replace(TOKEN, WITHHELD)
 

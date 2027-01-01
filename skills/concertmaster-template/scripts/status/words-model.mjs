@@ -1,11 +1,24 @@
 // words-model.mjs: one call of the words model. It runs in its own empty folder, is stopped at a deadline, rejects on a
 // process or stdin error, and leaves no folder behind.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Stops the child and what it started: its whole process group where there is one, its process tree on Windows. */
+function stopTree(child, signal) {
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    } else {
+      process.kill(-child.pid, signal)
+    }
+  } catch {
+    child.kill(signal)
+  }
+}
 
 /** The reply text of `bin args` fed `prompt` on stdin. */
 export async function askModel({ bin, args, prompt, timeoutMs }) {
@@ -14,7 +27,12 @@ export async function askModel({ bin, args, prompt, timeoutMs }) {
   let exited = Promise.resolve()
   try {
     return await new Promise((resolve, reject) => {
-      child = spawn(bin, args, { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] })
+      // Its own process group, so a wrapper that starts the real model is stopped with it.
+      child = spawn(bin, args, {
+        cwd: root,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32'
+      })
       exited = new Promise((done) => {
         child.once('close', done)
         child.once('error', done)
@@ -22,7 +40,7 @@ export async function askModel({ bin, args, prompt, timeoutMs }) {
       let out = ''
       let err = ''
       const timer = setTimeout(() => {
-        child.kill('SIGTERM')
+        stopTree(child, 'SIGKILL')
         reject(new Error(`the model did not answer within ${Math.round(timeoutMs / 1000)} s`))
       }, timeoutMs)
       const fail = (e) => {
@@ -54,8 +72,9 @@ export async function askModel({ bin, args, prompt, timeoutMs }) {
       child.stdin.end(prompt)
     })
   } finally {
-    if (child && child.exitCode === null && child.signalCode === null) {
-      child.kill('SIGKILL')
+    // Whatever the model started goes with it, whether or not the model itself has ended.
+    if (child) {
+      stopTree(child, 'SIGKILL')
       await Promise.race([exited, sleep(5000)])
     }
     rmSync(root, { recursive: true, force: true })

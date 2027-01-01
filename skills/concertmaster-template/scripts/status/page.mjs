@@ -1,4 +1,3 @@
-// oxlint-disable max-lines -- one page writer: the five sections, the chat form and the explainer share their helpers.
 // page.mjs: the pure writer of /cm-status. A model (model.mjs) in, a rich item page, a chat text or an explainer out.
 // No network, no clock, no project names. Words are for the owner: a change is what you get, then its number; no
 // codes, no legend. Limits of a rich item (48 KiB and 64 blocks per section, table cells up to 200 characters) are
@@ -6,215 +5,20 @@
 import { ageWords, cmpVersion } from './model.mjs'
 import { redactDeep } from './redact.mjs'
 
-const MARK = { red: '🔴', amber: '🟠', blue: '🔵', green: '🟢', grey: '⚪' }
-const WORD = { red: 'Red', amber: 'Amber', blue: 'Blue', green: 'Green', grey: 'Grey' }
-export const colourText = (c) => `${MARK[c]} ${WORD[c]}`
+import {
+  cell,
+  colourText,
+  plural,
+  hhmm,
+  day,
+  forHow,
+  listed,
+  groupedByFeature
+} from './page-text.mjs'
+import { needsUnknownText, renderChat } from './page-chat.mjs'
+import { road, holdupFigure } from './page-figures.mjs'
 
-const cell = (s, n = 200) => {
-  const t = String(s ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t
-}
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-const hhmm = (iso) => `${iso.slice(11, 16)} UTC`
-const day = (iso) => iso.slice(0, 10)
-const forHow = (model, f) =>
-  f.since ? ageWords(Math.round((Date.parse(model.at) - Date.parse(f.since)) / 60000)) : ''
-
-/** The one line of a change: what you get, then its number. */
-const line = (c) =>
-  `${c.sentence.replace(/[.\s]+$/, '')}${c.guessed ? ' (placed by a guess)' : ''} (#${c.number}${(c.alsoIn ?? []).length ? `, also in ${c.alsoIn.join(' and ')}` : ''})${c.try ? ` Try it: ${c.try.replace(/[.\s]+$/, '')}.` : ''}`
-
-function listed(items, max, rest) {
-  const shown = items.slice(0, max)
-  const out = shown.map((s) => `- ${s}`)
-  if (items.length > shown.length) {
-    out.push(`- and ${items.length - shown.length} more${rest ? ` ${rest}` : ''}`)
-  }
-  return out.join('\n')
-}
-
-/** Changes of one feature, grouped, as markdown: a bold feature name, then its lines. */
-function groupedByFeature(changes, model, max) {
-  const order = [...model.features.map((f) => f.id), 'unsorted']
-  const names = Object.fromEntries(model.features.map((f) => [f.id, f.name]))
-  names.unsorted = 'Not sorted'
-  const by = new Map()
-  for (const c of changes) {
-    const k = c.feature ?? 'unsorted'
-    if (!by.has(k)) {
-      by.set(k, [])
-    }
-    by.get(k).push(c)
-  }
-  const parts = []
-  for (const id of order) {
-    const list = by.get(id)
-    if (!list?.length) {
-      continue
-    }
-    parts.push(
-      `**${names[id] ?? id}** (${list.length})\n${listed(list.map(line), max, 'in this feature')}`
-    )
-  }
-  return parts
-}
-
-// ---------- the chat form ----------
-
-/** What is said about the owner's list: unknown, not empty, while the ledger or the items could not be read. */
-const needsUnknownText = (model) =>
-  model.needsUnknown.length ? `could not be read (${model.needsUnknown.join(', ')})` : ''
-
-export function renderChat(model, _config) {
-  const L = []
-  L.push(`${model.project} status, ${hhmm(model.at)}`)
-  L.push('')
-  L.push(
-    model.needs.length
-      ? `NEEDS YOU (${model.needs.length})${model.needsUnknown.length ? `, and more unknown: ${needsUnknownText(model)}` : ''}`
-      : model.needsUnknown.length
-        ? `NEEDS YOU: unknown, ${needsUnknownText(model)}`
-        : 'NEEDS YOU: nothing waits for you'
-  )
-  for (const n of model.needs.slice(0, 10)) {
-    L.push(
-      `- ${cell(n.text, 140)}${n.waitingMinutes != null ? ` (waiting ${ageWords(n.waitingMinutes)})` : ''}${n.item || n.ref ? ` [rich item ${String(n.item ?? n.ref).slice(0, 8)}]` : ''}`
-    )
-  }
-  L.push('')
-  L.push('NEW SINCE YOU LOOKED')
-  for (const n of model.news.slice(0, 6)) {
-    L.push(`- ${n.text}`)
-    for (const i of n.items ?? []) {
-      L.push(`    ${i}`)
-    }
-  }
-  L.push('')
-  L.push('FEATURES')
-  for (const f of model.features) {
-    L.push(
-      `${MARK[f.colour]} ${f.name}: ${cell(f.reason, 110)}${f.colour !== 'grey' && f.since ? ` (${forHow(model, f)})` : ''}`
-    )
-  }
-  L.push('')
-  if (model.hasVersions) {
-    const n = model.finished.unreleased.length
-    const cutParts = model.finished.cuts.map(
-      (k) =>
-        `${k.changes.length + k.technicalCount} in ${k.version}${k.stopped ? ' (stopped)' : ''}`
-    )
-    L.push(
-      `Merged and not published: ${n}${cutParts.length ? ` (${cutParts.join(', ')}${model.finished.noCut.length ? `, ${model.finished.noCut.length} in no version` : ''})` : ''}`
-    )
-    if (model.finished.uncertain.length) {
-      L.push(
-        `Not counted: ${model.finished.uncertain.length} merged changes, because the release history could not be read`
-      )
-    }
-    model.tracks.forEach((t, i) => {
-      const v = model.latest[t.id]
-      if (!v) {
-        return
-      }
-      L.push(
-        i === 0
-          ? `${t.name}: ${v.version} is the latest published, ${model.runs.filter((r) => r.version === v.version).length} of ${model.runs.length} computers run it`
-          : `${t.name}: ${v.version} is the latest published; what each one runs is not reported`
-      )
-    })
-  }
-  if (model.stale.length) {
-    L.push(`Facts missing: ${model.stale.map((s) => `${s.name} ${s.why}`).join('; ')}`)
-  }
-  return L.join('\n')
-}
-
-// ---------- the drawing: the road to the next version ----------
-
-function road(model) {
-  const inWork = model.features.reduce((n, f) => n + f.open.length, 0)
-  const waiting = model.finished.unreleased.length
-  const latest = model.tracks.map((t) => model.latest[t.id]).find(Boolean)
-  const onIt = latest ? model.runs.filter((r) => r.version === latest.version).length : 0
-  const boxes = [
-    ['In work', plural(inWork, 'change')],
-    ['Merged', `${waiting} not published`],
-    ['Published', latest ? `version ${latest.version}` : 'none yet'],
-    ['On your computers', latest ? `${onIt} of ${model.runs.length}` : 'unknown']
-  ]
-  const shapes = []
-  boxes.forEach(([a, b], i) => {
-    const x = 8 + i * 98
-    shapes.push({
-      type: 'rect',
-      x,
-      y: 20,
-      w: 84,
-      h: 44,
-      stroke: i === 1 && waiting > 0 ? 'accent' : 'fg'
-    })
-    shapes.push({ type: 'text', x: x + 42, y: 38, text: a, anchor: 'middle', fill: 'fg' })
-    shapes.push({ type: 'text', x: x + 42, y: 54, text: b, anchor: 'middle', fill: 'fg' })
-    if (i < boxes.length - 1) {
-      shapes.push({ type: 'line', x1: x + 84, y1: 42, x2: x + 98, y2: 42, stroke: 'accent' })
-    }
-  })
-  return {
-    type: 'figure',
-    id: 'road',
-    title: 'The road to the next version',
-    viewBox: { w: 400, h: 84 },
-    alt: `${boxes.map(([a, b]) => `${a}: ${b}`).join('; ')}.`,
-    shapes
-  }
-}
-
-/** What holds up what: only when one thing holds at least two features. */
-function holdupFigure(model) {
-  const h = model.holdups[0]
-  if (!h) {
-    return null
-  }
-  const names = h.features
-    .map((id) => model.byId[id]?.name)
-    .filter(Boolean)
-    .slice(0, 5)
-  const height = 20 + names.length * 30
-  const shapes = [
-    { type: 'rect', x: 8, y: Math.max(10, height / 2 - 20), w: 120, h: 40, stroke: 'accent' },
-    {
-      type: 'text',
-      x: 68,
-      y: Math.max(10, height / 2 - 20) + 24,
-      text: cell(h.blocker.id, 18),
-      anchor: 'middle',
-      fill: 'fg'
-    }
-  ]
-  names.forEach((n, i) => {
-    const y = 10 + i * 30
-    shapes.push({ type: 'line', x1: 128, y1: height / 2, x2: 200, y2: y + 10, stroke: 'accent' })
-    shapes.push({ type: 'rect', x: 200, y, w: 190, h: 22, stroke: 'fg' })
-    shapes.push({
-      type: 'text',
-      x: 295,
-      y: y + 15,
-      text: cell(n, 28),
-      anchor: 'middle',
-      fill: 'fg'
-    })
-  })
-  return {
-    type: 'figure',
-    id: 'holdups',
-    title: 'What holds up what',
-    viewBox: { w: 400, h: height + 10 },
-    alt: `${h.blocker.id} holds up ${names.join(', ')}.`,
-    shapes
-  }
-}
+export { colourText, renderChat }
 
 // ---------- the page ----------
 
@@ -232,7 +36,7 @@ function build(model, config, o) {
       ? `${plural(model.needs.length, 'thing')} wait for you, the oldest first.${model.needsUnknown.length ? ` More may wait: ${needsUnknownText(model)}.` : ''}`
       : model.needsUnknown.length
         ? `Unknown: ${needsUnknownText(model)}.`
-        : 'Nothing waits for you.',
+        : 'No question to this session.',
     model.needs.length
       ? [
           {
@@ -267,7 +71,7 @@ function build(model, config, o) {
             id: 'needs-none',
             markdown: model.needsUnknown.length
               ? `Unknown: what waits for you ${needsUnknownText(model)}.`
-              : 'Nothing waits for you right now.'
+              : 'No question to this session right now.'
           }
         ]
   )
@@ -523,7 +327,7 @@ function build(model, config, o) {
 
   const counts = model.counts.colours
   const summary = cell(
-    `${model.needs.length ? `${plural(model.needs.length, 'thing')} need you. ` : model.needsUnknown.length ? 'What needs you is unknown. ' : 'Nothing needs you. '}${counts.red} red, ${counts.amber} amber, ${counts.blue} blue, ${counts.green} green. ${model.finished.unreleased.length} merged, not published${model.finished.uncertain.length ? `, ${model.finished.uncertain.length} more not counted (release history unreadable)` : ''}.`,
+    `${model.needs.length ? `${plural(model.needs.length, 'thing')} need you. ` : model.needsUnknown.length ? 'What needs you is unknown. ' : 'No question to this session. '}${counts.red} red, ${counts.amber} amber, ${counts.blue} blue, ${counts.green} green. ${model.finished.unreleased.length} merged, not published${model.finished.uncertain.length ? `, ${model.finished.uncertain.length} more not counted (release history unreadable)` : ''}.`,
     190
   )
   return { title: `${model.project} status`, summary, surface: { kind: 'interview', sections } }

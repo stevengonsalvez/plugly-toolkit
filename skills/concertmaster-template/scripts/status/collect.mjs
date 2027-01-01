@@ -14,7 +14,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { safeText } from './redact.mjs'
+import { redact, safeText } from './redact.mjs'
 
 const sh = promisify(execFile)
 const arg = (n, d = null) => {
@@ -131,6 +131,55 @@ export function changesIn(log, merged) {
 }
 
 export { safeText }
+
+/**
+ * Which computers are asked for their version: the paired ones not skipped, and the local one unless skipped (by its name,
+ * its machine name or `local`). The local computer is named only when the config aliases it.
+ */
+export function hostsToAsk(list, config) {
+  const skip = new Set(config.hosts?.skip ?? [])
+  const here0 = list.find((h) => h.kind === 'local')
+  const localName = here0?.machineName ?? here0?.name
+  return {
+    here:
+      here0 && ![here0.name, here0.machineName, 'local'].some((n) => n && skip.has(n))
+        ? here0
+        : null,
+    envs: list.filter((h) => h.kind === 'environment' && !skip.has(h.name)),
+    localName
+  }
+}
+
+/** What the owner's items wait for, from the answer of `item list`. An answer that is not a list of items with ids was not read. */
+export function needsFromItems(answer) {
+  if (!Array.isArray(answer?.result?.items)) {
+    throw new Error('the item list came back without a list of items')
+  }
+  return answer.result.items.map((i) => {
+    const id = itemIdOf(i)
+    if (!id) {
+      throw new Error('the item list holds an item without an id')
+    }
+    return {
+      id: `item:${id}`,
+      kind: 'item',
+      text: safeText(String(i.title ?? i.summary ?? id)).slice(0, 200),
+      since: i.updatedAt ?? i.createdAt ?? null,
+      ref: id
+    }
+  })
+}
+
+/**
+ * The ledger is as fresh as its last health check. A ledger that says when it was checked has that time; one that does
+ * not has none, and a source with no time is unknown, never current.
+ */
+export function stampLedger(sources) {
+  if (sources.ledger?.ok) {
+    sources.ledger.at = sources.ledgerAt ?? null
+  }
+  delete sources.ledgerAt
+}
 
 /** The id of a listed item: `plugly item list` answers it as `ref.itemId`. */
 export const itemIdOf = (i) => i?.ref?.itemId ?? i?.itemId ?? i?.id ?? null
@@ -300,7 +349,7 @@ export async function collect({
     ])
     facts.merged = merged.map((p) => ({
       number: p.number,
-      title: p.title,
+      title: redact(p.title),
       mergedAt: p.mergedAt,
       oid: p.mergeCommit?.oid ?? null,
       issues: (p.closingIssuesReferences ?? []).map((i) => i.number),
@@ -309,7 +358,7 @@ export async function collect({
     }))
     facts.open = open.map((p) => ({
       number: p.number,
-      title: p.title,
+      title: redact(p.title),
       draft: p.isDraft,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
@@ -322,7 +371,7 @@ export async function collect({
     }))
     facts.issues = issues.map((i) => ({
       number: i.number,
-      title: i.title,
+      title: redact(i.title),
       labels: (i.labels ?? []).map((l) => l.name),
       createdAt: i.createdAt
     }))
@@ -498,11 +547,10 @@ export async function collect({
     if (config.hosts?.source !== 'plugly') {
       return
     }
-    const skip = new Set(config.hosts.skip ?? [])
     const list =
       (await json(cli, ['host', 'list', '--json'], { timeout: 30000 })).result?.hosts ?? []
-    const envs = list.filter((h) => h.kind === 'environment' && !skip.has(h.name))
-    const here = list.find((h) => h.kind === 'local')
+    const alias = config.hosts.alias ?? {}
+    const { here, envs, localName } = hostsToAsk(list, config)
     const ask = async (h, args) => {
       try {
         const s = (await json(cli, ['status', '--json', ...args], { timeout: 25000 })).result
@@ -525,18 +573,25 @@ export async function collect({
         }
       }
     }
-    const alias = config.hosts.alias ?? {}
     const res = await Promise.all([
-      ...(here ? [ask({ name: here.machineName ?? here.name, platform: here.platform }, [])] : []),
+      ...(here ? [ask({ name: localName, platform: here.platform }, [])] : []),
       ...envs.map((h) => ask(h, ['--environment', h.name]))
     ])
-    facts.hosts.push(...res.map((r) => ({ ...r, name: alias[r.name] ?? r.name })))
+    facts.hosts.push(
+      ...res.map((r) => ({
+        ...r,
+        name: alias[r.name] ?? (r.name === localName ? 'This computer' : r.name)
+      }))
+    )
   })
 
   // ---- rich items that wait for the owner ----
   const itemsP = source(sources, 'items', async () => {
+    // Without the project id, or without a list in the answer, nothing was read: that is not "no items".
     if (!config.project?.item_scope) {
-      return
+      throw new Error(
+        'project.item_scope is not set, so the items that wait for the owner were not read'
+      )
     }
     const r = await json(
       cli,
@@ -553,19 +608,7 @@ export async function collect({
       ],
       { timeout: 30000 }
     )
-    for (const i of r.result?.items ?? []) {
-      const id = itemIdOf(i)
-      if (!id) {
-        continue
-      }
-      facts.needs.push({
-        id: `item:${id}`,
-        kind: 'item',
-        text: safeText(String(i.title ?? i.summary ?? id)).slice(0, 200),
-        since: i.updatedAt ?? i.createdAt ?? null,
-        ref: id
-      })
-    }
+    facts.needs.push(...needsFromItems(r))
   })
 
   await Promise.all([mergedP, checksP, versionsP, notesP, hostsP, itemsP])
@@ -579,10 +622,7 @@ export async function collect({
     }
   }
   // the ledger is as fresh as its last health check: that is what "older than two intervals" is measured on
-  if (sources.ledger?.ok && sources.ledgerAt) {
-    sources.ledger.at = sources.ledgerAt
-  }
-  delete sources.ledgerAt
+  stampLedger(sources)
   return facts
 }
 

@@ -6,135 +6,27 @@
 // `facts` is what collect.mjs wrote (see its header). `words` maps a change number to { sentence, try }. `prev` is the
 // last snapshot (or null). The model is plain data; page.mjs turns it into a page, a chat text or an explainer.
 
-import { mdSafe } from './redact.mjs'
+import { mdSafe, redact } from './redact.mjs'
+import {
+  cleanTitle,
+  featureOf,
+  globToRe,
+  laneFeature,
+  ms,
+  parseTitle,
+  versionOf
+} from './titles.mjs'
+
+export { globToRe, parseTitle, cleanTitle, featureOf, laneFeature, versionOf } from './titles.mjs'
 
 export const COLOURS = ['red', 'amber', 'blue', 'green', 'grey']
 const RANK = { red: 0, amber: 1, blue: 2, green: 3, grey: 4 }
 
 // ---------- small helpers ----------
 
-export function globToRe(glob) {
-  const esc = String(glob)
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*')
-    .replace(/\?/g, '.')
-  return new RegExp(`^${esc}$`, 'i')
-}
-
 const minutes = (a, b) => Math.round((b - a) / 60000)
-const ms = (iso) => (iso ? Date.parse(iso) : Number.NaN)
-
-/** "feat(voice)!: Talk to it (#12)" -> { type: 'feat', scope: 'voice', subject: 'Talk to it' } */
-export function parseTitle(title) {
-  const m = /^\s*([a-z]+)(?:\(([^)]*)\))?!?:\s*(.*)$/i.exec(String(title ?? ''))
-  const type = m ? m[1].toLowerCase() : null
-  const scopes =
-    m && m[2]
-      ? m[2]
-          .split(/[,/]/)
-          .map((s) => s.trim().toLowerCase())
-          .filter(Boolean)
-      : []
-  const rest = m ? m[3] : String(title ?? '')
-  return { type, scopes, subject: rest.replace(/\s*\(#\d+\)\s*$/, '').trim() }
-}
-
-/** The title as words for the owner: no type, no scope, no numbers. */
-export function cleanTitle(title) {
-  let s = parseTitle(title)
-    .subject.replace(/\(#\d+\)/g, '')
-    .replace(/#\d+/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
-  s = s.replace(/[\s,;:(]+$/, '')
-  if (!s) {
-    return 'A change without a description'
-  }
-  return s.charAt(0).toUpperCase() + s.slice(1)
-}
 
 const asLines = (s, n = 200) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s))
-
-// ---------- which feature ----------
-
-const words = (title) => String(title ?? '').toLowerCase()
-const hasWord = (title, w) =>
-  new RegExp(
-    `(^|[^a-z0-9])${String(w)
-      .toLowerCase()
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`
-  ).test(words(title))
-
-/**
- * Order: the issue a change closes; the title scope of a feature; a word of its title; its agent; last, the scope of a
- * fallback feature (the app itself). Else null (Not sorted).
- */
-export function featureOf(item, features) {
-  const issues = item.issues ?? []
-  for (const f of features) {
-    if (issues.some((n) => (f.issues ?? []).includes(n))) {
-      return f.id
-    }
-  }
-  const scopes = item.scopes ?? parseTitle(item.title).scopes
-  const main = features.filter((f) => !f.fallback)
-  for (const f of main) {
-    if (scopes.some((s) => (f.scopes ?? []).map((x) => x.toLowerCase()).includes(s))) {
-      return f.id
-    }
-  }
-  for (const f of main) {
-    if ((f.words ?? []).some((w) => hasWord(parseTitle(item.title).subject, w))) {
-      return f.id
-    }
-  }
-  for (const name of item.lanes ?? (item.lane ? [item.lane] : [])) {
-    for (const f of main) {
-      if ((f.lanes ?? []).some((g) => globToRe(g).test(name))) {
-        return f.id
-      }
-    }
-  }
-  for (const f of features.filter((x) => x.fallback)) {
-    if (scopes.some((s) => (f.scopes ?? []).map((x) => x.toLowerCase()).includes(s))) {
-      return f.id
-    }
-  }
-  return null
-}
-
-export function laneFeature(name, features) {
-  for (const f of features) {
-    if ((f.lanes ?? []).some((g) => globToRe(g).test(name))) {
-      return f.id
-    }
-  }
-  return null
-}
-
-// ---------- which version ----------
-
-/**
- * The first published version of each track that holds a change. `versions` are the published ones with the set of
- * change numbers each contains (squash merges, merge commits and release-branch copies are resolved by the collector
- * into that set). A merged change no version holds is `null` for the track.
- */
-export function versionOf(number, versions) {
-  const out = {}
-  const byTrack = new Map()
-  for (const v of versions) {
-    if (!byTrack.has(v.track)) {
-      byTrack.set(v.track, [])
-    }
-    byTrack.get(v.track).push(v)
-  }
-  for (const [track, list] of byTrack) {
-    const sorted = [...list].sort((a, b) => ms(a.publishedAt) - ms(b.publishedAt))
-    const hit = sorted.find((v) => (v.prs ?? []).includes(number))
-    out[track] = hit ? hit.version : null
-  }
-  return out
-}
 
 // ---------- the model ----------
 
@@ -164,7 +56,12 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     if (s.ok === false || age > 2 * interval) {
       stale.push({
         name,
-        why: s.ok === false ? 'could not be read' : `is ${age} minutes old`,
+        why:
+          s.ok === false
+            ? 'could not be read'
+            : s.at
+              ? `is ${age} minutes old`
+              : 'has no time of its last check',
         error: s.error ?? null
       })
     }
@@ -180,7 +77,9 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
 
   // --- changes: sorted, versioned ---
   // A release of unknown content makes "merged, not published" unknowable for every change not found in another.
-  const releaseUnknown = hasVersions && allVersions.some((v) => v.unknown)
+  // It is also unknown when the list of releases itself could not be read: nothing is then known to be unpublished.
+  const releaseUnknown =
+    hasVersions && (allVersions.some((v) => v.unknown) || facts.sources?.versions?.ok === false)
   const changes = (facts.merged ?? []).map((c) => {
     const pt = parseTitle(c.title)
     let feature = featureOf({ ...c, scopes: pt.scopes }, features)
@@ -213,7 +112,7 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
       inVersion,
       uncertain: releaseUnknown && !inVersion,
       cut,
-      sentence: mdSafe(w?.sentence ?? cleanTitle(c.title)),
+      sentence: mdSafe(w?.sentence ?? cleanTitle(redact(c.title))),
       hasWords: Boolean(w?.sentence),
       try: w?.try == null ? null : mdSafe(w.try)
     }
@@ -227,7 +126,7 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     return {
       ...p,
       feature: featureOf({ ...p, scopes: pt.scopes }, features),
-      sentence: mdSafe(cleanTitle(p.title)),
+      sentence: mdSafe(cleanTitle(redact(p.title))),
       failed
     }
   })
@@ -321,7 +220,7 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
       cand.push({
         colour: (config.faults?.amber ?? []).includes(i.number) ? 'amber' : 'red',
         key: `fault:${i.number}`,
-        reason: `Live fault: ${asLines(mdSafe(cleanTitle(i.title)), 80)}`,
+        reason: `Live fault: ${asLines(mdSafe(cleanTitle(redact(i.title))), 80)}`,
         since: i.createdAt
       })
     }
@@ -404,8 +303,17 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
       }
       cand.push({ colour: 'blue', key: 'work', reason: parts.join(', ') })
     }
+    const uncertain = mine.filter((c) => c.uncertain)
+    if (uncertain.length) {
+      cand.push({
+        colour: 'amber',
+        key: 'release-unknown',
+        reason: `Unsure: ${uncertain.length} merged ${uncertain.length === 1 ? 'change' : 'changes'} cannot be placed, the release history could not be read`
+      })
+    }
     if (
       shipped.length &&
+      !uncertain.length &&
       !waiting.length &&
       !open.length &&
       !openIssues.length &&
@@ -639,9 +547,7 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     dead: (facts.lanes ?? []).filter((l) => l.dead).map((l) => l.name),
     stale,
     // what waits for the owner is unknown, not empty, while the ledger or the items could not be read
-    needsUnknown: stale
-      .filter((s) => ['ledger', 'items'].includes(s.name) && s.why === 'could not be read')
-      .map((s) => s.name),
+    needsUnknown: stale.filter((s) => ['ledger', 'items'].includes(s.name)).map((s) => s.name),
     snapshot,
     counts: {
       colours: Object.fromEntries(
