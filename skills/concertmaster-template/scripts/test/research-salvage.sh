@@ -680,7 +680,7 @@ OUT="$(research_salvage --apply "$O1" 2>&1)"; RC=$?
 check "the outgoing scan drops the pending commit and this run's own: the FAILED line says dropped=2" "$RC:$(printf '%s' "$OUT" | grep -c 'FAILED .*looks like a credential.* dropped=2$')" "1:1"
 # TERM right after the lock folder is made and before its owner is written: the outer trap frees the lock
 T3="$ROOT/term3"; mklane "$T3"; printf '# Term three\n\nx\n' > "$T3/.agents/research/term3.md"
-( MAINPID="$BASHPID"; printf() { case "$1" in '%s %s\n') kill -TERM "$MAINPID"; sleep 1; return 0 ;; esac; builtin printf "$@"; }; research_salvage --apply "$T3" >/dev/null 2>&1 )
+( MAINPID="$(exec sh -c 'echo "$PPID"')"; printf() { case "$1" in '%s %s\n') kill -TERM "$MAINPID"; sleep 1; return 0 ;; esac; builtin printf "$@"; }; research_salvage --apply "$T3" >/dev/null 2>&1 )
 check "TERM after mkdir of the lock, before the owner file is written (no owner ever): the lock is freed" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
 
 # ---- round 1 of the review of #453 ----
@@ -712,7 +712,7 @@ check "a folder named 'lane dropped=7': the FAILED line carries no dropped= coun
 # a TERM arrives during that removal (a stub rm sends it): the lock is gone afterwards; a lock another process makes right after is left alone
 RMK="$ROOT/rmmark"; mkdir -p "$RMK"
 L2="$ROOT/lockfail2"; mklane "$L2"; printf '# Lock fail two\n\nx\n' > "$L2/.agents/research/lockfail2.md"
-OUT="$( MAINPID="$BASHPID"; export PATH="$LK:$PATH"
+OUT="$( MAINPID="$(exec sh -c 'echo "$PPID"')"; export PATH="$LK:$PATH"
   rm() { case "$*" in *.lock*) if [ ! -e "$RMK/once" ]; then : > "$RMK/once"; kill -TERM "$MAINPID"; sleep 1; command rm "$@"; [ -e "$CM_RESEARCH_CLONE.lock" ] && echo stuck > "$RMK/state" || echo gone > "$RMK/state"; command mkdir "$CM_RESEARCH_CLONE.lock" && : > "$CM_RESEARCH_CLONE.lock/foreign"; return 0; fi ;; esac; command rm "$@"; }
   research_salvage --apply "$L2" 2>&1; echo "rc=$?" )"
 check "TERM during the removal on the owner-write failure: the lock was gone right after the removal" "$(cat "$RMK/state" 2>/dev/null)" "gone"
