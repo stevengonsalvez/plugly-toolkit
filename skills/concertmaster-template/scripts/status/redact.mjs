@@ -22,7 +22,12 @@ export const mdSafe = (t) =>
     .replace(/www\./gi, ' ')
     // an entity shape (`&#58;`, `&colon;`) stays text: it cannot decode into a `:` or a `/` of an address
     .replace(/&(?=#|[a-z]+;)/gi, '& ')
-    .replace(/:\/\//g, ' ');
+    .replace(/:\/\//g, ' ')
+    // one line: a break cannot start a heading, a list or a quote of its own
+    .replace(/[\s\u0000-\u001f\u007f\u2028\u2029]+/g, ' ')
+    // no leading mark of a heading, a quote or a list item
+    .replace(/^[\s#>+*-]+/, '')
+    .trim();
 
 /** The same, for a line taken from the ledger or a lane: one word that looks like a credential withholds the token, not the line. */
 export const safeText = (t) => redact(mdSafe(t));
