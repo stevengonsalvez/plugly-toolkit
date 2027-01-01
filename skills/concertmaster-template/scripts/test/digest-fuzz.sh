@@ -458,7 +458,7 @@ fresh '.'
 jq --slurpfile sa "$ROOT/sa.json" '.asks = $sa[0]' "$ROOT/b.json" > "$ROOT/t/cm/ledger.json"
 RC="$(run_in "$ROOT/t" --full)"
 check "secret shapes: exit 0" "$RC" "0"
-check "secret shapes: every Blocked ask row is withheld" "$(sed -n '/^Blocked on you/,/^$/p' "$ROOT/t/out" | grep -c '^- \[withheld: looks like a credential\]$')" "${#SECRETS[@]}"
+check "secret shapes: every Blocked ask row keeps its lane and withholds the answer" "$(sed -n '/^Blocked on you/,/^$/p' "$ROOT/t/out" | grep -c '^- .*answer: \[withheld: looks like a credential\]')" "${#SECRETS[@]}"
 leak=0; for t in "${SECRETS[@]}"; do grep -qF -- "${t:6:12}" "$ROOT/t/out" && leak=$((leak + 1)); done
 check "secret shapes: no part of any secret is printed" "$leak" "0"
 

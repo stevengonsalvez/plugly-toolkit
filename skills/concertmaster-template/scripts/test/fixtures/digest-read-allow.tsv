@@ -35,3 +35,7 @@ workersRaw	program-built: the .workers map as the ledger has it, kept beside the
 dup	program-built: the trimmed worker ids that two keys of the workers map share (ask_wsnorm)
 ws	program-built: the workers map with its keys trimmed (ask_wsnorm)
 CM_ASK_OWNER_LABEL	program-built: the owner label read from the environment by ask_owner_why (ask-deny.sh), not a key of the ledger
+headBranchKey	made by redact_json_strings for a withheld headBranch (its join key), not a field of an input document
+wh	computed inside the program (a deployment whose name is withheld), not a field of an input document
+askRaw	made by redact_json_strings for the withheld fields of an ask (read only to decide whose ask it is), not a field of an input document
+workersAsWritten	made by redact_json_strings: the .workers map before a text in it was withheld (read only by ask_owner_why), not a field of an input document
