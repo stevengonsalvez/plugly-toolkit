@@ -24,7 +24,16 @@ if [ "$*" = "install -g" ]; then
   if [ -e "$LOCK" ]; then echo "apm-lock present" >>"$CALLS"; else echo "apm-lock absent" >>"$CALLS"; fi
 fi
 # apm skill dirs: a real copy of each path in APM_DEPLOY (relative to HOME), over whatever is there (a link included)
-deploy() { for p in ${APM_DEPLOY:-}; do rm -rf "${HOME:?}/$p"; mkdir -p "$HOME/$p"; echo "# deployed" >"$HOME/$p/SKILL.md"; done; }
+deploy() { for p in ${APM_DEPLOY:-}; do rm -rf "${HOME:?}/$p"; mkdir -p "$HOME/$p"; echo "# deployed" >"$HOME/$p/SKILL.md"; done; deploy_audit; }
+# security-audit, which the ref's apm.yml installs (external skill): APM_SA=new (default) the pinned upstream skill, old the bundled one
+# the migration replaces (no upstream markers), none apm exits 0 and deploys nothing of it
+deploy_audit() {
+  sa="$HOME/.claude/skills/security-audit"
+  case "${APM_SA:-new}" in
+    new) rm -rf "$sa"; mkdir -p "$sa"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$sa/SKILL.md" ;;
+    old) rm -rf "$sa"; mkdir -p "$sa"; echo "# security-audit (single-file red/blue/auditor)" >"$sa/SKILL.md" ;;
+  esac
+}
 # what a killed or failing apm leaves behind: a hook entry merged into settings.json, MCP servers into ~/.claude.json (which the
 # harness also rewrites itself: numStartups), more text into the files in APM_TOUCH, the skills in APM_REMOVE gone, a new lock
 merge_configs() {
@@ -3055,4 +3064,25 @@ FIND
   [[ "$output" == *"cannot list"* ]]
   [[ "$output" == *"ROLLBACK INCOMPLETE"* ]]
   grep -q '^backup ' "$HOME/.apm/.fleet-install.journal"
+}
+
+@test "apm exits 0 but deployed no security-audit skill: the run fails and says which skill is missing" {
+  APM_SA=none run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *security-audit* ]]
+  [ ! -e "$HOME/.claude/skills/security-audit" ]
+}
+
+@test "apm exits 0 but left the old bundled security-audit in place: the run fails, and the old skill is still there" {
+  mkdir -p "$HOME/.claude/skills/security-audit"; echo "# security-audit (single-file red/blue/auditor)" >"$HOME/.claude/skills/security-audit/SKILL.md"
+  APM_SA=old run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *security-audit* ]]
+  grep -q 'red/blue/auditor' "$HOME/.claude/skills/security-audit/SKILL.md"
+}
+
+@test "apm deployed the pinned security-audit skill (upstream markers in SKILL.md): the run succeeds" {
+  run "$FI" --ref $SHA --plugins none
+  [ "$status" -eq 0 ]
+  grep -q 'validate-coverage-ledger.cjs' "$HOME/.claude/skills/security-audit/SKILL.md"
 }
