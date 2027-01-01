@@ -70,8 +70,14 @@ else
   else
     _OC_PREPO="${CM_PLUGLY_REPO:-$(cm_cfg .worktrees.plugly_repo)}"
   fi
-  # lib.sh narrows the config list by an env CM_ONLY_REPOS; a list that differs from the config's is such a narrowing, and it is the whole scope
-  if [ -n "${CM_ONLY_REPOS:-}" ] && [ "$CM_ONLY_REPOS" != "$(cm_cfg .github.only_repos)" ]; then
+  # lib.sh narrows the config list by an env CM_ONLY_REPOS (an env list that shares nothing with it becomes /no-repo/). A list that is
+  # not the same set as the config's (order and case do not matter) is such a narrowing, and it is the whole scope.
+  _oc_set() { printf '%s' "$1" | tr '[:upper:],' '[:lower:] ' | tr -s ' \t\n' '\n' | sed '/^$/d' | sort -u; }
+  if [ "${CM_ONLY_REPOS:-}" = "/no-repo/" ]; then
+    cm_warn "orphan-check.sh: CM_ONLY_REPOS names no repo of github.only_repos: nothing to check"
+    exit 2
+  fi
+  if [ -n "${CM_ONLY_REPOS:-}" ] && [ "$(_oc_set "$CM_ONLY_REPOS")" != "$(_oc_set "$(cm_cfg .github.only_repos)")" ]; then
     RAW_REPOS="$CM_ONLY_REPOS"
   else
     RAW_REPOS="${CM_ONLY_REPOS:-} $(cm_cfg .github.only_repos) ${CM_REPO:-} $(cm_cfg .github.main_repo) $(cm_cfg .github.repos_on_request) $_OC_PREPO"
@@ -135,6 +141,17 @@ for x in items:
         seen.add(x)
         print(x)
 PY
+  # best effort: the host list only maps a runtime id to the name CM_ENVS uses; without it an omitted id stays unread
+  printf '{}\n' > "$TMP/known_envs.json.ids"
+  if tmo="$(call_timeout)" && hl_raw="$(cm_timeout "$tmo" "$CLI" host list --json </dev/null 2>/dev/null)"; then
+    printf '%s' "$hl_raw" | jsan | python3 -c '
+import json, sys
+try:
+    hs = json.load(sys.stdin)["result"]["hosts"]
+    print(json.dumps({h["id"]: h["name"] for h in hs if isinstance(h, dict) and h.get("kind") == "environment" and isinstance(h.get("id"), str) and isinstance(h.get("name"), str)}))
+except Exception:
+    print("{}")' > "$TMP/known_envs.json.ids.new" 2>/dev/null && mv -f "$TMP/known_envs.json.ids.new" "$TMP/known_envs.json.ids"
+  fi
 else
   tmo="$(call_timeout)" || { printf 'UNREACHABLE host-list budget-exceeded\n'; exit 3; }
   hl_rc=0
@@ -195,6 +212,9 @@ for h in hosts:
         out.append(name)
 with open(sys.argv[3], "w") as fh:
     json.dump(known_envs, fh)
+with open(sys.argv[3] + ".ids", "w") as fh:
+    json.dump({h["id"]: h["name"] for h in hosts if isinstance(h, dict) and h.get("kind") == "environment"
+               and isinstance(h.get("id"), str) and isinstance(h.get("name"), str)}, fh)
 # the listed hosts that health.ignore_hosts leaves out: never read, so a cross-store parent may sit on one
 with open(sys.argv[3] + ".skipped", "w") as fh:
     json.dump(skipped, fh)
@@ -238,11 +258,8 @@ while IFS= read -r env <&3; do
   ps_rc=0
   ps_raw="$(cm_timeout "$tmo" "$CLI" worktree ps ${hs[@]+"${hs[@]}"} --json --limit 10000 </dev/null 2>/dev/null)" || ps_rc=$?
   printf '%s' "$ps_raw" | jsan > "$hdir/ps.json"
-  # one row per worktree (duplicates share a path): a reply the filter cannot read is a failed read
-  if [ "$ps_rc" -eq 0 ]; then
-    # shellcheck disable=SC2119  # cm_wt_dedupe reads stdin; its optional flag is not used here
-    if cm_wt_dedupe < "$hdir/ps.json" > "$hdir/ps.dd" 2>/dev/null; then mv -f "$hdir/ps.dd" "$hdir/ps.json"; else ps_rc=1; fi
-  fi
+  # every row stays: a parent lookup, an archived or folder row and a terminal join all need them. Rows with one path are merged
+  # in the reported candidates only (phase 2), after the filters
   printf '%d\n' "$ps_rc" > "$hdir/ps.rc"
 
   if ! tmo="$(call_timeout)"; then
@@ -255,13 +272,15 @@ while IFS= read -r env <&3; do
   printf '%s' "$tl_raw" | jsan > "$hdir/tl.json"
 done 3< "$TMP/envs.txt"
 
+GIT_HOSTS_RAW="${CM_GIT_HOSTS:-} $(cm_cfg .github.hosts)"
 # Phase 2: parse host inventories, validate completeness, emit ROOT-TERM and UNREACHABLE,
 # and list every worktree (in-scope candidates + ancestors) that needs `worktree show`.
 # shellcheck disable=SC2153  # CM_ORG, CM_EXCLUDE_REPOS, CM_SELF_* are assigned in lib.sh
 export OC_TMP="$TMP" OC_ORG="$CM_ORG" OC_REPOS="$RAW_REPOS" OC_EXCLUDE_REPOS="$CM_EXCLUDE_REPOS" \
        OC_PATH_MATCH="$PATH_MATCH" OC_SELF_NAME="$SELF_NAME" OC_SELF_HOST="$SELF_HOST" \
        OC_SELF_PATH="$SELF_PATH" OC_NEVER_TOUCH="$NEVER_TOUCH" \
-       OC_IGNORE_HOSTS_JSON="$IGNORE_HOSTS_JSON" OC_CM_ENVS_SET="$CM_ENVS_SET"
+       OC_IGNORE_HOSTS_JSON="$IGNORE_HOSTS_JSON" OC_CM_ENVS_SET="$CM_ENVS_SET" \
+       OC_GIT_HOSTS="$GIT_HOSTS_RAW"
 
 python3 - <<'PY' > "$TMP/phase2.out"
 import fnmatch, json, os, re, sys, urllib.parse
@@ -284,6 +303,7 @@ for item in raw_repos:
     else:
         canonical_targets.add(item)
 bare_targets = {i.lstrip("/") for i in raw_repos if "/" not in i}
+git_hosts = {x.lower() for x in re.split(r"[\s,]+", os.environ.get("OC_GIT_HOSTS", "")) if x}
 exclude_globs = [p.lower() for p in os.environ["OC_EXCLUDE_REPOS"].split() if p]
 path_match_raw = os.environ["OC_PATH_MATCH"].strip()
 path_match_re = re.compile(path_match_raw) if path_match_raw else None
@@ -328,6 +348,14 @@ def read_rc(path):
 ignored_omitted = set(skipped_hosts)
 
 read_hosts = set()   # the hosts this run reads (hosts.tsv), set below
+try:
+    host_ids = {k: v for k, v in json.load(open(os.path.join(tmp, "known_envs.json.ids"))).items() if isinstance(k, str) and isinstance(v, str)}
+except Exception:
+    host_ids = {}   # id -> name, from the host list; without it a listed id cannot be tied to a host that was read
+
+def was_read(eid):
+    """a runtime id (or a name) of a host this run read"""
+    return eid in read_hosts or host_ids.get(eid) in read_hosts
 
 def check_omitted_hosts(scope, record=False):
     if not isinstance(scope, dict):
@@ -344,7 +372,7 @@ def check_omitted_hosts(scope, record=False):
             eid = urllib.parse.unquote(hid[len("runtime:"):])
             if cm_envs_set or eid in known_envs or eid.lower() in ignore_hosts_low:
                 # an ignored host, or one a CM_ENVS list left unread, may hold a cross-store parent: not a missing parent
-                if record and (eid.lower() in ignore_hosts_low or (cm_envs_set and eid not in read_hosts)):
+                if record and (eid.lower() in ignore_hosts_low or (cm_envs_set and not was_read(eid))):
                     ignored_omitted.add(hid)
                 continue
             bad_hosts.append(hid)
@@ -381,19 +409,27 @@ def load_list(hdir, stem, key):
         hs_ = res["hostScope"]
         if not isinstance(hs_, dict):
             return None, None, f"{stem}-bad-host-scope", False, []
-        if isinstance(hs_.get("hostIds"), list) and not hs_["hostIds"]:
+        hids = hs_.get("hostIds")
+        if not isinstance(hids, list) or not hids or not all(isinstance(x, str) and x for x in hids):
             return None, None, f"{stem}-empty-host-scope", False, []
+        if "omittedHostIds" in hs_ and not isinstance(hs_["omittedHostIds"], list):
+            return None, None, f"{stem}-bad-host-scope", False, []
     # only a gap in the worktree list can hide a parent: an ignored server left out of a repo or terminal list is just skipped
     omitted = check_omitted_hosts(res.get("hostScope"), record=(stem == "ps"))
     return rows, res, None, trunc, omitted
 
+def clean_host(h):
+    """a host without its user and its port"""
+    return re.sub(r":[0-9]+$", "", h.lower().rsplit("@", 1)[-1])
+
 def github_host(h):
-    """github.com, any *.github.com, or a dotless ssh alias (github-work) is the GitHub host; any other host is another provider."""
-    h = h.lower().rsplit("@", 1)[-1]
-    return h == "github.com" or h.endswith(".github.com") or ("." not in h and ":" not in h)
+    """github.com, *.github.com, a GitHub Enterprise Cloud host (*.ghe.com), a host the config names (github.hosts, CM_GIT_HOSTS)
+    or a dotless ssh alias (github-work) is the GitHub host; any other host is another provider."""
+    h = clean_host(h)
+    return h == "github.com" or h.endswith(".github.com") or h.endswith(".ghe.com") or h in git_hosts or "." not in h
 
 def with_host(h, path):
-    return path if github_host(h) else h.lower().rsplit("@", 1)[-1] + "/" + path
+    return path if github_host(h) else clean_host(h) + "/" + path
 
 def extract_owner_repo(gri):
     if not isinstance(gri, dict):
@@ -481,6 +517,7 @@ unreach_wl_hosts = set()
 host_inst = {}    # env -> installationId
 all_wt = {}       # (env, wid) -> dict
 candidates = []   # (env, wid, label)
+seen_cand = set() # (env, path) of a reported candidate: rows with one path are one worktree
 
 with open(os.path.join(tmp, "hosts.tsv")) as fh:
     host_rows = [line.rstrip("\n").split("\t") for line in fh if line.strip()]
@@ -542,7 +579,7 @@ for env, hdir in host_rows:
             rname = owner_repo.split("/")[-1] if owner_repo else rdisp
             in_scope_r = repo_in_scope(owner_repo, rdisp, rpath, is_folder_r)
             # a repo the allowlist names by its bare name but whose remote identity is not known yet cannot be put in or out of scope
-            if not owner_repo and not is_folder_r and rdisp and rdisp in bare_targets and not is_excluded_repo("", rdisp):
+            if not owner_repo and not in_scope_r and not is_folder_r and rdisp and rdisp in bare_targets and not is_excluded_repo("", rdisp):
                 unreach.append((env, f"repo-no-identity({rdisp})"))
             label_r = owner_repo or rdisp or rid
             if rid:
@@ -686,6 +723,10 @@ if True:  # a live terminal in a main checkout does not depend on the root: coll
                 if rec["path"]:
                     main_paths.add(rec["path"])
             elif root_key is not None and (env, wid) != root_key:
+                if rec["path"]:
+                    if (env, rec["path"]) in seen_cand or (env, rec["path"]) == (root_key[0], all_wt[root_key]["path"]):
+                        continue
+                    seen_cand.add((env, rec["path"]))
                 base = base_name(rec["path"]) if rec["path"] else wid
                 rlabel = rec["rlabel"]
                 label = f"{rlabel}/{base}" if rlabel and "/" not in base else (rec["path"] or wid)
@@ -837,7 +878,8 @@ for k, w0 in list(shows.items()):
             if p_local:
                 cur = (cur[0], p_local)
                 continue
-            pc = (w.get("crossStoreLineage") or {}).get("parent")
+            csl = w.get("crossStoreLineage")
+            pc = csl.get("parent") if isinstance(csl, dict) else None
             if isinstance(pc, dict):
                 p_install = pc.get("installationId") or ""
                 p_inst = pc.get("instanceId") or ""
@@ -943,7 +985,7 @@ if os.path.exists(budget_file):
     unreach_lines.append((benv, "budget-exceeded"))
 found_lines = []
 
-def resolve_cross(p_cross):
+def resolve_cross(p_cross, child_env=""):
     p_install = p_cross.get("installationId") or ""
     p_inst = p_cross.get("instanceId") or ""
     p_env_hint = p_cross.get("environment") or p_cross.get("environmentName") or ""
@@ -967,7 +1009,9 @@ def resolve_cross(p_cross):
         return None, None
 
     # a host whose reply names no installationId may be the one that holds the parent
-    no_inst = sorted(e for e in checked_hosts if e not in host_inst and e not in unreach_wl_hosts)
+    # (not the child's own host: its parent is in another installation; and only the host the lineage names, when it names one)
+    no_inst = sorted(e for e in checked_hosts if e not in host_inst and e not in unreach_wl_hosts and e != child_env
+                     and (not p_env_hint or e == p_env_hint))
     if no_inst:
         return None, (no_inst[0], "parent-unverified")
     if p_env_hint and (p_env_hint in unreach_wl_hosts or p_env_hint not in checked_hosts):
@@ -988,7 +1032,8 @@ def get_parent_edge(cur_env, cur_wid):
         return "ERR", None
     if sh_st == "OK":
         p_local = sh_w.get("parentWorktreeId") or ""
-        p_cross = (sh_w.get("crossStoreLineage") or {}).get("parent")
+        csl = sh_w.get("crossStoreLineage")
+        p_cross = csl.get("parent") if isinstance(csl, dict) else None
         if p_local:
             return "LOCAL", p_local
         if isinstance(p_cross, dict) and (p_cross.get("installationId") or p_cross.get("instanceId") or p_cross.get("workspaceKey")):
@@ -1038,7 +1083,7 @@ if not os.path.exists(budget_file):
                     found_lines.append(f"ORPHAN-WT {env} {label} (MISSING-PARENT)")
                 break
             if kind == "CROSS":
-                nxt, unreach_info = resolve_cross(val)
+                nxt, unreach_info = resolve_cross(val, cur[0])
                 if unreach_info and unreach_info[1] == "ignored-server":
                     unverified_wt.append((env, label))
                     break

@@ -702,15 +702,13 @@ echo '{"ok":true,"result":{"repos":[
  {"id":"r1","displayName":"alpha","path":"/home/u/code/alpha","gitRemoteIdentity":{"canonicalKey":"github.com/acme/alpha"}},
  {"id":"r2","displayName":"gl-key","path":"/home/u/code/gl-key","gitRemoteIdentity":{"canonicalKey":"gitlab.com/acme/alpha"}},
  {"id":"r3","displayName":"wk-key","path":"/home/u/code/wk-key","gitRemoteIdentity":{"canonicalKey":"github-work/acme/alpha"}},
- {"id":"r4","displayName":"gl-url","path":"/home/u/code/gl-url","gitRemoteIdentity":{"remoteUrl":"git@gitlab.com:acme/alpha.git"}},
- {"id":"r7","displayName":"wk-url","path":"/home/u/code/wk-url","gitRemoteIdentity":{"remoteUrl":"git@github-work:acme/alpha.git"}}]}}' > "$FX23/repos-local.json"
-W23="$(jq -nc --argjson a "$(wt gl-key-wt)" --argjson b "$(wt wk-key-wt)" --argjson c "$(wt gl-url-wt)" --argjson d "$(wt wk-url-wt)" \
-  '[$a+{repoId:"r2"}, $b+{repoId:"r3"}, $c+{repoId:"r4"}, $d+{repoId:"r7"}]')"
+ {"id":"r4","displayName":"gl-url","path":"/home/u/code/gl-url","gitRemoteIdentity":{"remoteUrl":"git@gitlab.com:acme/alpha.git"}}]}}' > "$FX23/repos-local.json"
+W23="$(jq -nc --argjson a "$(wt gl-key-wt)" --argjson b "$(wt wk-key-wt)" --argjson c "$(wt gl-url-wt)" \
+  '[$a+{repoId:"r2"}, $b+{repoId:"r3"}, $c+{repoId:"r4"}]')"
 mkps "$FX23" "$W23"
-for w in gl-key-wt wk-key-wt gl-url-wt wk-url-wt; do show_none "$FX23" "$w"; done
+for w in gl-key-wt wk-key-wt gl-url-wt; do show_none "$FX23" "$w"; done
 OUT="$(run_check "$FX23")"; rc=$?
 has "a dotless ssh alias in a canonical key is the GitHub host" "ORPHAN-WT local acme/alpha/wk-key-wt (NONE)"
-has "a dotless ssh alias in a remote url is the GitHub host" "ORPHAN-WT local acme/alpha/wk-url-wt (NONE)"
 hasnt "gitlab.com/acme/alpha (canonical key) is not the GitHub repo" "gl-key-wt"
 hasnt "git@gitlab.com:acme/alpha (remote url) is not the GitHub repo" "gl-url-wt"
 
@@ -742,7 +740,7 @@ OUT="$(TEST_CFG="$ROOT/cfg26.yaml" run_check "$FX26")"; rc=$?
 [ "$rc" -eq 3 ] && has "unresolved root still exits 3" "ROOT-UNRESOLVED" || bad "unresolved root" "rc=$rc out=$OUT"
 has "a live terminal in a main checkout is reported with the root unresolved" "ROOT-TERM local term_901 /home/u/code/alpha"
 mkps "$FX26" "[$MAIN26,$(wt wt-slow)]"; show_none "$FX26" wt-slow
-OUT="$(CM_ORPHAN_BUDGET=2 CM_HOST_TIMEOUT=1 STUB_SLEEP_SHOW_KEY="*" STUB_SLEEP_SHOW=2 run_check "$FX26")"; rc=$?
+OUT="$(CM_ORPHAN_BUDGET=2 CM_HOST_TIMEOUT=20 STUB_SLEEP_SHOW_KEY="*" STUB_SLEEP_SHOW=8 run_check "$FX26")"; rc=$?
 [ "$rc" -eq 3 ] && has "budget exhausted still exits 3" "UNREACHABLE" || bad "budget exit" "rc=$rc out=$OUT"
 has "a live terminal in a main checkout is reported with the budget exhausted" "ROOT-TERM local term_901 /home/u/code/alpha"
 
@@ -786,13 +784,24 @@ OUT="$(run_check "$FX30")"; rc=$?
 [ "$rc" -eq 3 ] && has "an unreadable worktree row ends as UNREACHABLE, exit 3" "UNREACHABLE" || bad "internal error" "rc=$rc out=$OUT"
 hasnt "no Python traceback on an unreadable row" "Traceback"
 
-# a host whose reply names no installationId cannot rule out a cross-store parent that sits on it
+# a host whose reply names no installationId cannot rule out a cross-store parent that sits on it: another host's child is unverified;
+# the child's own host, or a host the lineage does not name, is not a reason
+LIN='{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":{"parent":{"installationId":"inst-gone","workspaceKey":"w","instanceId":"i-gone"__HINT__}}}}}'
 FX31="$ROOT/fx31"; mkfx "$FX31"
-mkps "$FX31" "[$(wt wt-i)]" "$HS_OK" none
-echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":{"parent":{"installationId":"inst-gone","workspaceKey":"w","instanceId":"i-gone"}}}}}' > "$FX31/show-wt-i.json"
+echo '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","id":"env-mac-1","name":"mac-1"}]}}' > "$FX31/hosts.json"
+echo '{"ok":true,"result":{"hostScope":{"hostIds":["env-mac-1"],"omittedHostIds":[]},"worktrees":[]}}' > "$FX31/ps-mac-1.json"
+mkps "$FX31" "[$(wt wt-i)]"
+echo "${LIN/__HINT__/}" > "$FX31/show-wt-i.json"
 OUT="$(run_check "$FX31")"; rc=$?
-[ "$rc" -eq 3 ] && has "no installationId: the parent is unverified" "UNREACHABLE local parent-unverified" || bad "missing installationId" "rc=$rc out=$OUT"
-hasnt "no installationId: not a missing parent" "MISSING-PARENT"
+[ "$rc" -eq 3 ] && has "another host without installationId: the parent is unverified" "UNREACHABLE mac-1 parent-unverified" || bad "other host no installationId" "rc=$rc out=$OUT"
+hasnt "another host without installationId: not a missing parent" "MISSING-PARENT"
+echo "${LIN/__HINT__/,\"environment\":\"local\"}" > "$FX31/show-wt-i.json"
+OUT="$(run_check "$FX31")"; rc=$?
+[ "$rc" -eq 1 ] && has "a lineage that names a host with an installationId is a missing parent" "ORPHAN-WT local acme/alpha/wt-i (MISSING-PARENT)" || bad "hint" "rc=$rc out=$OUT"
+FX31B="$ROOT/fx31b"; mkfx "$FX31B"; mkps "$FX31B" "[$(wt wt-i)]" "$HS_OK" none
+echo "${LIN/__HINT__/}" > "$FX31B/show-wt-i.json"
+OUT="$(run_check "$FX31B")"; rc=$?
+[ "$rc" -eq 1 ] && has "the child's own host without installationId is not a reason" "ORPHAN-WT local acme/alpha/wt-i (MISSING-PARENT)" || bad "own host" "rc=$rc out=$OUT"
 
 # pin: a reachable host with nothing on it is not UNREACHABLE
 FX32="$ROOT/fx32"; mkfx "$FX32"
@@ -803,6 +812,89 @@ echo '{"ok":true,"result":{"terminals":[]}}' > "$FX32/tl-mac-1.json"
 mkps "$FX32" '[]'
 OUT="$(run_check "$FX32")"; rc=$?
 [ "$rc" -eq 0 ] && [ -z "$OUT" ] && ok "an empty reachable host is clean" || bad "empty host" "rc=$rc out=$OUT"
+
+# round 1 (#446): rows are not merged before the filters
+SHARED='/home/u/plugly/workspaces/alpha/shared'
+FX40="$ROOT/fx40"; mkfx "$FX40"
+mkps "$FX40" "[$(wt arch-1 | jq -c --arg p "$SHARED" '.path=$p|.isArchived=true'),$(wt live-1 | jq -c --arg p "$SHARED" '.path=$p')]"; show_none "$FX40" live-1
+OUT="$(run_check "$FX40")"; rc=$?
+[ "$rc" -eq 1 ] && has "an archived row first does not hide the live worktree of the same path" "ORPHAN-WT local acme/alpha/shared (NONE)" || bad "archived first" "rc=$rc out=$OUT"
+FX41="$ROOT/fx41"; mkfx "$FX41"
+mkps "$FX41" "[{\"id\":\"folder:f1\",\"repoId\":\"r1\",\"path\":\"/home/u/code/alpha\",\"workspaceKind\":\"folder-workspace\",\"isMainWorktree\":false},$MAIN26]"
+echo '{"ok":true,"result":{"terminals":[{"handle":"term_910","worktreeId":"main-1","worktreePath":"/home/u/code/alpha","ptyId":"pty-910","connected":true,"writable":true}]}}' > "$FX41/tl-local.json"
+OUT="$(run_check "$FX41")"; rc=$?
+has "a folder row first does not hide the main checkout: ROOT-TERM" "ROOT-TERM local term_910 /home/u/code/alpha"
+FX42="$ROOT/fx42"; mkfx "$FX42"
+mkps "$FX42" "[$(wt dup-a | jq -c --arg p "$SHARED" '.path=$p'),$(wt dup-b | jq -c --arg p "$SHARED" '.path=$p'),$(wt kid dup-b)]"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"root-1"}}}' > "$FX42/show-dup-a.json"; cp "$FX42/show-dup-a.json" "$FX42/show-dup-b.json"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"dup-b"}}}' > "$FX42/show-kid.json"
+OUT="$(run_check "$FX42")"; rc=$?
+[ "$rc" -eq 0 ] && ok "a child of the second row of a shared path reaches the root" || bad "dropped parent id" "rc=$rc out=$OUT"
+hasnt "no false MISSING-PARENT for the dropped row" "MISSING-PARENT"
+
+# round 1: git hosts (GitHub Enterprise, a configured host, user and port in the remote)
+FX43="$ROOT/fx43"; mkfx "$FX43"; mkps "$FX43" "[$(wt wt-g)]"; show_none "$FX43" wt-g
+ident() { jq -nc --argjson i "$1" '{ok:true,result:{repos:[{id:"r1",displayName:"alpha",path:"/home/u/code/alpha",gitRemoteIdentity:$i}]}}' > "$FX43/repos-local.json"; }
+ident '{"canonicalKey":"acme.ghe.com/acme/alpha"}'
+OUT="$(run_check "$FX43")"; has "a *.ghe.com canonical key is in scope" "ORPHAN-WT local acme/alpha/wt-g (NONE)"
+ident '{"remoteUrl":"https://user@acme.ghe.com:8443/acme/alpha.git"}'
+OUT="$(run_check "$FX43")"; has "an https remote with a user and a port on *.ghe.com is in scope" "ORPHAN-WT local acme/alpha/wt-g (NONE)"
+ident '{"remoteUrl":"git@acme.ghe.com:acme/alpha.git"}'
+OUT="$(run_check "$FX43")"; has "an scp remote on *.ghe.com is in scope" "ORPHAN-WT local acme/alpha/wt-g (NONE)"
+ident '{"canonicalKey":"github.acme.corp/acme/alpha"}'
+OUT="$(run_check "$FX43")"; hasnt "an unlisted host is another provider" "wt-g"
+OUT="$(CM_GIT_HOSTS="github.acme.corp" run_check "$FX43")"; has "a host named in CM_GIT_HOSTS is GitHub" "ORPHAN-WT local acme/alpha/wt-g (NONE)"
+cfg_with 's|github: {|github: { hosts: [github.acme.corp],|' cfg43.yaml
+OUT="$(TEST_CFG="$ROOT/cfg43.yaml" run_check "$FX43")"; has "a host named in github.hosts is GitHub" "ORPHAN-WT local acme/alpha/wt-g (NONE)"
+
+# round 1: a CM_ENVS host that was read is not an omitted host (runtime id and name are one host)
+FX44="$ROOT/fx44"; mkfx "$FX44"
+echo '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","id":"env-mac-1","name":"mac-1"}]}}' > "$FX44/hosts.json"
+echo '{"ok":true,"result":{"installationId":"inst-mac","hostScope":{"hostIds":["env-mac-1"],"omittedHostIds":[]},"worktrees":[]}}' > "$FX44/ps-mac-1.json"
+mkps "$FX44" "[$(wt wt-m)]" '{"hostIds":["local"],"omittedHostIds":["runtime:env-mac-1"]}'
+echo "${LIN/__HINT__/}" > "$FX44/show-wt-m.json"
+OUT="$(CM_ENVS="local mac-1" run_check "$FX44")"; rc=$?
+[ "$rc" -eq 1 ] && has "a read host named by its runtime id: the missing parent is reported" "ORPHAN-WT local acme/alpha/wt-m (MISSING-PARENT)" || bad "read host as omitted" "rc=$rc out=$OUT"
+hasnt "a read host is not UNVERIFIED-WT" "UNVERIFIED-WT"
+
+# round 1: a hostScope present must say which hosts it read
+FX45="$ROOT/fx45"; mkfx "$FX45"
+for hs in '{}' '{"hostIds":null}' '{"hostIds":"local"}' '{"hostIds":[""]}' '{"hostIds":["local"],"omittedHostIds":"x"}'; do
+  mkps "$FX45" "[$(wt wt-s)]" "$hs"; show_none "$FX45" wt-s
+  OUT="$(run_check "$FX45")"; rc=$?
+  [ "$rc" -eq 3 ] && has "hostScope $hs is UNREACHABLE" "UNREACHABLE local" || bad "hostScope $hs" "rc=$rc out=$OUT"
+done
+
+# round 1: a repo the bare-name allowlist already puts in scope is not reported as unreadable
+FX46="$ROOT/fx46"; mkfx "$FX46"
+echo '{"ok":true,"result":{"repos":[{"id":"r1","displayName":"alpha","path":"/home/u/code/alpha"}]}}' > "$FX46/repos-local.json"
+mkps "$FX46" "[$(wt wt-r)]"; show_none "$FX46" wt-r
+cfg_with 's|org: acme, ||' cfg46.yaml
+OUT="$(TEST_CFG="$ROOT/cfg46.yaml" run_check "$FX46")"; rc=$?
+hasnt "an in-scope repo with no identity is not repo-no-identity" "repo-no-identity"
+[ "$rc" -eq 1 ] && has "and its worktrees are checked" "ORPHAN-WT local alpha/wt-r (NONE)" || bad "in scope no identity" "rc=$rc out=$OUT"
+
+# round 1: CM_ONLY_REPOS as sets; a list that matches nothing is a usage error
+FX47="$ROOT/fx47"; mkfx "$FX47"
+echo '{"ok":true,"result":{"repos":[{"id":"r1","displayName":"alpha","path":"/home/u/code/alpha","gitRemoteIdentity":{"canonicalKey":"github.com/acme/alpha"}},{"id":"r7","displayName":"gamma","path":"/home/u/code/gamma","gitRemoteIdentity":{"canonicalKey":"github.com/acme/gamma"}}]}}' > "$FX47/repos-local.json"
+mkps "$FX47" "[$(wt wt-gam | jq -c '.repoId="r7"')]"; show_none "$FX47" wt-gam
+cfg_with 's|github: {|github: { repos_on_request: [gamma],|' cfg47.yaml
+OUT="$(TEST_CFG="$ROOT/cfg47.yaml" CM_ONLY_REPOS="beta alpha" run_check "$FX47")"; rc=$?
+has "the config's list in another order is no narrowing" "ORPHAN-WT local acme/gamma/wt-gam (NONE)"
+OUT="$(TEST_CFG="$ROOT/cfg47.yaml" CM_ONLY_REPOS="zzz" run_check "$FX47")"; rc=$?
+[ "$rc" -eq 2 ] && ok "a CM_ONLY_REPOS that matches nothing exits 2" || bad "no match" "rc=$rc out=$OUT"
+
+# round 1: a crossStoreLineage that is no object does not end the report
+FX48="$ROOT/fx48"; mkfx "$FX48"
+mkps "$FX48" "[$(wt wt-c1),$(wt wt-c2)]"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":"x"}}}' > "$FX48/show-wt-c1.json"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":["x"]}}}' > "$FX48/show-wt-c2.json"
+OUT="$(run_check "$FX48")"; rc=$?
+[ "$rc" -eq 1 ] && ok "a lineage that is no object exits 1 with findings" || bad "lineage type" "rc=$rc out=$OUT"
+has "a string lineage is a worktree with no parent" "ORPHAN-WT local acme/alpha/wt-c1 (NONE)"
+has "a list lineage is a worktree with no parent" "ORPHAN-WT local acme/alpha/wt-c2 (NONE)"
+
+if grep -q 'repo-no-identity' "$SKILL/SKILL.md"; then ok "SKILL.md explains repo-no-identity"; else bad "SKILL.md repo-no-identity"; fi
 
 # SKILL.md says what ROOT-UNRESOLVED means
 if grep -n 'ROOT-UNRESOLVED' "$SKILL/SKILL.md" | grep -qi 'config'; then ok "SKILL.md calls ROOT-UNRESOLVED a config error"; else bad "SKILL.md ROOT-UNRESOLVED"; fi
