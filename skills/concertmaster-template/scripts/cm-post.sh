@@ -13,7 +13,8 @@
 #
 # `edit` finds the newest comment on that issue or pull request whose author login is post.own_login (case ignored) AND whose
 # body starts with post.own_prefix, and PATCHes its body. No post.own_login configured (env CM_OWN_LOGIN wins), or no such comment:
-# exit 2, nothing written. `--send` is not accepted with edit (exit 2): an edit sends no pointer.
+# exit 2, nothing written. `--send`, `--host` and `--step` are refused with edit (exit 2) when they are written, whatever their value:
+# an edit sends no pointer.
 #
 # "-" reads the text from stdin. The text is posted as `<post.own_prefix><text>`. A lane posting its own line (the
 # in-session review line, references/lanes.md) passes --no-prefix: the line is posted exactly as given, and every other check
@@ -67,18 +68,23 @@ case "$kind" in comment|ready|edit) ;; *) die "usage: cm-post.sh comment|ready|e
 shift
 [ $# -ge 3 ] || die "usage: cm-post.sh comment <repo> <number> [--send <handle> [--host <name>]] <text | ->" 2
 repo="$1"; num="$2"; shift 2
-handle=""; host="local"; text=""; have_text=0; noprefix=0; step=""
+handle=""; host="local"; text=""; have_text=0; noprefix=0; step=""; given=""   # given: the flags that were written, whatever their value
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-prefix) noprefix=1; shift ;;
-    --send) [ $# -ge 2 ] || die "usage: --send needs a terminal handle" 2; handle="$2"; shift 2 ;;
-    --host) [ $# -ge 2 ] || die "usage: --host needs a name" 2; host="$2"; shift 2 ;;
-    --step) [ $# -ge 2 ] || die "usage: --step needs a name" 2; step="$2"; shift 2 ;;
+    --send) [ $# -ge 2 ] || die "usage: --send needs a terminal handle" 2; handle="$2"; given="$given --send"; shift 2 ;;
+    --host) [ $# -ge 2 ] || die "usage: --host needs a name" 2; host="$2"; given="$given --host"; shift 2 ;;
+    --step) [ $# -ge 2 ] || die "usage: --step needs a name" 2; step="$2"; given="$given --step"; shift 2 ;;
     *) [ "$have_text" = 0 ] || die "usage: one text only (quote it)" 2; text="$1"; have_text=1; shift ;;
   esac
 done
 [ "$have_text" = 1 ] || die "usage: no text given" 2
-[ "$kind" != edit ] || [ -z "$handle" ] || die "usage: an edit sends no pointer, so --send is not accepted with edit" 2
+# a flag of another form is refused when it is written, not when it has a value: an empty --send "" must not slip through
+if [ "$kind" = edit ]; then
+  case "$given" in *--send*) die "usage: an edit sends no pointer, so --send is not accepted with edit" 2 ;; esac
+  [ -z "$given" ] || die "usage: edit takes no${given} (only --no-prefix and the text)" 2
+fi
+[ "$kind" = ready ] || case "$given" in *--step*) die "usage: --step is only for ready" 2 ;; esac
 [ "$text" != "-" ] || text="$(cat)"
 [ -n "$text" ] || die "usage: the text is empty" 2
 [[ $repo =~ ^[A-Za-z0-9._-]+$ ]] || die "usage: bad repo name" 2

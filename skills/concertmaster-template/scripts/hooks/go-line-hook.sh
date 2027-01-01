@@ -22,7 +22,7 @@
 #     here-document, a variable or an editor, and a GraphQL comment or a GraphQL call that reads its query from a file or stdin, are denied
 #   - another thread = a number that is known and differs as an INTEGER (099 is 99), or a repository that is known and differs;
 #     -R takes [HOST/]OWNER/REPO or a URL, before or after the subcommand; a repository of another host is another repository
-#   - `scripts/cm-post.sh comment ...` as one plain command passes: the helper reads and checks the body and refuses a go line itself
+#   - `scripts/cm-post.sh comment ...`, `ready ...` or `edit ...` as one plain command passes: the helper reads and checks the body and refuses a go line itself
 # Without jq only a command that can post is denied (gh issue|pr comment, gh api with a write, addComment, cm-post.sh); a read passes.
 # Fails closed: a payload that does not parse, or a missing lib.sh, cmd-parse.py or python3, denies a command that can post. Not seen, by
 # design: a go line built in a script file, an alias, another HTTP client, or a repository resolved from another remote
@@ -234,7 +234,7 @@ pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 subs="$(pj '.subs')"; [ -z "$subs" ] || { GUARDED "${subs%[)\`]*}" && deny_hard "a substitution holds a comment, a review or an edit of its own. $POINT"; }
 kind="$(pj '.kind')"
 case "$kind" in
-  cm-post-comment|cm-post-ready) exit 0 ;;                       # the helper checks the body itself and refuses a go line on the thread
+  cm-post-comment|cm-post-ready|cm-post-edit) exit 0 ;;          # the helper checks the body itself and refuses a go line on the thread
   graphql) [ "$(pj '.posts')" = true ] && deny_hard "a GraphQL comment, or a GraphQL call whose query is read from a file or stdin, cannot be tied to a thread or its body read. $POINT"; exit 0 ;;
   api-comment) [ "$(pj '.posts')" = true ] || exit 0 ;;          # a read of a comments path is not a post
   comment) ;;
