@@ -10,6 +10,7 @@
 # <name> and <who> are one plain token (letters, digits, . _ : / -, at most 80). <date> is YYYY-MM-DD (the end of that day,
 # UTC) or YYYY-MM-DDTHH:MM:SSZ. A token that looks like a credential is refused; no refusal repeats what was given.
 # File: $CM_HOME/temp-register.json, owner-only. `check` calls an entry DUE inside CM_TEMP_WARN_H hours (default 24).
+# A register is empty only when the file is truly absent; a stored entry is held to the rules of add on every read and write.
 # Exit: 0 done, or nothing due; 1 check found something expired or due; 2 usage, a refused value, or a register that cannot
 # be read or written (never reported as nothing due). Clock: CM_NOW (ISO 8601 UTC) overrides now, for tests.
 # shellcheck disable=SC2016  # the single-quoted filters are jq programs, not shell
@@ -30,25 +31,39 @@ token() { # token <what> <value>: one plain token that does not look like a cred
   if secret "$2"; then die "refused: the $1 looks like a credential: the register holds names only"; fi
 }
 # iso <text>: a real UTC time in the one stored form, or fail
-ISO='def iso: if test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then . + "T23:59:59Z" else . end
-  | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) | . as $t | select((fromdateiso8601 | todateiso8601) == $t);'
+ISO='def iso: if test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z") then . + "T23:59:59Z" else . end
+  | select(test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")) | . as $t | select((fromdateiso8601 | todateiso8601) == $t);'
 iso() { local o; o="$(jq -rn --arg t "$1" "$ISO"' $t | iso' 2>/dev/null)" && [ -n "$o" ] && printf '%s' "$o"; }
 
-# the entries as a JSON list, every one with the three fields in shape; a register that is not that is an error, not empty
-read_register() {
-  if [ ! -e "$FILE" ]; then printf '[]'; return 0; fi
-  jq -ces "$ISO"' select(length == 1) | .[0].entries | select(type == "array")
-    | select(all(.[]; type == "object" and (.name | type) == "string" and (.owner | type) == "string"
-        and (.expires | type) == "string" and ((.expires | iso) // "") == .expires))' "$FILE" 2>/dev/null
+# the register is truly not there: no file and no link, and every folder on the way can be looked into. A folder that cannot be
+# entered, a CM_HOME that is a file and a link that leads nowhere are all "cannot be read", never "empty"
+absent() {
+  local p="$FILE"
+  [ ! -e "$p" ] && [ ! -L "$p" ] || return 1
+  while p="$(dirname "$p")"; [ ! -e "$p" ]; do [ ! -L "$p" ] || return 1; done
+  [ -d "$p" ] && [ -x "$p" ]
 }
-# a name or owner written into the file by hand can be anything: nothing is printed when one looks like a credential
-clean_register() {
-  local all bad
-  all="$(read_register)" || die "the register $FILE cannot be read: nothing checked"
-  bad="$(jq -r '.[] | .name, .owner' <<<"$all")"
-  if secret "$bad" || printf '%s' "$bad" | LC_ALL=C grep -q '[^A-Za-z0-9._:/-]'; then
-    die "an entry of $FILE has a name or owner that is not a plain name or looks like a credential: remove it by hand (nothing is printed)"
+# the entries as a JSON list, each one held to the rules of add: exactly name, owner and expires, each in the shape add writes.
+# The file may have been edited by hand, so this runs on every read and before every write; nothing else passes
+read_register() {
+  local all bad i=0 name owner
+  if absent; then printf '[]'; return 0; fi
+  all="$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["entries"]) | .entries | select(type == "array")' "$FILE" 2>/dev/null)" \
+    || die "the register $FILE cannot be read (it must be one object with only an entries list): nothing checked or written"
+  bad="$(jq -r "$ISO"' def plain: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\\z");
+    first(to_entries[] | select(.value | (type == "object" and keys == ["expires", "name", "owner"] and (.name | plain) and (.owner | plain)
+      and (.expires as $e | ($e | type) == "string" and ((try ($e | iso) catch "") // "") == $e)) | not)
+      | "\(.key + 1)\t\(if (.value | type) == "object" and (.value.name | plain) then .value.name else "" end)") // empty' <<<"$all" 2>/dev/null)" \
+    || die "the entries of $FILE cannot be checked: nothing checked or written"
+  if [ -n "$bad" ]; then
+    name="${bad#*$'\t'}"; if [ -n "$name" ] && secret "$name"; then name=""; fi
+    die "entry ${bad%%$'\t'*}${name:+ (name $name)} of $FILE is not a name, an owner and an expiry as add writes them: correct it by hand"
   fi
+  # a plain token can still be a token of the other kind: nothing is printed when a name or owner looks like a credential
+  while IFS=$'\t' read -r name owner; do
+    i=$((i + 1))
+    if secret "$name" || secret "$owner"; then die "entry $i of $FILE looks like it holds a credential: remove it by hand (nothing is printed)"; fi
+  done < <(jq -r '.[] | [.name, .owner] | @tsv' <<<"$all")
   printf '%s' "$all"
 }
 
@@ -57,7 +72,7 @@ write_register() { # write_register <jq filter over the entry list> [jq args...]
   mkdir -p "$CM_HOME" 2>/dev/null || die "cannot create $CM_HOME"
   until mkdir "$FILE.lock" 2>/dev/null; do i=$((i + 1)); [ "$i" -le 50 ] || die "$FILE.lock is held: nothing written (remove it if no temp-register.sh runs)"; sleep 0.1; done
   trap 'rmdir "$FILE.lock" 2>/dev/null' EXIT
-  all="$(read_register)" || die "the register $FILE cannot be read: nothing written"
+  all="$(read_register)" || exit 2
   tmp="$FILE.tmp.$$"
   jq "$@" "{entries: ($filter)}" <<<"$all" >"$tmp" && mv -- "$tmp" "$FILE" || die "cannot write $FILE"
 }
@@ -78,19 +93,19 @@ case "$cmd" in
   done)
     [ $# = 1 ] || usage
     token name "$1"
-    all="$(clean_register)" || exit 2
+    all="$(read_register)" || exit 2
     jq -e --arg n "$1" 'any(.[]; .name == $n)' <<<"$all" >/dev/null || die "no entry of that name"
     write_register 'map(select(.name != $n))' --arg n "$1"
     printf 'temp-register: done %s\n' "$1" ;;
   list)
     [ $# = 0 ] || usage
-    all="$(clean_register)" || exit 2
+    all="$(read_register)" || exit 2
     jq -r 'sort_by(.expires, .name) | .[] | [.name, .owner, .expires] | @tsv' <<<"$all" ;;
   check)
     [ $# = 0 ] || usage
     warn="${CM_TEMP_WARN_H:-24}"; [[ "$warn" =~ ^[0-9]{1,5}$ ]] || die "CM_TEMP_WARN_H must be whole hours"
     now="$(iso "${CM_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}")" || die "CM_NOW is not a UTC time"
-    all="$(clean_register)" || exit 2
+    all="$(read_register)" || exit 2
     due="$(jq -r --arg now "$now" --argjson warn "$warn" '(($now | fromdateiso8601) + $warn * 3600) as $soon
       | sort_by(.expires, .name) | .[] | select((.expires | fromdateiso8601) <= $soon)
       | "temp-register: \(if .expires <= $now then "EXPIRED" else "DUE" end) \(.name)"' <<<"$all")" || die "cannot check $FILE"

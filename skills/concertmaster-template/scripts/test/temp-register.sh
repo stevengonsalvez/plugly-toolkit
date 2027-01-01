@@ -64,5 +64,39 @@ BAD=""; for body in 'not json' '{"entries":{}}' '{"entries":[{"name":"a"}]}' '{"
   printf '%s' "$body" > "$F"; tr_ check; [ "$RC" = 2 ] && [ -n "$ERR" ] || BAD="$BAD [$body rc=$RC]"; done
 [ -z "$BAD" ] && pass "a register that cannot be read: exit 2 and says so, never a clean check" || fail "unreadable" "$BAD"
 
+# ---- round 1 of the review: unreachable is not empty; a stored entry is held to the rules of add, on reading and before writing ----
+mv "$F" "$F.aside" 2>/dev/null; ln -s "$ROOT/nowhere/register.json" "$F"
+tr_ check; A="$RC"; tr_ list; B="$RC"; tr_ add t1 --owner o --expires 2026-12-01; C="$RC"
+[ "$A$B$C" = 222 ] && [ -n "$ERR" ] && [ -L "$F" ] && pass "a dangling symlink is not an empty register: check, list and add exit 2, the link stays" || fail "dangling" "$A$B$C $OUT $ERR"
+mv "$F" "$ROOT/dangling.aside"
+if [ "$(id -u)" = 0 ]; then echo "SKIP a folder with no permission: running as root, permissions do not bind"
+else
+  printf '{"entries":[{"name":"old","owner":"o","expires":"2026-01-01T00:00:00Z"}]}' > "$F"; chmod 000 "$CM_HOME"
+  tr_ check; A="$RC"; E="$ERR"; chmod 700 "$CM_HOME"
+  [ "$A" = 2 ] && [ -n "$E" ] && pass "a folder that cannot be entered: check exits 2, never a clean check" || fail "no permission" "rc=$A $OUT $E"
+  mv "$F" "$ROOT/perm.aside"
+fi
+CM_HOME="$ROOT/a-file"; printf x > "$CM_HOME"; tr_ check; A="$RC"; export CM_HOME="$ROOT/home"
+[ "$A" = 2 ] && pass "a CM_HOME that is a file: check exits 2" || fail "home is a file" "rc=$A $OUT"
+GOOD='{"name":"ok","owner":"o","expires":"2026-12-30T00:00:00Z"}'
+n=0
+while IFS='|' read -r what entry; do
+  n=$((n + 1)); printf '{"entries":[%s,%s]}' "$GOOD" "$entry" > "$F"; before="$(cat "$F")"
+  tr_ check; A="$RC"; E="$ERR$OUT"; tr_ list; B="$RC"; tr_ add t2 --owner o --expires 2026-12-01; C="$RC"
+  [ "$A$B$C" = 222 ] && grep -q 'entry 2' <<<"$E" && [ "$(cat "$F")" = "$before" ] \
+    && pass "stored entry with $what: check, list and add exit 2, it names entry 2, nothing written" || fail "entry $what" "$A$B$C $E"
+done <<'BAD'
+an empty owner|{"name":"x","owner":"","expires":"2026-12-30T00:00:00Z"}
+a name that starts with a dash|{"name":"-x","owner":"o","expires":"2026-12-30T00:00:00Z"}
+an extra field|{"name":"x","owner":"o","expires":"2026-12-30T00:00:00Z","value":"v"}
+a newline in the owner|{"name":"x","owner":"o\n","expires":"2026-12-30T00:00:00Z"}
+a newline in the name|{"name":"x\ny","owner":"o","expires":"2026-12-30T00:00:00Z"}
+a newline in the expiry|{"name":"x","owner":"o","expires":"2026-12-30T00:00:00Z\n"}
+a name over 80 characters|{"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","owner":"o","expires":"2026-12-30T00:00:00Z"}
+no expiry|{"name":"x","owner":"o"}
+BAD
+printf '{"entries":[%s],"value":"v"}' "$GOOD" > "$F"; tr_ check
+[ "$RC" = 2 ] && pass "a field beside entries in the file: exit 2" || fail "top level" "rc=$RC $OUT"
+
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
