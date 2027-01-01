@@ -419,6 +419,23 @@ check "check: an API id that is not the expected model fails as wrong-model" tes
 check "check: a session switched away (API id on the status line, old banner above) does not pass on the banner" test "$(rc "$SV" check --file "$P/api-switched.txt" --model claude-sonnet-5-6 --effort high)" = 1
 check "read: a switched session reads the status line, not the banner above" test "$(readf api-switched.txt 2>&1)" = "live: sonnet-5.5 high"
 
+# a model with a suffix on the newer status line must never leave the older API-id banner to answer for it (issue #472)
+suffix_pane() { printf '│   claude-sonnet-5-6 with high effort · Claude Max\n❯\n  %s · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' "$1" > "$P/$2.txt"; }
+sfx56() { rc "$SV" check --file "$P/$1.txt" --model sonnet-5.6 --effort high; }
+suffix_pane 'opus-5.5[1m]' sfx-opus; suffix_pane 'claude-sonnet-5-5[1m]' sfx-api; suffix_pane 'claude-haiku-4-5-20251001' sfx-dated
+suffix_pane 'claude-opus-5-5-fast' sfx-fast; suffix_pane 'claude-opus-5' sfx-nominor; suffix_pane 'claude-sonnet-5-6[1m]' sfx-same
+for pair in sfx-opus=opus-5.5 sfx-api=sonnet-5.5 sfx-dated=haiku-4.5; do
+  f="${pair%=*}"; m="${pair#*=}"
+  check "read: $f reads the status line as $m, not the banner above" test "$(readf $f.txt 2>&1)" = "live: $m high"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+for f in sfx-fast sfx-nominor; do
+  check "read: $f (a model in no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+check "read: sfx-same (the expected model with [1m]) reads as sonnet-5.6" test "$(readf sfx-same.txt 2>&1)" = "live: sonnet-5.6 high"
+check "check: sfx-same passes for sonnet-5.6" test "$(sfx56 sfx-same)" = 0
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
