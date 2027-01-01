@@ -38,6 +38,10 @@ lanes:
   - { name: lane-hv, standing: true, issue: 17 }
   - { name: lane-ha, standing: true, issue: 18 }
   - { name: lane-hc, standing: true, issue: 19 }
+  - { name: lane-hw, standing: true, issue: 20 }
+  - { name: lane-hn, standing: true, issue: 21 }
+  - { name: lane-he, standing: true, issue: 22 }
+  - { name: lane-hj, standing: true, issue: 23 }
 EOF
 yq '.github.record_repo = "ops-records" | .lanes[0].issue = 12' "$ROOT/config.yaml" > "$ROOT/other.yaml"
 export CM_CONFIG="$ROOT/config.yaml"
@@ -180,6 +184,47 @@ jq --arg t "$TOK" '. + [{id: 31, created_at: "2026-11-24T17:00:00Z", body: ("cm2
 lr handover-read lane-hc
 [ "$RC" = 1 ] && case "$OUT" in *"credential"*) true ;; *) false ;; esac && case "$OUT" in *"$TOK"*|*bbbbbbbb*) false ;; *) true ;; esac \
   && ok "handover-read: a block that looks like a credential is not printed: exit 1 with the reason, none of the text" || bad "credential read" "rc=$RC $OUT"
+
+# ---- closing read: a blank first line, one trim for both sides, a section needs text, a failed selection is exit 1 ----
+# a comment of only white space on the issue does not stop the read or the post
+jq -n '[{id: 1, created_at: "2026-11-24T18:00:00Z", body: "  \n \n", author_association: "OWNER"}]' > "$STUB/issue-20.json"
+lr handover-read lane-hw; R1="$RC/$OUT"
+hp "$FULL" lane-hw; R2="$RC"
+lr handover-read lane-hw
+[ "$R1" = "0/" ] && [ "$R2" = 0 ] && [ "$RC" = 0 ] && [ "${OUT#*cm247-handover lane-hw}" != "$OUT" ] \
+  && ok "a comment of only white space on the issue: read and post both work" || bad "blank comment" "read=$R1 post=$R2 then rc=$RC $OUT"
+# a block ending in U+00A0: the same trim as the stored body, so a second pass is unchanged
+NB="$FULL"$'\xc2\xa0'
+hp "$NB" lane-hn; hp "$NB" lane-hn
+[ "$RC" = 0 ] && [ "$(jq 'length' "$STUB/issue-21.json")" = 1 ] && ok "a block that ends in U+00A0 posted twice gives one comment" || bad "nbsp" "rc=$RC comments=$(jq 'length' "$STUB/issue-21.json") $OUT"
+# each of prs:, queue:, rules: needs text behind it
+P0="$(posts)"; C0="$(calls)"; BAD=""
+for v in $'prs:\nqueue: q\nrules: r' $'prs: p\nqueue:   \nrules: r' $'prs: p\nqueue: q\nrules:'; do
+  hp "$v" lane-he; [ "$RC" = 2 ] && [ "$(posts)" = "$P0" ] && [ "$(calls)" = "$C0" ] || BAD="$BAD [$v rc=$RC]"
+done
+[ -z "$BAD" ] && ok "a prs:, queue: or rules: line with nothing behind it is refused on post (exit 2, no gh call)" || bad "empty section post" "$BAD"
+hp $'prs: none\nqueue: none\nrules: none' lane-he
+[ "$RC" = 0 ] && ok "...and none behind each is accepted" || bad "none accepted" "rc=$RC $OUT"
+hp "$FULL" lane-hw
+jq '. + [{id: 40, created_at: "2026-11-24T19:00:00Z", body: "cm247-handover lane-hw\nprs: p\nqueue:   \nrules: r", author_association: "OWNER"}]' "$STUB/issue-20.json" > "$STUB/x" && mv "$STUB/x" "$STUB/issue-20.json"
+lr handover-read lane-hw
+[ "$RC" = 0 ] && case "$OUT" in *"queue: q"*|*"queue: next"*) true ;; *) false ;; esac && case "$OUT" in *"queue:   "*) false ;; *) true ;; esac \
+  && ok "handover-read skips a newer block with an empty section" || bad "empty section read" "rc=$RC $OUT"
+# the exit status of the two selections is checked
+cat > "$ROOT/jqfail" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in *'last // empty'*) [ "${JQ_FAIL:-}" = newest ] && exit 5 ;; *'"same '*) [ "${JQ_FAIL:-}" = same ] && exit 5 ;; esac
+exec "$REALJQ" "$@"
+EOS
+chmod +x "$ROOT/jqfail"; mkdir -p "$ROOT/jqbin"; cp "$ROOT/jqfail" "$ROOT/jqbin/jq"; REALJQ="$(command -v jq)"; export REALJQ
+hp "$FULL" lane-hj
+P0="$(posts)"; OLDPATH="$PATH"; PATH="$ROOT/jqbin:$PATH"
+JQ_FAIL=newest lr handover-read lane-hj; R1="$RC/${OUT:+out}"
+export JQ_FAIL=newest; hp $'prs: p2\nqueue: q2\nrules: r2' lane-hj; R2="$RC"
+export JQ_FAIL=same; hp $'prs: p3\nqueue: q3\nrules: r3' lane-hj; R3="$RC"
+unset JQ_FAIL; PATH="$OLDPATH"
+[ "$R1" = "1/out" ] && [ "$R2" = 1 ] && [ "$R3" = 1 ] && [ "$(posts)" = "$P0" ] \
+  && ok "a failed newest or same selection: exit 1, nothing printed by the read, nothing posted" || bad "jq status" "read=$R1 post-newest=$R2 post-same=$R3 posts=$(( $(posts) - P0 ))"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

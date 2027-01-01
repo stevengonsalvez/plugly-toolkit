@@ -17,7 +17,8 @@
 # is that one line; it prints nothing when there is none.
 # The handover block (P-T11) is what the next agent on a lane, of any vendor, needs: its open PRs with their heads, its
 # queue and its rules. It is a comment on the same issue whose first line is `cm247-handover <lane>`, then the block:
-# at most 40 lines and 3000 characters, with a line starting `prs:`, one `queue:` and one `rules:`, no `@`, nothing
+# at most 40 lines and 3000 characters, with a line starting `prs:`, one `queue:` and one `rules:`, each with text behind it
+# that is not white space (`none` for an empty one), no `@`, nothing
 # credential-shaped (refused with exit 2, no gh call). That shape rule is one definition: handover-read and the compare of
 # handover-post both pick the newest trusted block that meets it, so a newer empty or partial comment hides nothing.
 # handover-post posts only when the new block differs, so a lane may call it every pass; it writes no ledger field. An
@@ -56,12 +57,15 @@ if [ -z "$CM_ORG" ] || [ -z "$rrepo" ]; then die "github.org and github.record_r
 api="repos/$CM_ORG/$rrepo/issues/$issue/comments"
 
 if [ "$cmd" = handover-post ] || [ "$cmd" = handover-read ]; then
-  # one shape rule, for the block to post and for every block read back: a prs:, a queue: and a rules: line, at most 40 lines and 3000 characters
-  SHAPE='def shape($b): ($b | split("\n")) as $l | ($l | length) <= 40 and ($b | length) <= 3000 and ($b | contains("@") | not)
-    and ([$l[] | select(startswith("prs:"))] | length) > 0 and ([$l[] | select(startswith("queue:"))] | length) > 0 and ([$l[] | select(startswith("rules:"))] | length) > 0;'
+  # one shape rule, for the block to post and for every block read back: a prs:, a queue: and a rules: line, each with text behind it
+  # that is not white space (`none` for an empty one), at most 40 lines and 3000 characters, no @
+  # one trim for both sides: TRIM cuts trailing white space (Unicode, U+00A0 too) from the block to post and from the stored body
+  TRIM='def trim: sub("\\s+$"; "");'
+  SHAPE='def shape($b): ($b | split("\n")) as $l | def has($k): any($l[]; startswith($k) and (.[($k | length):] | test("\\S")));
+    ($l | length) <= 40 and ($b | length) <= 3000 and ($b | contains("@") | not) and has("prs:") and has("queue:") and has("rules:");'
   if [ "$cmd" = handover-post ]; then
-    block="$(cat)"; block="${block%"${block##*[![:space:]]}"}"
-    [ "$(jq -n --arg b "$block" "$SHAPE"' shape($b)')" = true ] || die "refused: the block needs a prs:, a queue: and a rules: line, at most 40 lines and 3000 characters, and no @ (it would notify)" 2
+    block="$(cat | jq -Rsr "$TRIM"' trim')" || die "cannot read the block" 1
+    [ "$(jq -n --arg b "$block" "$SHAPE"' shape($b)')" = true ] || die "refused: the block needs a prs:, a queue: and a rules: line with text behind each (none for an empty one), at most 40 lines and 3000 characters, and no @ (it would notify)" 2
     if printf '%s' "$block" | cm_text_looks_secret; then die "refused: the block looks like it holds a credential" 2; fi
   fi
   err="$(mktemp "${TMPDIR:-/tmp}/cm-lane-record.XXXXXX")" || die "cannot create a temp file" 1
@@ -69,11 +73,12 @@ if [ "$cmd" = handover-post ] || [ "$cmd" = handover-read ]; then
   raw="$(cm_timeout "$GH_TIMEOUT" gh api --paginate "$api?per_page=100" 2>"$err")" \
     || die "gh read of $CM_ORG/$rrepo#$issue failed: $(head -c 200 "$err" | tr '\n' ' ')" 1
   # every comment of this lane's marker, oldest first, with its author's association and the block under the marker line
-  cands="$(printf '%s' "$raw" | jq -sc --arg m "cm247-handover $lane" '
-    [ (add // [])[] | (.body // "" | sub("\\s+$"; "")) as $b | select(($b | split("\n")[0] | sub("\\r$"; "")) == $m)
+  cands="$(printf '%s' "$raw" | jq -sc --arg m "cm247-handover $lane" "$TRIM"'
+    [ (add // [])[] | (.body // "" | trim) as $b | select((($b | split("\n")[0] // "") | sub("\\r$"; "")) == $m)
       | {at: (.created_at // ""), id: (.id // 0), assoc: (.author_association // ""), login: (.user.login // ""), body: $b, block: ($b | sub("^[^\n]*\n?"; ""))} ]
     | sort_by(.at, .id)' 2>/dev/null)" || die "the comments of $CM_ORG/$rrepo#$issue were not a comment list" 1
-  newest="$(jq -r "$SHAPE"' [.[] | select((.assoc | IN("OWNER", "MEMBER", "COLLABORATOR")) and shape(.block))] | last // empty | "\(.at) \(.body)"' <<<"$cands")"
+  newest="$(jq -r "$SHAPE"' [.[] | select((.assoc | IN("OWNER", "MEMBER", "COLLABORATOR")) and shape(.block))] | last // empty | "\(.at) \(.body)"' <<<"$cands")" \
+    || die "the handover comments of $CM_ORG/$rrepo#$issue could not be sorted: nothing printed, nothing posted" 1
   if [ "$cmd" = handover-read ]; then
     if printf '%s' "$newest" | cm_text_looks_secret; then die "the newest handover block of lane $lane looks like it holds a credential: not printed" 1; fi
     [ -z "$newest" ] || printf '%s\n' "$newest"; exit 0
@@ -82,7 +87,8 @@ if [ "$cmd" = handover-post ] || [ "$cmd" = handover-read ]; then
   # the newest block by anyone is this one, written by an account every read skips, and that account is the one posting now:
   # posting it again would only fill the issue. Another account's comment does not stop an owner; `gh api user` is asked only here,
   # and when the login cannot be read the block is posted.
-  same="$(jq -r '(last // null) as $x | if $x != null and $x.block == $b and ($x.assoc | IN("OWNER", "MEMBER", "COLLABORATOR") | not) then "same \($x.login)" else "no" end' --arg b "$block" <<<"$cands")"
+  same="$(jq -r '(last // null) as $x | if $x != null and $x.block == $b and ($x.assoc | IN("OWNER", "MEMBER", "COLLABORATOR") | not) then "same \($x.login)" else "no" end' --arg b "$block" <<<"$cands")" \
+    || die "the handover comments of $CM_ORG/$rrepo#$issue could not be compared: nothing printed, nothing posted" 1
   if [ "${same%% *}" = same ] && [ -n "${same#same }" ]; then
     me="$(cm_timeout "$GH_TIMEOUT" gh api user --jq .login 2>/dev/null)" || me=""
     if [ -n "$me" ] && [ "$me" = "${same#same }" ]; then
