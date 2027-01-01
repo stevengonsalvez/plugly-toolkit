@@ -183,6 +183,7 @@ elif [ -n "$handle" ]; then
   PLUGLY="$(cm_cli)" || PLUGLY=""
   if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
     pointer="post $repo#$num comment $cid"   # no prefix: it is configurable text, and a prefix such as [cm] is a shell glob at a prompt
+    # shellcheck disable=SC2154  # hostargs is filled by name by cm_cli_host_into (lib.sh), which shellcheck cannot follow
     if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
       sent="$handle"; rc=0
     fi
