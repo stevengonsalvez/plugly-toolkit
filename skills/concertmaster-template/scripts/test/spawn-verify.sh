@@ -405,6 +405,24 @@ chmod +x "$ROOT/readbin/plugly-stub"
 check "read --file and check --file need no CLI (a box with no plugly can judge a saved screen)" test "$(CM_CLI_KIND=bogus readf live-status.txt 2>&1)" = "live: sonnet-5.5 high" -a "$(CM_CLI_KIND=bogus "$SV" check --file "$P/live-status.txt" >/dev/null 2>&1; echo $?)" = 0
 check "read --terminal reads the live shape through the CLI" test "$(READ_PANE="$P/live-status.txt" PLUGLY_CLI_COMMAND="$ROOT/readbin/plugly-stub" "$SV" read --terminal term_x 2>&1)" = "live: sonnet-5.5 high"
 
+# ---- #480: a status line with no effort field is a model line too: an older banner never answers for it ----
+noeff() { # noeff <file> <bottom model line> [banner line]: a banner at high effort, then the prompt and a status line with no effort
+  printf '%s\n' "│   ${3:-Sonnet 5.6 with high effort · Claude Max}" '❯' "  $2 · 🟢 0/50 · ctx [x] 3%" > "$P/$1"
+}
+noeff noeff-display.txt 'sonnet-5.5'
+noeff noeff-api.txt 'claude-sonnet-5-5'
+noeff noeff-dated.txt 'claude-sonnet-5-5-20260101[1m]'
+noeff noeff-same.txt 'Sonnet 5.6'
+for f in noeff-display noeff-api noeff-dated noeff-same; do
+  check "#480 $f: check fails, the older banner does not answer" test "$(rc "$SV" check --file "$P/$f.txt" --model sonnet-5.6 --effort high)" = 1
+  check "#480 $f: read fails with no-model-line" test "$("$SV" read --file "$P/$f.txt" 2>&1)" = "read: FAIL no-model-line"
+done
+check "#480 the reason quotes the status line, not the banner" grep -q '^verify: FAIL no-model-line:.*sonnet-5.5' <<<"$("$SV" check --file "$P/noeff-display.txt" --model sonnet-5.6 --effort high 2>&1)"
+printf '%s\n' '│   Sonnet 5.6 with high effort · Claude Max' '  Sonnet 5.6 is the model the notes speak of' ' ? for shortcuts' > "$P/prose.txt"
+check "#480 words that only start with a model, with no status separator, are not a status line: the banner still answers" test "$(rc "$SV" check --file "$P/prose.txt" --model sonnet-5.6 --effort high)" = 0
+printf '%s\n' '  sonnet-5.5 · 🟢 0/50 · ctx [x] 3%' '❯' '  sonnet-5.6 · eff high · ctx [x] 3%' > "$P/noeff-above.txt"
+check "#480 a line without effort ABOVE the live status line changes nothing" test "$(rc "$SV" check --file "$P/noeff-above.txt" --model sonnet-5.6 --effort high)" = 0
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
