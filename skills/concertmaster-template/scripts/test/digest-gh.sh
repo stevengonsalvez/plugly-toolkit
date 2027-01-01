@@ -702,7 +702,7 @@ lacks "no temp dir: no token in what was printed" "$OUT" "Zq7Kd2"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/jqfail"
 cat > "$ROOT/jqfail/jq" <<STUB
 #!/bin/sh
-case "\$*" in *"paths(type"*) exit 5 ;; esac
+case "\$*" in *"strings | split"*) exit 5 ;; esac
 exec "$REALJQ" "\$@"
 STUB
 chmod +x "$ROOT/jqfail/jq"
@@ -712,7 +712,7 @@ lacks "the field-reading jq fails: no token in what was printed" "$OUT" "Zq7Kd2"
 # (3) one snapshot: the ledger is replaced while the scan runs; the report shows the snapshot that was scanned, never the new file
 cat > "$ROOT/jqfail/jq" <<STUB
 #!/bin/sh
-case "\$*" in *"paths(type"*) printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{},"violations":[{"agent":"a","host":"h","worktree":"w","handle":"t","title":"SWAPPED-IN-TITLE"}]}' > "$L" ;; esac
+case "\$*" in *ghOpenF*) printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{},"violations":[{"agent":"a","host":"h","worktree":"w","handle":"t","title":"SWAPPED-IN-TITLE"}]}' > "$L" ;; esac
 exec "$REALJQ" "\$@"
 STUB
 jq -n '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}, violations: [{agent: "a", host: "h", worktree: "w", handle: "t", title: "ORIGINAL-TITLE"}]}' > "$L"

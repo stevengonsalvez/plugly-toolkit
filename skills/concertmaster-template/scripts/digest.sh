@@ -132,7 +132,8 @@ line_secret_fast() {
 digest_withhold() {
   local l
   while IFS= read -r l || [ -n "$l" ]; do
-    if [ -n "$l" ] && line_secret_fast "$l"; then
+    # a line that carries a withheld text (the one pass before the report program put it there) is withheld whole, as a credential line is
+    if [ -n "$l" ] && { [[ "$l" == *"$DIGEST_WH"* ]] || line_secret_fast "$l"; }; then
       case "$l" in "- "*) printf -- '- %s\n' "$DIGEST_WH" ;; *) printf '%s\n' "$DIGEST_WH" ;; esac
     else
       printf '%s\n' "$l"
@@ -258,25 +259,35 @@ redact_titles() {
   done < <(printf '%s' "$j" | jq -r '.[] | if type == "object" then ((.title // "") | tostring | gsub("[[:cntrl:]]+"; " ") | capture("^(?<p>[A-Za-z]+(\\([^)]*\\))?!?:\\s*)")? | .p) // "" else "" end' 2>/dev/null)
   printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --argjson b "[${bad#,}]" --argjson kp "[${keep#,}]" 'to_entries | map(if (.key | IN($b[])) and (.value | type) == "object" then .value + {title: ((if (.key | IN($kp[])) then (.value.title // "" | tostring | capture("^(?<p>[A-Za-z]+(\\([^)]*\\))?!?:\\s*)")? | .p) else "" end // "") + $wh)} else .value end)'
 }
-# redact_ledger_fields: the ledger texts the report cuts to 40 characters (a violation title, a queued item's summary and title) get the same
-# whole-text check before the cut. ONE snapshot of the ledger is taken, scanned and redacted in one pass, and the report reads that snapshot, so a
-# ledger another tick replaces meanwhile is never mixed in. It FAILS CLOSED: with no temp dir, no copy, or a scan that cannot run, no digest is built.
-# Prints the path of the snapshot to read. One helper for the two cuts fixed in #239; the other free-text cuts are a separate issue (#444).
+# redact_json_strings <json text>: ONE pass over every string value of a document the report reads, before the report program cuts any text
+# (#444). A line of a string value that looks like a credential (line_secret_fast, the same check as the final line check) is replaced whole by
+# DIGEST_WH; a long path, a 40-hex sha and a URL are not credential-shaped and stay. Object keys are not touched (the final line check withholds a
+# line that prints one). FAILS CLOSED: it returns 1 (no digest) when it cannot run; text that is not JSON is returned unchanged.
+redact_json_strings() {
+  local j="$1" l nbad=0 f="${DTMP:-}"
+  if [ -z "$f" ] || [ ! -d "$f" ]; then cm_warn "digest: no temp dir, the texts cannot be checked for a credential: no digest built"; return 1; fi
+  printf '%s' "$j" | jq -e . >/dev/null 2>&1 || { printf '%s' "$j"; return 0; }
+  printf '%s' "$j" | jq -r '[.. | strings | split("\n")[] | select(length >= 8)] | unique | .[]' > "$f/lines.txt" 2>/dev/null \
+    || { cm_warn "digest: the texts could not be read to check them for a credential: no digest built"; return 1; }
+  : > "$f/badlines.txt"
+  while IFS= read -r l; do
+    if line_secret_fast "$l"; then printf '%s\n' "$l" >> "$f/badlines.txt"; nbad=$((nbad + 1)); fi
+  done < "$f/lines.txt"
+  [ "$nbad" -gt 0 ] || { printf '%s' "$j"; return 0; }
+  jq -Rn '[inputs]' < "$f/badlines.txt" > "$f/bad.json" 2>/dev/null || { cm_warn "digest: the withheld texts could not be listed: no digest built"; return 1; }
+  printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --slurpfile b "$f/bad.json" \
+    'walk(if type == "string" then (split("\n") | map(if IN($b[0][]) then $wh else . end) | join("\n")) else . end)' 2>/dev/null \
+    || { cm_warn "digest: the texts could not be redacted: no digest built"; return 1; }
+}
+# redact_ledger_fields: one snapshot of the ledger is taken, every string of it goes through redact_json_strings, and the report reads that snapshot,
+# so a ledger another tick replaces meanwhile is never mixed in. Prints the path of the snapshot; fails closed.
 redact_ledger_fields() {
-  local snap="${DTMP:-}/ledger.snap.json" p v bad="" n=0
+  local snap="${DTMP:-}/ledger.snap.json" txt red
   if [ -z "${DTMP:-}" ] || [ ! -d "$DTMP" ]; then cm_warn "digest: no temp dir, the ledger texts cannot be checked for a credential: no digest built"; return 1; fi
   cp "$LEDGER" "$snap" 2>/dev/null || { cm_warn "digest: cannot copy the ledger to check its texts: no digest built"; return 1; }
-  jq -c '[paths(type == "string") | select((.[0] == "violations" and .[-1] == "title") or (.[0] == "queue" and .[1] == "items" and (.[-1] == "summary" or .[-1] == "title")))] | .[]' "$snap" > "$DTMP/paths.txt" 2>/dev/null \
-    || { cm_warn "digest: the ledger texts could not be read to check them for a credential: no digest built"; return 1; }
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    v="$(jq -r --argjson p "$p" 'getpath($p) | tostring | gsub("[[:cntrl:]]+"; " ")' "$snap" 2>/dev/null)" || { cm_warn "digest: a ledger text could not be read: no digest built"; return 1; }
-    if [ -n "$v" ] && line_secret_fast "$v"; then bad="$bad,$p"; n=$((n + 1)); fi
-  done < "$DTMP/paths.txt"
-  if [ "$n" -gt 0 ]; then
-    jq -c --arg wh "$DIGEST_WH" --argjson ps "[${bad#,}]" 'reduce $ps[] as $p (.; setpath($p; $wh))' "$snap" > "$snap.red" 2>/dev/null && mv "$snap.red" "$snap" \
-      || { cm_warn "digest: the ledger texts could not be redacted: no digest built"; return 1; }
-  fi
+  txt="$(cat "$snap")"
+  red="$(redact_json_strings "$txt")" || return 1
+  if [ "$red" != "$txt" ]; then printf '%s\n' "$red" > "$snap.red" && mv "$snap.red" "$snap" || { cm_warn "digest: the redacted ledger could not be stored: no digest built"; return 1; }; fi
   printf '%s' "$snap"
 }
 OPEN_JSON="$(redact_titles "$OPEN_JSON")"
@@ -405,7 +416,11 @@ REPORT_RC=0
 # test seam (scripts/test/field-reads.sh): CM_TEST=1 with CM_TEST_JQ_FLAGS=--debug-dump-disasm puts the compiled jq program
 # in front of the report, so a test can list every field the program reads
 JQ_FLAGS=""; if [ "${CM_TEST:-}" = 1 ]; then JQ_FLAGS="${CM_TEST_JQ_FLAGS:-}"; fi
-# the ledger snapshot the report reads (fails closed: no snapshot, no digest)
+# One pass over every input document: a credential-shaped line in any string value is withheld whole BEFORE the report program cuts any text
+# (#444). The ledger goes through a snapshot. Fails closed: a pass that cannot run builds no digest.
+MERGED_JSON="$(redact_json_strings "$MERGED_JSON")" || exit 1; OPEN_JSON="$(redact_json_strings "$OPEN_JSON")" || exit 1
+GH_DEPLOYS="$(redact_json_strings "$GH_DEPLOYS")" || exit 1; LANES_JSON="$(redact_json_strings "$LANES_JSON")" || exit 1
+PROG_DOC="$(redact_json_strings "$PROG_DOC")" || exit 1; CENSUS_DOC="$(redact_json_strings "$CENSUS_DOC")" || exit 1
 LEDGER_R="$(redact_ledger_fields)" || exit 1
 # shellcheck disable=SC2086  # JQ_FLAGS is empty or one flag word
 REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$SINCE_H" --argjson since "$SINCE_EPOCH" \
