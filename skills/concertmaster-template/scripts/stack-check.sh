@@ -15,12 +15,13 @@
 #
 # Output, one line per path, then the exit:
 #   0  stack-check: OK      the merge holds exactly the child's changes on the default branch
-#   1  stack-check: LOST    a path whose merge result differs, or a conflict resolved to the child's side
+#   1  stack-check: LOST    a path that differs although the merge made again has no conflict there
 #   2  stack-check: ...     usage, or a commit that cannot be read or is not that shape: nothing was checked. That includes a child
 #                           that took the default branch in after --bottom (a merge base of the two parents is not in --bottom)
-#   3  stack-check: READ    only conflicts resolved by hand: a script cannot show that nothing was lost, so read these paths. A
-#                           line (or a copy of one) the default branch added that is not there as written is named: it was
-#                           dropped, or joined with the child's edit of the same line
+#   3  stack-check: READ    only conflicts resolved by hand: a script can show neither that something was lost nor that nothing
+#                           was, so read these paths. The line says what to look at first: the child's side taken whole, a
+#                           file one side deleted, a line (or a copy of one) the default branch added that is not there as
+#                           written (dropped, or joined with the child's edit of the same line)
 # A merge driver (one of the config, or the built-in union) can drop a change without a conflict: each is made to fail here, so a
 # path it would have merged is a conflict to read, never an OK.
 set -uo pipefail
@@ -86,9 +87,10 @@ fill() { : >"$1"; [ "$2" = none ] || g cat-file blob "$2" >"$1" || die "cannot r
 copies() { grep -cxF -e "$1" "$2" || true; }                                                           # copies <line> <file>
 for p in ${conflicted[@]+"${conflicted[@]}"}; do
   base="$(blob "$BOTTOM" "$p")" theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
-  if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then say "LOST $p (conflict resolved to the child's side)"; lost=1; continue; fi
+  toread=1 side=""
+  if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then side="to the child's side"; else side="by hand"; fi
   if { [ "$theirs" = none ] && [ "$got" != none ]; } || { [ "$theirs" != none ] && [ "$got" = none ]; }; then
-    say "LOST $p (the default branch $([ "$theirs" = none ] && echo deleted || echo keeps) it, the merge does not follow)"; lost=1; continue
+    say "READ $p (conflict resolved $side; the default branch $([ "$theirs" = none ] && echo deleted || echo keeps) it, the merge does not follow)"; continue
   fi
   # every line the default branch added since the bottom should be in the result, in as many copies as the default branch has,
   # less the copies the child itself took out. One that is not is named, not judged: a right resolution can join both edits of a line
@@ -101,9 +103,8 @@ for p in ${conflicted[@]+"${conflicted[@]}"}; do
     removed=$(( $(copies "$line" "$TMP/base") - $(copies "$line" "$TMP/ours") )); [ "$removed" -gt 0 ] || removed=0
     [ "$(copies "$line" "$TMP/got")" -ge $(( $(copies "$line" "$TMP/theirs") - removed )) ] || { n=$((n + 1)); [ -n "$missing" ] || missing="$line"; }
   done <"$TMP/added"
-  if [ "$n" -gt 0 ]; then say "READ $p (conflict resolved by hand; $n line(s) the default branch added are not in it as written, or not in as many copies, first: ${missing:0:80})"
-  else say "READ $p (conflict resolved by hand)"; fi
-  toread=1
+  if [ "$n" -gt 0 ]; then say "READ $p (conflict resolved $side; $n line(s) the default branch added are not in it as written, or not in as many copies, first: ${missing:0:80})"
+  else say "READ $p (conflict resolved $side)"; fi
 done
 
 [ "$lost" = 0 ] || exit 1

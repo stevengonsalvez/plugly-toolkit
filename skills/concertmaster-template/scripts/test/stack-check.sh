@@ -4,7 +4,7 @@
 # main, main moved on, and the child re-parented by a merge commit. Covers: a clean re-parent (exit 0); a merge that drops a
 # change of main, also where git's own merge would keep the child's side without a word (main took a line of the bottom back
 # out); a file main deleted and the merge kept (exit 1); a conflict resolved by hand (exit 3, read it; a line of main that is not there
-# as written is named) or to the child's side (exit 1); merge drivers; bad input (exit 2); and that the check changes no ref, file or index.
+# as written, the child's side taken whole and a file that does not follow are named); merge drivers; bad input (exit 2); and that the check changes no ref, file or index.
 #
 #   scripts/test/stack-check.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -58,7 +58,7 @@ stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g 
 reparent; put b.txt alpha child-beta main-beta; amend_merge; run
 is "a conflict resolved by hand with main's line kept: exit 3, to be read" 3 '^stack-check: READ b.txt'
 g reset -q --hard HEAD~1; reparent; put b.txt alpha child-beta; amend_merge; run
-is "a conflict resolved to the child's side: exit 1" 1 '^stack-check: LOST b.txt'
+is "a conflict resolved to the child's side: exit 3, says so and names main's line" 3 "^stack-check: READ b.txt (conflict resolved to the child's side.*first: main-beta"
 g reset -q --hard HEAD~1; reparent; put b.txt alpha something-else; amend_merge; run
 is "a conflict resolved with main's line gone: exit 3, says which" 3 '^stack-check: READ b.txt.*first: main-beta'
 g reset -q --hard HEAD~1; reparent; put b.txt alpha main-child-beta; amend_merge; run
@@ -69,7 +69,7 @@ for d in "b.txt merge=keep" "b.txt merge=union"; do
   stack; g config merge.keep.driver true; g checkout -q child; put b.txt alpha child-beta; save "child edits b"
   g checkout -q main; put b.txt alpha main-beta; save "main edits b"; printf '%s\n' "$d" > "$R/.git/info/attributes"; reparent; run
   case "$d" in
-    *keep) is "a driver of the config kept the child's side: exit 1, not OK" 1 '^stack-check: LOST b.txt' ;;
+    *keep) is "a driver of the config kept the child's side: to be read (exit 3), not OK" 3 "^stack-check: READ b.txt (conflict resolved to the child's side" ;;
     *) is "the built-in union driver merged the path: to be read (exit 3), not OK" 3 '^stack-check: READ b.txt' ;;
   esac
 done
@@ -81,7 +81,12 @@ is "a -diff file with main's line gone: exit 3, says which" 3 'first: main-beta'
 
 stack; g checkout -q child; put gone.txt child-edit; save "child edits gone.txt"; g checkout -q main; g rm -q gone.txt; save "delete gone.txt"
 reparent; put gone.txt child-edit-more; amend_merge; run
-is "a file main deleted, changed by the child and kept by the resolution: exit 1" 1 '^stack-check: LOST gone.txt'
+is "a file main deleted, changed by the child and kept by the resolution: exit 3, says so" 3 '^stack-check: READ gone.txt.*deleted it'
+
+# the child holds main's whole addition already, beside a line of its own: its side is the right resolution
+stack; g checkout -q child; put b.txt alpha beta main-added child-added; save "child has both"; g checkout -q main; put b.txt alpha beta main-added; save "main adds its line"
+reparent; g checkout -q --ours -- b.txt 2>/dev/null; g diff --quiet --diff-filter=U || amend_merge; run
+is "the child's side holds main's addition: exit 3 with no line named, not LOST" 3 "^stack-check: READ b.txt (conflict resolved to the child's side)$"
 
 # from a subdirectory of the repository the paths are still read from its root
 stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta; save "main edits b"
