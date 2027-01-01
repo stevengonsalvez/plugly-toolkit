@@ -476,6 +476,19 @@ for n in $(seq 1 "$i"); do
 done
 check "generated: $gen_n forms of another model, none answered from the banner or as another model${gen_bad:+; wrong:$gen_bad}" test "$gen_n/$gen_bad" = "96/"
 
+# wide spaces, a banner form and a second model on the line: the line answers for itself or fails, never the banner above (ruling read of PR 478, #480)
+case_pane 'opus-5.5    ·    eff max' cs-wide; case_pane 'Opus-5.5  with  max  effort' cs-widebanner
+case_pane 'Opus 5.5  with max effort · Sonnet 5.6 with high effort' cs-two
+case_pane 'Opus 4.8[1m] with max effort' cs-banner; case_pane 'Opus latest · eff max · sonnet-5.6 · eff high' cs-second
+for f in cs-wide cs-widebanner cs-two; do
+  check "read: $f reads the line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 max"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+for f in cs-banner cs-second; do
+  check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
