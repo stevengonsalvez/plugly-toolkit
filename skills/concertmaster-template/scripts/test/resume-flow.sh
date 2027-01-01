@@ -503,6 +503,19 @@ printf '%s' '.workers["w-other"] = {"lane": "byid-other", "host": "remote-1", "a
 OUT="$("$SCRIPTS/resume.sh" --lane byid-lane 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
 rm -f "$STUB/flip-jq"; rm -rf -- "${CM_HOME:?}/resume.lock"
 check "a parked row on another host with the same worktree id does not stop the resume" '[ "$(creates)" = 1 ]'
+# round 3 (#239): on a remote host a sleeping row with the same worktree id whose host went missing could be this worktree: the resume stops. A row on another named host does not stop it.
+byid_remote() { # $1 = the host value of the sleeping row, as JSON
+  printf '%s' '{"updatedAt": "2026-10-13T09:00:00Z", "workers": {"w-rem": {"lane": "remote-lane", "standing": true, "host": "remote-1", "agent": "claude", "path": "/y/remote-dead", "worktreeId": "REMID", "task": "#15 remote", "lastComment": "cm:running", "state": "running"}}}' | sed "s|REMID|$REMID|" > "$CM_HOME/ledger.json"
+  : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+  printf '%s' '.workers["w-slept"] = {"lane": "remote-slept", "host": HOSTV, "agent": "claude", "path": "/y/elsewhere", "worktreeId": "REMID", "state": "asleep"}' | sed "s|REMID|$REMID|;s|HOSTV|$1|" > "$STUB/flip-jq"
+  OUT="$("$SCRIPTS/resume.sh" --lane remote-lane 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+  rm -f "$STUB/flip-jq"; rm -rf -- "${CM_HOME:?}/resume.lock"
+}
+REMID="$(jq -r '.result.worktrees[] | select(.path == "/y/remote-dead") | .worktreeId' "$STUB/ps-remote-1.json")"
+byid_remote null
+check "a sleeping row with this worktree id and no host stops a remote resume" '[ -n "$REMID" ] && [ "$(creates)" = 0 ] && has_line "remote-lane +remote-1.*asleep|remote-lane +asleep"'
+byid_remote '"local"'
+check "a sleeping row with this worktree id on another named host does not" '[ "$(creates)" = 1 ]'
 # ten not-resumable rows and one resumable row: still unknown (the counts are compared as numbers, not read by one digit)
 printf '%s' "$DEVLEDGER" > "$CM_HOME/ledger.json"
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
