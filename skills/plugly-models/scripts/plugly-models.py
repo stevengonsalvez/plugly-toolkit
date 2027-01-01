@@ -31,7 +31,8 @@ MODEL_RE = re.compile(r"^[ \t]*((?:opus|sonnet|haiku|fable)-[0-9][-0-9.]*(?:·1m
 # ended, is scrollback, not the session.
 BOX_EDGE_RE = re.compile(r"^[ \t]*[╭╰┌└]?[─━═]{3,}[╮╯┐┘]?[ \t]*$")
 ROWS_BEFORE_MODEL = 1    # the folder and git row
-STATUS_AFTER_RE = re.compile(r"^[ \t]*(?:[A-Z]{2,5}:(?: |$)|[⏵⏸])")   # a timeline row ("TOK: ..."), or the permission row ("⏵⏵ ...")
+# a timeline row ("TOK: ..."), the permission row ("⏵⏵ ..."), or one of Claude's own hints
+STATUS_AFTER_RE = re.compile(r"^[ \t]*(?:[A-Z]{2,5}:(?: |$)|[⏵⏸]|\? for shortcuts|Press \S+ again to |[0-9]+% until auto-compact)")
 ROWS_AFTER_MODEL = 5
 # a menu: its controls, or a question together with at least two numbered options ("Do you want to refactor this?" alone is text)
 MENU_CONTROL_RE = re.compile(r"What do you want to do|Enter to confirm|Switch model\?|Enter to select|Esc to cancel")
@@ -115,6 +116,8 @@ def probe(env, t):
     elif LIMIT_RE.search("\n".join(shown[-6:])):
         state = "dialog"   # a limit notice near the bottom; the same words in the transcript above a busy turn do not count
     near = "\n".join(shown[-10:])
+    # a numbered list typed in the input box looks the same as a menu between rules; it is read as a menu on purpose, so a pane that
+    # waits for an answer is never called idle
     options = len(OPTION_ROW_RE.findall(near))
     if MENU_CONTROL_RE.search(near) or (options >= 2 and (MENU_QUESTION_RE.search(near) or SELECTED_OPTION_RE.search(near))):
         state = "dialog"

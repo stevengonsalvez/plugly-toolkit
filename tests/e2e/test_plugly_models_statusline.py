@@ -108,3 +108,19 @@ def test_a_selected_option_beside_another_is_a_dialog_and_a_typed_one_is_not(tmp
     typed = _pane(rows)
     typed[3] = "❯ 1. fix it"
     assert _probe(mod, monkeypatch, typed)["state"] == "idle"
+
+
+@pytest.mark.parametrize("hint", ["  ? for shortcuts", "  Press Ctrl-C again to exit", "                      2% until auto-compact"])
+def test_a_hint_row_of_claude_below_the_model_keeps_the_session(tmp_path, monkeypatch, hint) -> None:
+    rows = _statusline(tmp_path, "Claude Sonnet 5.5", "claude-sonnet-5-5", reflect=False)
+    mod = _module()
+    assert _probe(mod, monkeypatch, _pane(rows) + [hint])["model"] == "sonnet-5.5"
+    assert _probe(mod, monkeypatch, _pane(rows) + [hint, "$ "])["family"] == "none"
+
+
+def test_options_between_rules_are_a_dialog_whatever_the_question_says(tmp_path, monkeypatch) -> None:
+    rows = _statusline(tmp_path, "Claude Sonnet 5.5", "claude-sonnet-5-5", reflect=False)
+    mod = _module()
+    for question in (["Do you want to proceed with changes to", "config.json?"], ["Allow this action?"], []):
+        pane = [*question, RULE, "❯ 1. Yes", "  2. No", RULE, *rows]
+        assert _probe(mod, monkeypatch, pane)["state"] == "dialog", question
