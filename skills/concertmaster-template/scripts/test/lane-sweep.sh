@@ -173,6 +173,12 @@ else
     check "a wake line cut after $cut byte(s) ($UTF8): exit 3" "$RC" "3"
   done
 fi
+# a last wake line with no line break (a wake file cut by a full disk): read fails on it, the host must still count as not read
+ledger "$EMPTY"; classify; comments
+printf 'UNREAD box-x: ok is not true' > "$W"; out1
+check "a last UNREAD line without a line break: exit 3" "$RC" "3"
+has "a last UNREAD line without a line break: it is carried" "$OUT" "wake check: UNREAD box-x: ok is not true"
+: > "$W"
 : > "$W"; out1
 check "the control: complete input exits 0" "$RC" "0"
 
