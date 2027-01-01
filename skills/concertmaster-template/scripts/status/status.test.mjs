@@ -601,7 +601,7 @@ test('text from outside cannot make a link, an image, a tag or an address on the
   for (const sneaky of ['https:www.//host.example', '_https://host.example', 'ftp://host.example', 'hhttps://host.example', '_www.host.example', 'https&#58;//host.example', 'https&colon;//host.example', 'https:\\/\\/host.example', 'https:\\//host.example', 'www\\.host.example']) {
     assert.doesNotMatch(mdSafe(sneaky), /:\/\/|www\.|&#|&colon;|\\/i, sneaky);
   }
-  assert.equal(mdSafe('Line one\n\n# Heading\n- item\n> quote'), 'Line one # Heading - item > quote');
+  assert.equal(mdSafe('Line one\n\n# Heading\n- item\n> quote'), 'Line one # Heading - item quote');
   assert.equal(mdSafe('# Heading'), 'Heading');
   const reply = JSON.stringify([
     { number: 1, sentence: 'Send a [task](https://evil.example)', try: null, feature: 'voice' },
