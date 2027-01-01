@@ -474,7 +474,7 @@ reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-OTHER","type":"othe
 check "requeue --any-tenant, project id: a line of another tenant still comes back with the configured tenant" \
   "$("$EMIT" --requeue-dead --any-tenant 2>/dev/null | tail -n 1) $(jq -r '"\(.body.tenantId) \(.body.projectId)"' "$CM_HOME/outbox.jsonl")" "requeued 1 line(s) t-test p_example"
 # deadCode 403 is never requeued, not even with --any-tenant (ledger.md says so)
-reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"was-a","projectId":"p_a"},"queuedAt":3,"deadCode":403}' > "$DEADF"
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"was-a","projectId":"p_example"},"queuedAt":3,"deadCode":403}' > "$DEADF"
 check "requeue --any-tenant: an event dead with deadCode 403 is not requeued" "$("$EMIT" --requeue-dead --any-tenant 2>/dev/null | tail -n 1)" "requeued 0 line(s)"
 # a 403 on an event naming another project (id changed while queued) dead-letters
 reset; echo 403 > "$STUB/code"
