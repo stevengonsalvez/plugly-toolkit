@@ -1180,6 +1180,17 @@ else
   fi
   [ "$dropped" = 0 ] || echo "fleet-install: $dropped deployed skill/agent entr(ies) are gone because our own packages no longer ship them for that target at $REF; not a loss" >&2
   [ "$accepted" = 0 ] || echo "fleet-install: $accepted gone or broken entr(ies) accepted with --accept-drop" >&2
+  # apm can exit 0 without deploying a skill it was asked for, or leave the old bundled copy in its place. When the selected ref's apm.yml
+  # installs security-audit (the external skill that replaced the bundled one), a healthy copy whose SKILL.md names the two validators of
+  # the pinned upstream skill must be deployed now; if none is, the run is undone. Same markers as step 3 of the README migration note.
+  if has 'cloudflare/security-audit-skill/skills/security-audit' "$work/covered.txt"; then
+    sa_ok=0
+    while IFS=$'\t' read -r kind t path; do
+      [ "$kind" = skills ] && [ "${path##*/}" = security-audit ] || continue
+      if [ -f "$HOME/$path/SKILL.md" ] && grep -qF 'validate-findings.cjs' "$HOME/$path/SKILL.md" && grep -qF 'validate-coverage-ledger.cjs' "$HOME/$path/SKILL.md"; then sa_ok=1; break; fi
+    done <"$work/after.txt"
+    [ "$sa_ok" = 1 ] || die "apm install -g exited 0, but no healthy security-audit skill of the pinned upstream version is deployed (missing, or still the old bundled one); restoring the backup"
+  fi
   # The commit: the transaction is over, and a journal left behind would make the next run undo a good install. The removal and the flag
   # are one step no signal can split, and a journal that cannot be removed means the run is not committed: it is undone, backup intact.
   trap 'stopreq=1' INT TERM HUP
