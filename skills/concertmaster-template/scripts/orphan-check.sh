@@ -407,7 +407,7 @@ def load_list(hdir, stem, key):
             trunc = True
         elif key == "worktrees" and tc < len(rows):
             # a count below the rows counted worktrees, and rows that share a path are one worktree
-            distinct = len({(r.get("path") or r.get("id") or r.get("worktreeId") or i) if isinstance(r, dict) else i for i, r in enumerate(rows)})
+            distinct = len({(norm(r.get("path")) or r.get("id") or r.get("worktreeId") or i) if isinstance(r, dict) else i for i, r in enumerate(rows)})
             if tc > distinct:
                 trunc = True
     # a hostScope that is no object, or names no host it read, is a reply that cannot be called complete (no hostScope at all is an older CLI and is read as before)
@@ -708,8 +708,10 @@ elif self_name:
     for m in matches:
         by_path.setdefault(all_wt[m]["path"] or ("id:" + m[1]), []).append(m)
     if len(by_path) == 1:
-        root_set = set(matches)
         root_key = matches[0]
+        rpath = all_wt[root_key]["path"]
+        # every row of that path, whatever its display name says
+        root_set = set(matches) | {k for k, rec in all_wt.items() if rpath and k[0] == self_host and not rec["isFolder"] and rec["path"] == rpath}
     elif len(by_path) > 1:
         unreach.append((self_host, "ambiguous-root-worktree"))
 

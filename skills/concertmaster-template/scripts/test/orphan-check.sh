@@ -935,6 +935,18 @@ jq '.result.totalCount = 3' "$FX52/ps-local.json" > "$FX52/ps.tmp" && cp "$FX52/
 OUT="$(run_check "$FX52")"; rc=$?
 hasnt "5 rows, 3 worktrees, totalCount 3: whole" "truncated"
 
+# round 3 (#446): a second row of the root path under another display name is the root too, and a trailing slash is no second worktree
+FX54="$ROOT/fx54"; mkfx "$FX54"
+mkps "$FX54" "[$(jq -c '.displayName="renamed" | .path += "/"' <<<"$ROOT2"),$(wt kid4 root-2)]"; show_none "$FX54" root-2
+jq '(.result.worktrees[] | select(.id=="root-1")) |= (.displayName="alpha-cm-1" | .path="/home/u/plugly/workspaces/alpha/shown-name") | (.result.worktrees[] | select(.id=="root-2")).path="/home/u/plugly/workspaces/alpha/shown-name"' "$FX54/ps-local.json" > "$FX54/ps.tmp" && cp "$FX54/ps.tmp" "$FX54/ps-local.json"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"root-2"}}}' > "$FX54/show-kid4.json"
+OUT="$(TEST_CFG="$ROOT/cfg50.yaml" run_check "$FX54")"; rc=$?
+[ "$rc" -eq 0 ] && ok "a row of the root path under another name is the root (self_name)" || bad "renamed second root row" "rc=$rc out=$OUT"
+mkps "$FX52" "[$(wt d1),$(wt d1 | jq -c '.id="d1b" | .path += "/"'),$(wt d2),$(wt d2 | jq -c '.id="d2b"')]"
+jq '.result.totalCount = 4' "$FX52/ps-local.json" > "$FX52/ps.tmp" && cp "$FX52/ps.tmp" "$FX52/ps-local.json"
+OUT="$(run_check "$FX52")"; rc=$?
+[ "$rc" -eq 3 ] && has "a trailing slash is not counted as one more worktree" "worktree-list-truncated" || bad "slash in the distinct count" "rc=$rc out=$OUT"
+
 # an IPv6 remote is no ssh alias, and its last group is no port
 FX53="$ROOT/fx53"; mkfx "$FX53"; mkps "$FX53" "[$(wt wt-v6)]"; show_none "$FX53" wt-v6
 ident6() { jq -nc --argjson i "$1" '{ok:true,result:{repos:[{id:"r1",displayName:"alpha",path:"/home/u/code/alpha",gitRemoteIdentity:$i}]}}' > "$FX53/repos-local.json"; }
