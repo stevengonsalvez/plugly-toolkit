@@ -1081,11 +1081,16 @@ if not os.path.exists(budget_file):
     # Rows of one path are one worktree, but the parent of EVERY row is read: the outcome of each row is set aside, and one result
     # per host and path is kept below. Rows that agree give one result; rows that disagree (one has a parent the other lacks) leave
     # the path unverified, so the report never depends on the order of the list.
-    row_out = {}   # (env, path or id) -> [(label, found, unreach, unverified)], one per row, in list order
+    row_out = {}   # (env, path or id) -> [(label, found, unreach, unverified, via)], one per row, in list order
 
-    def set_aside(env, wid, label, n_found, n_unreach, n_unver):
-        key = (env, (all_wt.get((env, wid)) or {}).get("path") or ("id:" + wid))
-        row_out.setdefault(key, []).append((label, found_lines[n_found:], unreach_lines[n_unreach:], unverified_wt[n_unver:]))
+    def path_key(k):
+        return (k[0], (all_wt.get(k) or {}).get("path") or ("id:" + k[1]))
+
+    def set_aside(env, wid, label, n_found, n_unreach, n_unver, visited=()):
+        key = path_key((env, wid))
+        # via: the paths the walk of this row passed through, its own not counted (a path whose rows disagree taints every chain through it)
+        via = {path_key(k) for k in visited} - {key}
+        row_out.setdefault(key, []).append((label, found_lines[n_found:], unreach_lines[n_unreach:], unverified_wt[n_unver:], via))
         del found_lines[n_found:], unreach_lines[n_unreach:], unverified_wt[n_unver:]
 
     for env, wid, label in st["candidates"]:
@@ -1142,12 +1147,25 @@ if not os.path.exists(budget_file):
                     break
                 cur = nxt
                 hop += 1
-        set_aside(env, wid, label, n_found, n_unreach, n_unver)
+        set_aside(env, wid, label, n_found, n_unreach, n_unver, visited)
+
+    def rows_agree(rows):
+        # the label is part of each line: compare the outcomes with the label taken out
+        return len({(tuple(f.replace(lb, "\0") for f in fl), tuple(ul), tuple(uv)) for lb, fl, ul, uv, _via in rows}) == 1
+
+    # the paths whose rows disagree, and every row whose walk passed through one of them: its outcome hangs on which row of that path
+    # the parent id named (or which one came first in the list), so it is unverified, whatever the walk ended with (#460)
+    # A path can start to disagree only when one of its own rows is rewritten, so this repeats until nothing changes (a row is rewritten once)
+    while True:
+        disagree = {key for key, rows in row_out.items() if not rows_agree(rows)}
+        after = {key: [(lb, [], [], [(key[0], lb)], via) if via & disagree else (lb, fl, ul, uv, via) for lb, fl, ul, uv, via in rows]
+                 for key, rows in row_out.items()}
+        if after == row_out:
+            break
+        row_out = after
 
     for (env, _k), rows in row_out.items():
-        # the label is part of each line: compare the outcomes with the label taken out
-        sigs = {(tuple(f.replace(lb, "\0") for f in fl), tuple(ul), tuple(uv)) for lb, fl, ul, uv in rows}
-        if len(sigs) == 1:
+        if rows_agree(rows):
             found_lines.extend(rows[0][1]); unreach_lines.extend(rows[0][2]); unverified_wt.extend(rows[0][3])
         else:
             unverified_wt.append((env, rows[0][0]))
