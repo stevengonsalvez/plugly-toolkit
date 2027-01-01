@@ -1077,6 +1077,7 @@ killed_run() {
 echo "apm $*" >>"$CALLS"
 j="$HOME/.apm/.fleet-install.journal"
 line="$(grep '^backup ' "$j")" && b="${line#*path=}" && [ -f "$b/complete" ] && echo "journaled-and-complete" >>"$CALLS"
+mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"   # the pinned skill, which the script now requires
 echo lock-v2 >"$HOME/.apm/apm.lock.yaml"
 exit 0
 EOF
@@ -1404,6 +1405,7 @@ echo "apm $*" >>"$CALLS"
 line="$(grep '^backup ' "$HOME/.apm/.fleet-install.journal")" && b="${line#*path=}"
 echo "journaled-path $b" >>"$CALLS"
 echo "mode $(stat -c %a "$b" 2>/dev/null || stat -f %Lp "$b") $(stat -c %a "$(dirname "$b")" 2>/dev/null || stat -f %Lp "$(dirname "$b")")" >>"$CALLS"
+mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"   # the pinned skill, which the script now requires
 echo lock-v2 >"$HOME/.apm/apm.lock.yaml"
 exit 0
 STUB
@@ -2565,6 +2567,7 @@ for p in .codex/skills/foo .gemini/skills/foo .config/opencode/skills/bar; do
   [ -L "$b/tree/$p" ] && echo "backup-has-link $p" >>"$CALLS"
   mkdir -p "$HOME/$p"; echo "# deployed" >"$HOME/$p/SKILL.md"
 done
+mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"   # the pinned skill, which the script now requires
 echo lock-v2 >"$HOME/.apm/apm.lock.yaml"; exit 0
 APM
   run "$FI" --ref $SHA --plugins none
