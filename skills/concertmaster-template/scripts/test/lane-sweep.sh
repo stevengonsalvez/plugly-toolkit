@@ -159,6 +159,20 @@ check "a wake file that cannot be read: exit 3" "$RC" "3"
 printf 'UNREAD box-x: ok is not true\n' > "$W"; out1
 check "an UNREAD host line from the wake check: exit 3, its lanes are not judged clean" "$RC" "3"
 has "and the reason is quoted" "$OUT" "wake check: UNREAD box-x: ok is not true"
+# #457: a wake line cut inside a UTF-8 character (lane-wake-check.sh cuts an error text with head -c) must not swallow the line after it.
+# bash read in a UTF-8 locale takes the line break for part of the character: the next line is joined to the cut one. Cut after 1 and 2 bytes.
+UTF8=""; for l in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do if LC_ALL=$l locale charmap 2>/dev/null | grep -qx 'UTF-8'; then UTF8="$l"; break; fi; done
+if [ -z "$UTF8" ]; then bad "a wake line cut inside a character does not swallow the next line" "no UTF-8 locale on this machine: the case could not run"
+else
+  for cut in 1 2; do
+    ledger '{"workers":{"lead-w":{"standing":true,"path":"/w/lead-w"}},"queue":{"items":[]}}'; classify "$(item lead-w running)"; comments
+    { printf 'UNREAD box-b: terminal list not read '; printf '\xe2\x82\xac' | head -c "$cut"; printf '\nUNREAD box-c: second host\nIDLE-WITH-WORK lead-w local agent=claude quiet=90m limit=60m queued=2\n'; } > "$W"
+    OUT="$(LC_ALL="$UTF8" run)"; RC=$?
+    has "a wake line cut after $cut byte(s) ($UTF8): the flag line after it is still printed" "$(printf '%s\n' "$OUT" | grep -E '^IDLE lead-w ' | head -1)" " nudge "
+    has "a wake line cut after $cut byte(s) ($UTF8): the next UNREAD line is still carried" "$OUT" "wake check: UNREAD box-c: second host"
+    check "a wake line cut after $cut byte(s) ($UTF8): exit 3" "$RC" "3"
+  done
+fi
 : > "$W"; out1
 check "the control: complete input exits 0" "$RC" "0"
 
