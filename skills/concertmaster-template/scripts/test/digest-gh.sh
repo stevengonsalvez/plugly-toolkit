@@ -605,7 +605,7 @@ deploy_reset
 jq -nc '[range(0; 3300) | {path: "src/generated/module-\(.)/index.tsx", additions: 1, deletions: 0}]' \
   | jq -c --arg at "$(ago 2)" \
   '[{number: 771, title: "feat(app): big merged", mergedAt: $at, author: {login: "alice"}, url: "https://github.com/AcmeOrg/acme-app/pull/771", files: .}]' > "$STUB/merged.json"
-jq -nc '[range(0; 900) | {number: (8000 + .), title: ("feat(app): open pr " + (. | tostring) + " " + ("x" * 220)),
+jq -nc '[range(0; 900) | {number: (8000 + .), title: ("feat(app): open pr " + (. | tostring) + " " + ("x " * 110)),
     files: [{path: "src/a.tsx", additions: 1, deletions: 0}]}]
   | .[0:3] |= map(.title = "feat(concertmaster): open tooling" | .files = [{path: ".agents/skills/concertmaster/SKILL.md", additions: 1, deletions: 0}])' > "$STUB/open.json"
 { runrec 970 v9.0.1 success 3 1.5; } | jq -s -c . > "$STUB/runs.json"
@@ -651,6 +651,74 @@ mutant "open on argv" 's|--slurpfile ghOpenF <(printf .%s. "$OPEN_JSON")|--argjs
 mutant "deploys on argv" 's|--slurpfile ghDeploysF <(printf .%s. "$GH_DEPLOYS")|--argjson ghDeploysF "[$GH_DEPLOYS]"|' rc126
 mutant "run view on argv" 's|--slurpfile v <(printf .%s. "$view")|--argjson v "$view"|; s|\$v\[0\]\.jobs|$v.jobs|' lostdeploy
 export CM_CONFIG="$ROOT/config.yaml"
+
+# 99. a credential that starts inside the part of a title the digest cuts: the WHOLE title is scanned first, so no prefix of it is printed (#239)
+TOK="Zq7Kd2Wm9XbR4tYn6HpL3sVcA8eJf5GuQ1oTx0Ni"
+reset; ledger
+{ pr 301 "feat: fix the export of the long report layout for ${TOK}" 2; } | jq -s -c . > "$STUB/merged.json"
+jq -nc --arg t "feat(ui): align the dashboard cards and the header spacing again today ${TOK} end" '[{number: 401, title: $t, isDraft: false, reviewDecision: "REVIEW_REQUIRED"}]' > "$STUB/open.json"
+OUT="$(run --full)"
+lacks "a title with a credential past the open-PR cut prints none of it" "$OUT" "Zq7Kd2Wm9X"
+lacks "a title with a credential past the merged cut prints none of it" "$OUT" "Zq7Kd2"
+has "the open PR line is withheld whole" "$OUT" "[withheld: looks like a credential]"
+
+# 100. round 1 (#239): the two ledger titles the report cuts to 40 characters (a violation title and a queued item's summary or title) are scanned whole first;
+# a long path, a 40-hex sha and a URL still print
+reset; ledger
+printf '[]' > "$STUB/merged.json"; printf '[]' > "$STUB/open.json"
+jq -n --arg tok "$TOK" --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {},
+  violations: [{agent: "ag1", host: "h1", worktree: "wt1", handle: "t1", title: ("short lead in text then " + $tok)},
+               {agent: "ag2", host: "h2", worktree: "wt2", handle: "t2", title: "0123456789abcdef0123456789abcdef01234567"},
+               {agent: "ag3", host: "h3", worktree: "wt3", handle: "t3", title: "https://example.test/some/long/path/name"},
+               {agent: "ag4", host: "h4", worktree: "wt4", handle: "t4", title: "/srv/data/releases/current/shared/config"}],
+  queue: {items: [{state: "queued", id: "q1", lane: "L9", addedAt: $at, summary: ("prefix words for the queue item " + $tok)}]}}' > "$L"
+OUT="$(run --full)"
+lacks "a violation title with a credential past the cut prints none of it" "$OUT" "Zq7Kd2"
+lacks "a queued summary with a credential past the cut prints none of it" "$OUT" "Zq7Kd2"
+has "a 40-hex sha in a violation title still prints" "$OUT" "0123456789abcdef0123456789abcdef01234567"
+has "a URL in a violation title still prints" "$OUT" "https://example.test/some/long/path/name"
+has "a long path in a violation title still prints" "$OUT" "/srv/data/releases/current/shared/config"
+# a tooling title keeps its scope when the token is withheld: it stays in the tooling count, not the product list
+jq -nc --arg t "docs(concertmaster): update the roster ${TOK} notes" '[{number: 8198, title: $t, isDraft: false, reviewDecision: "REVIEW_REQUIRED"}]' > "$STUB/open.json"
+has "a tooling-scope title with a token stays counted as tooling (the scope prefix is kept)" "$(run)" "Tooling: 0 concertmaster PRs merged, 1 open"
+lacks "and none of the token prints" "$(run --full)" "Zq7Kd2"
+has "and the scope prefix is kept in the line" "$(run --full)" "[withheld: looks like a credential]"
+
+# 101. round 2 (#239)
+# (1) the credential sits in the scope prefix of a title: none of it prints, whatever the cut
+reset; ledger
+printf '[]' > "$STUB/open.json"
+jq -nc --arg t "feat(alpha beta gamma delta epsilon ${TOK}): align the dashboard cards" --arg at "$(ago 2)" '[{number: 901, title: $t, mergedAt: $at, author: {login: "alice"}, url: "u"}]' > "$STUB/merged.json"
+OUT="$(run --full)"
+lacks "a credential inside the scope of a merged title prints none of it" "$OUT" "Zq7Kd2"
+jq -nc --arg t "feat(alpha beta gamma delta epsilon ${TOK}): align the dashboard cards" '[{number: 902, title: $t, isDraft: false, reviewDecision: "REVIEW_REQUIRED"}]' > "$STUB/open.json"
+lacks "a credential inside the scope of an open title prints none of it" "$(run --full)" "Zq7Kd2"
+printf '[]' > "$STUB/merged.json"; printf '[]' > "$STUB/open.json"
+# (2) the ledger scan cannot run: no report (fails closed), never the ledger with the fields as they are
+jq -n --arg tok "$TOK" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}, violations: [{agent: "a", host: "h", worktree: "w", handle: "t", title: ("lead in text then " + $tok)}]}' > "$L"
+OUT="$(TMPDIR=/nonexistent/none run --full)"; RC=$?
+check "no temp dir: the digest exits non-zero" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
+lacks "no temp dir: no token in what was printed" "$OUT" "Zq7Kd2"
+REALJQ="$(command -v jq)"; mkdir -p "$ROOT/jqfail"
+cat > "$ROOT/jqfail/jq" <<STUB
+#!/bin/sh
+case "\$*" in *"paths(type"*) exit 5 ;; esac
+exec "$REALJQ" "\$@"
+STUB
+chmod +x "$ROOT/jqfail/jq"
+OUT="$(PATH="$ROOT/jqfail:$PATH" run --full)"; RC=$?
+check "the field-reading jq fails: the digest exits non-zero" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
+lacks "the field-reading jq fails: no token in what was printed" "$OUT" "Zq7Kd2"
+# (3) one snapshot: the ledger is replaced while the scan runs; the report shows the snapshot that was scanned, never the new file
+cat > "$ROOT/jqfail/jq" <<STUB
+#!/bin/sh
+case "\$*" in *"paths(type"*) printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{},"violations":[{"agent":"a","host":"h","worktree":"w","handle":"t","title":"SWAPPED-IN-TITLE"}]}' > "$L" ;; esac
+exec "$REALJQ" "\$@"
+STUB
+jq -n '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}, violations: [{agent: "a", host: "h", worktree: "w", handle: "t", title: "ORIGINAL-TITLE"}]}' > "$L"
+OUT="$(PATH="$ROOT/jqfail:$PATH" run --full)"
+has "the report shows the snapshot that was scanned" "$OUT" "ORIGINAL-TITLE"
+lacks "a ledger replaced during the scan is not shown" "$OUT" "SWAPPED-IN-TITLE"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
