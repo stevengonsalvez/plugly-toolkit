@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+# One group per pull request: a new push cancels the run of the old head. A run
+# on main (or a manual run) gets its own group from the run id, so it is never
+# cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   skills-conformance:
     name: agentskills.io conformance
