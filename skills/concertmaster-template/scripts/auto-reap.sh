@@ -130,7 +130,9 @@ if [ -r "$WAKE" ]; then
   [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
   n_all="$(LC_ALL=C grep -a -c '' -- "$WAKE" 2>/dev/null)"; n_in="$(LC_ALL=C grep -a -c '' -- "$WAKE_IN" 2>/dev/null)"; n_un="$(LC_ALL=C grep -a -c '' -- "$TMP/wake.unread" 2>/dev/null)"
   case "$n_all$n_in$n_un" in *[!0-9]*|"") n_all=x ;; esac
-  [ "$n_all" != x ] && [ "$((n_in + n_un))" = "$n_all" ] || { echo "auto-reap: CHECK INCOMPLETE: the lines of the wake check $WAKE were not all sorted into judged and UNREAD lines; nothing acted on"; exit 3; }
+  if [ "$n_all" = x ] || [ "$((n_in + n_un))" != "$n_all" ]; then
+    echo "auto-reap: CHECK INCOMPLETE: the lines of the wake check $WAKE were not all sorted into judged and UNREAD lines; nothing acted on"; exit 3
+  fi
   [ ! -s "$TMP/wake.unread" ] || sed 's/^/auto-reap: wake check line not judged here: /' "$TMP/wake.unread" >&2
 else WAKE_IN="$WAKE"; fi
 SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE_IN")
