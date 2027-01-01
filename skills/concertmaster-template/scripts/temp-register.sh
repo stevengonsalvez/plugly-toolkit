@@ -46,13 +46,13 @@ absent() {
 # the entries as a JSON list, each one held to the rules of add: exactly name, owner and expires, each in the shape add writes.
 # The file may have been edited by hand, so this runs on every read and before every write; nothing else passes
 read_register() {
-  local all bad i=0 name owner
+  local all bad i=0 name held
   if absent; then printf '[]'; return 0; fi
   all="$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["entries"]) | .entries | select(type == "array")' "$FILE" 2>/dev/null)" \
     || die "the register $FILE cannot be read (it must be one object with only an entries list): nothing checked or written"
   bad="$(jq -r "$ISO"' def plain: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\\z");
     first(to_entries[] | select(.value | (type == "object" and keys == ["expires", "name", "owner"] and (.name | plain) and (.owner | plain)
-      and (.expires as $e | ($e | type) == "string" and ((try ($e | iso) catch "") // "") == $e)) | not)
+      and (.expires as $e | ($e | type) == "string" and ((try ($e | iso) catch null) // null) == $e)) | not)
       | "\(.key + 1)\t\(if (.value | type) == "object" and (.value.name | plain) then .value.name else "" end)") // empty' <<<"$all" 2>/dev/null)" \
     || die "the entries of $FILE cannot be checked: nothing checked or written"
   if [ -n "$bad" ]; then
@@ -60,10 +60,15 @@ read_register() {
     die "entry ${bad%%$'\t'*}${name:+ (name $name)} of $FILE is not a name, an owner and an expiry as add writes them: correct it by hand"
   fi
   # a plain token can still be a token of the other kind: nothing is printed when a name or owner looks like a credential
-  while IFS=$'\t' read -r name owner; do
-    i=$((i + 1))
-    if secret "$name" || secret "$owner"; then die "entry $i of $FILE looks like it holds a credential: remove it by hand (nothing is printed)"; fi
-  done < <(jq -r '.[] | [.name, .owner] | @tsv' <<<"$all")
+  # All of them are judged as one text, a line each; only a hit is looked for entry by entry
+  held="$(jq -r '.[] | .name, .owner' <<<"$all" 2>/dev/null)" || die "the entries of $FILE cannot be checked: nothing checked or written"
+  if secret "$held"; then
+    while IFS= read -r name; do
+      i=$((i + 1))
+      if secret "$name"; then die "entry $(((i + 1) / 2)) of $FILE looks like it holds a credential: remove it by hand (nothing is printed)"; fi
+    done <<<"$held"
+    die "$FILE looks like it holds a credential: remove it by hand (nothing is printed)"
+  fi
   printf '%s' "$all"
 }
 

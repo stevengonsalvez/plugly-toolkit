@@ -57,8 +57,8 @@ BAD=""; for d in 2026-13-01 2026-02-30 tomorrow 2026-12-01T10:00:00+01:00; do tr
 tr_ add x --owner o; [ "$RC" = 2 ] && pass "no expiry: refused (a temporary thing has one)" || fail "no expiry" "rc=$RC"
 # a hand-edited entry that looks like a credential is not printed
 jq --arg t "$TOK" '.entries += [{name: $t, owner: "o", expires: "2026-11-01T00:00:00Z"}]' "$F" > "$F.x" && mv "$F.x" "$F"
-tr_ check; A="$RC"; O1="$OUT$ERR"; tr_ list; O2="$OUT$ERR"
-[ "$A" = 2 ] && ! grep -qF "$TOK" <<<"$O1$O2" && pass "a credential-shaped entry written by hand: exit 2, never printed by check or list" || fail "hand token" "rc=$A"
+tr_ check; A="$RC"; O1="$OUT$ERR"; tr_ list; O2="$OUT$ERR"; N="$(jq '.entries | length' "$F")"
+[ "$A" = 2 ] && grep -q "entry $N of" <<<"$O1" && ! grep -qF "$TOK" <<<"$O1$O2" && pass "a credential-shaped entry written by hand: exit 2, never printed by check or list" || fail "hand token" "rc=$A"
 # unreadable is never "nothing due"
 BAD=""; for body in 'not json' '{"entries":{}}' '{"entries":[{"name":"a"}]}' '{"entries":[{"name":"a","owner":"o","expires":"soon"}]}' ''; do
   printf '%s' "$body" > "$F"; tr_ check; [ "$RC" = 2 ] && [ -n "$ERR" ] || BAD="$BAD [$body rc=$RC]"; done
@@ -93,8 +93,14 @@ a newline in the owner|{"name":"x","owner":"o\n","expires":"2026-12-30T00:00:00Z
 a newline in the name|{"name":"x\ny","owner":"o","expires":"2026-12-30T00:00:00Z"}
 a newline in the expiry|{"name":"x","owner":"o","expires":"2026-12-30T00:00:00Z\n"}
 a name over 80 characters|{"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","owner":"o","expires":"2026-12-30T00:00:00Z"}
+an empty expiry|{"name":"x","owner":"o","expires":""}
 no expiry|{"name":"x","owner":"o"}
 BAD
+# the reader that lists the names for the credential check fails: nothing is taken as checked
+mkdir -p "$ROOT/stub"; REAL_JQ="$(command -v jq)"
+printf '#!/usr/bin/env bash\ncase "$*" in *".name, .owner"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$REAL_JQ" > "$ROOT/stub/jq"; chmod +x "$ROOT/stub/jq"
+printf '{"entries":[%s]}' "$GOOD" > "$F"; PATH="$ROOT/stub:$PATH" tr_ list
+[ "$RC" = 2 ] && [ -z "$OUT" ] && pass "the names cannot be listed for the credential check: exit 2, nothing printed" || fail "producer" "rc=$RC $OUT"
 printf '{"entries":[%s],"value":"v"}' "$GOOD" > "$F"; tr_ check
 [ "$RC" = 2 ] && pass "a field beside entries in the file: exit 2" || fail "top level" "rc=$RC $OUT"
 
