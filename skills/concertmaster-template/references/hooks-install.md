@@ -208,7 +208,9 @@ is denied. A `~` in an unquoted word was and is refused by the glob rule, so it 
   passes. In a review or an edit, a target that is not a plain literal (a variable, a substitution, a word that starts with `-` once unquoted) or any word with an unquoted `$`, backtick or backslash makes the command unreadable, so it is denied: this also refuses `gh issue edit "$N" --add-label x`, which is accepted as the price of reading what gh will really get. An unquoted `{owner}/{repo}` is refused like any brace: quote it. A reviews-API field the reader cannot read (`comments[][body]`) makes the body unreadable, and `message` counts as the body of a dismissal. A target URL that does not parse, or several targets one of which is a URL, is unreadable; the repository of an API path comes from the path, never from the working directory. A command that names a comment and was denied as unclassified before reviews and edits were read stays denied.
   A closing or reopening comment (`gh issue close N --comment`, `gh pr close N -c`, `gh issue reopen N -c`, also with the value attached, `-cgo`) is read like a comment body; one with no comment passes. A close or reopen with an expansion among its arguments (it can be the comment flag) is denied.
   `gh issue|pr comment --edit-last` is read by its `--body` (a go line on the thread is denied, another body or another number passes);
-  with no inline body it opens an editor and is denied on the thread. A substitution that holds a `gh` comment, review, edit, close or reopen
+  with no inline body it opens an editor and is denied on the thread. To edit the concertmaster's own newest comment, `scripts/cm-post.sh edit <repo> <number> <text | ->` finds it by `post.own_login` and the
+  prefix and runs the same checks as `comment` (a go line on the approval thread is refused there too); `--edit-last` takes whatever the
+  `gh` login wrote last. A substitution that holds a `gh` comment, review, edit, close or reopen
   is denied, also inside a `cm-post.sh comment` call; a `cm-post.sh comment` call in a substitution is denied too, another `cm-post.sh` call is not. Checked against the real `gh` (2.106): an attached value
   with one leading `=` (`-b=go`) is accepted and read as `go`, so the hook reads it the same way. Every
   `*.github.com` host reads as `github.com`, also in upper case: `gh repo view` on `www.github.com/OWNER/REPO`, `api.github.com/OWNER/REPO`,
@@ -260,3 +262,25 @@ Candidates to become hooks or scripts that refuse, in the order they are cheapes
 a clean receipt; a `cm:merge-ready` line on a head that is not the head the gates ran on; a tag push when a tag-triggered
 workflow uploads to a store; a second revert of shared host state by the same session; a brief sent with an unfilled
 `{{placeholder}}`; a worker brief with no time box or wait cap; an away-window decision outside the rules the owner listed.
+
+## Checked against the real gh
+
+Two forms in `scripts/hooks/cmd-parse.py` were first derived from reading the `gh` source. They were run against the real binary
+(`gh version 2.106.1 (2026-12-04)`, Linux) on 2026-12-11, in the work on the branch `dev-247-issue-251`. Nothing was posted: the host
+checks used an invalid token (`GH_TOKEN=invalid-for-check GH_DEBUG=api`), so GitHub refused every request with 401; the body check used
+a throwaway local HTTPS listener (a self-signed certificate trusted through `SSL_CERT_FILE`, a `GH_HOST` of `localhost:<port>`, an invalid
+enterprise token), so no request left the host.
+
+| Command | What gh sent | `cmd-parse.py` reads | Agrees |
+|---|---|---|---|
+| `gh issue comment 1 -R octocat/hello-world -b=go` | the comment mutation with `"body": "go"` (not `=go`); `-bgo` and `--body=go` send the same | `body` inline, text `go` (`-b=go` and `-bgo` both mean `go`) | yes |
+| `gh issue comment 1 -R api.github.com/octocat/hello-world -b x` | `POST https://api.github.com/graphql`, `Host: api.github.com` | `host` empty: the default host | yes |
+| `gh issue comment 1 -R foo.github.com/octocat/hello-world -b x` | `POST https://api.github.com/graphql`, `Host: api.github.com` | `host` empty: the default host (`norm_host` drops every `*.github.com`) | yes |
+
+Notes:
+- With an invalid token the body of `-b=go` cannot be seen: gh first looks the issue up over GraphQL, gets 401, and stops before it builds
+  the comment mutation. That is why the body check used the local listener.
+- The upper-case and look-alike hosts (`WWW.GitHub.COM`, `notgithub.com`) were checked on 2027-01-01 with read-only `gh repo view` calls on
+  `gh` 2.106.0; see the paragraph on the go-line hook above.
+- This is one `gh` version per check. Re-run the commands after a major `gh` upgrade; a disagreement means `cmd-parse.py` needs a change,
+  not this table.
