@@ -894,6 +894,61 @@ OUT="$(run_check "$FX48")"; rc=$?
 has "a string lineage is a worktree with no parent" "ORPHAN-WT local acme/alpha/wt-c1 (NONE)"
 has "a list lineage is a worktree with no parent" "ORPHAN-WT local acme/alpha/wt-c2 (NONE)"
 
+# round 2 (#446): rows that share a path are one worktree wherever worktrees are counted
+ROOTPATH='/home/u/plugly/workspaces/alpha/alpha-cm-1'
+ROOT2="$(jq -nc --arg p "$ROOTPATH" '{id:"root-2",instanceId:"i-root2",repoId:"r1",path:$p,isMainWorktree:false}')"
+FX50="$ROOT/fx50"; mkfx "$FX50"
+mkps "$FX50" "[$ROOT2,$(wt kid2 root-2)]"
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"root-2"}}}' > "$FX50/show-kid2.json"
+OUT="$(run_check "$FX50")"; rc=$?
+[ "$rc" -eq 0 ] && ok "a child of the second row of the root path reaches the root (self_path)" || bad "second root id" "rc=$rc out=$OUT"
+cfg_with 's|  self_path: .*||' cfg50.yaml
+OUT="$(TEST_CFG="$ROOT/cfg50.yaml" run_check "$FX50")"; rc=$?
+[ "$rc" -eq 0 ] && ok "two rows of the root path are one root (self_name)" || bad "two root rows by name" "rc=$rc out=$OUT"
+hasnt "no ambiguous root for one path" "ambiguous-root-worktree"
+ROOT3="$(jq -nc '{id:"root-3",instanceId:"i-root3",repoId:"r1",path:"/home/u/plugly/workspaces/alpha/other/alpha-cm-1",isMainWorktree:false}')"
+mkps "$FX50" "[$ROOT3]"
+OUT="$(TEST_CFG="$ROOT/cfg50.yaml" run_check "$FX50")"; rc=$?
+[ "$rc" -eq 3 ] && has "two root paths of one name stay ambiguous" "ambiguous-root-worktree" || bad "ambiguous root paths" "rc=$rc out=$OUT"
+
+# a cross-store parent listed twice (one path, one instanceId) is one parent; two paths stay ambiguous
+FX51="$ROOT/fx51"; mkfx "$FX51"
+PA="$(wt par-a | jq -c '.instanceId="i-par"')"; PB="$(wt par-b | jq -c '.instanceId="i-par" | .path="/home/u/plugly/workspaces/alpha/par-a"')"
+mkps "$FX51" "[$PA,$PB,$(wt kid3)]"
+for k in par-a par-b; do echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"root-1"}}}' > "$FX51/show-$k.json"; done
+echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":{"parent":{"installationId":"inst-local","workspaceKey":"w","instanceId":"i-par"}}}}}' > "$FX51/show-kid3.json"
+OUT="$(run_check "$FX51")"; rc=$?
+[ "$rc" -eq 0 ] && ok "a cross-store parent listed twice on one path is found" || bad "twice listed parent" "rc=$rc out=$OUT"
+hasnt "no MISSING-PARENT for a parent listed twice" "MISSING-PARENT"
+mkps "$FX51" "[$PA,$(wt par-b | jq -c '.instanceId="i-par"'),$(wt kid3)]"
+OUT="$(run_check "$FX51")"; rc=$?
+has "one instanceId on two paths stays ambiguous" "MISSING-PARENT"
+
+# a totalCount below the rows counted worktrees: rows of one path are one worktree
+FX52="$ROOT/fx52"; mkfx "$FX52"
+DUPS="[$(wt d1),$(wt d1 | jq -c '.id="d1b"'),$(wt d2),$(wt d2 | jq -c '.id="d2b"')]"
+mkps "$FX52" "$DUPS"; for k in d1 d1b d2 d2b; do show_none "$FX52" "$k"; done
+jq '.result.totalCount = 4' "$FX52/ps-local.json" > "$FX52/ps.tmp" && cp "$FX52/ps.tmp" "$FX52/ps-local.json"
+OUT="$(run_check "$FX52")"; rc=$?
+[ "$rc" -eq 3 ] && has "5 rows, 3 worktrees, totalCount 4: the list was cut" "worktree-list-truncated" || bad "totalCount above the worktrees" "rc=$rc out=$OUT"
+jq '.result.totalCount = 3' "$FX52/ps-local.json" > "$FX52/ps.tmp" && cp "$FX52/ps.tmp" "$FX52/ps-local.json"
+OUT="$(run_check "$FX52")"; rc=$?
+hasnt "5 rows, 3 worktrees, totalCount 3: whole" "truncated"
+
+# an IPv6 remote is no ssh alias, and its last group is no port
+FX53="$ROOT/fx53"; mkfx "$FX53"; mkps "$FX53" "[$(wt wt-v6)]"; show_none "$FX53" wt-v6
+ident6() { jq -nc --argjson i "$1" '{ok:true,result:{repos:[{id:"r1",displayName:"alpha",path:"/home/u/code/alpha",gitRemoteIdentity:$i}]}}' > "$FX53/repos-local.json"; }
+ident6 '{"remoteUrl":"ssh://git@[2001:db8::1]/acme/alpha.git"}'
+OUT="$(run_check "$FX53")"; hasnt "an IPv6 ssh remote is not the GitHub repo" "wt-v6"
+ident6 '{"remoteUrl":"ssh://git@[2001:db8::1]:2222/acme/alpha.git"}'
+OUT="$(run_check "$FX53")"; hasnt "an IPv6 ssh remote with a port is not the GitHub repo" "wt-v6"
+ident6 '{"canonicalKey":"[2001:db8::1]:8443/acme/alpha"}'
+OUT="$(run_check "$FX53")"; hasnt "an IPv6 canonical key is not the GitHub repo" "wt-v6"
+ident6 '{"canonicalKey":"2001:db8::1/acme/alpha"}'
+OUT="$(run_check "$FX53")"; hasnt "an unbracketed IPv6 canonical key is not the GitHub repo" "wt-v6"
+ident6 '{"remoteUrl":"git@github-work:acme/alpha.git"}'
+OUT="$(run_check "$FX53")"; has "a dotless alias is still GitHub" "ORPHAN-WT local acme/alpha/wt-v6 (NONE)"
+
 if grep -q 'repo-no-identity' "$SKILL/SKILL.md"; then ok "SKILL.md explains repo-no-identity"; else bad "SKILL.md repo-no-identity"; fi
 
 # SKILL.md says what ROOT-UNRESOLVED means

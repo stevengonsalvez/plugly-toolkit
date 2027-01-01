@@ -402,8 +402,14 @@ def load_list(hdir, stem, key):
     rows = res[key]
     trunc = res.get("truncated") is True
     tc = res.get("totalCount")
-    if isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc > len(rows):
-        trunc = True
+    if isinstance(tc, (int, float)) and not isinstance(tc, bool):
+        if tc > len(rows):
+            trunc = True
+        elif key == "worktrees" and tc < len(rows):
+            # a count below the rows counted worktrees, and rows that share a path are one worktree
+            distinct = len({(r.get("path") or r.get("id") or r.get("worktreeId") or i) if isinstance(r, dict) else i for i, r in enumerate(rows)})
+            if tc > distinct:
+                trunc = True
     # a hostScope that is no object, or names no host it read, is a reply that cannot be called complete (no hostScope at all is an older CLI and is read as before)
     if "hostScope" in res:
         hs_ = res["hostScope"]
@@ -419,14 +425,19 @@ def load_list(hdir, stem, key):
     return rows, res, None, trunc, omitted
 
 def clean_host(h):
-    """a host without its user and its port"""
-    return re.sub(r":[0-9]+$", "", h.lower().rsplit("@", 1)[-1])
+    """a host without its user and its port; an IPv6 address keeps its colons (brackets and the port after them go)"""
+    h = h.lower().rsplit("@", 1)[-1]
+    if h.startswith("["):
+        return h[1:].split("]", 1)[0]
+    if h.count(":") == 1:
+        return re.sub(r":[0-9]+$", "", h)
+    return h
 
 def github_host(h):
     """github.com, *.github.com, a GitHub Enterprise Cloud host (*.ghe.com), a host the config names (github.hosts, CM_GIT_HOSTS)
     or a dotless ssh alias (github-work) is the GitHub host; any other host is another provider."""
     h = clean_host(h)
-    return h == "github.com" or h.endswith(".github.com") or h.endswith(".ghe.com") or h in git_hosts or "." not in h
+    return h == "github.com" or h.endswith(".github.com") or h.endswith(".ghe.com") or h in git_hosts or ("." not in h and ":" not in h)
 
 def with_host(h, path):
     return path if github_host(h) else clean_host(h) + "/" + path
@@ -672,11 +683,13 @@ for env, hdir in host_rows:
 
 # Resolve the ONE configured root on self_host.
 root_key = None
+root_set = set()   # every id of the root's path: two rows of one worktree are one root
 if self_path:
     for (env, wid), rec in all_wt.items():
         if env == self_host and not rec["isFolder"] and rec["path"] == self_path:
-            root_key = (env, wid)
-            break
+            if root_key is None:
+                root_key = (env, wid)
+            root_set.add((env, wid))
 elif self_name:
     matches = [
         (env, wid)
@@ -691,9 +704,13 @@ elif self_name:
             or rec["displayName"].lower() == self_name
         )
     ]
-    if len(matches) == 1:
+    by_path = {}
+    for m in matches:
+        by_path.setdefault(all_wt[m]["path"] or ("id:" + m[1]), []).append(m)
+    if len(by_path) == 1:
+        root_set = set(matches)
         root_key = matches[0]
-    elif len(matches) > 1:
+    elif len(by_path) > 1:
         unreach.append((self_host, "ambiguous-root-worktree"))
 
 # Fail closed if the configured root could not be resolved; never emit ORPHAN-WT lines.
@@ -722,9 +739,9 @@ if True:  # a live terminal in a main checkout does not depend on the root: coll
                 main_ids.add(wid)
                 if rec["path"]:
                     main_paths.add(rec["path"])
-            elif root_key is not None and (env, wid) != root_key:
+            elif root_key is not None and (env, wid) not in root_set:
                 if rec["path"]:
-                    if (env, rec["path"]) in seen_cand or (env, rec["path"]) == (root_key[0], all_wt[root_key]["path"]):
+                    if (env, rec["path"]) in seen_cand:
                         continue
                     seen_cand.add((env, rec["path"]))
                 base = base_name(rec["path"]) if rec["path"] else wid
@@ -773,6 +790,7 @@ state = {
     "host_inst": host_inst,
     "self_host": self_host,
     "root_key": list(root_key) if root_key else None,
+    "root_keys": [list(k) for k in sorted(root_set)],
     "root_unresolved": list(root_unresolved) if root_unresolved else None,
     "all_wt": {f"{e}\t{wid}": rec for (e, wid), rec in all_wt.items()},
     "candidates": candidates,
@@ -832,7 +850,7 @@ while [ ! -f "$TMP/budget.err" ] && [ "$hop_pass" -lt "$HOP_MAX" ]; do
   need="$(python3 - "$TMP/state.json" "$TMP/shows.tsv" <<'PY'
 import json, sys
 st = json.load(open(sys.argv[1]))
-rk = tuple(st["root_key"]) if st["root_key"] else None
+rks = {tuple(k) for k in st.get("root_keys") or []}
 host_inst = st.get("host_inst") or {}
 inst_to_hosts = {}
 for e, iid in host_inst.items():
@@ -843,6 +861,12 @@ by_env_inst = {}
 for k, r in all_wt.items():
     if r.get("instanceId"):
         by_env_inst.setdefault((r["env"], r["instanceId"]), []).append(k)
+
+def one_parent(matches):
+    """the one worktree a cross-store parent names: rows that share a path are one worktree; two paths stay ambiguous"""
+    if matches and len({all_wt[m]["path"] or ("id:" + m[1]) for m in matches}) == 1:
+        return matches[0]
+    return None
 shows = {}
 with open(sys.argv[2]) as fh:
     for line in fh:
@@ -868,7 +892,7 @@ for k, w0 in list(shows.items()):
     visited = set()
     while cur not in visited:
         visited.add(cur)
-        if rk and cur == rk:
+        if cur in rks:
             break
         if cur in shows:
             w = shows[cur]
@@ -887,8 +911,9 @@ for k, w0 in list(shows.items()):
                     ih = inst_to_hosts.get(p_install, [])
                     if len(ih) == 1:
                         matches = by_env_inst.get((ih[0], p_inst), [])
-                        if len(matches) == 1:
-                            cur = matches[0]
+                        one = one_parent(matches)
+                        if one is not None:
+                            cur = one
                             continue
             break
         elif cur in all_wt:
@@ -970,6 +995,7 @@ for e, iid in host_inst.items():
         inst_to_hosts.setdefault(iid, []).append(e)
 
 root_key = tuple(st["root_key"]) if st["root_key"] else None
+root_set = {tuple(k) for k in st.get("root_keys") or []}
 checked_hosts = set(st["checked_hosts"])
 unreach_wl_hosts = set(st["unreach_wl_hosts"])
 ignored_omitted = sorted(st.get("ignored_omitted") or [])
@@ -984,6 +1010,12 @@ if os.path.exists(budget_file):
         benv = self_host or "local"
     unreach_lines.append((benv, "budget-exceeded"))
 found_lines = []
+
+def one_parent(matches):
+    """the one worktree a cross-store parent names: rows that share a path are one worktree; two paths stay ambiguous"""
+    if matches and len({all_wt[m]["path"] or ("id:" + m[1]) for m in matches}) == 1:
+        return matches[0]
+    return None
 
 def resolve_cross(p_cross, child_env=""):
     p_install = p_cross.get("installationId") or ""
@@ -1000,8 +1032,9 @@ def resolve_cross(p_cross, child_env=""):
     if len(ih) == 1:
         target_env = ih[0]
         matches = by_env_inst.get((target_env, p_inst), [])
-        if len(matches) == 1:
-            return matches[0], None
+        one = one_parent(matches)
+        if one is not None:
+            return one, None
         if len(matches) > 1:
             return None, None
         if target_env in unreach_wl_hosts:
@@ -1055,7 +1088,7 @@ if not os.path.exists(budget_file):
         visited = set()
         hop = 0
         while True:
-            if root_key and cur == root_key:
+            if cur in root_set:
                 break
             if cur in visited or hop > hop_max:
                 found_lines.append(f"ORPHAN-WT {env} {label} (CYCLE)")
@@ -1071,7 +1104,7 @@ if not os.path.exists(budget_file):
                 break
             if kind == "LOCAL":
                 nxt = (cur[0], val)
-                if root_key and nxt == root_key:
+                if nxt in root_set:
                     break
                 if nxt in all_wt:
                     cur = nxt
@@ -1093,7 +1126,7 @@ if not os.path.exists(budget_file):
                 if nxt is None:
                     found_lines.append(f"ORPHAN-WT {env} {label} (MISSING-PARENT)")
                     break
-                if root_key and nxt == root_key:
+                if nxt in root_set:
                     break
                 cur = nxt
                 hop += 1
