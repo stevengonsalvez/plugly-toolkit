@@ -84,6 +84,8 @@ OUT="$(printf '[{"id":1,"user":{"login":"operator"},"body":"[cm] mine"},{"id":2,
 check "no own_login: nothing is proven own, every comment is emitted and one warning says so" '[ "$(printf "%s\n" "$OUT" | wc -l | tr -d " ")" = 2 ] && grep -q "own_login is not set" "$ROOT/warn.txt"'
 OUT="$(printf '[{"id":1,"user":{"login":"operator"},"body":"no prefix from the same account"}]' | "$W" --stdin)"
 check "the own login without the prefix is emitted (the marker is required too)" '[ "$OUT" = "1 operator no prefix from the same account" ]'
+OUT="$(printf '[{"id":1,"user":{"login":"Operator_Acme"},"body":"[cm] mine"},{"id":2,"user":{"login":"x"},"body":"hello"}]' | CM_OWN_LOGIN=operator_acme "$W" --stdin 2>/dev/null)"; RC=$?
+check "an own login with an underscore is a login: its own post is skipped, the other comment is emitted" '[ "$RC" = 0 ] && [ "$OUT" = "2 x hello" ]'
 printf '[]' | CM_OWN_LOGIN='bad login;x' "$W" --stdin >/dev/null 2>&1; A=$?
 CM_GH_TIMEOUT=0 "$W" acme-app 5 >/dev/null 2>&1; B=$?
 CM_GH_TIMEOUT=abc "$W" acme-app 5 >/dev/null 2>&1; C=$?

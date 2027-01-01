@@ -25,6 +25,7 @@ case "\$*" in "api repos/AcmeOrg/acme-app/pulls/"*" --jq .head.sha") echo "\${ST
 printf '%s\n' "\$*" >> "$GHLOG"
 for a in "\$@"; do case "\$a" in body=@*) { cat "\${a#body=@}"; printf '\n--END--\n'; } >> "$BODYLOG" ;; esac; done
 [ -z "\${STUB_GH_FAIL:-}" ] || { echo "HTTP 500" >&2; exit 1; }
+case "\$*" in *--paginate*) cat "\${STUB_COMMENTS:-/dev/null}"; exit 0 ;; esac
 printf '{"id":4242,"html_url":"https://example.test/c/4242"}\n'
 STUB
 cat > "$ROOT/bin/plugly-stub" <<STUB
@@ -217,6 +218,109 @@ check "status text on the thread and a go on another thread are posted" '[ "$A" 
 G7="$(calls "$GHLOG")"
 CM_GO_LINE_THREAD= CM_GO_LINE_PATTERN= CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
 check "an EMPTY CM_GO_LINE_THREAD and CM_GO_LINE_PATTERN in the environment fall back to the config: a go line is still refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G7" ]'
+
+echo "--- edit: the concertmaster's own newest comment is edited, never a new one created"
+unset CM_OWN_LOGIN   # the login comes from the config in these cases; the one case that sets the variable does so on its own line
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: acme-bot\n'; } > "$ROOT/edit.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n'; } > "$ROOT/edit-nologin.yaml"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: acme-bot\ngo_line:\n  thread: "acme-app#99"\n  pattern: "^(go|approved)([ .!]|$)"\n'; } > "$ROOT/edit-go.yaml"
+# 101 own, older; 102 own (login in another case), the newest own; 103 own login but no prefix; 104 the prefix from another login (newest of all)
+cat > "$ROOT/comments.json" <<'JSON'
+[{"id":101,"user":{"login":"acme-bot"},"body":"[cm] old own line"},{"id":102,"user":{"login":"Acme-Bot"},"body":"[cm] newest own line"}]
+[{"id":103,"user":{"login":"acme-bot"},"body":"a plain own-login comment without the prefix"},{"id":104,"user":{"login":"someone-else"},"body":"[cm] a newer comment of another login"}]
+JSON
+export STUB_COMMENTS="$ROOT/comments.json"
+patches() { grep -c '^api -X PATCH' "$GHLOG" 2>/dev/null || true; }
+: > "$GHLOG"; : > "$BODYLOG"; rm -f "$LOG"
+OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "gates green again" 2>&1)"; RC=$?
+check "edit: exit 0, the newest own comment (102: login case ignored, prefix present, not the newer 104 of another login, not 103 without the prefix) is PATCHed, the body from a file and NOT on the command line" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/102 -F body=@" "$GHLOG" && ! grep -q "gates green" "$GHLOG" && ! grep -q "^api -X POST" "$GHLOG"'
+check "edit: the body carries the prefix" 'grep -qx "\[cm\] gates green again" "$BODYLOG"'
+check "edit: the comment list was read with --paginate" 'grep -q "^api .*issues/12/comments.*--paginate\|^api --paginate .*issues/12/comments" "$GHLOG"'
+check "edit: one audit line of kind edit with the edited comment id, sent=none" '[ "$(calls "$LOG")" = 1 ] && grep -Eq "^[0-9T:Z-]+ edit acme-app#12 id=102 sent=none$" "$LOG"'
+check "edit: the output names the comment" 'printf "%s" "$OUT" | grep -q "102"'
+: > "$BODYLOG"
+printf 'from stdin' | CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 --no-prefix - >/dev/null 2>&1; RC=$?
+check "edit --no-prefix with stdin text: the body is exactly as given" '[ "$RC" = 0 ] && [ "$(head -n 1 "$BODYLOG")" = "from stdin" ]'
+
+echo "--- edit: the same checks as comment, in the same order, before any gh call"
+: > "$GHLOG"; L2="$(calls "$LOG")"
+OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "a $EM b" 2>&1)"; RC=$?
+check "edit: a banned character: exit 2 naming post.banned_chars, no gh call at all, no audit line" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "post.banned_chars" && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$LOG")" = "$L2" ]'
+OUT="$(CM_CONFIG="$ROOT/edit-go.yaml" "$P" edit acme-app 99 "go" 2>&1)"; RC=$?
+check "edit: a go line on the approval thread: exit 2 naming the go line, no gh call" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "go line on the approval thread" && [ "$(calls "$GHLOG")" = 0 ]'
+CM_CONFIG="$ROOT/edit-go.yaml" "$P" edit acme-app 98 "go" >/dev/null 2>&1; RC=$?
+check "edit: the same text on another thread is edited" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ]'
+: > "$GHLOG"
+OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "token $TOK" 2>&1)"; RC=$?
+check "edit: a credential-shaped text: exit 3, no gh call" '[ "$RC" = 3 ] && printf "%s" "$OUT" | grep -q "credential" && [ "$(calls "$GHLOG")" = 0 ]'
+mv "$LOG" "$ROOT/posts.real2"; ln -s "$ROOT/posts.real2" "$LOG"
+OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "through a symlink" 2>&1)"; RC=$?
+check "edit: an audit file that is a symlink: exit 1 before any gh call" '[ "$RC" = 1 ] && printf "%s" "$OUT" | grep -q "symlink" && [ "$(calls "$GHLOG")" = 0 ]'
+rm -f "$LOG"; mv "$ROOT/posts.real2" "$LOG"
+OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit mirror-x 12 "text" 2>&1)"; RC=$?
+check "edit: a repo outside this project: exit 2, no gh call" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "not one of this project" && [ "$(calls "$GHLOG")" = 0 ]'
+
+echo "--- edit: nothing to edit, or no way to prove an own comment"
+: > "$GHLOG"; L3="$(calls "$LOG")"
+OUT="$(CM_CONFIG="$ROOT/edit-nologin.yaml" "$P" edit acme-app 12 "text" 2>&1)"; RC=$?
+check "edit with no post.own_login: exit 2 saying so, no PATCH, no audit line" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "post.own_login is not set" && [ "$(patches)" = 0 ] && [ "$(calls "$LOG")" = "$L3" ]'
+printf '[{"id":7,"user":{"login":"acme-bot"},"body":"no prefix here"},{"id":8,"user":{"login":"someone-else"},"body":"[cm] not ours"}]\n' > "$ROOT/comments-none.json"
+OUT="$(STUB_COMMENTS="$ROOT/comments-none.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "text" 2>&1)"; RC=$?
+check "edit with no own comment on the thread: exit 2 saying so, no PATCH, no POST, no audit line" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "no comment of yours with the prefix" && [ "$(patches)" = 0 ] && ! grep -q "^api -X POST" "$GHLOG" && [ "$(calls "$LOG")" = "$L3" ]'
+OUT="$(STUB_COMMENTS="$ROOT/none.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "text" 2>&1)"; RC=$?
+check "edit with an unreadable comment list: exit 1 (not 0), no PATCH" '[ "$RC" = 1 ] && [ "$(patches)" = 0 ]'
+OUT="$(CM_OWN_LOGIN=acme-bot CM_CONFIG="$ROOT/edit-nologin.yaml" "$P" edit acme-app 12 "env login" 2>&1)"; RC=$?
+check "env CM_OWN_LOGIN names the login when the config does not" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ]'
+: > "$GHLOG"; L4="$(calls "$LOG")"
+STUB_GH_FAIL=1 CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "gh down" >/dev/null 2>&1; RC=$?
+check "edit with gh failing: exit 1, nothing logged" '[ "$RC" = 1 ] && [ "$(calls "$LOG")" = "$L4" ]'
+
+echo "--- edit sends no pointer"
+: > "$GHLOG"; : > "$CLILOG"
+OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "text" --send lane-handle 2>&1)"; RC=$?
+check "edit with --send: exit 2 saying an edit sends no pointer, no gh call, no CLI call" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "an edit sends no pointer" && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ]'
+check "edit: --step is refused too (exit 2)" 'CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 --step cutover "text" >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+echo "--- edit: a flag of another form is refused when it is given, whatever its value (review of PR 465)"
+for fl in '--send ""' '--host ""' '--host lane-host' '--step ""'; do
+  : > "$GHLOG"; : > "$CLILOG"
+  eval "CM_CONFIG=\"\$ROOT/edit.yaml\" \"\$P\" edit acme-app 12 $fl \"text\" >/dev/null 2>&1"; RC=$?
+  check "edit with $fl: exit 2, no gh call, no CLI call" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ]'
+done
+: > "$GHLOG"
+CM_CONFIG="$ROOT/edit.yaml" "$P" comment acme-app 12 --step "" "text" >/dev/null 2>&1; RC=$?
+check "comment with an empty --step: exit 2, nothing posted (--step is only for ready)" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+echo "--- edit: the stored body is compared with the prefix as it is, no stripping (review of PR 465, round 2)"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: " [cm] "\n  own_login: acme-bot\n'; } > "$ROOT/edit-space.yaml"
+cat > "$ROOT/c-space.json" <<'JSON'
+[{"id":201,"user":{"login":"acme-bot"},"body":" [cm] a line posted with a prefix that starts with a space"},{"id":202,"user":{"login":"acme-bot"},"body":"[cm] a newer line without the leading space"}]
+JSON
+cat > "$ROOT/c-indent.json" <<'JSON'
+[{"id":301,"user":{"login":"acme-bot"},"body":"[cm] posted with the prefix"},{"id":302,"user":{"login":"acme-bot"},"body":"  [cm] an indented text by the same login, not posted with the prefix"}]
+JSON
+: > "$GHLOG"
+STUB_COMMENTS="$ROOT/c-space.json" CM_CONFIG="$ROOT/edit-space.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit: a prefix that starts with a space is found again (201, not the newer 202 without the space)" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/201 " "$GHLOG"'
+: > "$GHLOG"
+STUB_COMMENTS="$ROOT/c-indent.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit: an indented text by the same login is not chosen (301 is edited, not the newer 302)" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/301 " "$GHLOG"'
+: > "$GHLOG"
+echo '[{"id":401,"user":{"login":"acme-bot"},"body":"  [cm] only an indented text"}]' > "$ROOT/c-only-indent.json"
+STUB_COMMENTS="$ROOT/c-only-indent.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit: only an indented text by the login: refused (exit 2), nothing patched" '[ "$RC" = 2 ] && [ "$(patches)" = 0 ]'
+echo "--- edit: a login with an underscore (enterprise managed accounts) is a login (review of PR 465, round 3)"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: operator_acme\n'; } > "$ROOT/edit-under.yaml"
+cat > "$ROOT/c-under.json" <<'JSON'
+[{"id":501,"user":{"login":"Operator_Acme"},"body":"[cm] own line of a managed account"},{"id":502,"user":{"login":"operatorxacme"},"body":"[cm] a newer line of another login"}]
+JSON
+: > "$GHLOG"
+STUB_COMMENTS="$ROOT/c-under.json" CM_CONFIG="$ROOT/edit-under.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit with a login that holds an underscore: its comment (501, login case ignored) is found and PATCHed" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/501 " "$GHLOG"'
+for bad in "bad login" "a/b" "_lead" "a;b"; do
+  : > "$GHLOG"
+  STUB_COMMENTS="$ROOT/c-under.json" CM_OWN_LOGIN="$bad" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+  check "edit with the login '$bad': refused (exit 2), no gh call" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+done
+unset STUB_COMMENTS
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

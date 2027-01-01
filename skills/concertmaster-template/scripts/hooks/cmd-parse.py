@@ -18,7 +18,7 @@ Output keys:
   why       when not readable, the first reason (for the message)
   prog      gh, cm-post or other
   kind      ready (gh pr ready), comment (gh issue|pr comment), close (gh issue|pr close and reopen; the comment is the body), api-comment (gh api .../comments), graphql, cm-post-comment,
-            cm-post-ready, review (gh pr review), api-review (gh api .../pulls/N/reviews...), edit (gh issue|pr edit), or none
+            cm-post-ready, cm-post-edit, review (gh pr review), api-review (gh api .../pulls/N/reviews...), edit (gh issue|pr edit), or none
   undo      the LAST --undo / --undo=<bool> given (true or false)
   host      the host of -R/--repo or a URL ("" when none given); a repository on another host is another repository
   owner, repo  the repository, from -R/--repo, a URL or an API path ("" when none)
@@ -208,7 +208,7 @@ if out["prog"] == "cm-post":
     if not cm_post_is_own(first):
         done("a file named cm-post.sh that is not the skill's own scripts/cm-post.sh or the installed copy (it counts by the path it resolves to, not by its name)")
     args = toks[1:]
-    if args and args[0] in ("comment", "ready"):
+    if args and args[0] in ("comment", "ready", "edit"):
         out["kind"] = "cm-post-" + args[0]
     out["readable"] = True
     done()
