@@ -606,7 +606,7 @@ D1="$ROOT/drop1"; mklane "$D1"; printf '# Drop one\n\nx\n' > "$D1/.agents/resear
 mv -- "$ROOT/hooks-flag2/reject" "$ROOT/hooks-flag2/reject.off"
 ( cd "$ROOT/seed" && git pull -q origin main && printf 'x\n' > later.txt && git add -- later.txt && git -c commit.gpgsign=false commit -q -m later && git push -q origin main )
 OUT="$(research_salvage --apply "$D1" 2>&1)"; RC=$?
-check "a dropped unpushed commit is counted on the ok line, and its subject is said on stderr" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1 .* dropped=1$'):$(printf '%s' "$OUT" | grep -c 'dropped 1 unpushed commit(s): \[docs(research): salvage 1 file(s) from lane lane-x\]'):$(printf '%s' "$OUT" | grep -c 'filed again')" "0:1:1:0"
+check "a dropped unpushed commit is counted on the ok line, and its subject is said on stderr" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1 .* dropped=1$'):$(printf '%s' "$OUT" | grep -c 'dropped 1 unpushed commit(s): [0-9a-f]\{12\}$'):$(printf '%s' "$OUT" | grep -c 'docs(research)')" "0:1:1:0"
 OUT="$(research_salvage --apply "$D1" 2>&1)"
 check "a later clean run has no dropped= field" "$(printf '%s' "$OUT" | grep -c 'dropped=')" "0"
 mv -- "$HK" "$HK.off"
@@ -645,7 +645,8 @@ check "after the scanner works again the kept commit is pushed" "$RC:$(printf '%
 
 # the lock owner file cannot be written: the lock is freed and the run fails
 LK="$ROOT/lockbin"; mkdir -p "$LK"
-printf '#!/bin/bash\nfor a in "$@"; do case "$a" in *.lock) "%s" -m 500 -- "$a"; exit $? ;; esac; done\nexec "%s" "$@"\n' "$(command -v mkdir)" "$(command -v mkdir)" > "$LK/mkdir"; chmod +x "$LK/mkdir"
+# the lock folder comes with a DIRECTORY where its owner file goes, so the write fails whoever runs it (root ignores a mode 500)
+printf '#!/bin/bash\nfor a in "$@"; do case "$a" in *.lock) "%s" -m 700 -- "$a" && exec "%s" -- "$a/owner" ;; esac; done\nexec "%s" "$@"\n' "$(command -v mkdir)" "$(command -v mkdir)" "$(command -v mkdir)" > "$LK/mkdir"; chmod +x "$LK/mkdir"
 L1="$ROOT/lockfail1"; mklane "$L1"; printf '# Lock fail\n\nx\n' > "$L1/.agents/research/lockfail.md"
 OUT="$(PATH="$LK:$PATH" research_salvage --apply "$L1" 2>&1)"; RC=$?
 check "lock owner not writable: FAILED with the reason, lock gone" "$RC:$(printf '%s' "$OUT" | grep -c 'cannot write the lock owner'):$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "1:1:free"
@@ -679,7 +680,26 @@ OUT="$(research_salvage --apply "$O1" 2>&1)"; RC=$?
 check "the outgoing scan drops the pending commit and this run's own: the FAILED line says dropped=2" "$RC:$(printf '%s' "$OUT" | grep -c 'FAILED .*looks like a credential.* dropped=2$')" "1:1"
 # TERM right after the lock folder is made and before its owner is written: the outer trap frees the lock
 T3="$ROOT/term3"; mklane "$T3"; printf '# Term three\n\nx\n' > "$T3/.agents/research/term3.md"
-( MAINPID="$BASHPID"; printf() { case "$1" in '%s %s\n') kill -TERM "$MAINPID"; sleep 1 ;; esac; builtin printf "$@"; }; research_salvage --apply "$T3" >/dev/null 2>&1 )
-check "TERM after mkdir of the lock, before the owner file: the lock is freed" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
+( MAINPID="$BASHPID"; printf() { case "$1" in '%s %s\n') kill -TERM "$MAINPID"; sleep 1; return 0 ;; esac; builtin printf "$@"; }; research_salvage --apply "$T3" >/dev/null 2>&1 )
+check "TERM after mkdir of the lock, before the owner file is written (no owner ever): the lock is freed" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
+
+# ---- round 1 of the review of #453 ----
+# the subject of a dropped commit is never printed (it may hold a credential): short ids only
+TKS="glp""at-$(printf 'a1B2c3D4e5%.0s' 1 2)"
+S1="$ROOT/subj1"; mklane "$S1"; printf '# Subject lane\n\nx\n' > "$S1/.agents/research/subj1.md"
+( cd "$CM_RESEARCH_CLONE" && git checkout -q main && git merge -q --ff-only origin/main \
+  && printf 'fine\n' > research/2026-12-04_subj-pending.md && printf '| 2026-12-04 | [Subj pending](research/2026-12-04_subj-pending.md) | branch x | |\n' >> INDEX.md \
+  && git add -- INDEX.md research/2026-12-04_subj-pending.md && git commit -q -S -m "docs(research): salvage $TKS" )
+OUT="$(research_salvage --apply "$S1" 2>&1)"; RC=$?
+check "a commit dropped for a credential in its message: dropped, and its subject is never printed" "$RC:$(printf '%s' "$OUT" | grep -c 'dropped=2'):$(printf '%s' "$OUT" | grep -c "$TKS"):$(printf '%s' "$OUT" | grep -c 'unpushed commit(s): [0-9a-f]\{12\} [0-9a-f]\{12\}$')" "1:1:0:1"
+# the count survives to a failure found after the clone work (a note edited while filing)
+mkdir -p "$ROOT/hooks-flag3"; HK="$CM_RESEARCH_REPO/hooks/pre-receive"; mv -- "$HK.off" "$HK" 2>/dev/null || printf '#!/bin/sh\n[ -e "%s/reject" ] && exit 1\nexit 0\n' "$ROOT/hooks-flag3" > "$HK"; chmod +x "$HK"
+printf '#!/bin/sh\n[ -e "%s/reject" ] && exit 1\nexit 0\n' "$ROOT/hooks-flag3" > "$HK"
+C1="$ROOT/carry1"; mklane "$C1"; printf '# Carry one\n\nx\n' > "$C1/.agents/research/carry1.md"
+: > "$ROOT/hooks-flag3/reject"; research_salvage --apply "$C1" >/dev/null 2>&1; mv -- "$ROOT/hooks-flag3/reject" "$ROOT/hooks-flag3/reject.off"
+( cd "$ROOT/seed" && git pull -q origin main && printf 'y\n' > carry-later.txt && git add -- carry-later.txt && git -c commit.gpgsign=false commit -q -m later2 && git push -q origin main )
+OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=edit RS_EDIT="$C1/.agents/research/carry1.md" research_salvage --apply "$C1" 2>&1)"; RC=$?
+check "a drop, then a note edited while filing: the FAILED line still says dropped=1" "$RC:$(printf '%s' "$OUT" | grep -c 'note changed while it was being filed.* dropped=1$')" "1:1"
+mv -- "$HK" "$HK.off"
 
 exit "$fail"

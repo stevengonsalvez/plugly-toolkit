@@ -142,16 +142,16 @@ _rs_sync() {
 
 # _rs_note_dropped <clone> <foreign|all>: before commits ahead of origin/main are thrown away, count them and say what they were.
 # `foreign` skips the commits this very run made (_RS_MINE): a retry that starts over on a moved origin loses nothing of an earlier
-# run. The subjects are printed (stderr), because the lane that made them may be another one.
+# run. The short ids are printed (stderr), never the subjects: a commit is also dropped because its message holds a credential.
 _rs_note_dropped() {
-  local c n=0 subj="" s
+  local c n=0 ids=""
   for c in $(git -C "$1" rev-list origin/main..HEAD 2>/dev/null); do
     if [ "$2" = foreign ]; then case " ${_RS_MINE:-} " in *" $c "*) continue ;; esac; fi
-    n=$((n + 1)); s="$(git -C "$1" log -1 --format=%s "$c" 2>/dev/null | cut -c1-120)"; subj="$subj [$s]"
+    n=$((n + 1)); ids="$ids ${c:0:12}"
   done
   [ "$n" -gt 0 ] || return 0
   _RS_DROPPED=$(( ${_RS_DROPPED:-0} + n ))
-  echo "research-salvage: dropped $n unpushed commit(s):$subj" >&2
+  echo "research-salvage: dropped $n unpushed commit(s):$ids" >&2
 }
 
 # FAILED and ok lines carry dropped=<n> when commits were dropped on the way
@@ -266,14 +266,14 @@ _rs_reset() { git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; git -C "$1" clea
 # mkdir) before it exits; the handlers in _rs_locked do the same inside the subshell that works in the clone
 _rs_on_signal() {
   rm -rf -- "${_RS_STAGE:?}"
-  [ -z "${_RS_HELD:-}" ] || _rs_unlock "$_RS_HELD"
+  if [ -n "${_RS_MADE:-}" ]; then rm -rf -- "${_RS_MADE:?}"; elif [ -n "${_RS_HELD:-}" ]; then _rs_unlock "$_RS_HELD"; fi
   exit "$1"
 }
 
 research_salvage() {
   local stage rc
   stage="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-research.XXXXXX")" || { echo "research-salvage: cannot create a staging dir" >&2; return 1; }
-  _RS_STAGE="$stage"; _RS_HELD=""
+  _RS_STAGE="$stage"; _RS_HELD=""; _RS_MADE=""; _RS_DROPPED=0
   trap '_rs_on_signal 129' HUP; trap '_rs_on_signal 130' INT; trap '_rs_on_signal 143' TERM
   _rs_main "$stage" "$@"; rc=$?
   trap - HUP INT TERM
@@ -374,12 +374,16 @@ _rs_main() {
     n=$((n + 1)); [ "$n" -lt 60 ] || { _rs_fail "clone locked for 60s ($lock, owner ${own:-unknown}): if no salvage is running, remove $lock and $lock.takeover"; return 1; }
     sleep 1
   done
-  # the outer signal traps free the lock from here on, whatever runs next (it is ours until the owner file says otherwise)
-  _RS_HELD="$lock"
+  # the outer signal traps free the lock from here on, whatever runs next. Until the owner file is written the folder has no
+  # owner to match: _RS_MADE says this process made it, and the handler removes it in that window
+  _RS_HELD="$lock"; _RS_MADE="$lock"
   # a lock whose owner file cannot be written could never be recognised as ours or as stale: free it and fail
-  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || { rm -rf -- "${lock:?}"; _RS_HELD=""; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
+  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || { rm -rf -- "${lock:?}"; _RS_HELD=""; _RS_MADE=""; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
+  _RS_MADE=""
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "$br" "${files[@]}")" || rc=$?
   _rs_unlock "$lock"; _RS_HELD=""
+  # the count of dropped commits was set inside the $( ): carry it out from the result line, for a failure found below
+  case "$out" in *" dropped="*) _RS_DROPPED="${out##* dropped=}"; _RS_DROPPED="${_RS_DROPPED%%[!0-9]*}"; : "${_RS_DROPPED:=0}" ;; esac
   if [ "$rc" -eq 0 ]; then   # a note saved again while we filed: what reached origin is the older bytes, so say so (the worktree stays)
     for f in "${files[@]}"; do
       cmp -s -- "$f" "$wt/${f#"$stage"/}" 2>/dev/null || { _rs_fail "a note changed while it was being filed: re-run so the latest bytes are filed"; return 1; }
