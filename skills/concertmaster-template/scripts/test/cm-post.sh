@@ -335,5 +335,12 @@ check "--host with an empty --send handle is refused the same way (exit 2, no gh
 : > "$GHLOG"; OUT="$("$P" comment acme-app 12 --host "" "a note" 2>&1)"; RC=$?
 check "--host written with an empty value and no --send is refused too (exit 2, no gh call)" '[ "$RC" = 2 ] && grep -q -- "--host is only with --send" <<<"$OUT" && [ "$(calls "$GHLOG")" = 0 ]'
 
+echo "--- a written but empty --send sends nothing, so it is refused (issue 473)"
+for form in comment ready; do
+  : > "$GHLOG"; : > "$CLILOG"; extra=(); [ "$form" != ready ] || extra=(--step review); L5="$(calls "$LOG")"
+  OUT="$("$P" "$form" acme-app 12 ${extra[@]+"${extra[@]}"} --send "" "a note" 2>&1)"; RC=$?
+  check "$form: an empty --send is refused by name (exit 2), nothing written: no gh call, no CLI call, no audit line" '[ "$RC" = 2 ] && grep -q -- "--send needs a terminal handle" <<<"$OUT" && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ] && [ "$(calls "$LOG")" = "$L5" ]'
+done
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
