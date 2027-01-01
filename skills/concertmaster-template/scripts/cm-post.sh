@@ -12,7 +12,7 @@
 # fresh, clean receipt (a clean pre-flight and a clean staging versus production parity diff): exit 2, nothing posted.
 #
 # `edit` finds the newest comment on that issue or pull request whose author login is post.own_login (case ignored) AND whose
-# body starts with post.own_prefix, and PATCHes its body. No post.own_login configured (env CM_OWN_LOGIN wins), or no such comment:
+# body starts with post.own_prefix (the body as stored, no white space stripped from either), and PATCHes its body. No post.own_login configured (env CM_OWN_LOGIN wins), or no such comment:
 # exit 2, nothing written. `--send`, `--host` and `--step` are refused with edit (exit 2) when they are written, whatever their value:
 # an edit sends no pointer.
 #
@@ -155,7 +155,7 @@ if [ "$kind" = edit ]; then
   list="$(printf '%s' "$raw" | jq -sc 'if length > 0 and all(.[]; type == "array") then add // [] else error("not a comment list") end' 2>/dev/null)" \
     || die "the reply of gh for $CM_ORG/$repo#$num was not a comment list (nothing edited or logged)" 1
   eid="$(printf '%s' "$list" | jq -r --arg p "$own_prefix" --arg own "$own" '[.[] | select(type == "object" and (.id | type) == "number"
-      and (((.user.login // "") | ascii_downcase) == $own) and ((.body // "" | sub("^\\s+"; "")) | startswith($p)))] | sort_by(.id) | last | .id // empty' 2>/dev/null)"
+      and (((.user.login // "") | ascii_downcase) == $own) and ((.body // "") | startswith($p)))] | sort_by(.id) | last | .id // empty' 2>/dev/null)"
   [[ $eid =~ ^[0-9]+$ ]] || die "refused: no comment of yours with the prefix '$own_prefix' by $own on $repo#$num; nothing was edited" 2
   cm_timeout "$TMO" gh api -X PATCH "repos/$CM_ORG/$repo/issues/comments/$eid" -F "body=@$tmpd/body" >/dev/null 2>"$tmpd/err" \
     || die "gh edit of comment $eid on $CM_ORG/$repo#$num failed (nothing logged): $(head -c 200 "$tmpd/err" | tr '\n' ' ')" 1
