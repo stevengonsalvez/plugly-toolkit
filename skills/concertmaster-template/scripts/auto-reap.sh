@@ -121,10 +121,16 @@ if [ -z "$WAKE" ]; then WAKE="$CM_HOME/last-wake.txt"; [ -r "$WAKE" ] || { WAKE=
 # to the sweep to report; a file that cannot be filtered is CHECK INCOMPLETE (exit 3).
 WAKE_IN="$TMP/wake.in"; : > "$TMP/wake.unread"
 if [ -r "$WAKE" ]; then
-  grep -v '^UNREAD' -- "$WAKE" > "$WAKE_IN" 2>/dev/null; grc=$?
+  # LC_ALL=C and -a: lane-wake-check.sh cuts an error text with head -c, which can end inside a UTF-8 character. In a UTF-8 locale GNU grep
+  # then takes the file for binary and answers "binary file matches" with no line and exit 0: an UNREAD host line would be lost and its
+  # host no longer held. The bytes are read as bytes, and the two parts must add up to the lines of the input (#457).
+  LC_ALL=C grep -a -v '^UNREAD' -- "$WAKE" > "$WAKE_IN" 2>/dev/null; grc=$?
   [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
-  grep '^UNREAD' -- "$WAKE" > "$TMP/wake.unread" 2>/dev/null; grc=$?
+  LC_ALL=C grep -a '^UNREAD' -- "$WAKE" > "$TMP/wake.unread" 2>/dev/null; grc=$?
   [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
+  n_all="$(LC_ALL=C grep -a -c '' -- "$WAKE" 2>/dev/null)"; n_in="$(LC_ALL=C grep -a -c '' -- "$WAKE_IN" 2>/dev/null)"; n_un="$(LC_ALL=C grep -a -c '' -- "$TMP/wake.unread" 2>/dev/null)"
+  case "$n_all$n_in$n_un" in *[!0-9]*|"") n_all=x ;; esac
+  [ "$n_all" != x ] && [ "$((n_in + n_un))" = "$n_all" ] || { echo "auto-reap: CHECK INCOMPLETE: the lines of the wake check $WAKE were not all sorted into judged and UNREAD lines; nothing acted on"; exit 3; }
   [ ! -s "$TMP/wake.unread" ] || sed 's/^/auto-reap: wake check line not judged here: /' "$TMP/wake.unread" >&2
 else WAKE_IN="$WAKE"; fi
 SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE_IN")
