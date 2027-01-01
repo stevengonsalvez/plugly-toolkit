@@ -206,6 +206,13 @@ is denied. A `~` in an unquoted word was and is refused by the glob rule, so it 
   A review body (`gh pr review -b/-F`, `gh api .../pulls/N/reviews` with a body) and a body edit (`gh issue edit` or `gh pr edit` with
   `--body` or `--body-file`) are read by the same rules; one that carries no body (an approval, a label, a title, an assignee, a milestone)
   passes. In a review or an edit, a target that is not a plain literal (a variable, a substitution, a word that starts with `-` once unquoted) or any word with an unquoted `$`, backtick or backslash makes the command unreadable, so it is denied: this also refuses `gh issue edit "$N" --add-label x`, which is accepted as the price of reading what gh will really get. An unquoted `{owner}/{repo}` is refused like any brace: quote it. A reviews-API field the reader cannot read (`comments[][body]`) makes the body unreadable, and `message` counts as the body of a dismissal. A target URL that does not parse, or several targets one of which is a URL, is unreadable; the repository of an API path comes from the path, never from the working directory. A command that names a comment and was denied as unclassified before reviews and edits were read stays denied.
+  A closing or reopening comment (`gh issue close N --comment`, `gh pr close N -c`, `gh issue reopen N -c`, also with the value attached, `-cgo`) is read like a comment body; one with no comment passes. A close or reopen with an expansion among its arguments (it can be the comment flag) is denied.
+  `gh issue|pr comment --edit-last` is read by its `--body` (a go line on the thread is denied, another body or another number passes);
+  with no inline body it opens an editor and is denied on the thread. A substitution that holds a `gh` comment, review, edit, close or reopen
+  is denied, also inside a `cm-post.sh comment` call; a `cm-post.sh comment` call in a substitution is denied too, another `cm-post.sh` call is not. Checked against the real `gh` (2.106): an attached value
+  with one leading `=` (`-b=go`) is accepted and read as `go`, so the hook reads it the same way. Not shown from the binary: that every
+  `*.github.com` host reads as `github.com` (a call to such a host failed on name resolution); that rule follows the `gh` source and
+  the test `-R www.github.com/OWNER/REPO`.
   Another number (compared as an integer: `099` is `99`) or another repository (`-R [HOST/]OWNER/REPO` or a URL; another host is another
   repository) passes. An empty `CM_GO_LINE_THREAD` or `CM_GO_LINE_PATTERN` falls back to the config. Off while either config key is empty.
   Without `jq` only a command that can post is denied. Test: `scripts/test/go-line-hook.sh`.
