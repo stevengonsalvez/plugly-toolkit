@@ -1,0 +1,112 @@
+# features.example.yaml: everything of ONE project that the status page (/cm-status) needs to know.
+# Copy this file to features.yaml beside SKILL.md (or to $CM_HOME/features.yaml) and change the values to your project.
+# The code under scripts/status/ reads that file and nothing else about the project: no name, repository, computer,
+# tag shape or feature is written in code. HOW-TO-ADOPT-STATUS.md says how to fill each block. Everything below is made up.
+schema: concertmaster.status/v1
+
+project:
+  name: Acme
+  timezone: UTC            # the times on the page
+  interval_minutes: 15     # how often the concertmaster checks; facts older than two of these are "out of date"
+  item_scope: github:acme/app   # the project id the page is published under
+  # merge_ships: true      # only for a project without `versions` where a merge really deploys
+
+# The command line that publishes rich items and lists paired computers.
+cli: plugly
+
+# Repositories. The first one is the main one: its merged changes are what the page reports.
+repos:
+  - id: main
+    slug: acme/app
+    branch: main
+    checkout: null         # a local clone to read history from; null = the checkout this skill sits in
+
+# How a change gets a version. Leave `versions` out for a project without versions.
+versions:
+  tracks:
+    - id: web
+      name: Web app
+      repo: acme/app-releases                        # where the published versions are recorded
+      tag: '^v(\d+\.\d+\.\d+)$'                      # a published version; the group is its number
+      built_from: 'Built from \S+@([0-9a-f]{40})'    # how the release text names the commit it was built from
+  # The notes and the try-out list of a version live in one issue.
+  notes_issue:
+    repo: acme/app
+    search: 'notes and try-out list in:title'
+    title: '^(?<version>[^:]+): notes and try-out list'
+  cuts:                    # a version cut on a branch but not published yet: its changes are "on their way"
+    track: web
+    branch: '^release/(\d+\.\d+\.\d+)'
+  stopped: []              # a cut version the owner stopped: [{ version: '1.2.0', reason: 'stopped by you' }]
+  skipped: []              # a version that will never be published: its changes count for the next cut that holds them
+  history: 3000            # commits read back from a build commit to find the changes in it
+
+# The computers (paired servers) whose running version is shown. Leave the block out if nothing reports a version.
+hosts:
+  source: plugly
+  skip: []                 # names to leave out
+  alias: {}                # a name to show instead of a computer's own: {work-mac: Office laptop}
+
+# A required check that fails turns a change red. [] = GitHub checks are not part of the gate here.
+checks:
+  required: []
+  feature: web             # the feature that turns red when a required check fails on the main branch
+
+# An open issue with one of these labels is a live fault: its feature is red.
+faults:
+  labels: [live-fault]
+  amber: []                # known faults that are only amber (issue numbers)
+
+# Small technical changes are one line with a count, not a sentence each.
+technical:
+  types: [chore, test, ci, build, docs, refactor, style]
+  scopes: [lint, ci, test, build, deps]
+
+# Where the owner is needed.
+needs:
+  ledger_key: ownerNeeds   # the ledger list the concertmaster keeps: id, text, feature, since, optional item
+
+# A sentence in the owner's words for a change, made once and stored.
+words:
+  command: claude -p
+  batch: 15
+
+news:
+  min_gap_hours: 12        # a publish within this of the previous one keeps comparing with the older snapshot
+
+page:
+  living: true             # pin the page in the owner's To read column; false leaves the mark off
+
+limits:
+  merged_window: 700       # merged changes read back from GitHub
+  list: 10                 # a list stops here and gives the total
+  versions_open: 3         # versions shown open; older ones fold into one line each
+  blocks_per_section: 60
+  bytes: 46000
+
+# Your features, at most a dozen. A change belongs to exactly one: first the issue it closes, then its title scope,
+# then the agent that made it. What matches nothing is "Not sorted" and turns amber until it is sorted here.
+features:
+  - id: web
+    name: The web app
+    sentence: The app people open in a browser.
+    words: [web app, dashboard]
+    issues: [101, 102]
+    scopes: [web, ui]
+    lanes: ['web-*']
+    blockers: []
+  - id: billing
+    name: Billing
+    sentence: Plans, invoices and payments.
+    issues: [201]
+    scopes: [billing, payments]
+    lanes: ['billing-*']
+    blockers: ['payments-provider']
+  - id: rest
+    name: The rest
+    sentence: Everything that fits no feature above.
+    fallback: true
+    issues: []
+    scopes: [api, core]
+    lanes: []
+    blockers: []
