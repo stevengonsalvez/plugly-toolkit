@@ -450,6 +450,32 @@ for f in cs-fast cs-space cs-space2 cs-context; do
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
 
+# a model with no number, and a real banner with a second model later on its line (round 3 of PR 478)
+case_pane 'opus-latest · eff high' nn-latest; case_pane 'opus · eff high' nn-bare
+for f in nn-latest nn-bare; do
+  check "read: $f (a model with no number) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+printf '  Opus 4.8 with max effort · Sonnet 5.5 · eff high\n ? for shortcuts\n' > "$P/nn-two.txt"
+check "read: a banner with a second model later on its line reads as the first, opus-4.8 max" test "$(readf nn-two.txt 2>&1)" = "live: opus-4.8 max"
+# generated: every form of another model on the status line, under a banner of the expected model, answers as that model or fails.
+# `read` is enough: `check` judges the same line. Run in batches so the case stays short on a loaded host
+GEN="$P/gen"; mkdir -p "$GEN"; i=0
+for fam in opus Haiku; do for pre in '' claude-; do for ver in -5.5 -5-5 ' 5.5' -5 -latest ''; do for sfx in '' '[1m]' ' (1M context)' '[fast]'; do
+  i=$((i + 1))
+  printf '│   claude-sonnet-5-6[1m] with high effort · Claude Max\n❯\n  %s%s%s%s · eff max · 🟢 0/50\n' "$pre" "$fam" "$ver" "$sfx" > "$GEN/$i.txt"
+  echo "$fam" > "$GEN/$i.fam"
+  "$SV" read --file "$GEN/$i.txt" > "$GEN/$i.out" 2>&1 &
+  [ $((i % 16)) -ne 0 ] || wait
+done; done; done; done
+wait
+gen_bad=""; gen_n=0
+for n in $(seq 1 "$i"); do
+  out="$(cat "$GEN/$n.out")"; fam="$(tr '[:upper:]' '[:lower:]' < "$GEN/$n.fam")"; gen_n=$((gen_n + 1))
+  case "$out" in "read: FAIL "*|"live: $fam-5.5 max") ;; *) gen_bad="$gen_bad [$(sed -n '3s/ · .*//p' "$GEN/$n.txt") => $out]" ;; esac
+done
+check "generated: $gen_n forms of another model, none answered from the banner or as another model${gen_bad:+; wrong:$gen_bad}" test "$gen_n/$gen_bad" = "96/"
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
