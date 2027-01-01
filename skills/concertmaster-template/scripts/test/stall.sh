@@ -2221,6 +2221,34 @@ act "$W" "$(ago 5)" lane lane-o nudge "nudged lane-o, no ledger" --host local; R
 check "P-R4 no ledger file: recorded, exit 0, no ledger made" "$RCA/$(( $(nlines) - N0 ))/$([ -e "$W/led.json" ] && echo made || echo none)" "0/1/none"
 mv "$W/led.aside" "$W/led.json"
 
+# ---- 13d. review of P-R4: dead rows do not count, the exactly-one test is made again in the locked write, a slash at the end of a path ----
+printf '%s\n' '{"workers":{"wg":{"state":"gone","host":"local","path":"/w/wt/lane-d"},"wl":{"state":"running","host":"local","path":"/w/wt/lane-d"},
+ "wg2":{"state":"gone","host":"local","path":"/w/wt/lane-e"},"wt":{"state":"torn-down","host":"local","path":"/w/wt/lane-t"},"wrp":{"state":"repurposed","host":"local","path":"/w/wt/lane-t"},
+ "ws":{"state":"running","host":"local","path":"/w/wt/lane-s/"},"wp":{"state":"running","host":"local","path":"/w/wt/lane-p"},"wr1":{"state":"running","host":"local","path":"/w/wt/lane-r"}}}' > "$W/led.json"
+act "$W" "$(ago 4)" lane lane-d nudge "nudged lane-d" --host local
+check "P-R4 a gone row and a live row on one path: the live one counts, the gone one does not" "$(nf wl nudges) $(nf wg nudges)" "1 none"
+act "$W" "$(ago 4)" lane lane-e nudge "nudged lane-e" --host local; RCA=$?
+check "P-R4 only a gone row: nothing counts, exit 0" "$RCA/$(nf wg2 nudges)" "0/none"
+has "P-R4 ...and the warning says there is no live row" "$(cat "$W/act.err")" "no live worker row"
+act "$W" "$(ago 4)" lane lane-t nudge "nudged lane-t" --host local
+check "P-R4 a legacy spelling of gone and a repurposed row are dead too: nothing counts" "$(nf wt nudges) $(nf wrp nudges)" "none none"
+act "$W" "$(ago 3)" lane lane-s nudge "nudged lane-s" --host local
+check "P-R4 a stored path with a slash at the end is found by the lane name" "$(nf ws nudges)" "1"
+act "$W" "$(ago 3)" lane lane-p nudge "nudged lane-p" --host local --path /w/wt/lane-p/
+check "P-R4 --path with a slash at the end finds the row" "$(nf wp nudges)" "1"
+mkdir -p "$W/jqbin"; REALJQ="$(command -v jq)"; export REALJQ
+cat > "$W/jqbin/jq" <<'EOS'
+#!/usr/bin/env bash
+# the row pick of the nudge counter runs, then a second row for the same lane is added before the write
+out="$("$REALJQ" "$@")"; rc=$?
+case "$*" in *'--arg h '*' | length'*) "$REALJQ" '.workers.wr2 = {state: "running", host: "local", path: "/x/lane-r"}' "$RACE_LEDGER" > "$RACE_LEDGER.x" && mv "$RACE_LEDGER.x" "$RACE_LEDGER" ;; esac
+[ -z "$out" ] || printf '%s\n' "$out"; exit "$rc"
+EOS
+chmod +x "$W/jqbin/jq"; N0="$(nlines)"
+RACE_LEDGER="$W/led.json" PATH="$W/jqbin:$PATH" act "$W" "$(ago 2)" lane lane-r nudge "nudged lane-r" --host local; RCA=$?
+check "P-R4 a second row added between the pick and the write: recorded, exit 0, no counter moved" "$RCA/$(( $(nlines) - N0 ))/$(nf wr1 nudges) $(nf wr2 nudges)" "0/1/none none"
+has "P-R4 ...and the warning is printed" "$(cat "$W/act.err")" "nudge counter not updated"
+
 # ---- 14. no fleet CLI, no gh --------------------------------------------------------------------------------------------
 check "plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
 

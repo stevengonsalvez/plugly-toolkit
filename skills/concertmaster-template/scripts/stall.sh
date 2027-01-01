@@ -84,7 +84,7 @@
 # ask: it relays the ask up again, so the ladder reaches rung 3 (the verdict) at the third rung's age. restart and replace are
 # refused while resume.lock is held. A bad kind, verb or extra argument is refused without repeating the value given.
 # A nudge on a lane also counts on its ledger worker row (workers.<id>.nudges += 1, lastNudgeAt; P-R4): the one worker of that host
-# whose path is --path, or ends in the lane name; with none or several, no --host or an unreadable ledger it warns, leaves the
+# whose path is --path, or ends in the lane name, that is not gone or repurposed; with none or several, no --host or an unreadable ledger it warns, leaves the
 # counter and still records the nudge.
 #
 # Output: the table KIND NAME HOST AGE RUNG DUE ACTED (stalled rows only), one summary line, then a NO-ACTION line
@@ -148,6 +148,12 @@ mkdir -p -- "$CM_HOME" 2>/dev/null || true
 ACTIONS="$CM_HOME/stall-actions.ndjson"
 SEEN="$CM_HOME/stall-seen.json"
 
+# the state words: lib.sh's cm_state_dead, and a cm_state_norm that leaves a state as it is when lib.sh has none
+STATE_DEFS="$CM_JQ_STATE_DEFS"
+case "$STATE_DEFS" in *cm_state_norm*) ;; *) STATE_DEFS='def cm_state_norm: .; '"$STATE_DEFS" ;; esac
+# one path normaliser, for the judge and for the nudge counter: no slash at the end
+# shellcheck disable=SC2016  # jq program
+NORMPATH_DEF='def normpath: if type == "string" then sub("/+$"; "") else "" end;'
 VERBS="nudge relay escalate restart replace close-ask verdict blocked"
 verb_rung() { case "$1" in nudge|relay) echo 1 ;; escalate|restart|replace|close-ask) echo 2 ;; verdict|blocked) echo 3 ;; *) return 1 ;; esac; }
 # looks_secret_text <text>: secret_shaped on the text as written AND with dashes read as spaces (a token split by a dash is
@@ -266,13 +272,17 @@ nudge_count() {
   led="$(cm_ledger_path)"
   [ -s "$led" ] || return 0
   [ -n "$host" ] || { cm_warn "stall.sh: nudge counter not updated: no --host, so no worker row can be picked"; return 0; }
-  local pick='[(.workers // {}) | to_entries[] | select((.value | type) == "object" and .value.host == $h
-      and (if $p != "" then .value.path == $p else ((.value.path // "") | split("/") | last) == $n end)) | .key]'
+  # only a live row (not gone, repurposed or a legacy spelling of one), and a path with no slash at the end on both sides
+  local pick="$STATE_DEFS $NORMPATH_DEF"'
+    [(.workers // {}) | to_entries[] | select((.value | type) == "object" and ((.value.state // "running") | cm_state_dead | not) and .value.host == $h
+      and (if $p != "" then (.value.path | normpath) == ($p | normpath) else (.value.path | normpath | split("/") | last) == $n end)) | .key]'
   n="$(jq -r --arg h "$host" --arg p "$path" --arg n "$name" "$pick"' | length' "$led" 2>/dev/null)" || n=""
   case "$n" in 1) ;; "") cm_warn "stall.sh: nudge counter not updated: the ledger is unreadable"; return 0 ;;
-    *) cm_warn "stall.sh: nudge counter not updated: $n worker rows match this lane on that host (it needs exactly one)"; return 0 ;; esac
-  cm_ledger_write "$pick"' as $m | .workers[$m[0]] += {nudges: (((.workers[$m[0]].nudges // 0) | tonumber? // 0) + 1), lastNudgeAt: $at}' \
-    --arg h "$host" --arg p "$path" --arg n "$name" --arg at "$NOW_ISO" || cm_warn "stall.sh: nudge counter not updated: the ledger write was refused"
+    0) cm_warn "stall.sh: nudge counter not updated: no live worker row matches this lane on that host"; return 0 ;;
+    *) cm_warn "stall.sh: nudge counter not updated: $n live worker rows match this lane on that host (it needs exactly one)"; return 0 ;; esac
+  # the pick is made again inside the locked write: a row added since the read above leaves the ledger as it is
+  cm_ledger_write "$pick"' as $m | if ($m | length) == 1 then .workers[$m[0]] += {nudges: (((.workers[$m[0]].nudges // 0) | tonumber? // 0) + 1), lastNudgeAt: $at} else error("not exactly one live row") end' \
+    --arg h "$host" --arg p "$path" --arg n "$name" --arg at "$NOW_ISO" || cm_warn "stall.sh: nudge counter not updated: the ledger write was refused (or the live rows for this lane are no longer exactly one)"
   return 0
 }
 
@@ -418,7 +428,7 @@ if [ -s "$SEEN" ] && jq -e 'type == "object"' "$SEEN" >/dev/null 2>&1; then cp -
 # shellcheck disable=SC2016  # jq program
 PROG="$TS_DEF"'
 def lc: ascii_downcase;
-def normpath: if type == "string" then sub("/+$"; "") else "" end;
+'"$NORMPATH_DEF"'
 def agem($p): ((($now - $p) / 60) | floor);
 # ---- sanitise: every input is normalised ONCE here, before anything reads it, so one value of the wrong shape (a
 # freeze that is a string, a queue item whose lane is a number, a seen entry that is a list) drops that value or row
@@ -829,9 +839,6 @@ def PRN: ["number", "string"];
     noAction: ([ $rows[] | select(.noAction) ] | length > 0),
     seen: {prs: $newSeen} }'
 
-# the state words: lib.sh's cm_state_dead, and a cm_state_norm that leaves a state as it is when lib.sh has none
-STATE_DEFS="$CM_JQ_STATE_DEFS"
-case "$STATE_DEFS" in *cm_state_norm*) ;; *) STATE_DEFS='def cm_state_norm: .; '"$STATE_DEFS" ;; esac
 # an ask whose verdict is claimed (asks[].verdictStartedAt, scripts/ask-timeout.sh --claim) less than this many minutes ago is
 # held while the claimed verdict runs: no second verdict, relay or close. Same default and variable as ask-timeout.sh
 CLAIM_MIN="${CM_VERDICT_CLAIM_MIN:-30}"

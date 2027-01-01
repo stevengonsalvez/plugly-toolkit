@@ -1114,7 +1114,7 @@ idle 45m ─▶ read pane (--screen) ─▶ question? ─▶ answer if factual/d
    AskUserQuestion in a tick turn (§ The tick, "No blocking ask").
 3. Otherwise **nudge** with something specific, not "continue": "Status check:
    your last output was <x> 52m ago. What blocks you? Set your worktree
-   comment and carry on with <next step>." `nudges += 1`, `lastNudgeAt`: `scripts/stall.sh --act lane <name> nudge "<text>" --host <h>` records both on the lane's worker row (the one worker of that host whose path is `--path`, or ends in the lane name; with none or several it warns and leaves the counter).
+   comment and carry on with <next step>." `nudges += 1`, `lastNudgeAt`: `scripts/stall.sh --act lane <name> nudge "<text>" --host <h>` records both on the lane's worker row (the one live worker of that host, not gone or repurposed, whose path is `--path`, or ends in the lane name, a slash at the end ignored; with none or several it warns and leaves the counter).
    Emit `worker.nudged`. At most one nudge per tick, **at most
    `cfg.schedule.max_nudges` nudges**.
 4. After the nudge cap, or `cfg.schedule.stuck_respawn_hours` idle in total:
