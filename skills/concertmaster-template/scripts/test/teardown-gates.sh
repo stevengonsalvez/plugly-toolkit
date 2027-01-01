@@ -343,6 +343,34 @@ cfg_with '.hosts.per_host["e1"] = {"role": "general"}' "$ROOT/config-rx-id.yaml"
 rx "a configured host named like the id of a listed host: refused, named" 3 'unread host e1' "$ROOT/config-rx-id.yaml" "$HL_LOCAL"
 rm -f -- "$ROOT/bin/ssh"
 one "$W1" '"standing":false'
+# #461: the ledger row lookup resolves the target host with the same self-host rule as the other gates: a row the concertmaster machine
+# wrote with this machine's fleet name is found when the target is `local` and this machine answers as that name; a row of any other
+# machine is still not taken
+SBX='STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1'
+lrow() { ledger "{\"workers\":{\"w-a\":{\"host\":\"$1\",\"path\":\"$W1\",\"standing\":false}}}"; }
+lrow self-box
+CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "ledger row with the fleet name, self_host set to it, target local: found" 0 'single-task worker' "$W1"
+lrow "  Self-Box "
+CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "the same row with a capital and edge spaces: held, never grants standing" 3 'standing state unknown on ledger worker' "$W1"
+lrow other-box
+CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "a row of another machine with the same path: not taken" 3 'no live ledger worker' "$W1"
+lrow self-box
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "self_host not set: the fleet-name row is not taken" 3 'no live ledger worker' "$W1"
+CM_CONFIG="$ROOT/config-self-nomatch.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "self_host this machine does not answer as: the row is not taken" 3 'no live ledger worker' "$W1"
+lrow env-self
+CM_CONFIG="$ROOT/config-selfenv.yaml" CM_SELF_HOST=env-self STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "CM_SELF_HOST names the machine: its row is found" 0 'single-task worker' "$W1"
+lrow self-box
+cat > "$ROOT/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; --) shift; break ;; *) break ;; esac; done
+shift
+exec bash -c "$*"
+S
+chmod +x "$ROOT/bin/ssh"
+out="$(CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_PATH="$W1" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)" "$TD" remote-1 "$W1" 2>&1)"; rc=$?
+if [ "$rc" = 3 ] && grep -q 'no live ledger worker for remote-1' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS a remote target never takes the row of this machine's fleet name"; else FAIL=$((FAIL + 1)); printf 'FAIL a remote target takes the row of this machine (rc=%s)\n%s\n' "$rc" "$out"; fi
+rm -f -- "$ROOT/bin/ssh"
+one "$W1" '"standing":false'
 
 # a child whose environment is named like the count marker still refuses and is named (the marker is matched whole)
 STUB_R1='#left-out 3' STUB_XSTORE=inst-wt-1 run "a child on an environment named like the count marker: refused" 3 'has cross-store child worktrees' "$W1"

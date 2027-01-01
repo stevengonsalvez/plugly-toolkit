@@ -1564,6 +1564,16 @@ fi
 LEDGER="$CM_HOME/ledger.json"
 LW=""          # merged view of the live ledger workers on this host + path
 LEDGER_OK=0
+# The ledger is written on the concertmaster machine, where this machine has its fleet name; the host list and $HOST call it `local`.
+# SELFROW is that fleet name (worktrees.self_host, or CM_SELF_HOST) when the target is `local` and this machine answers as it (the rule of
+# the unread-host check); a row naming it is a row of this host. Empty for any other target: a row of another machine is never taken.
+SELFROW=""
+# cm_on_self($sn): the row names this machine (edge spaces and case ignored, like cm_host_may_be)
+SELF_JQ='def cm_on_self($sn): $sn != "" and (.host | type) == "string" and ((.host | sub("^\\s+"; "") | sub("\\s+$"; "") | ascii_downcase) == ($sn | ascii_downcase)); '
+if [ "$HOST" = local ]; then
+  _sn="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host local)}"
+  if [ "$_sn" != local ] && [ "$(cm_resolve_self_host "$_sn")" = local ]; then SELFROW="$_sn"; fi
+fi
 if [ "$OWNER_MODE" -eq 1 ]; then
   check ledger "not used (--owner: no ledger is read or written; the concertmaster reconciles it from comments)"
 elif [ -n "$WT" ]; then
@@ -1582,9 +1592,9 @@ elif [ -n "$WT" ]; then
   elif ! WG_WHY="$(cm_workers_gate "$LEDGER" asks)"; then
     check ledger "UNKNOWN ($WG_WHY)"
     gate "ledger held: $WG_WHY (standing and beads state unknown)"
-  elif ! CANDS="$(jq -r --arg h "$HOST" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"' .workers | to_entries[]
+  elif ! CANDS="$(jq -r --arg h "$HOST" --arg sn "$SELFROW" "$SELF_JQ $CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"' .workers | to_entries[]
           | select(.value | type == "object")
-          | select((.value | cm_host_may_be($h)) or ((.value.host | type == "string") and (.value.host | cm_strip) == $h) or (.value | cm_wild))
+          | select((.value | cm_host_may_be($h)) or ((.value.host | type == "string") and (.value.host | cm_strip) == $h) or (.value | cm_on_self($sn)) or (.value | cm_wild))
           | select((.value.state | cm_state_dead) | not)
           | (if (.key | cm_name_ok) and (.value | cm_row_names_ok) and ((.value | cm_wild) | not) then . else error("a live row with a control character in a name, or a host or path that is not text") end)
           | "\(.value.path // "")\t\(.key)\t\(.value.worktreeId // "")"' "$LEDGER" 2>/dev/null)"; then   # a live row whose path, key or worktree id holds a control character (a tab or newline would forge a column or a row), or whose host or path is not text, is UNKNOWN, never skipped
@@ -1617,7 +1627,7 @@ EOF_K
         gate "standing state unknown: no live ledger worker for $HOST:$WT (adopt it with standing true or false first)"
       # A child's `parent` is a worker id by contract, but rows also carry a folder or display name: $me is every
       # name of this worktree, $known every name that resolves. A failed census read leaves $C empty (fewer known).
-      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --slurpfile L "$LEDGER" --arg wt "$WT" --arg self "$CM_SELF_WORKTREE" \
+      elif LW="$(printf '%s\n' "$LIDS" | jq -R . | jq -cs --arg h "$HOST" --arg sn "$SELFROW" --slurpfile L "$LEDGER" --arg wt "$WT" --arg self "$CM_SELF_WORKTREE" \
               --slurpfile C <(printf '%s' "${PS:-}" | jq -c '.result.worktrees[]? | {path, displayName, worktreeId}' 2>/dev/null) \
               --slurpfile R <(printf '%s' "$ROW" | jq -c '{displayName, worktreeId}' 2>/dev/null) "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"'
               def names: [ .id, .displayName, .worktreeId, ((.path // "") | tostring | sub("/+$"; "") | split("/") | last) ]
@@ -1653,7 +1663,7 @@ EOF_K
               | { ids: [ $ws[].id ],
                   standingTrue: [ $ws[] | select(.standing == true) | .id ],
                   # a row matched only through the widened host match (a capital, edge spaces, a blank host) holds but never grants: only the exact host (or an absent key on local) can say standing is false
-                  standingUnknown: [ $ws[] | select((.standing | type) != "boolean" or ((((has("host") | not) and $h == "local") or .host == $h) | not)) | .id ],
+                  standingUnknown: [ $ws[] | select((.standing | type) != "boolean" or ((((has("host") | not) and $h == "local") or .host == $h or ($sn != "" and .host == $sn)) | not)) | .id ],
                   lead: [ $ws[].id as $k | $k | select($leads | index($k)) ],
                   leadsBad: $leadsBad,
                   rowBad: $rowBad,
