@@ -14,7 +14,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS="$(cd "$HERE/.." && pwd)"
-unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE \
+unset CM_ORG CM_REPO CM_PROJECT CM_OWNER_NAME CM_OWNER_ID CM_TZ CM_TZ_LABEL CM_EXCLUDE_REPOS CM_ONLY_REPOS CM_PATH_MATCH CM_SELF_WORKTREE CM_SELF_PATH CM_SELF_HOST \
       CM_SSH_TARGET CM_LEDGER CM_IGNORE_UNTRACKED PLUGLY_CLI_COMMAND CM_HEALTH_SEND CM_PROJECT_ID
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-lane-health.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
@@ -896,6 +896,16 @@ OUT="$(CM_CONFIG="$ROOT/cfg-self.yaml" lhj --all)"
 # shellcheck disable=SC2034  # RC is read inside the check string
 RC=$?
 check "with self_path its own worktree is left out, and the pass exits 0" '[ -z "$(word "$OUT" epic-big)" ] && [ "$RC" = 0 ]' "$OUT"
+
+# the env pin (CM_SELF_PATH, CM_SELF_HOST) wins over the config, as in fleet-state.sh and orphan-check.sh
+OUT="$(CM_SELF_PATH="$W/epic-big" lhj --all)"
+# shellcheck disable=SC2034  # RC is read inside the check string
+RC=$?
+check "CM_SELF_PATH alone (host local): its own worktree is left out, exit 0" '[ -z "$(word "$OUT" epic-big)" ] && [ "$RC" = 0 ]' "$OUT"
+OUT="$(CM_SELF_PATH="$W/epic-big" CM_SELF_HOST=some-other-host lhj --all)"
+check "CM_SELF_HOST names another host: the same path here is still listed" '[ "$(word "$OUT" epic-big)" = unknown ]' "$OUT"
+OUT="$(CM_CONFIG="$ROOT/cfg-self.yaml" CM_SELF_HOST=some-other-host lhj --all)"
+check "CM_SELF_HOST beats the config (which pins local): the worktree is listed again" '[ "$(word "$OUT" epic-big)" = unknown ]' "$OUT"
 
 # resume model and effort: the old command line, then the ledger, then lanes[].model and spawn.expected_effort; never the host default
 resume_cmd() { grep "terminal create" "$STUB/calls.log" | sed 's/.*cmd=//'; }
