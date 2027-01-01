@@ -20,6 +20,7 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-stall-test.XXXXXX")" || { echo "cannot cre
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
+command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 unset CM_LEDGER CM_LEDGER_BAK CM_ORG CM_REPO CM_PROJECT CM_PROJECT_ID CM_NEVER_TOUCH CM_TZ CM_TZ_LABEL CM_OWNER_NAME
 
 # CLI stubs: any call is logged and fails
@@ -2108,6 +2109,58 @@ if [ "$(id -u)" != 0 ]; then
   check "F27 an unwritable owner pid: nothing recorded, the lock released" "$RCA/$(wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' ')/$([ -e "$LOCKD" ] && echo held || echo free)" "1/1/free"
   has "F27 ...and the reason is given" "$(cat "$W/act.err")" "cannot write the owner pid into"
 fi
+
+# ---- 13b. the tick runner step (#293, row 13): scripts/stall.sh only lists, and a due row does not fail the tick --------------
+EXA="$HERE/../../config.example.yaml"
+stepj() { yq -o=json -I=0 ".tick.steps[] | select(.name == \"$1\")" "$EXA"; }
+stepix() { yq ".tick.steps | to_entries | .[] | select(.value.name == \"$1\") | .key" "$EXA"; }
+IA="$(stepix asks)"; IS="$(stepix stall)"
+check "G1 the example config has a stall step right after the asks step" "$([ -n "$IA" ] && [ -n "$IS" ] && echo $((IS - IA)) || echo missing)" "1"
+check "G1 it needs discover and classify (it reads their files)" "$(stepj stall | jq -c '.needs')" '["discover","classify"]'
+check "G1 it requires jq, python3 and the fleet CLI (asks.sh)" "$(stepj stall | jq -c '.requires | sort')" '["cli","jq","python3"]'
+check "G1 on_fail is left at its default: continue, so a due row never fails the tick" "$(stepj stall | jq -r '.on_fail // "continue"')" "continue"
+CMD="$(stepj stall | jq -r '.cmd // ""')"
+has "G1 the step runs stall.sh" "$CMD" "scripts/stall.sh"
+case "$CMD" in *--act*) FAIL=$((FAIL + 1)); echo "FAIL G1 the step must never record an action (--act in it)" ;; *) PASS=$((PASS + 1)); echo "PASS G1 the step never records an action (no --act)" ;; esac
+# a skill folder of symlinks to every script except asks.sh, which is a stub that logs its arguments (asks.sh has its own test)
+G="$ROOT/g13b"; mkdir -p "$G/scripts" "$G/cm" "$G/out"
+for f in "$HERE"/../*; do
+  [ -f "$f" ] || continue
+  [ "$(basename "$f")" != asks.sh ] || continue
+  ln -s "$f" "$G/scripts/$(basename "$f")"
+done
+cat > "$G/scripts/asks.sh" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$(dirname "$0")/../asks.args"
+printf '{"generatedAt":"%s","hostsRead":["local"],"unreachable":[],"count":0,"asks":[]}\n' "$(date -u +%FT%TZ)"
+EOS
+chmod +x "$G/scripts/asks.sh"
+# the step reads the real clock (CM_NOW is a test seam of stall.sh, not of the config), so the fixtures are built on it
+T0_KEEP="$T0"; NOW_KEEP="$CM_NOW"; unset CM_NOW; T0="$(date -u +%FT%TZ)"
+stepfix() { # stepfix <idle minutes>
+  reset; W="$ROOT/g13b-in"; ITEMS="$(arr "$(item stuck1 idle "$1")")"; gen "$W"
+  cp "$W/cls.json" "$G/cm/last-classify.json"; cp "$W/disc.json" "$G/cm/last-discover.json"; cp "$W/led.json" "$G/cm/ledger.json"
+}
+runstep() { ( cd "$G" && CM_HOME="$G/cm" CM_TICK_OUT="$G/out" bash -c "$CMD" > "$G/step.out" 2> "$G/step.err" </dev/null ); echo $?; }
+stepfix 95
+LED_BEFORE="$(cksum < "$G/cm/ledger.json")"
+printf '{"generatedAt":"%s","hostsRead":["local"],"unreachable":[],"count":0,"asks":[]}\n' "$(date -u +%FT%TZ)" > "$G/out/raw-asks.json"
+RAW="$(cd "$G" && CM_HOME="$G/cm" bash scripts/stall.sh --classify "$G/cm/last-classify.json" --discover "$G/cm/last-discover.json" --asks "$G/out/raw-asks.json" --ledger "$G/cm/ledger.json" --since "$(date -u +%FT%TZ)" 2>/dev/null </dev/null >/dev/null; echo "rc=$?")"
+check "G2 stall.sh itself exits 4 (NO-ACTION) on a due row nobody acted on" "$RAW" "rc=4"
+check "G2 the step exits 0 on that same due row: a due row does not fail the tick" "$(runstep)" "0"
+has "G2 the step lists the stalled lane" "$(cat "$G/step.out")" "stuck1"
+has "G2 the step prints the summary line" "$(cat "$G/step.out")" "stall: 1 stalled"
+check "G2 it asked for the asks with --json --peek (peek never ages an ask)" "$(cat "$G/asks.args")" "--json --peek"
+check "G2 the asks went to the run directory, not CM_HOME" "$([ -s "$G/out/stall-asks.json" ] && [ ! -e "$G/cm/last-asks.json" ] && echo yes || echo no)" "yes"
+check "G2 it recorded no action: no stall-actions.ndjson" "$([ -e "$G/cm/stall-actions.ndjson" ] && echo written || echo none)" "none"
+check "G2 it left the ledger byte for byte" "$(cksum < "$G/cm/ledger.json")" "$LED_BEFORE"
+mv "$G/cm/last-classify.json" "$G/cm/last-classify.json.set-aside"
+check "G3 an input missing: the step still fails (exit 3), only exit 4 is let through" "$(runstep)" "3"
+mv "$G/cm/last-classify.json.set-aside" "$G/cm/last-classify.json"
+stepfix 5
+check "G4 nothing stalled: the step exits 0" "$(runstep)" "0"
+has "G4 nothing stalled: the summary says so" "$(cat "$G/step.out")" "stall: 0 stalled"
+T0="$T0_KEEP"; [ -z "$NOW_KEEP" ] || export CM_NOW="$NOW_KEEP"; reset
 
 # ---- 14. no fleet CLI, no gh --------------------------------------------------------------------------------------------
 check "plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
