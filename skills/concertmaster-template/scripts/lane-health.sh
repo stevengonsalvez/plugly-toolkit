@@ -138,7 +138,11 @@ NEVER_TOUCH="$(cm_cfg_json .worktrees.never_touch '[]')"
 LANE_NAMES="$(cm_lane_names | jq -R . | jq -sc . 2>/dev/null || echo '[]')"
 SELF="$CM_SELF_WORKTREE"
 # This concertmaster's own worktree (worktrees.self_path, on worktrees.self_host): never an unknown session in its own report.
-SELF_PATH="$(cm_cfg .worktrees.self_path)"; SELF_HOST="$(cm_cfg .worktrees.self_host local)"
+# The env pin wins over the config, and the host goes through the same fleet-name resolution as fleet-state.sh and orphan-check.sh.
+SELF_PATH="${CM_SELF_PATH:-$(cm_cfg .worktrees.self_path)}"
+while [ "${#SELF_PATH}" -gt 1 ] && [ "${SELF_PATH%/}" != "$SELF_PATH" ]; do SELF_PATH="${SELF_PATH%/}"; done   # a trailing slash names the same folder (as orphan-check.sh)
+SELF_HOST="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host local)}"
+SELF_HOST="$(cm_resolve_self_host "$SELF_HOST")"
 # ownership.adopted ("<host>/<name>" or "<name>" -> lane): a session the owner put under a lane. It counts as a claim, so an
 # unknown session it names is never slept or stopped here (names compared lower case, spaces and underscores as hyphens).
 ADOPTED="$(printf '%s' "$CM_CFG_JSON" | jq -c '[(.ownership.adopted // {}) | to_entries[] | (.key | tostring | split("/")) as $k

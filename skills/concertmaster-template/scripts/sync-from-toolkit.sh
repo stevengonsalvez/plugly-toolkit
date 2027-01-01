@@ -71,27 +71,55 @@ SRC="$(cd "$SRC" && pwd)"
 [ "$SRC" != "$TARGET" ] || die "source and target are the same directory" 2
 case "$TARGET/" in "$SRC"/*) die "target is inside the source tree" 2 ;; esac
 
-# Refuse before replacing scripts if the target config sets an incompatible cli (anything but plugly).
-if [ -f "$TARGET/config.yaml" ]; then
-  cfg_cli=""
+# The config the scripts will read, in lib.sh's order (cm_config_file, same -r test): $CM_CONFIG, the target's own config.yaml, then
+# $CM_HOME/config.yaml; CM_CONFIG=none drops the $CM_CONFIG and $CM_HOME candidates and nothing else. The config the environment
+# points at is checked like the target's; the target's own config.yaml is checked whenever it exists, whichever file wins.
+CFG_FILE=""
+_cands=("$TARGET/config.yaml")
+[ "${CM_CONFIG:-}" = none ] || _cands=("${CM_CONFIG:-}" "$TARGET/config.yaml" "${CM_HOME:-$HOME/.concertmaster}/config.yaml")
+for _f in "${_cands[@]}"; do
+  if [ -n "$_f" ] && [ -r "$_f" ]; then CFG_FILE="$_f"; break; fi
+done
+
+# The chosen config must be a regular file: a directory or a pipe would be skipped by the checks below (or block a read for ever)
+# and an invalid config would go unseen, so it stops the sync before anything is copied.
+if [ -n "$CFG_FILE" ] && [ ! -f "$CFG_FILE" ]; then
+  die "REFUSED: the config $CFG_FILE is not a regular file (a directory or a pipe): point CM_CONFIG at a YAML file, or unset it, before syncing."
+fi
+
+# Cannot be fooled by a config file the project keeps: its hash before and after must match. Taken BEFORE the checks below, so a
+# change between the check and the hash is seen too.
+cfg_hash() {
+  local f
+  for f in "$TARGET/config.yaml" "$CFG_FILE"; do if [ -n "$f" ] && [ -f "$f" ]; then cksum < "$f"; else echo none; fi; done
+}
+BEFORE="$(cfg_hash)"
+
+# check_cfg <file>: refuse before replacing scripts if the config sets an incompatible cli (anything but plugly), cannot be parsed
+# or names no repo.
+check_cfg() {
+  local cfg="$1" cfg_cli="" cfg_json=""
   if command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-    cfg_json="$(yq -o=json -I=0 '.' "$TARGET/config.yaml" 2>/dev/null)" \
-      || die "REFUSED: $TARGET/config.yaml could not be parsed (invalid YAML). fix it (then run scripts/config-check.sh) before syncing."
+    cfg_json="$(yq -o=json -I=0 '.' "$cfg" 2>/dev/null)" \
+      || die "REFUSED: $cfg could not be parsed (invalid YAML). fix it (then run scripts/config-check.sh) before syncing."
     cfg_cli="$(printf '%s' "$cfg_json" | jq -r '.cli // empty | tostring' 2>/dev/null || true)"
   else
     # without yq and jq neither the cli nor the repository scope (worktrees.plugly_repo) can be read: refuse, never sync on a guess
-    die "REFUSED: the repository scope of $TARGET/config.yaml cannot be verified because yq or jq is missing. install both (then run scripts/config-check.sh) before syncing."
+    die "REFUSED: the repository scope of $cfg cannot be verified because yq or jq is missing. install both (then run scripts/config-check.sh) before syncing."
   fi
   if [ -n "$cfg_cli" ] && [ "$cfg_cli" != "plugly" ]; then
-    die "REFUSED: $TARGET/config.yaml sets unsupported cli: $cfg_cli (must be plugly or unset). migrate to cli: plugly before syncing."
+    die "REFUSED: $cfg sets unsupported cli: $cfg_cli (must be plugly or unset). migrate to cli: plugly before syncing."
   fi
-  if [ -n "${cfg_json:-}" ]; then
-    # cm_plugly_repo reads only worktrees.plugly_repo: without it the synced scripts lose the repo scope (hard rule 13)
-    if ! printf '%s' "$cfg_json" | jq -e '(.worktrees.plugly_repo | type == "string" and test("\\S"))' >/dev/null 2>&1; then
-      die "REFUSED: $TARGET/config.yaml has no worktrees.plugly_repo. set worktrees.plugly_repo to the project repo name (then run scripts/config-check.sh) before syncing."
-    fi
+  # cm_plugly_repo reads only worktrees.plugly_repo: without it the synced scripts lose the repo scope (hard rule 13)
+  if ! printf '%s' "$cfg_json" | jq -e '(.worktrees.plugly_repo | type == "string" and test("\\S"))' >/dev/null 2>&1; then
+    die "REFUSED: $cfg has no worktrees.plugly_repo. set worktrees.plugly_repo to the project repo name (then run scripts/config-check.sh) before syncing."
   fi
-fi
+}
+_prev=""
+for _c in "$CFG_FILE" "$TARGET/config.yaml"; do
+  [ -n "$_c" ] && [ -f "$_c" ] && [ "$_c" != "$_prev" ] || continue
+  check_cfg "$_c"; _prev="$_c"
+done
 
 # ---- what is the engine -----------------------------------------------------------
 # Directories copied whole, and the top-level files copied one by one. Everything else in the
@@ -123,9 +151,6 @@ list_source() { # relative paths of every engine file in the source
   done
 }
 
-# Cannot be fooled by a config file the project keeps: its hash before and after must match.
-cfg_hash() { if [ -f "$TARGET/config.yaml" ]; then cksum < "$TARGET/config.yaml"; else echo none; fi; }
-BEFORE="$(cfg_hash)"
 ov_hash() { if [ -f "$TARGET/$OVERLAY" ]; then cksum < "$TARGET/$OVERLAY"; else echo none; fi; }
 OV_BEFORE="$(ov_hash)"
 
@@ -275,9 +300,9 @@ printf 'synced %s: %s added, %s updated, %s unchanged, %s excluded, %s extra. co
 overlay_report
 
 # config keys the example documents that the project's config.yaml does not have yet
-if [ -f "$TARGET/config.yaml" ] && command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+if [ -n "$CFG_FILE" ] && command -v yq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   keys() { yq -o=json -I=0 '.' "$1" 2>/dev/null | jq -r '[paths(type != "object") | select(all(type == "string")) | join(".")] | unique | .[]' 2>/dev/null; }
-  missing="$(comm -23 <(keys "$TARGET/config.example.yaml" | LC_ALL=C sort) <(keys "$TARGET/config.yaml" | LC_ALL=C sort))"
+  missing="$(comm -23 <(keys "$TARGET/config.example.yaml" | LC_ALL=C sort) <(keys "$CFG_FILE" | LC_ALL=C sort))"
   if [ -n "$missing" ]; then
     printf 'config.example.yaml documents keys your config.yaml does not set (defaults apply until you add them):\n'
     printf '%s\n' "$missing" | while IFS= read -r k; do printf '  %s\n' "$k"; done
