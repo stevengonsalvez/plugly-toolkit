@@ -1652,6 +1652,19 @@ out="$(env "${RSENV[@]}" STUB_PATH="$W25" STUB_PLUGLY_NONE=1 "$TD" local "$W25" 
 if [ "$rc" = 0 ] && grep -q 'report only, NOT filed' <<<"$out" && ! grep -q 'ok new=' <<<"$out" && grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS push off by default: --apply --salvage reports, files nothing, then removes"; else FAIL=$((FAIL + 1)); echo "FAIL push-off apply rc=$rc: $out"; fi
 [ "$(git -C "$RB" rev-list --count main)" = "$RC_OFF" ] && { PASS=$((PASS + 1)); echo "PASS push off by default: plugly-research untouched"; } || { FAIL=$((FAIL + 1)); echo "FAIL push-off pushed"; }
 
+echo "== plugly-toolkit#233: token-shaped archive url, and a note written after the filing"
+W26="$(mkwt ops-r6)"; rfiles "$W26"; one "$W26" '"standing":false'
+out="$(env "${RSENV[@]}" CM_RESEARCH_REPO="ssh://git@example.invalid/org/ghp_a1B2c3D4e5F6g7H8i9J0a1B2c3D4e5F6g7H8.git" STUB_PATH="$W26" STUB_PLUGLY_NONE=1 "$TD" local "$W26" --apply --salvage --research-push 2>&1)"; rc=$?
+if [ "$rc" = 3 ] && grep -q 'archive repo url carries a credential (a token-shaped part)' <<<"$out" && ! grep -q 'ghp_a1B2c3D4' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS token in the archive url path: refused before anything runs, not printed"; else FAIL=$((FAIL + 1)); echo "FAIL token in url path rc=$rc: $out"; fi
+exists "token in the archive url path: worktree kept" "$W26/.agents/research/lane-note.md" yes
+# a note that changes after the filing (a stray process while the later steps run): stub cksum answers differently the second time
+W27="$(mkwt ops-r7)"; rfiles "$W27"; one "$W27" '"standing":false'
+mkdir -p "$ROOT/fpbin"; CKREAL="$(command -v cksum)"
+printf '#!/bin/bash\ncase "$*" in *.agents/*) n=$(cat "%s/fp.n" 2>/dev/null || echo 0); echo $((n + 1)) > "%s/fp.n"; echo "$n 1 $*"; exit 0 ;; esac\nexec "%s" "$@"\n' "$ROOT/fpbin" "$ROOT/fpbin" "$CKREAL" > "$ROOT/fpbin/cksum"; chmod +x "$ROOT/fpbin/cksum"
+out="$(env "${RSENV[@]}" PATH="$ROOT/fpbin:$PATH" STUB_PATH="$W27" STUB_PLUGLY_NONE=1 "$TD" local "$W27" --apply --salvage --research-push 2>&1)"; rc=$?
+if [ "$rc" = 4 ] && grep -q 'a research note was written or changed after it was filed' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS note changed after the filing: teardown stops, rc=4"; else FAIL=$((FAIL + 1)); echo "FAIL fingerprint rc=$rc: $out"; fi
+exists "note changed after the filing: worktree kept" "$W27/.agents/research/lane-note.md" yes
+
 echo "== repeated-key gate: a ledger that says one thing to its writer and another to jq refuses teardown"
 ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false,"standing":false')}}"
 run "a worker row that writes a key twice refuses (cm_workers_gate)"  3 'ledger held: a worker row writes the same key twice' "$W1"
