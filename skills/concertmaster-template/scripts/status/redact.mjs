@@ -9,10 +9,16 @@ export const redact = (t) => String(t ?? '').replace(/\bBearer\s+\S+/gi, `Bearer
 /**
  * Text from outside the page writer (a pull request or issue title, a model sentence, a ledger line) cannot make a link,
  * an image, an html tag or a bare address on the owner's page: brackets become parentheses, angle brackets and backticks
- * go, and a web address loses its scheme.
+ * go, and every `://` becomes a space, so no address keeps its scheme.
  */
 export const mdSafe = (t) =>
-  String(t ?? '').replace(/\[/g, '(').replace(/\]/g, ')').replace(/[<>`]/g, '').replace(/\b(?:https?|ftp):\/\//gi, '').replace(/\bwww\./gi, '');
+  String(t ?? '')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .replace(/[<>`]/g, '')
+    // after the brackets and tags are out, so `https:www.//host` and `ht<t>ps://host` are one address by now
+    .replace(/\bwww\./gi, '')
+    .replace(/:\/\//g, ' ');
 
 /** The same, for a line taken from the ledger or a lane: one word that looks like a credential withholds the token, not the line. */
 export const safeText = (t) => redact(mdSafe(t));
