@@ -12,6 +12,8 @@
 # health.ignore_hosts leaves out is missing from the WORKTREE list (a gap in the repo or terminal list does not count). Exit 3.
 # Do NOT re-parent it automatically: the parent may be alive on the ignored server. When that server is gone for good, re-parent
 # the worktree by hand (or retire it) and take the id out of health.ignore_hosts.
+# Rows of one host and path are one worktree: the parent of each row is read, one line is reported, and when the rows disagree
+# (one has a parent the other lacks) the path is UNVERIFIED-WT, whatever the order of the list.
 #
 #   scripts/orphan-check.sh        # check every reachable host (env CM_ENVS overrides host discovery)
 #   CM_ENVS="local mbp5" scripts/orphan-check.sh
@@ -528,7 +530,6 @@ unreach_wl_hosts = set()
 host_inst = {}    # env -> installationId
 all_wt = {}       # (env, wid) -> dict
 candidates = []   # (env, wid, label)
-seen_cand = set() # (env, path) of a reported candidate: rows with one path are one worktree
 
 with open(os.path.join(tmp, "hosts.tsv")) as fh:
     host_rows = [line.rstrip("\n").split("\t") for line in fh if line.strip()]
@@ -742,10 +743,7 @@ if True:  # a live terminal in a main checkout does not depend on the root: coll
                 if rec["path"]:
                     main_paths.add(rec["path"])
             elif root_key is not None and (env, wid) not in root_set:
-                if rec["path"]:
-                    if (env, rec["path"]) in seen_cand:
-                        continue
-                    seen_cand.add((env, rec["path"]))
+                # every row is a candidate: the parent of each is read, and phase 3 reports one line per host and path
                 base = base_name(rec["path"]) if rec["path"] else wid
                 rlabel = rec["rlabel"]
                 label = f"{rlabel}/{base}" if rlabel and "/" not in base else (rec["path"] or wid)
@@ -1080,10 +1078,22 @@ def get_parent_edge(cur_env, cur_wid):
     return "NONE", None
 
 if not os.path.exists(budget_file):
+    # Rows of one path are one worktree, but the parent of EVERY row is read: the outcome of each row is set aside, and one result
+    # per host and path is kept below. Rows that agree give one result; rows that disagree (one has a parent the other lacks) leave
+    # the path unverified, so the report never depends on the order of the list.
+    row_out = {}   # (env, path or id) -> [(label, found, unreach, unverified)], one per row, in list order
+
+    def set_aside(env, wid, label, n_found, n_unreach, n_unver):
+        key = (env, (all_wt.get((env, wid)) or {}).get("path") or ("id:" + wid))
+        row_out.setdefault(key, []).append((label, found_lines[n_found:], unreach_lines[n_unreach:], unverified_wt[n_unver:]))
+        del found_lines[n_found:], unreach_lines[n_unreach:], unverified_wt[n_unver:]
+
     for env, wid, label in st["candidates"]:
+        n_found, n_unreach, n_unver = len(found_lines), len(unreach_lines), len(unverified_wt)
         sh_st, _ = shows.get((env, wid), ("ERR", None))
         if sh_st == "ERR":
             found_lines.append(f"UNKNOWN-WT {env} {label} (ERR)")
+            set_aside(env, wid, label, n_found, n_unreach, n_unver)
             continue
 
         cur = (env, wid)
@@ -1132,6 +1142,15 @@ if not os.path.exists(budget_file):
                     break
                 cur = nxt
                 hop += 1
+        set_aside(env, wid, label, n_found, n_unreach, n_unver)
+
+    for (env, _k), rows in row_out.items():
+        # the label is part of each line: compare the outcomes with the label taken out
+        sigs = {(tuple(f.replace(lb, "\0") for f in fl), tuple(ul), tuple(uv)) for lb, fl, ul, uv in rows}
+        if len(sigs) == 1:
+            found_lines.extend(rows[0][1]); unreach_lines.extend(rows[0][2]); unverified_wt.extend(rows[0][3])
+        else:
+            unverified_wt.append((env, rows[0][0]))
 
 
 # a verified ROOT-TERM stands without the root and without the rest of the walk: also when the root is unresolved or the budget ran out
