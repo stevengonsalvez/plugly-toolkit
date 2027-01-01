@@ -28,6 +28,9 @@ if [ "\$1 \$2" = "api graphql" ]; then printf '%s\n' "\$*" >> "$ROOT/api.log"; p
   [ -z "\${GH_API_RC:-}" ] || exit "\$GH_API_RC"
   if [ -r "$ROOT/q.json" ]; then cat "$ROOT/q.json"; else echo '{"data":{"repository":{"pullRequest":{"id":"PR_n1","state":"OPEN","headRefOid":"0123456789abcdef0123456789abcdef01234567","autoMergeRequest":null,"mergeQueueEntry":null}}}}'; fi; exit 0
 fi
+# the compare read of merge.gates.require_current_base: logs the path, prints $ROOT/behind (what --jq .behind_by would print)
+case "\$1 \$2" in "api "*/compare/*) printf '%s\\n' "\$2" >> "$ROOT/cmp.log"; [ -z "\${GH_CMP_SLEEP:-}" ] || exec sleep "\$GH_CMP_SLEEP"; cat "$ROOT/behind" 2>/dev/null; exit "\${GH_CMP_RC:-0}" ;; esac
+if [ "\$1 \$2" = "pr view" ] && [ -n "\${GH_VIEW_SLEEP:-}" ]; then exec sleep "\$GH_VIEW_SLEEP"; fi
 if [ "\$1 \$2" = "pr view" ]; then printf '%s\n' "\${GH_TOKEN:-}" > "$ROOT/view.env"; printf '%s|' "\$@" >> "$ROOT/view.args"; echo >> "$ROOT/view.args"
   # view.seq, when it has lines, answers one read per line (OPEN, then MERGED ...); else view.json answers every read
   if [ -s "$ROOT/view.seq" ]; then head -n 1 "$ROOT/view.seq"; sed -i 1d "$ROOT/view.seq"; exit 0; fi; [ -z "\${GH_NOTICE:-}" ] || echo "a notice from gh" >&2; [ -r "$ROOT/view.json" ] || { echo "gh: network" >&2; exit 1; }; cat "$ROOT/view.json"; exit 0; fi
@@ -735,6 +738,46 @@ t0=$(date +%s); OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?; t1=$(
 READY_V="$TOK"; evout "$TOK"; cfg "$EV" "$GOOD_C" "$GOOD_M" "$GOOD_V"; unset READY_V
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 0 ] && ! grep -q 'ghp_' <<<"$OUT" && grep -q '^evidence: ok gh?_\*\*\*' <<<"$OUT" && pass "the evidence ok line prints the ready value cleaned" || fail "ready raw" "rc=$RC $OUT"
+
+# ---- merge.gates.require_current_base (#256, D-T26): off by default; true refuses a head that does not contain its base branch ----
+gate() { sed -i "s|^  gates: { |  gates: { require_current_base: $1, |" "$ROOT/config.yaml"; }   # gate <value>: add the setting to the config
+viewb() { printf '{"state":"MERGED","headRefOid":"%s","mergeCommit":{"oid":"%s"},"baseRefName":%s}\n' "$H" "$MC" "${1:-\"main\"}" > "$ROOT/view.json"; }
+cmps() { if [ -f "$ROOT/cmp.log" ]; then wc -l < "$ROOT/cmp.log" | tr -d ' '; else echo 0; fi; }
+base_run() { # <setting|-> <behind> [merge.sh args]: one run on a fresh config; sets OUT, RC
+  local g="$1"; printf '%s\n' "$2" > "$ROOT/behind"; shift 2; : > "$ROOT/cmp.log"
+  cfg "$GOOD_E" "$GOOD_C" "$GOOD_M" "$GOOD_V"; viewb "$VB"; [ "$g" = - ] || gate "$g"   # cfg resets the view, so the base goes in after it
+  OUT="$("$M" 12 "$H" "$@" 2>&1)"; RC=$?
+}
+merged() { grep -q '^pr merge' "$L"; }
+VB=""
+for g in - false; do
+  base_run "$g" 3
+  [ "$RC" = 0 ] && merged && [ "$(cmps)" = 0 ] && ! grep -q '^base:' <<<"$OUT" && pass "require_current_base $g: a head 3 behind still merges, no compare read" || fail "base off $g" "rc=$RC cmps=$(cmps) $OUT"
+done
+base_run true 0
+[ "$RC" = 0 ] && merged && [ "$(cat "$ROOT/cmp.log")" = "repos/Acme/app/compare/main...$H" ] && grep -qx 'base: ok main is in the head' <<<"$OUT" \
+  && pass "require_current_base true, 0 behind: compares the base with the pinned head, then merges" || fail "base ok" "rc=$RC $(cat "$ROOT/cmp.log") $OUT"
+base_run true 3
+[ "$RC" = 1 ] && ! merged && grep -q '^base: FAIL the head is 3 commits behind main' <<<"$OUT" && grep -qx 'REFUSED #12: base' <<<"$OUT" \
+  && pass "3 behind: refused, nothing merged, says how far behind which branch" || fail "base behind" "rc=$RC $OUT"
+base_run true 3 --dry-run
+[ "$RC" = 1 ] && ! grep -q 'would run' <<<"$OUT" && grep -qx 'REFUSED #12: base' <<<"$OUT" && pass "--dry-run refuses a behind head too" || fail "base dry" "rc=$RC $OUT"
+export GH_CMP_RC=1; base_run true 0; unset GH_CMP_RC
+[ "$RC" = 1 ] && ! merged && grep -qx 'REFUSED #12: base' <<<"$OUT" && pass "a compare read that fails refuses, even with a 0 in its output" || fail "base cmp fail" "rc=$RC $OUT"
+BAD=""; for v in '' 'null' 'abc' '-1' $'0\n0'; do base_run true "$v"; [ "$RC" = 1 ] && ! merged || BAD="$BAD [$v rc=$RC]"; done
+[ -z "$BAD" ] && pass "an answer that is not one whole number refuses" || fail "base answer" "$BAD"
+BAD=""; for b in 'null' '""' '"a..b"' '"x y"' '"m#1"'; do VB="$b"; base_run true 0; [ "$RC" = 1 ] && ! merged && [ "$(cmps)" = 0 ] || BAD="$BAD [$b rc=$RC]"; done; VB=""
+[ -z "$BAD" ] && pass "a base branch that is missing or not a plain ref name refuses before any compare" || fail "base name" "$BAD"
+BAD=""; for g in '"true"' 1 '"yes"' '[true]'; do base_run "$g" 0; [ "$RC" = 1 ] && ! merged && grep -q 'require_current_base is not true or false' <<<"$OUT" || BAD="$BAD [$g rc=$RC]"; done
+[ -z "$BAD" ] && pass "a setting that is not true or false refuses, it is never read as off" || fail "base setting" "$BAD"
+BAD=""; for g in '' 'null' '~'; do base_run "$g" 0; [ "$RC" = 1 ] && ! merged && grep -q 'require_current_base is not true or false' <<<"$OUT" || BAD="$BAD [$g rc=$RC]"; done
+[ -z "$BAD" ] && pass "a setting with no value or null refuses: only an absent key is off" || fail "base setting empty" "$BAD"
+# a hung read of either call is refused within the step timeout, and the line says it timed out
+for which in GH_VIEW_SLEEP GH_CMP_SLEEP; do
+  export "$which=30" CM_MERGE_STEP_TIMEOUT=2; t0=$(date +%s); base_run true 0; t1=$(date +%s); unset "$which" CM_MERGE_STEP_TIMEOUT
+  [ "$RC" = 1 ] && ! merged && grep -q '^base: FAIL .*timed out after 2s' <<<"$OUT" && grep -qx 'REFUSED #12: base' <<<"$OUT" && [ $((t1 - t0)) -lt 25 ] \
+    && pass "$which: a hung read is refused at the step timeout and named timed out ($((t1 - t0))s)" || fail "base timeout $which" "rc=$RC $((t1 - t0))s $OUT"
+done
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
