@@ -279,6 +279,15 @@ echo "--- edit sends no pointer"
 OUT="$(CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "text" --send lane-handle 2>&1)"; RC=$?
 check "edit with --send: exit 2 saying an edit sends no pointer, no gh call, no CLI call" '[ "$RC" = 2 ] && printf "%s" "$OUT" | grep -q "an edit sends no pointer" && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ]'
 check "edit: --step is refused too (exit 2)" 'CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 --step cutover "text" >/dev/null 2>&1; [ "$?" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+echo "--- edit: a flag of another form is refused when it is given, whatever its value (review of PR 465)"
+for fl in '--send ""' '--host ""' '--host lane-host' '--step ""'; do
+  : > "$GHLOG"; : > "$CLILOG"
+  eval "CM_CONFIG=\"\$ROOT/edit.yaml\" \"\$P\" edit acme-app 12 $fl \"text\" >/dev/null 2>&1"; RC=$?
+  check "edit with $fl: exit 2, no gh call, no CLI call" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ]'
+done
+: > "$GHLOG"
+CM_CONFIG="$ROOT/edit.yaml" "$P" comment acme-app 12 --step "" "text" >/dev/null 2>&1; RC=$?
+check "comment with an empty --step: exit 2, nothing posted (--step is only for ready)" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
 unset STUB_COMMENTS
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"

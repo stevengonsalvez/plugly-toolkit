@@ -154,6 +154,8 @@ B 'gh api repos/AcmeOrg/acme-app/issues/990/comments -f body=go'  | want allow "
 B 'gh api repos/AcmeOrg/acme-app/issues/99/comments'        | want allow "a READ of the thread's comments (no write)" "$ON"
 B 'gh issue comment https://github.com/AcmeOrg/acme-app/issues/98 --body-file f' | want allow "the URL form of another number" "$ON"
 B 'scripts/cm-post.sh comment acme-app 99 "go"' "$ROOT/noproj" | want allow "cm-post.sh comment, a relative path that resolves to the skill's own copy (the helper refuses a go line itself)" "$ON"
+B 'scripts/cm-post.sh edit acme-app 12 "Updated comment text"' "$ROOT/noproj" | want allow "cm-post.sh edit with the word comment in its text: one plain helper call, read like comment (review of PR 465)" "$ON"
+B 'scripts/cm-post.sh edit acme-app 99 "go"' "$ROOT/noproj" | want allow "cm-post.sh edit with a go line: the hook passes the helper call, the helper refuses it (next section)" "$ON"
 B 'echo "gh issue comment 99 --body go"'                    | want deny-exit2 "another program that merely mentions the words: the first word is not exactly gh (ruled: readable or denied)" "$ON"
 B 'ls -la'                                                  | want allow "an unrelated command" "$ON"
 payload Read 'gh issue comment 99 --body go' | want allow "another tool" "$ON"
@@ -405,6 +407,7 @@ ln -s ../checkout/scripts/cm-post.sh "$LAY/rel/cm-post.sh"
 chmod +x "$LAY/checkout/scripts/cm-post.sh" "$LAY/home/.concertmaster/bin/go-line-hook.sh"
 HOOKRUN=(env HOME="$LAY/home" bash "$LAY/home/.concertmaster/bin/go-line-hook.sh")
 B "$LAY/home/.concertmaster/bin/cm-post.sh comment acme-app 99 go" | want allow "the installed link passes" "$ON"
+B "$LAY/home/.concertmaster/bin/cm-post.sh edit acme-app 12 'Updated comment text'" | want allow "the installed link passes an edit whose text holds the word comment" "$ON"
 B "$LAY/checkout/scripts/cm-post.sh comment acme-app 99 go"        | want allow "the checkout's file, which the link points to, passes" "$ON"
 B "$LAY/rel/cm-post.sh comment acme-app 99 go"                     | want allow "a relative link elsewhere that resolves to the checkout's file is the skill's file" "$ON"
 # no CM_CONFIG: the installed hook reads ~/.concertmaster/config.yaml, the helper the checkout's config.yaml
@@ -419,6 +422,13 @@ r="$(rel "$LAY/here") $(rel "$LAY/there")"
 printf 'state_dir: %s\n' "$LAY/moved" >> "$LAY/home/.concertmaster/config.yaml"; mv "$LAY/checkout/config.yaml" "$LAY/checkout/config.off"; c="$(lay)"
 if [ "$c" = 0 ]; then echo "ok   a moved state_dir does not change where the helper's config is looked for"; else echo "FAIL moved state_dir: $c"; fail=1; : > "$ROOT/failed"; fi
 if [ "$a" = 0 ] && [ "$b" = 2 ]; then echo "ok   the installed helper passes with the hook's config and is denied with another one"; else echo "FAIL installed config: same=$a other=$b"; fail=1; : > "$ROOT/failed"; fi
+# a go line sent through edit, end to end with the installed files: the installed hook passes the helper call (the helper reads the body),
+# the installed helper then refuses it and never calls gh (review of PR 465)
+mkdir -p "$ROOT/ghstub"; printf '#!/bin/sh\necho called >> "%s/gh.calls"\nexit 1\n' "$ROOT" > "$ROOT/ghstub/gh"; chmod +x "$ROOT/ghstub/gh"; rm -f "$ROOT/gh.calls"
+GLCMD="$LAY/home/.concertmaster/bin/cm-post.sh edit acme-app 99 go"
+B "$GLCMD" | env HOME="$LAY/home" CM_CONFIG="$ON" bash "$LAY/home/.concertmaster/bin/go-line-hook.sh" >/dev/null 2>&1; hrc=$?
+OUT="$(env HOME="$LAY/home" PATH="$ROOT/ghstub:$PATH" CM_TEST=1 CM_CONFIG="$ON" CM_OWN_LOGIN=acme-bot "$LAY/home/.concertmaster/bin/cm-post.sh" edit acme-app 99 go 2>&1)"; crc=$?
+if [ "$hrc" = 0 ] && [ "$crc" = 2 ] && printf '%s' "$OUT" | grep -q 'go line on the approval thread' && [ ! -e "$ROOT/gh.calls" ]; then echo "ok   a go line sent through edit: the installed hook passes the call, the installed helper refuses it (exit 2) and gh is never called"; else echo "FAIL go line through edit: hook=$hrc helper=$crc gh=$([ -e "$ROOT/gh.calls" ] && echo called || echo not-called) out=$OUT"; fail=1; : > "$ROOT/failed"; fi
 HOOKRUN=("$HOOK")
 for l in "$LAY/home/.concertmaster/bin/cm-post.sh" "$LAY/rel/cm-post.sh"; do
   out="$(env HOME="$LAY/home" "$l" bogus 2>&1 </dev/null)"; rc=$?
