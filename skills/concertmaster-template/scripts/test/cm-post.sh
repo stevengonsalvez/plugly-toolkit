@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# shellcheck disable=SC2016  # check bodies are single-quoted on purpose (eval-ed later) and read variables set outside them
+# check bodies are single-quoted on purpose (eval-ed later by check) and read variables set outside them: SC2016 is that quoting, and
+# SC2034 ("appears unused") is every counter and variable read only inside those strings
+# shellcheck disable=SC2016,SC2034
 # cm-post.sh (test): stub gh and a stub fleet CLI record their argv. A banned character (the default em-dash, or the
 # configured list) is refused before any gh or CLI call; a clean text is posted with the own prefix, optionally sent to a
 # lane terminal, and one state line is appended; a failed post logs nothing; a failed send keeps the post and exits 1;
@@ -216,7 +218,7 @@ CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "status: gates green, waiting
 CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 98 "go" >/dev/null 2>&1; B=$?
 check "status text on the thread and a go on another thread are posted" '[ "$A" = 0 ] && [ "$B" = 0 ] && [ "$(calls "$GHLOG")" = $((G0 + 2)) ]'
 G7="$(calls "$GHLOG")"
-CM_GO_LINE_THREAD= CM_GO_LINE_PATTERN= CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
+CM_GO_LINE_THREAD='' CM_GO_LINE_PATTERN='' CM_CONFIG="$ROOT/go.yaml" "$P" comment acme-app 99 "go" >/dev/null 2>&1; A=$?
 check "an EMPTY CM_GO_LINE_THREAD and CM_GO_LINE_PATTERN in the environment fall back to the config: a go line is still refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G7" ]'
 
 echo "--- edit: the concertmaster's own newest comment is edited, never a new one created"
