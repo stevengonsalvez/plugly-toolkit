@@ -295,6 +295,24 @@ out="$(CM_CONFIG="$ROOT/config-ha.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELA
 if ! grep -q 'unread host vm-0-12' <<<"$out" && grep -q 'unread host cloud-box:' <<<"$out"; then PASS=$((PASS + 1)); printf 'PASS %-58s\n' "host_aliases: only the key is a host, the alias name vm-0-12 is not"; else FAIL=$((FAIL + 1)); printf 'FAIL %-58s\n%s\n' "host_aliases: only the key is a host, the alias name vm-0-12 is not" "$out"; fi
 CM_CONFIG="$ROOT/config-ha-listed.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "host_aliases for a listed host: its alias names are no host, clear" 0 'no cross-store children' "$W1"
 STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "a config without hosts.per_host host names: unchanged, clear" 0 'no cross-store children' "$W1"
+# review of #459: a host the list shows only as ssh is left out by the scan, so it is not covered; the machine's own configured name
+# (worktrees.self_host, or CM_SELF_HOST) is the local host, whatever the host list calls it
+SSHHL='{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"},{"kind":"ssh","id":"ssh:ssh-box","name":"ssh-box"}]}}'
+cfg_with '.hosts.per_host["ssh-box"] = {"role": "general"}' "$ROOT/config-ssh.yaml"
+cfg_with '.hosts.per_host["ssh-box"] = {"role": "general"} | .health.ignore_hosts = ["ssh-box"]' "$ROOT/config-ssh-ign.yaml"
+CM_CONFIG="$ROOT/config-ssh.yaml" STUB_HL_BODY_SET=1 STUB_HL_BODY="$SSHHL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "a configured host the list shows only as ssh: refused, named" 3 'unread host ssh-box' "$W1"
+CM_CONFIG="$ROOT/config-ssh-ign.yaml" STUB_HL_BODY_SET=1 STUB_HL_BODY="$SSHHL" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "the same ssh-only host in health.ignore_hosts: clear" 0 'no cross-store children' "$W1"
+MYHN="$(hostname -s 2>/dev/null || hostname)"; MYHN="$(printf '%s' "${MYHN%%.*}" | tr '[:upper:]' '[:lower:]')"
+cfg_with '.worktrees.self_host = "self-box" | .hosts.per_host["self-box"] = {"role": "general"} | .health.host_aliases["self-box"] = ["'"$MYHN"'"]' "$ROOT/config-self.yaml"
+cfg_with '.worktrees.self_host = "self-box" | .hosts.per_host["self-box"] = {"role": "general"} | .health.host_aliases["self-box"] = ["'"$MYHN"'"] | .hosts.per_host["cloud-box"] = {"role": "general"}' "$ROOT/config-self-other.yaml"
+CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "self_host in per_host and host_aliases: the local host, clear" 0 'no cross-store children' "$W1"
+CM_CONFIG="$ROOT/config-self-other.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "another unlisted host beside self_host: still refused, named" 3 'unread host cloud-box' "$W1"
+out="$(CM_CONFIG="$ROOT/config-self-other.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"
+if ! grep -q 'unread host[^|]*self-box' <<<"$out"; then PASS=$((PASS + 1)); printf 'PASS %-58s\n' "self_host is never named as the unread host"; else FAIL=$((FAIL + 1)); printf 'FAIL %-58s\n%s\n' "self_host is never named as the unread host" "$out"; fi
+cfg_with '.hosts.per_host["env-self"] = {"role": "general"} | .health.host_aliases["env-self"] = ["'"$MYHN"'"]' "$ROOT/config-selfenv.yaml"
+CM_CONFIG="$ROOT/config-selfenv.yaml" CM_SELF_HOST=env-self STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "CM_SELF_HOST names the machine: the local host, clear" 0 'no cross-store children' "$W1"
+cfg_with '.worktrees.self_host = "self-box" | .hosts.per_host["self-box"] = {"role": "general"}' "$ROOT/config-self-nomatch.yaml"
+CM_CONFIG="$ROOT/config-self-nomatch.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "self_host this machine does not answer as: not the local host, refused" 3 'unread host self-box' "$W1"
 # a child whose environment is named like the count marker still refuses and is named (the marker is matched whole)
 STUB_R1='#left-out 3' STUB_XSTORE=inst-wt-1 run "a child on an environment named like the count marker: refused" 3 'has cross-store child worktrees' "$W1"
 STUB_R1='#left-out staging' STUB_XSTORE=inst-wt-1 run "a child on an environment named '#left-out staging': names the child" 3 'xchild' "$W1"

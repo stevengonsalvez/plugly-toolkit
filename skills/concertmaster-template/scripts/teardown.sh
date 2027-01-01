@@ -520,7 +520,7 @@ xstore_children() {
   ( trap 'rm -rf -- "${d:?}"' EXIT; xstore_scan "$d" "$@" )
 }
 xstore_scan() {
-  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids cand par max unread
+  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids cand par max unread selfn
   local -a hs hosts
   par="${XSTORE_PAR:-4}"; max="${XSTORE_MAX:-300}"
   case "$par" in ''|*[!0-9]*|0) return 2 ;; esac
@@ -531,9 +531,13 @@ xstore_scan() {
   # A host the config names (hosts.per_host, and the keys of health.host_aliases) that this host list does not name was never read: a
   # child of this worktree there would be invisible, and nothing said a host was missed (#235). health.ignore_hosts says it is left
   # out on purpose, and the target host is the one being torn down. The name goes out as "#unread-host <name>" lines, status 2.
-  unread="$(printf '%s' "$CM_CFG_JSON" | jq -r --arg host "$HOST" --argjson ign "$ign" --argjson hl "$hl" '
+  # Covered = the hosts this scan reads: every host of the list except ssh targets (the scan leaves them out), and the machine's own
+  # configured name (worktrees.self_host, or CM_SELF_HOST) when this machine answers as it: the list shows it only as `local`.
+  selfn="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host local)}"
+  [ "$(cm_resolve_self_host "$selfn")" = local ] || selfn=""
+  unread="$(printf '%s' "$CM_CFG_JSON" | jq -r --arg host "$HOST" --arg self "$selfn" --argjson ign "$ign" --argjson hl "$hl" '
     ([ (.hosts.per_host | if type == "object" then keys[] else empty end), (.health.host_aliases | if type == "object" then keys[] else empty end) ] | unique) as $cfg
-    | ([ $hl.result.hosts[]? | (if .kind == "local" then "local" else empty end), ((.name // empty), (.id // empty)) | strings ]) as $listed
+    | ([ ($hl.result.hosts[]? | select(.kind != "ssh") | (if .kind == "local" then "local" else empty end), ((.name // empty), (.id // empty)) | strings), ($self | select(. != "")) ]) as $listed
     | ($ign | if type == "array" then [.[] | strings] else [] end) as $skip
     | $cfg[] | select(. as $n | ($listed | index($n)) == null and ($skip | index($n)) == null and $n != $host)
     | if test("\\A[A-Za-z0-9._@~%+-]+\\z") then . else @json end' 2>/dev/null)" || return 2
