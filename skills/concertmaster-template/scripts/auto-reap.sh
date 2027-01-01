@@ -214,7 +214,7 @@ jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | selec
 cat "$TMP/badhosts.txt" "$TMP/goodhosts.txt" > "$TMP/knownhosts.txt"
 printf '%s\n' "$NAMES" | while IFS= read -r nm; do [ -n "$nm" ] && canon_host "$nm"; done >> "$TMP/knownhosts.txt"
 : > "$TMP/unreadhosts.txt"
-while IFS= read -r ln; do
+while LC_ALL=C IFS= read -r ln; do
   tok="${ln#UNREAD }"; tok="${tok%%:*}"; [ -n "$tok" ] || continue
   # the reasons lane-wake-check.sh prints for a LEDGER ROW are the closed list below; any other reason is a host line and holds, so a
   # reason this script does not know is never taken as a row. A worker whose id is a host name is therefore not that host.
