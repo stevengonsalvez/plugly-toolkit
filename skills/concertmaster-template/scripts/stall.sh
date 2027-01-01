@@ -267,7 +267,7 @@ act_test_hook() {
 # left alone with a warning, the nudge itself is recorded either way. Zeroing it when output resumes stays the session's (SKILL.md).
 # shellcheck disable=SC2016  # jq programs
 nudge_count() {
-  local name="$1" host="$2" path="$3" led n
+  local name="$1" host="$2" path="$3" led n id
   if [ -n "${LEDGER:-}" ]; then export CM_LEDGER="$LEDGER"; fi
   led="$(cm_ledger_path)"
   [ -s "$led" ] || return 0
@@ -276,13 +276,16 @@ nudge_count() {
   local pick="$STATE_DEFS $NORMPATH_DEF"'
     [(.workers // {}) | to_entries[] | select((.value | type) == "object" and ((.value.state // "running") | cm_state_dead | not) and .value.host == $h
       and (if $p != "" then (.value.path | normpath) == ($p | normpath) else (.value.path | normpath | split("/") | last) == $n end)) | .key]'
-  n="$(jq -r --arg h "$host" --arg p "$path" --arg n "$name" "$pick"' | length' "$led" 2>/dev/null)" || n=""
+  n="$(jq -r --arg h "$host" --arg p "$path" --arg n "$name" "$pick"' | "\(length) \(.[0] // "")"' "$led" 2>/dev/null)" || n=""
+  id="${n#* }"; n="${n%% *}"
   case "$n" in 1) ;; "") cm_warn "stall.sh: nudge counter not updated: the ledger is unreadable"; return 0 ;;
     0) cm_warn "stall.sh: nudge counter not updated: no live worker row matches this lane on that host"; return 0 ;;
     *) cm_warn "stall.sh: nudge counter not updated: $n live worker rows match this lane on that host (it needs exactly one)"; return 0 ;; esac
-  # the pick is made again inside the locked write: a row added since the read above leaves the ledger as it is
-  cm_ledger_write "$pick"' as $m | if ($m | length) == 1 then .workers[$m[0]] += {nudges: (((.workers[$m[0]].nudges // 0) | tonumber? // 0) + 1), lastNudgeAt: $at} else error("not exactly one live row") end' \
-    --arg h "$host" --arg p "$path" --arg n "$name" --arg at "$NOW_ISO" || cm_warn "stall.sh: nudge counter not updated: the ledger write was refused (or the live rows for this lane are no longer exactly one)"
+  # the pick is made again inside the locked write and must be the same row: a row added or replaced since the read above leaves the
+  # ledger as it is. The count goes up either way; lastNudgeAt keeps the later of the stored time and this one
+  cm_ledger_write "$pick"' as $m | if ($m | length) == 1 and $m[0] == $id then .workers[$m[0]] += {nudges: (((.workers[$m[0]].nudges // 0) | tonumber? // 0) + 1),
+      lastNudgeAt: ([(.workers[$m[0]].lastNudgeAt // null), $at] | map(select(type == "string")) | max)} else error("not the one live row picked") end' \
+    --arg h "$host" --arg p "$path" --arg n "$name" --arg at "$NOW_ISO" --arg id "$id" || cm_warn "stall.sh: nudge counter not updated: the ledger write was refused (or the live row for this lane is no longer the one picked)"
   return 0
 }
 

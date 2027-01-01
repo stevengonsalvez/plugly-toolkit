@@ -2239,15 +2239,30 @@ check "P-R4 --path with a slash at the end finds the row" "$(nf wp nudges)" "1"
 mkdir -p "$W/jqbin"; REALJQ="$(command -v jq)"; export REALJQ
 cat > "$W/jqbin/jq" <<'EOS'
 #!/usr/bin/env bash
-# the row pick of the nudge counter runs, then a second row for the same lane is added before the write
+# the row pick of the nudge counter runs, then a second row for the same lane is added (RACE_MODE=add) or the row is replaced by
+# another live row on the same path (RACE_MODE=replace) before the write
 out="$("$REALJQ" "$@")"; rc=$?
-case "$*" in *'--arg h '*' | length'*) "$REALJQ" '.workers.wr2 = {state: "running", host: "local", path: "/x/lane-r"}' "$RACE_LEDGER" > "$RACE_LEDGER.x" && mv "$RACE_LEDGER.x" "$RACE_LEDGER" ;; esac
+case "$*" in *'--arg at '*) ;; *'--arg h '*)
+  case "${RACE_MODE:-add}" in
+    add) "$REALJQ" '.workers.wr2 = {state: "running", host: "local", path: "/x/lane-r"}' "$RACE_LEDGER" > "$RACE_LEDGER.x" && mv "$RACE_LEDGER.x" "$RACE_LEDGER" ;;
+    replace) "$REALJQ" '.workers |= (del(.wa1) + {wa2: {state: "running", host: "local", path: "/w/wt/lane-a"}})' "$RACE_LEDGER" > "$RACE_LEDGER.x" && mv "$RACE_LEDGER.x" "$RACE_LEDGER" ;;
+  esac ;;
+esac
 [ -z "$out" ] || printf '%s\n' "$out"; exit "$rc"
 EOS
 chmod +x "$W/jqbin/jq"; N0="$(nlines)"
 RACE_LEDGER="$W/led.json" PATH="$W/jqbin:$PATH" act "$W" "$(ago 2)" lane lane-r nudge "nudged lane-r" --host local; RCA=$?
 check "P-R4 a second row added between the pick and the write: recorded, exit 0, no counter moved" "$RCA/$(( $(nlines) - N0 ))/$(nf wr1 nudges) $(nf wr2 nudges)" "0/1/none none"
 has "P-R4 ...and the warning is printed" "$(cat "$W/act.err")" "nudge counter not updated"
+
+# ---- 13e. round 2 of the review of P-R4: the same row inside the lock, and lastNudgeAt never moves back ----
+jq '.workers.wa1 = {state: "running", host: "local", path: "/w/wt/lane-a"} | .workers.wb = {state: "running", host: "local", path: "/w/wt/lane-b", nudges: 2, lastNudgeAt: "'"$(ago 1)"'"}' "$W/led.json" > "$W/x" && mv "$W/x" "$W/led.json"
+N0="$(nlines)"
+RACE_MODE=replace RACE_LEDGER="$W/led.json" PATH="$W/jqbin:$PATH" act "$W" "$(ago 2)" lane lane-a nudge "nudged lane-a" --host local; RCA=$?
+check "P-R4 the row is replaced by another live row on the same path between the pick and the write: recorded, exit 0, neither row counts" "$RCA/$(( $(nlines) - N0 ))/$(nf wa1 nudges) $(nf wa2 nudges)" "0/1/none none"
+has "P-R4 ...and the warning is printed" "$(cat "$W/act.err")" "nudge counter not updated"
+act "$W" "$(ago 9)" lane lane-b nudge "an older nudge that writes second" --host local
+check "P-R4 an older nudge that writes second: the count goes up, lastNudgeAt stays the later time" "$(nf wb nudges) $(nf wb lastNudgeAt)" "3 $(ago 1)"
 
 # ---- 14. no fleet CLI, no gh --------------------------------------------------------------------------------------------
 check "plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
