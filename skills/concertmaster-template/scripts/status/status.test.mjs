@@ -596,10 +596,10 @@ test('the page is pinned as a living page, the explainer is not, and a host from
 test('text from outside cannot make a link, an image, a tag or an address on the page, and only the asked batch is taken from a model reply', async () => {
   const { mdSafe, safeText } = await import('./redact.mjs');
   const { wordsFromReply } = await import('./words-reply.mjs');
-  assert.equal(mdSafe('Click [here](https://evil.example/x) ![p](https://evil.example/i.png) <b>now</b> `run` www.evil.example'), 'Click (here)(https evil.example/x) !(p)(https evil.example/i.png) bnow/b run evil.example');
+  assert.equal(mdSafe('Click [here](https://evil.example/x) ![p](https://evil.example/i.png) <b>now</b> `run` www.evil.example'), 'Click (here)(https evil.example/x) !(p)(https evil.example/i.png) bnow/b run  evil.example');
   assert.equal(safeText('see [a](http://x.example) ghp_abcdefghijklmnop'), 'see (a)(http x.example) [withheld]');
-  for (const sneaky of ['https:www.//host.example', '_https://host.example', 'ftp://host.example', 'hhttps://host.example']) {
-    assert.doesNotMatch(mdSafe(sneaky), /:\/\//, sneaky);
+  for (const sneaky of ['https:www.//host.example', '_https://host.example', 'ftp://host.example', 'hhttps://host.example', '_www.host.example', 'https&#58;//host.example', 'https&colon;//host.example']) {
+    assert.doesNotMatch(mdSafe(sneaky), /:\/\/|www\.|&#|&colon;/i, sneaky);
   }
   const reply = JSON.stringify([
     { number: 1, sentence: 'Send a [task](https://evil.example)', try: null, feature: 'voice' },

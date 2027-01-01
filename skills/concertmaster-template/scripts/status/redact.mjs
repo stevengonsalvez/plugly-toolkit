@@ -17,7 +17,9 @@ export const mdSafe = (t) =>
     .replace(/\]/g, ')')
     .replace(/[<>`]/g, '')
     // after the brackets and tags are out, so `https:www.//host` and `ht<t>ps://host` are one address by now
-    .replace(/\bwww\./gi, '')
+    .replace(/www\./gi, ' ')
+    // an entity shape (`&#58;`, `&colon;`) stays text: it cannot decode into a `:` or a `/` of an address
+    .replace(/&(?=#|[a-z]+;)/gi, '& ')
     .replace(/:\/\//g, ' ');
 
 /** The same, for a line taken from the ledger or a lane: one word that looks like a credential withholds the token, not the line. */
