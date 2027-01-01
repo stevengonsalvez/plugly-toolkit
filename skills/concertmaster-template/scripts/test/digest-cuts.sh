@@ -75,35 +75,93 @@ pr() { jq -nc --argjson n "$1" --arg t "$2" --arg at "$(ago "$3")" --arg login "
   '{number: $n, title: $t, mergedAt: $at, author: {login: $login}, url: "https://github.com/AcmeOrg/acme-app/pull/\($n)"}'; }
 
 run() { "$SCRIPT" "$@" 2>"$ROOT/err"; }
-TOK="Zq7Kd2Wm9XbR4tYn6HpL3sVcA8eJf5GuQ1oTx0Ni"
+# the token is built from pieces so that no credential-shaped string sits in this file
+TOK="Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni"
+PW="hunter2""xyz99"
+WH='[withheld: looks like a credential]'
 fill() { printf 'abc %.0s' $(seq 1 $(( $1 / 4 ))); }   # words of 4 characters, N or so in all, so the token starts (after a space) inside the cut part
+rc_is() { check "$1" "$([ "$2" = "$3" ] && echo yes || echo no)" "yes"; }
 reset; ledger
 printf '[]' > "$STUB/merged.json"; printf '[]' > "$STUB/open.json"
-# a ledger where ONE field holds the token (the others are plain), so a leak names its field
-tokledger() { # tokledger <field>
-  jq -n --arg tok "$TOK" --arg f "$1" --arg fl "$(fill 54)" --arg f130 "$(fill 130)" --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
+# a ledger where ONE field holds the value V (the others are plain), so a leak names its field
+valledger() { # valledger <field> <value>
+  jq -n --arg v "$2" --arg f "$1" --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
     workers: {"w1": {state: "blocked-on-owner", lane: "L1",
-        task: (if $f == "task" then $fl + $tok else "MARKtask" end),
-        blockedQuestion: (if $f == "blockedQuestion" then $f130 + $tok else "MARKblocked" end)}},
-    asks: [{state: "decided", decidedBy: "verdict-agent", decidedAt: $at, issue: 77, question: (if $f == "question" then $fl + $tok else "MARKquestion" end), verdictRef: "https://example.test/v"}],
-    priorities: [{id: "p1", rank: 1, state: "open", owner: "o", what: (if $f == "what" then $fl + $fl + $tok else "MARKwhat" end)}],
-    health: {checkedAt: $at, summary: {}, attention: [{name: "n1", host: "h1", word: "w1", meaning: (if $f == "meaning" then $fl + $tok else "MARKmeaning" end)}]}}' > "$L"
+        task: (if $f == "task" then $v else "MARKtask" end),
+        blockedQuestion: (if $f == "blockedQuestion" then $v else "MARKblocked" end)}},
+    asks: [{state: "decided", decidedBy: "verdict-agent", decidedAt: $at, issue: 77, question: (if $f == "question" then $v else "MARKquestion" end), verdictRef: "https://example.test/v"}],
+    priorities: [{id: "p1", rank: 1, state: "open", owner: "o", what: (if $f == "what" then $v else "MARKwhat" end)}],
+    health: {checkedAt: $at, summary: {}, attention: [{name: "n1", host: "h1", word: "w1", meaning: (if $f == "meaning" then $v else "MARKmeaning" end)}]}}' > "$L"
 }
-tokledger none; export STUB_LANE_TEXT="MARKtext"
+remnant() { case "$1" in task|blockedQuestion) echo "L1 " ;; question) echo "#77" ;; what) echo "[p1, owner o]" ;; meaning) echo "n1 on h1: w1" ;; text) echo "lane-tok on local" ;; esac; }
+# leak_case <label> <field> <value>: the digest exits 0, prints the withheld text, and nothing of the value's start
+leak_case() {
+  if [ "$2" = text ]; then valledger none x; export STUB_LANE_TEXT="$3"; else valledger "$2" "$3"; export STUB_LANE_TEXT="MARKtext"; fi
+  OUT="$(run --full)"; RC=$?
+  rc_is "$1: the digest exits 0" "$RC" 0
+  has "$1: the withheld text is printed" "$OUT" "$WH"
+  has "$1: the rest of the row still prints (the replaced text is safe, the row is not dropped)" "$OUT" "$(remnant "$2")"
+  lacks "$1: none of the value's start is printed" "$OUT" "$4"
+}
+valledger none x; export STUB_LANE_TEXT="MARKtext"
 CTRL="$(run --full)"
 for m in MARKtask MARKblocked MARKquestion MARKwhat MARKmeaning MARKtext; do has "control: the plain $m prints in --full (so a leak would show)" "$CTRL" "$m"; done
+# 1. a token that starts inside the cut part, in each of the six fields
 for f in task blockedQuestion question what meaning text; do
-  if [ "$f" = text ]; then tokledger none; export STUB_LANE_TEXT="$(fill 148)$TOK"; else tokledger "$f"; export STUB_LANE_TEXT="plain lane text"; fi
-  lacks ".$f: a token that starts inside the cut part prints none of it" "$(run --full)" "Zq7Kd"
+  case "$f" in task) n=54 ;; meaning) n=80 ;; text) n=110 ;; what) n=110 ;; *) n=130 ;; esac
+  leak_case ".$f token past the cut" "$f" "$(fill $n)$TOK" "Zq7Kd"
 done
-# controls: a long path, a 40-hex sha and a URL in the same fields still print
+# 2. the lane text is cut after the check, not before: a long run of tabs folds to one space, so the start of a token past the first cut was printed
+leak_case ".text with a run of tabs before the token" text "$(printf '\\t%.0s' $(seq 1 595))$TOK" "Zq7Kd"
+# 3. the check reads the text the report prints: a keyword on one line and the value on the next
+for n in 100 110 120 130 140 150; do
+  leak_case ".blockedQuestion keyword and value on two lines (filler $n)" blockedQuestion "$(fill $n)password:\n$PW" "$PW"
+done
+for n in 20 30 40 50; do leak_case ".task keyword and value on two lines (filler $n)" task "$(fill $n)password:\n$PW" "$PW"; done
+# 4. a NUL in the text: the check fires and the replacement has to as well
+for n in 20 30 40 50; do leak_case ".task keyword, a NUL, the value (filler $n)" task "$(fill $n)password:\u0000$PW" "$PW"; done
+# 5. controls: a long path, a 40-hex sha and a URL in the same fields still print
 jq -n --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
   workers: {"w2": {state: "blocked-on-owner", lane: "L2", task: "/srv/data/releases/current/shared/config", blockedQuestion: "0123456789abcdef0123456789abcdef01234567 https://example.test/some/long/path/name"}}}' > "$L"
-export STUB_LANE_TEXT="plain lane text"
+export STUB_LANE_TEXT="MARKtext"
 OUT="$(run --full)"
 has "a long path in a .task still prints" "$OUT" "/srv/data/releases/current/shared/config"
 has "a 40-hex sha in a .blockedQuestion still prints" "$OUT" "0123456789abcdef0123456789abcdef01234567"
 has "a URL in a .blockedQuestion still prints" "$OUT" "https://example.test/some/long/path/name"
+# 6. a worker key is shown when .task is missing: it is checked like the text
+jq -n --arg k "$(fill 54)$TOK" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {($k): {state: "blocked-on-owner", lane: "L3", blockedQuestion: "need a call"}}}' > "$L"
+OUT="$(run --full)"; RC=$?
+rc_is "a worker key that looks like a credential: exit 0" "$RC" 0
+lacks "a worker key that looks like a credential: none of its start is printed" "$OUT" "Zq7Kd"
+has "a worker key that looks like a credential: the row is still there" "$OUT" "need a call"
+# 7. a row with a withheld text keeps the rest of the row (the lane, the id)
+valledger task "$(fill 54)$TOK"; export STUB_LANE_TEXT="MARKtext"
+OUT="$(run --full)"
+has "the row with a withheld text keeps its lane" "$OUT" "L1 "
+has "the row with a withheld text keeps the other fields" "$OUT" "MARKblocked"
+# 8. the pass fails closed: a jq that fails on the pass, and a temp dir that cannot be written
+valledger task "$(fill 54)$TOK"
+REALJQ="$(command -v jq)"; mkdir -p "$ROOT/jqstub"
+cat > "$ROOT/jqstub/jq" <<STUB
+#!/bin/sh
+case "\$*" in *"paths(type"*) exit 5 ;; esac
+exec "$REALJQ" "\$@"
+STUB
+chmod +x "$ROOT/jqstub/jq"
+OUT="$(PATH="$ROOT/jqstub:$PATH" run --full)"; RC=$?
+check "the listing jq fails: the digest exits non-zero" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
+lacks "the listing jq fails: no token in what was printed" "$OUT" "Zq7Kd"
+mkdir -p "$ROOT/tmpd"
+cat > "$ROOT/jqstub/jq" <<STUB
+#!/bin/sh
+"$REALJQ" "\$@"; rc=\$?
+case "\$*" in *"paths(type"*) chmod a-w "$ROOT"/tmpd/cm-digest.* 2>/dev/null ;; esac
+exit \$rc
+STUB
+OUT="$(TMPDIR="$ROOT/tmpd" PATH="$ROOT/jqstub:$PATH" run --full)"; RC=$?
+check "the temp dir cannot be written after the listing: the digest exits non-zero" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
+lacks "the temp dir cannot be written: no token in what was printed" "$OUT" "Zq7Kd"
+chmod -R u+w "$ROOT/tmpd" 2>/dev/null
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

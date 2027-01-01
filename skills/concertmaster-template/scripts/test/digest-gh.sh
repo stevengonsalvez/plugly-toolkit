@@ -720,5 +720,12 @@ OUT="$(PATH="$ROOT/jqfail:$PATH" run --full)"
 has "the report shows the snapshot that was scanned" "$OUT" "ORIGINAL-TITLE"
 lacks "a ledger replaced during the scan is not shown" "$OUT" "SWAPPED-IN-TITLE"
 
+# 102. round 1 of #444: a value the report decides with is not replaced: a tooling PR whose only file has a long mixed name stays tooling
+reset; ledger
+printf '[]' > "$STUB/open.json"
+{ prf 8020 "fix: long file name" 1 ".agents/skills/concertmaster/""Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni12.md"; } | jq -s -c . > "$STUB/merged.json"
+OUT="$(run --full)"
+lacks "a tooling PR with a long mixed file name is still hidden as tooling" "$OUT" "#8020"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
