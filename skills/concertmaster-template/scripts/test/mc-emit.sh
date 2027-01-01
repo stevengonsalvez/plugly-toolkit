@@ -463,6 +463,19 @@ check "requeue then flush: every event posted with projectId and eventId" \
 reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"v2"},"queuedAt":7,"deadCode":400}' > "$DEADF"
 check "requeue, project id: tenant set but no projectId is picked without --any-tenant" \
   "$("$EMIT" --requeue-dead 2>/dev/null | tail -n 1) $(jq -r '"\(.body.tenantId) \(.body.projectId)"' "$CM_HOME/outbox.jsonl")" "requeued 1 line(s) t-test p_example"
+# issue 140: a tenant-carrying 400 line with no projectId is picked only when its tenant is the configured one
+reset; { echo '{"endpoint":"/api/events","body":{"tenantId":"t-OTHER","type":"other"},"queuedAt":8,"deadCode":400}'
+  echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"mine"},"queuedAt":9,"deadCode":400}'; } > "$DEADF"
+check "requeue, project id: a line of another tenant without projectId stays dead (no --any-tenant)" \
+  "$("$EMIT" --requeue-dead 2>/dev/null | tail -n 1) $(jq -r '"\(.body.type) \(.body.tenantId)"' "$CM_HOME/outbox.jsonl")" "requeued 1 line(s) mine t-test"
+check "requeue, project id: the other tenant's line is still in the dead file, byte for byte" \
+  "$(grep -c t-OTHER "$DEADF") $(grep -c '"type":"other"' "$DEADF")" "1 1"
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-OTHER","type":"other"},"queuedAt":8,"deadCode":400}' > "$DEADF"
+check "requeue --any-tenant, project id: a line of another tenant still comes back with the configured tenant" \
+  "$("$EMIT" --requeue-dead --any-tenant 2>/dev/null | tail -n 1) $(jq -r '"\(.body.tenantId) \(.body.projectId)"' "$CM_HOME/outbox.jsonl")" "requeued 1 line(s) t-test p_example"
+# deadCode 403 is never requeued, not even with --any-tenant (ledger.md says so)
+reset; echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"was-a","projectId":"p_example"},"queuedAt":3,"deadCode":403}' > "$DEADF"
+check "requeue --any-tenant: an event dead with deadCode 403 is not requeued" "$("$EMIT" --requeue-dead --any-tenant 2>/dev/null | tail -n 1)" "requeued 0 line(s)"
 # a 403 on an event naming another project (id changed while queued) dead-letters
 reset; echo 403 > "$STUB/code"
 { echo '{"endpoint":"/api/events","body":{"tenantId":"t-test","type":"was-a","projectId":"p_a"},"queuedAt":1}'

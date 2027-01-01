@@ -451,7 +451,7 @@ quiet. Every append and outbox rewrite takes the short write lock
 sent. `mc-emit.sh --requeue-dead` puts dead lines with `deadCode` 400 and
 `body.tenantId` null back in FRONT of the outbox, oldest first, with the tenant
 set (with a project id it also takes 400 lines that carry a tenant but no
-`projectId`; events get the project id and, when they have none, an `eventId`
+`projectId`, only when that tenant is already the configured one; events get the project id and, when they have none, an `eventId`
 `rq-<sha256 of body minus tenantId and projectId, then queuedAt>`, so
 requeueing the same line twice is deduped by the sink, and with no `sha256sum`
 or `shasum` they go without one after a warning; a line naming another
@@ -464,7 +464,10 @@ overwrites newer fleet state. Requeue refuses when the result would pass the
 cap: drain first with `MC_FLUSH_BATCH=500 MC_FLUSH_SECS=300 mc-emit.sh --flush`
 (under the 10-minute lock steal), repeated while the outbox shrinks (it stops on
 401, 403, 408 and 429). `--any-tenant` also takes 400 lines that carried a wrong
-tenant. The dead file keeps its newest 5000 lines. Any other dead line: read it
+tenant, with or without a project id. A dead line with `deadCode` 403 is never
+requeued, with or without `--any-tenant`: the sink refused it for the project
+it named, so after the project id is changed back those events stay in the dead
+file and must be replayed by hand. The dead file keeps its newest 5000 lines. Any other dead line: read it
 when the sink's contract changes, requeue by hand.
 
 Event `type` vocabulary: `concertmaster.tick` (`--tick`) and `issue.state`

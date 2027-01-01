@@ -33,7 +33,9 @@
 # refuses when no tenant is configured or when the result would pass the cap
 # (flush first), and moves nothing on a second run. With a project id set it
 # also picks 400 lines that carry a tenant but no projectId (a copy older than
-# 3 filled the tenant in, then the bound token refused the line). A requeued
+# 3 filled the tenant in, then the bound token refused the line) and whose
+# tenant is already the configured one; another tenant's line needs
+# --any-tenant, as without a project id. A requeued
 # /api/events line gets the configured projectId, and an eventId when it has
 # none: "rq-" plus a sha256 of its body (tenantId and projectId left out) and
 # queuedAt, so requeueing the same line twice yields the same id and the sink
@@ -480,7 +482,7 @@ requeue_dead() {
   local pick='(try fromjson catch null) as $o
     | ($o | type == "object") and $o.deadCode == 400
       and ($o.body | type == "object")
-      and ($any or $o.body.tenantId == null or ($p != "" and ($o.body | has("projectId") | not)))
+      and ($any or $o.body.tenantId == null or ($p != "" and ($o.body | has("projectId") | not) and $o.body.tenantId == $t))
       and (($o.body | has("projectId") | not) or $o.body.projectId == $p)
       and ($p == "" or $o.endpoint != "/api/fleet/upsert")'
   # shellcheck disable=SC2016
@@ -516,7 +518,7 @@ requeue_dead() {
       else (if $p != "" then .body.projectId = $p else . end)
         | (if .body | has("eventId") then . else ._idsrc = "\($src)|\(.queuedAt)" end) end'
   if ! jq -R -c --arg t "$TENANT" --arg p "$PROJECT" --argjson any "$anyj" "$stamp" "$DEAD" > "$F_RQ_RAW" 2>/dev/null \
-     || ! jq -R -r --arg p "$PROJECT" --argjson any "$anyj" "select(($pick) | not)" "$DEAD" > "$F_RQ_KEEP" 2>/dev/null \
+     || ! jq -R -r --arg t "$TENANT" --arg p "$PROJECT" --argjson any "$anyj" "select(($pick) | not)" "$DEAD" > "$F_RQ_KEEP" 2>/dev/null \
      || ! stamp_ids; then
     warn "could not split $DEAD (disk full?): nothing requeued"; flush_cleanup; echo "requeued 0 line(s)"; return 0
   fi
