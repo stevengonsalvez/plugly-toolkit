@@ -24,7 +24,7 @@ export const mdSafe = (t) =>
     .replace(/&(?=#|[a-z]+;)/gi, '& ')
     .replace(/:\/\//g, ' ')
     // one line: a break cannot start a heading, a list or a quote of its own
-    .replace(/[\s\u0000-\u001f\u007f\u2028\u2029]+/g, ' ')
+    .replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ')
     // no leading mark of a heading, a quote or a list item
     .replace(/^[\s#>+*-]+/, '')
     .trim();
