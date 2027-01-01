@@ -6,8 +6,16 @@ export const WITHHELD = '[withheld]';
 /** The text with every token that looks like a credential replaced. */
 export const redact = (t) => String(t ?? '').replace(/\bBearer\s+\S+/gi, `Bearer ${WITHHELD}`).replace(TOKEN, WITHHELD);
 
+/**
+ * Text from outside the page writer (a pull request or issue title, a model sentence, a ledger line) cannot make a link,
+ * an image, an html tag or a bare address on the owner's page: brackets become parentheses, angle brackets and backticks
+ * go, and a web address loses its scheme.
+ */
+export const mdSafe = (t) =>
+  String(t ?? '').replace(/\[/g, '(').replace(/\]/g, ')').replace(/[<>`]/g, '').replace(/\b(?:https?|ftp):\/\//gi, '').replace(/\bwww\./gi, '');
+
 /** The same, for a line taken from the ledger or a lane: one word that looks like a credential withholds the token, not the line. */
-export const safeText = redact;
+export const safeText = (t) => redact(mdSafe(t));
 
 /** Every string of a value, redacted (keys such as ids and types are kept). */
 export function redactDeep(v) {

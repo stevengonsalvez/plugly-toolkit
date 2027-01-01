@@ -49,7 +49,7 @@ scripts/status.sh detail            # the old view by computer, for faults
 - The page is published as a living page: it stays pinned in the owner's To read column, one for each project, and an unchanged republish does not make it unread again. A Plugly host from before reading refuses the mark; the page then goes without it and says so. Set `page.living: false` in `features.yaml` to leave the mark off.
 - The first run compares with the last 24 hours. A snapshot is kept when you publish or pass `--save`. Until the host can say that a page was opened, a publish within `news.min_gap_hours` (12) of the previous one keeps comparing with the older snapshot, so an unread page does not use up the news.
 - `words` asks a model once per change and stores the answer in `$CM_HOME/status/words.json`. Until a change has its
-  sentence the page shows its title with the type, the scope and the numbers taken off. Change the model in `words.command`.
+  sentence the page shows its title with the type, the scope and the numbers taken off. Change the model in `words.command`: a list such as `[claude, -p, --tools, ""]` keeps the empty argument, and the model should run with no tools, because what it reads (titles and texts of pull requests) is never trusted. It runs in an empty folder, and only an answer about a change of the batch it was asked about is taken. Text from outside the page writer loses its links, images, tags and web addresses before it reaches the page.
 - The colours are computed by `scripts/status/model.mjs` from facts. An agent supplies facts, never a colour; a merged
   change is never green; a project with versions is green only when every change is in a published version.
 

@@ -137,7 +137,7 @@ export async function collect({ config, home, checkout, fetchGit = true, cli = p
     for (const [n, names, alive] of toPr) if (!prLane.has(n) || (alive && !prLane.get(n).alive)) prLane.set(n, { names, alive });
     for (const [id, b] of Object.entries(ledger.blockers ?? {})) {
       if (b.status !== 'open' || b.resolvedAt || b.liftedAt) continue;
-      facts.blockers.push({ id, what: b.what ?? b.note ?? id, since: b.since ?? b.at ?? null });
+      facts.blockers.push({ id, what: safeText(String(b.what ?? b.note ?? id)).slice(0, 200), since: b.since ?? b.at ?? null });
     }
     // what needs the owner: the list the concertmaster keeps in the ledger. Agent states never go here.
     for (const n of ledger[config.needs?.ledger_key ?? 'ownerNeeds'] ?? []) {

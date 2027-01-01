@@ -68,7 +68,9 @@ needs:
 
 # A sentence in the owner's words for a change, made once and stored.
 words:
-  command: claude -p
+  # The model runs in an empty folder with no tools: what it reads (titles and texts of pull requests) is never trusted.
+  # A list keeps the empty argument; a plain string is split on spaces.
+  command: [claude, -p, --tools, ""]
   batch: 15
 
 news:

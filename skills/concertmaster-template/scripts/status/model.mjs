@@ -6,6 +6,8 @@
 // `facts` is what collect.mjs wrote (see its header). `words` maps a change number to { sentence, try }. `prev` is the
 // last snapshot (or null). The model is plain data; page.mjs turns it into a page, a chat text or an explainer.
 
+import { mdSafe } from './redact.mjs';
+
 export const COLOURS = ['red', 'amber', 'blue', 'green', 'grey'];
 const RANK = { red: 0, amber: 1, blue: 2, green: 3, grey: 4 };
 
@@ -130,14 +132,14 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     const w = words[c.number] ?? null;
     return {
       number: c.number, title: c.title, mergedAt: c.mergedAt, feature, guessed, technical, versions, inVersion, cut,
-      sentence: w?.sentence ?? cleanTitle(c.title), hasWords: Boolean(w?.sentence), try: w?.try ?? null,
+      sentence: mdSafe(w?.sentence ?? cleanTitle(c.title)), hasWords: Boolean(w?.sentence), try: w?.try == null ? null : mdSafe(w.try),
     };
   });
 
   const openPrs = (facts.open ?? []).map((p) => {
     const pt = parseTitle(p.title);
     const failed = (p.failed ?? []).filter((n) => requiredChecks.size === 0 ? false : requiredChecks.has(n));
-    return { ...p, feature: featureOf({ ...p, scopes: pt.scopes }, features), sentence: cleanTitle(p.title), failed };
+    return { ...p, feature: featureOf({ ...p, scopes: pt.scopes }, features), sentence: mdSafe(cleanTitle(p.title)), failed };
   });
 
   const openBy = (l) => openPrs.find((p) => (l.pr != null && p.number === Number(l.pr)) || (p.lanes ?? []).includes(l.name) || (l.lane && (p.lanes ?? []).includes(l.lane)));
