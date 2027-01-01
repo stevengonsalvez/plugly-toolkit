@@ -335,7 +335,7 @@ may have leaked should run `scripts/ledger-guard.sh` before it.
 | `workers.<id>.agent` | `claude`, `codex` or `agy`. Unset (some adopted lanes): `resume` never starts claude there, the row is `manual` |
 | `workers.<id>.model` | optional model name for the roster (`sonnet`, `opus`, ...), or null; set at spawn when known |
 | `workers.<id>.current` | optional one-line item the worker is on, for the roster and the resume nudge; falls back to `task` |
-| `workers.<id>.nudges` | count since the last real progress; reset to 0 when output resumes |
+| `workers.<id>.nudges`, `lastNudgeAt` | count since the last real progress, and when the last nudge was; `scripts/stall.sh --act lane <name> nudge` adds 1 and sets the time (`scripts/lessons-recon.sh` and `scripts/digest.sh` read them); reset to 0 by the session when output resumes |
 | `workers.<id>.lastOutputAt` | from Plugly `lastOutputAt` (null on some remote rows: fall back to agent `updatedAt`) |
 | `workers.<id>.lastComment` | the worker's Plugly comment, `cm:<state> <detail>` (lanes.md § Reporting) |
 | `workers.<id>.handoverFile` | path of the worker's final-status or respawn handover under `$CM_HOME/handovers/` (open PR heads, next steps, watchers), or null. Set by the concertmaster when it files the text; required before a retire, a handoff or a respawn under another session (SKILL.md § Retire and teardown, check 3) |
