@@ -250,25 +250,34 @@ redact_titles() {
     i=$((i + 1))
   done < <(printf '%s' "$j" | jq -r '.[] | if type == "object" then (.title // "" | tostring | gsub("[[:cntrl:]]+"; " ")) else "" end' 2>/dev/null)
   [ -n "$bad" ] || { printf '%s' "$j"; return 0; }
-  # the "type(scope): " prefix stays (the tooling test reads the scope); only the rest of the title is withheld
-  printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --argjson b "[${bad#,}]" 'to_entries | map(if (.key | IN($b[])) and (.value | type) == "object" then .value + {title: (((.value.title // "" | tostring | capture("^(?<p>[A-Za-z]+(\\([^)]*\\))?!?:\\s*)")? | .p) // "") + $wh)} else .value end)'
+  # the "type(scope): " prefix stays (the tooling test reads the scope) ONLY when it is short and not credential-shaped itself; else the whole title is withheld
+  local pfx k=0 keep=""
+  while IFS= read -r pfx; do
+    if [ -n "$pfx" ] && [ "${#pfx}" -le 40 ] && ! line_secret_fast "$pfx"; then keep="$keep,$k"; fi
+    k=$((k + 1))
+  done < <(printf '%s' "$j" | jq -r '.[] | if type == "object" then ((.title // "") | tostring | gsub("[[:cntrl:]]+"; " ") | capture("^(?<p>[A-Za-z]+(\\([^)]*\\))?!?:\\s*)")? | .p) // "" else "" end' 2>/dev/null)
+  printf '%s' "$j" | jq -c --arg wh "$DIGEST_WH" --argjson b "[${bad#,}]" --argjson kp "[${keep#,}]" 'to_entries | map(if (.key | IN($b[])) and (.value | type) == "object" then .value + {title: ((if (.key | IN($kp[])) then (.value.title // "" | tostring | capture("^(?<p>[A-Za-z]+(\\([^)]*\\))?!?:\\s*)")? | .p) else "" end // "") + $wh)} else .value end)'
 }
 # redact_ledger_fields: the ledger texts the report cuts to 40 characters (a violation title, a queued item's summary and title) get the same
-# whole-text check before the cut. Prints the path of the ledger to read: the original when nothing changed, else a redacted copy.
-# One helper for the two cuts fixed in #239; the other free-text cuts of the report are a separate issue.
+# whole-text check before the cut. ONE snapshot of the ledger is taken, scanned and redacted in one pass, and the report reads that snapshot, so a
+# ledger another tick replaces meanwhile is never mixed in. It FAILS CLOSED: with no temp dir, no copy, or a scan that cannot run, no digest is built.
+# Prints the path of the snapshot to read. One helper for the two cuts fixed in #239; the other free-text cuts are a separate issue (#444).
 redact_ledger_fields() {
-  local out="${DTMP:-}/ledger.redacted.json" p v bad=0
-  [ -n "${DTMP:-}" ] && [ -d "$DTMP" ] || { printf '%s' "$LEDGER"; return 0; }
+  local snap="${DTMP:-}/ledger.snap.json" p v bad="" n=0
+  if [ -z "${DTMP:-}" ] || [ ! -d "$DTMP" ]; then cm_warn "digest: no temp dir, the ledger texts cannot be checked for a credential: no digest built"; return 1; fi
+  cp "$LEDGER" "$snap" 2>/dev/null || { cm_warn "digest: cannot copy the ledger to check its texts: no digest built"; return 1; }
+  jq -c '[paths(type == "string") | select((.[0] == "violations" and .[-1] == "title") or (.[0] == "queue" and .[1] == "items" and (.[-1] == "summary" or .[-1] == "title")))] | .[]' "$snap" > "$DTMP/paths.txt" 2>/dev/null \
+    || { cm_warn "digest: the ledger texts could not be read to check them for a credential: no digest built"; return 1; }
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    v="$(jq -r --argjson p "$p" 'getpath($p) | tostring | gsub("[[:cntrl:]]+"; " ")' "$LEDGER" 2>/dev/null)" || continue
-    if [ -n "$v" ] && line_secret_fast "$v"; then
-      [ "$bad" = 1 ] || cp "$LEDGER" "$out"
-      bad=1
-      jq -c --argjson p "$p" --arg wh "$DIGEST_WH" 'setpath($p; $wh)' "$out" > "$out.n" && mv "$out.n" "$out"
-    fi
-  done < <(jq -c '[paths(type == "string") | select((.[0] == "violations" and .[-1] == "title") or (.[0] == "queue" and .[1] == "items" and (.[-1] == "summary" or .[-1] == "title")))] | .[]' "$LEDGER" 2>/dev/null)
-  if [ "$bad" = 1 ]; then printf '%s' "$out"; else printf '%s' "$LEDGER"; fi
+    v="$(jq -r --argjson p "$p" 'getpath($p) | tostring | gsub("[[:cntrl:]]+"; " ")' "$snap" 2>/dev/null)" || { cm_warn "digest: a ledger text could not be read: no digest built"; return 1; }
+    if [ -n "$v" ] && line_secret_fast "$v"; then bad="$bad,$p"; n=$((n + 1)); fi
+  done < "$DTMP/paths.txt"
+  if [ "$n" -gt 0 ]; then
+    jq -c --arg wh "$DIGEST_WH" --argjson ps "[${bad#,}]" 'reduce $ps[] as $p (.; setpath($p; $wh))' "$snap" > "$snap.red" 2>/dev/null && mv "$snap.red" "$snap" \
+      || { cm_warn "digest: the ledger texts could not be redacted: no digest built"; return 1; }
+  fi
+  printf '%s' "$snap"
 }
 OPEN_JSON="$(redact_titles "$OPEN_JSON")"
 MERGED_JSON="$(redact_titles "$MERGED_JSON")"
@@ -396,6 +405,8 @@ REPORT_RC=0
 # test seam (scripts/test/field-reads.sh): CM_TEST=1 with CM_TEST_JQ_FLAGS=--debug-dump-disasm puts the compiled jq program
 # in front of the report, so a test can list every field the program reads
 JQ_FLAGS=""; if [ "${CM_TEST:-}" = 1 ]; then JQ_FLAGS="${CM_TEST_JQ_FLAGS:-}"; fi
+# the ledger snapshot the report reads (fails closed: no snapshot, no digest)
+LEDGER_R="$(redact_ledger_fields)" || exit 1
 # shellcheck disable=SC2086  # JQ_FLAGS is empty or one flag word
 REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$SINCE_H" --argjson since "$SINCE_EPOCH" \
   --slurpfile ghMergedF <(printf '%s' "$MERGED_JSON") --slurpfile ghOpenF <(printf '%s' "$OPEN_JSON") --slurpfile ghDeploysF <(printf '%s' "$GH_DEPLOYS") \
@@ -794,7 +805,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
         else "Next: \(.[0:3] | map(def c: tostring | gsub("[[:cntrl:]]+"; " "); ((if (.summary // "") != "" then .summary else (.title // "") end) | c | .[0:40]) as $sum
             | "\(if .issue != null and .issue != "" then (.issue | ref) else "\(.id // "item" | c)\(if $sum != "" then " " + $sum else "" end)" end) \(.lane // "-" | c) \(.priority // "normal" | c)") | join(", ")) (\(length) queued)" end end )
   ) | d_line
-' "$(redact_ledger_fields)" 2>"$REPORT_ERR")" || REPORT_RC=$?
+' "$LEDGER_R" 2>"$REPORT_ERR")" || REPORT_RC=$?
 if [ "$REPORT_RC" -ne 0 ]; then
   why="$( { head -n 1 "$REPORT_ERR" 2>/dev/null || true; } | tr -d '[:cntrl:]' | cut -c1-200)"
   if [ -n "$why" ] && line_looks_secret "$why"; then why="$DIGEST_WH"; fi
