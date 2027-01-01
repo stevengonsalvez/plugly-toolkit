@@ -702,7 +702,7 @@ lacks "no temp dir: no token in what was printed" "$OUT" "Zq7Kd2"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/jqfail"
 cat > "$ROOT/jqfail/jq" <<STUB
 #!/bin/sh
-case "\$*" in *"strings | split"*) exit 5 ;; esac
+case "\$*" in *"keys_unsorted"*) exit 5 ;; esac
 exec "$REALJQ" "\$@"
 STUB
 chmod +x "$ROOT/jqfail/jq"
@@ -724,8 +724,10 @@ lacks "a ledger replaced during the scan is not shown" "$OUT" "SWAPPED-IN-TITLE"
 reset; ledger
 printf '[]' > "$STUB/open.json"
 { prf 8020 "fix: long file name" 1 ".agents/skills/concertmaster/""Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni12.md"; } | jq -s -c . > "$STUB/merged.json"
-OUT="$(run --full)"
+OUT="$(run)"
 lacks "a tooling PR with a long mixed file name is still hidden as tooling" "$OUT" "#8020"
+OWN="$(run --full)"
+has "control: the same PR is listed in the owner view" "$OWN" "#8020"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
-# digest-cuts.sh (#444): every free text the digest cuts is checked for a credential WHOLE first: a token that starts inside the cut part
-# never prints its first characters. Covers .task, .question, .blockedQuestion, .what, .meaning (ledger) and .text (a lane comment). Controls: a long path,
-# a 40-hex sha and a URL still print. gh and the fleet CLI are PATH stubs; CM_HOME, HOME and the ledger live in a mktemp dir.
+# digest-cuts.sh (#444): every text the digest cuts is checked for a credential WHOLE, in the form the report prints it, before any cut: a token
+# that starts inside the cut part never prints its first characters. Covers .task, .question, .blockedQuestion, .what, .meaning (ledger), .text (a
+# lane comment), a run of tabs, a keyword and its value on two lines, a NUL, and a worker key. A row with a withheld text keeps its other fields.
+# Controls: a long path, a 40-hex sha and a URL still print. The pass fails closed (a failing jq, an unwritable temp dir). gh and the fleet CLI are
+# PATH stubs; CM_HOME, HOME and the ledger live in a mktemp dir. No credential-shaped string sits in this file: the token is built from pieces.
 #
 #   scripts/test/digest-cuts.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -144,7 +146,7 @@ valledger task "$(fill 54)$TOK"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/jqstub"
 cat > "$ROOT/jqstub/jq" <<STUB
 #!/bin/sh
-case "\$*" in *"paths(type"*) exit 5 ;; esac
+case "\$*" in *"keys_unsorted"*) exit 5 ;; esac
 exec "$REALJQ" "\$@"
 STUB
 chmod +x "$ROOT/jqstub/jq"
@@ -155,7 +157,7 @@ mkdir -p "$ROOT/tmpd"
 cat > "$ROOT/jqstub/jq" <<STUB
 #!/bin/sh
 "$REALJQ" "\$@"; rc=\$?
-case "\$*" in *"paths(type"*) chmod a-w "$ROOT"/tmpd/cm-digest.* 2>/dev/null ;; esac
+case "\$*" in *"keys_unsorted"*) chmod a-w "$ROOT"/tmpd/cm-digest.* 2>/dev/null ;; esac
 exit \$rc
 STUB
 OUT="$(TMPDIR="$ROOT/tmpd" PATH="$ROOT/jqstub:$PATH" run --full)"; RC=$?

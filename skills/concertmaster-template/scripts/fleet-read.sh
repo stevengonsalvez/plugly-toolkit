@@ -112,7 +112,7 @@ cm_fleet_worktrees() {
      && cm_list_ok hosts "$(cat "$hl")"; then
     :
   else
-    jq -cn --arg e "$(head -c 200 "$out/hl.err" 2>/dev/null)" '{host:"host list", error:("plugly host list failed: " + $e + "; only the local host was read")}' >> "$out/unreach.ndjson"
+    jq -cn --arg e "$(head -c 4000 "$out/hl.err" 2>/dev/null)" '{host:"host list", error:("plugly host list failed: " + $e + "; only the local host was read")}' >> "$out/unreach.ndjson"
     printf '{"result":{"hosts":[{"kind":"local","name":"this machine"}]}}\n' > "$hl"
   fi
   i=0
@@ -139,7 +139,7 @@ cm_fleet_worktrees() {
     if [ "$rc" -ne 0 ] || ! jq -s -e 'length == 1 and (.[0].ok == true) and (.[0].result.worktrees | type == "array")' "$wl" >/dev/null 2>&1; then
       why="not a worktree list"
       [ "$rc" -eq 0 ] || why="plugly worktree list failed (exit $rc)"
-      [ -s "$out/wl-$i.err" ] && why="$(head -c 160 "$out/wl-$i.err" | tr '\n' ' ')"
+      [ -s "$out/wl-$i.err" ] && why="$(head -c 4000 "$out/wl-$i.err" | tr '\n' ' ')"
       jq -cn --arg h "$hname" --arg e "$why" '{host:$h, error:$e}' >> "$out/unreach.ndjson"
       continue
     fi
