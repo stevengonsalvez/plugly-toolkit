@@ -17,8 +17,8 @@
 #       line like "<Model> <ver> with <effort> effort" or a status line like
 #       "<model>-<ver> · eff <effort>" (model and effort from --model/--effort, else
 #       cfg.spawn.expected_model and cfg.spawn.expected_effort). Send the brief only on exit 0.
-#       The expected model may be given as the API id (`claude-sonnet-5-5`): it is compared in its display form
-#       (`sonnet-5.5`). The status line shortens medium to `eff med`; `med` and `medium` are the same effort.
+#       The expected model may be given as the API id (`claude-sonnet-5-6`): it is compared in its display form
+#       (`sonnet-5.6`), and a banner or status line that starts with the API id is read in that form too. The status line shortens medium to `eff med`; `med` and `medium` are the same effort.
 #       Only the FIRST model on the line counts (`Opus 4.8 · eff max · Sonnet 5.5 · eff high` is opus at max), and a status line's
 #       effort ends at a space or the line end, a CRLF included (`eff high_extra` and `eff max;` do not end it: the line is then
 #       `no-model-line`, not the first or the second model).
@@ -35,7 +35,7 @@
 #   scripts/spawn-verify.sh read (--terminal <handle> [--environment <host> | --host local] [--wait <s>]
 #                                | --file <screen.txt>)
 #       Read the pane and print what the LIVE Claude UI says it runs: `live: <family>-<n>.<m> <effort>`
-#       (sonnet-5.5 high), from the bottom-most banner or status line, the same lines `check` judges.
+#       (sonnet-5.6 high), from the bottom-most banner or status line, the same lines `check` judges.
 #       Exit 0 only for a known form (family sonnet|opus|haiku|fable, n.m, effort low|medium|high|xhigh|max)
 #       on a pane whose last line is a Claude footer. The model line must START with the model (a line that only quotes
 #       one is not read); a text-less screen is `pane unreadable`. Exit 1 = `read: FAIL <reason>` (no-model-line,
@@ -93,7 +93,12 @@ cm_resolve_claude() {
 # scrollback above proves nothing). Patterns use alternation, never a bracket holding multibyte
 # characters, so they behave the same under the C locale (cron, systemd, non-interactive ssh).
 
-screen_win() { grep -v '^[[:space:]]*$' "$1" | tail -n 12; }
+# A session switched with the API id shows it as it is (`claude-sonnet-5-6 · eff high`): where that id starts a line (after only
+# spaces, box drawing or logo blocks, the place of a banner or status line) it is read in the display form, so one parser serves both.
+screen_win() {
+  grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
+    sed -E 's/^(([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)claude-(sonnet|opus|haiku|fable)-([0-9]+)-([0-9]+)([^0-9-]|$)/\1\3-\4.\5\6/'
+}
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
 # (status line, a real separator: an echoed `--model <model>-<ver> --effort <effort>` never matches).
@@ -104,7 +109,7 @@ model_re() {
   printf '(%s with %s effort)|(%s[[:space:]]+(·|•|\\|)[[:space:]]+eff(ort)?[[:space:]]+%s([[:space:]]|$))' "$m" "$e" "$m" "$e"
 }
 
-# norm_model <model>: the display form. An API id (`claude-sonnet-5-5`, `sonnet-5-5`) becomes `sonnet-5.5`; anything else is kept.
+# norm_model <model>: the display form. An API id (`claude-sonnet-5-6`, `sonnet-5-6`) becomes `sonnet-5.6`; anything else is kept.
 norm_model() {
   printf '%s' "$1" | sed -E 's/^claude-//; s/^((sonnet|opus|haiku|fable)-[0-9]+)-([0-9]+)$/\1.\3/'
 }
@@ -227,12 +232,12 @@ case "$cmd" in
       cm_warn "spawn-verify: no expected model/effort: pass --model and --effort, or set spawn.expected_model and spawn.expected_effort in the config"
       exit 2
     fi
-    # the model is matched as a regex after norm_model, so only a family and a version with a minor (`sonnet-5.5`, or the API id
-    # `claude-sonnet-5-5`) is accepted: a value that normalises to nothing (`claude-`), holds a regex character or has no minor
+    # the model is matched as a regex after norm_model, so only a family and a version with a minor (`sonnet-5.6`, or the API id
+    # `claude-sonnet-5-6`) is accepted: a value that normalises to nothing (`claude-`), holds a regex character or has no minor
     # version would match too many model lines, and is refused before any regex is built. The effort is one of the five levels
     model="$(printf '%s' "$model" | tr '[:upper:]' '[:lower:]')"; effort="$(printf '%s' "$effort" | tr '[:upper:]' '[:lower:]')"
     [[ "$(norm_model "$model")" =~ ^(sonnet|opus|haiku|fable)-[0-9]+\.[0-9]+$ ]] \
-      || { cm_warn "spawn-verify: bad model '$model' (a family and a version with a minor, such as sonnet-5.5 or claude-sonnet-5-5)"; exit 2; }
+      || { cm_warn "spawn-verify: bad model '$model' (a family and a version with a minor, such as sonnet-5.6 or claude-sonnet-5-6)"; exit 2; }
     case "$effort" in low|med|medium|high|xhigh|max) ;; *) cm_warn "spawn-verify: bad effort '$effort' (low, medium, high, xhigh or max)"; exit 2 ;; esac
     if [ -n "$file" ]; then
       [ -r "$file" ] || { cm_warn "spawn-verify: cannot read $file"; exit 2; }
