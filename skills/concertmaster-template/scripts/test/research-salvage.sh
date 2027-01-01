@@ -708,4 +708,16 @@ DN="$ROOT/lane dropped=7"; mklane "$DN"; printf '# Named folder\n\nx\n' > "$DN/.
 OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=edit RS_EDIT="$DN/.agents/research/named.md" research_salvage --apply "$DN" 2>&1)"; RC=$?
 check "a folder named 'lane dropped=7': the FAILED line carries no dropped= count" "$RC:$(printf '%s' "$OUT" | grep -c 'note changed while it was being filed'):$(printf '%s' "$OUT" | grep -c 'FAILED.*dropped=')" "1:1:0"
 
+# ---- round 3 of the review of #453: the owner-write failure removes the lock with the signals ignored ----
+# a TERM arrives during that removal (a stub rm sends it): the lock is gone afterwards; a lock another process makes right after is left alone
+RMK="$ROOT/rmmark"; mkdir -p "$RMK"
+L2="$ROOT/lockfail2"; mklane "$L2"; printf '# Lock fail two\n\nx\n' > "$L2/.agents/research/lockfail2.md"
+OUT="$( MAINPID="$BASHPID"; export PATH="$LK:$PATH"
+  rm() { case "$*" in *.lock*) if [ ! -e "$RMK/once" ]; then : > "$RMK/once"; kill -TERM "$MAINPID"; sleep 1; command rm "$@"; [ -e "$CM_RESEARCH_CLONE.lock" ] && echo stuck > "$RMK/state" || echo gone > "$RMK/state"; command mkdir "$CM_RESEARCH_CLONE.lock" && : > "$CM_RESEARCH_CLONE.lock/foreign"; return 0; fi ;; esac; command rm "$@"; }
+  research_salvage --apply "$L2" 2>&1; echo "rc=$?" )"
+check "TERM during the removal on the owner-write failure: the lock was gone right after the removal" "$(cat "$RMK/state" 2>/dev/null)" "gone"
+check "TERM during the removal: the run still ends FAILED with its reason (exit 1), not killed" "$(printf '%s' "$OUT" | grep -c 'FAILED cannot write the lock owner'):$(printf '%s' "$OUT" | grep -c 'rc=1')" "1:1"
+check "the lock another process made right after the removal is still there" "$([ -e "$CM_RESEARCH_CLONE.lock/foreign" ] && echo there || echo gone)" "there"
+mv -- "$CM_RESEARCH_CLONE.lock" "$ROOT/foreign-lock.moved"
+
 exit "$fail"

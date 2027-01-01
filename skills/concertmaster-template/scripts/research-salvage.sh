@@ -270,11 +270,14 @@ _rs_on_signal() {
   exit "$1"
 }
 
+# the signal handlers of one run (set again after the one stretch where they are ignored)
+_rs_traps() { trap '_rs_on_signal 129' HUP; trap '_rs_on_signal 130' INT; trap '_rs_on_signal 143' TERM; }
+
 research_salvage() {
   local stage rc
   stage="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-research.XXXXXX")" || { echo "research-salvage: cannot create a staging dir" >&2; return 1; }
   _RS_STAGE="$stage"; _RS_HELD=""; _RS_MADE=""; _RS_DROPPED=0
-  trap '_rs_on_signal 129' HUP; trap '_rs_on_signal 130' INT; trap '_rs_on_signal 143' TERM
+  _rs_traps
   _rs_main "$stage" "$@"; rc=$?
   trap - HUP INT TERM
   rm -rf -- "${stage:?}"
@@ -378,7 +381,15 @@ _rs_main() {
   # owner to match: _RS_MADE says this process made it, and the handler removes it in that window
   _RS_HELD="$lock"; _RS_MADE="$lock"
   # a lock whose owner file cannot be written could never be recognised as ours or as stale: free it and fail
-  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || { _RS_HELD=""; _RS_MADE=""; rm -rf -- "${lock:?}"; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
+  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || {
+    # the signals are ignored for this one removal: before it both names are set (a signal frees our own lock), after it the lock is
+    # gone and no name points at it. Clearing the names first would leave a lock without an owner when a signal comes in between.
+    trap '' HUP INT TERM
+    rm -rf -- "${lock:?}"
+    _RS_HELD=""; _RS_MADE=""
+    _rs_traps
+    _rs_fail "cannot write the lock owner file in $lock"; return 1
+  }
   _RS_MADE=""
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "$br" "${files[@]}")" || rc=$?
   _rs_unlock "$lock"; _RS_HELD=""
