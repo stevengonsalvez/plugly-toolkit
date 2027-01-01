@@ -436,6 +436,20 @@ done
 check "read: sfx-same (the expected model with [1m]) reads as sonnet-5.6" test "$(readf sfx-same.txt 2>&1)" = "live: sonnet-5.6 high"
 check "check: sfx-same passes for sonnet-5.6" test "$(sfx56 sfx-same)" = 0
 
+# any case, any suffix, spaces: a status line that starts with a model and is not in the exact known form is never skipped (round 2 of PR 478)
+case_pane() { printf '│   claude-sonnet-5-6[1m] with high effort · Claude Max\n❯\n  %s · 🟢 0/50 · ctx [█░░░░░] 31%%\n' "$1" > "$P/$2.txt"; }
+case_pane 'Opus-5.5[1m] · eff high' cs-cap; case_pane 'Opus-5.5 · Eff High' cs-caps
+case_pane 'claude-sonnet-5-6[fast] · eff high' cs-fast; case_pane 'Opus 5.5[1m] · eff high' cs-space; case_pane 'Opus 5.5 [1m] · eff high' cs-space2
+case_pane 'Opus 5.5 (1M context) · eff high' cs-context
+for f in cs-cap cs-caps; do
+  check "read: $f (capitals) reads the status line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 high"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+for f in cs-fast cs-space cs-space2 cs-context; do
+  check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
