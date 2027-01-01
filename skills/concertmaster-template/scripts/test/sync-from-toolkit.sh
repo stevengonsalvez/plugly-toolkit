@@ -15,6 +15,8 @@ SYNC="$SRC/scripts/sync-from-toolkit.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-sync-test.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
+# hermetic: no config from the caller's environment or home, only what a case writes
+unset CM_CONFIG; export CM_HOME="$ROOT/cm-home"
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: want '$3' got '$2'"; fail=1; fi; }
 tree_hash() { (cd "$1" && find . -type f | LC_ALL=C sort | xargs cksum | cksum); }
@@ -133,6 +135,33 @@ mkdir -p "$T2"; printf 'project:\n  name: Acme\nworktrees:\n  plugly_repo: acme-
 out="$("$SYNC" --dry-run "$T2" 2>&1)"
 case "$out" in *"create  references/project-local.md"*) echo "ok   fresh dry run: lists the stub it would create" ;; *) echo "FAIL fresh dry run: $out"; fail=1 ;; esac
 check "fresh dry run: no stub written" "$([ -e "$T2/references/project-local.md" ] && echo yes || echo no)" "no"
+
+# --- the config the environment points at is checked like the target's own (plugly-toolkit#235) ---
+T6="$ROOT/project-envcfg/.agents/skills/concertmaster"; mkdir -p "$T6/scripts"; printf '# old script\n' > "$T6/scripts/lib.sh"
+OLD6="$(cksum < "$T6/scripts/lib.sh")"
+printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$ROOT/env-bad.yaml"
+out="$(CM_CONFIG="$ROOT/env-bad.yaml" "$SYNC" "$T6" 2>&1)"; rc=$?
+check "CM_CONFIG with an unsupported cli, target without a config: refused (exit 1)" "$rc" "1"
+case "$out" in *"$ROOT/env-bad.yaml sets unsupported cli: bogus"*) echo "ok   CM_CONFIG refusal names that file" ;; *) echo "FAIL CM_CONFIG refusal text: $out"; fail=1 ;; esac
+check "CM_CONFIG refusal leaves the scripts untouched" "$(cksum < "$T6/scripts/lib.sh")" "$OLD6"
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T6/config.yaml"
+out="$(CM_CONFIG="$ROOT/env-bad.yaml" "$SYNC" "$T6" 2>&1)"; rc=$?
+check "CM_CONFIG wins over a good target config.yaml (lib.sh order): refused" "$rc" "1"
+out="$(CM_CONFIG=none "$SYNC" --dry-run "$T6" 2>&1)"; rc=$?
+check "CM_CONFIG=none reads no file: the bad file is not looked at" "$rc" "0"
+T7="$ROOT/project-homecfg/.agents/skills/concertmaster"; mkdir -p "$T7/scripts" "$CM_HOME"; printf '# old script\n' > "$T7/scripts/lib.sh"
+printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$CM_HOME/config.yaml"
+out="$("$SYNC" "$T7" 2>&1)"; rc=$?
+check "CM_HOME/config.yaml with an unsupported cli, target without a config: refused (exit 1)" "$rc" "1"
+printf 'worktrees: [unclosed\n  plugly_repo: {\n' > "$CM_HOME/config.yaml"
+out="$("$SYNC" "$T7" 2>&1)"; rc=$?
+check "an unparsable CM_HOME/config.yaml: refused (exit 1)" "$rc" "1"
+HB="$(cksum < "$CM_HOME/config.yaml")"; "$SYNC" --dry-run "$T7" >/dev/null 2>&1
+check "the config the environment names is never written" "$(cksum < "$CM_HOME/config.yaml")" "$HB"
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$CM_HOME/config.yaml"
+out="$("$SYNC" --dry-run "$T7" 2>&1)"; rc=$?
+check "a good CM_HOME/config.yaml: the dry run goes on" "$rc" "0"
+mv -- "$CM_HOME/config.yaml" "$CM_HOME/config.yaml.off"
 
 # --- refusals ------------------------------------------------------------------------------------
 # an unsupported cli is refused BEFORE replacing any scripts
