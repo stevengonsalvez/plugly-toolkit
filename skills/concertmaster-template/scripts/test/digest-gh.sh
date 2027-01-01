@@ -768,5 +768,18 @@ check "two deployments with withheld names: each is listed, each with its own nu
 check "two deployments with withheld names: the failed one is told apart from the good one" "$(printf '%s\n' "$OUT" | grep -Ec 'credential\] #[0-9]+ at .*no prod deploy job succeeded')" "1"
 export CM_CONFIG="$ROOT/config.yaml"
 
+# 105. round 4 of #444: the number of a withheld deployment name comes from the key the report joins on (case and a leading v do not count)
+reset; ledger
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+{ runrec 4501 "v9.4.501-$TOKB" failure 4 3.5; runrec 4502 "9.4.501-$TOKB" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"
+runjobs 4501 3.6 "Ship to Prod=failure"; runjobs 4502 2.6 "Ship to Prod=success"
+OUT="$(run --full)"; RC=$?
+check "one release, a failed run named v.. and a good run named without the v, both withheld: the digest is built" "$RC" "0"
+lacks "one release, both names withheld: none of the text is printed" "$OUT" "Zq7Kd2"
+check "one release, both names withheld: one deployment" "$(printf '%s\n' "$OUT" | grep -Ec '^- \[withheld: looks like a credential\] #[0-9]+ at ')" "1"
+check "one release, both names withheld: it is the good one" "$(printf '%s\n' "$OUT" | grep -c 'no prod deploy job succeeded')" "0"
+export CM_CONFIG="$ROOT/config.yaml"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
