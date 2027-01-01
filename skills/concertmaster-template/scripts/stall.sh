@@ -83,6 +83,9 @@
 # Only an ask with exactly one open ledger row of that id is changed. escalate is the non-closing rung 2 action of an
 # ask: it relays the ask up again, so the ladder reaches rung 3 (the verdict) at the third rung's age. restart and replace are
 # refused while resume.lock is held. A bad kind, verb or extra argument is refused without repeating the value given.
+# A nudge on a lane also counts on its ledger worker row (workers.<id>.nudges += 1, lastNudgeAt; P-R4): the one worker of that host
+# whose path is --path, or ends in the lane name; with none or several, no --host or an unreadable ledger it warns, leaves the
+# counter and still records the nudge.
 #
 # Output: the table KIND NAME HOST AGE RUNG DUE ACTED (stalled rows only), one summary line, then a NO-ACTION line
 # when flagged. --json: {schema, now, since, rungs, rows, exempt[], unverified, gaps[], noAction, checked}; in rows[]
@@ -252,6 +255,27 @@ act_test_hook() {
   if [ "${CM_TEST:-}" = 1 ] && [ -n "${CM_TEST_ACT_LOCK_HOOK:-}" ]; then sh -c "$CM_TEST_ACT_LOCK_HOOK" _ "$1" "$2" || true; fi
 }
 
+# nudge_count <lane> <host> <path>: a nudge on a lane counts on its ledger worker row, workers.<id>.nudges += 1 and lastNudgeAt (P-R4:
+# scripts/lessons-recon.sh and scripts/digest.sh read both, no script wrote them). The row is the one worker on that host with that
+# path (--path), or, with no --path, whose path ends in the lane name; none or several, no --host or an unreadable ledger: the counter is
+# left alone with a warning, the nudge itself is recorded either way. Zeroing it when output resumes stays the session's (SKILL.md).
+# shellcheck disable=SC2016  # jq programs
+nudge_count() {
+  local name="$1" host="$2" path="$3" led n
+  if [ -n "${LEDGER:-}" ]; then export CM_LEDGER="$LEDGER"; fi
+  led="$(cm_ledger_path)"
+  [ -s "$led" ] || return 0
+  [ -n "$host" ] || { cm_warn "stall.sh: nudge counter not updated: no --host, so no worker row can be picked"; return 0; }
+  local pick='[(.workers // {}) | to_entries[] | select((.value | type) == "object" and .value.host == $h
+      and (if $p != "" then .value.path == $p else ((.value.path // "") | split("/") | last) == $n end)) | .key]'
+  n="$(jq -r --arg h "$host" --arg p "$path" --arg n "$name" "$pick"' | length' "$led" 2>/dev/null)" || n=""
+  case "$n" in 1) ;; "") cm_warn "stall.sh: nudge counter not updated: the ledger is unreadable"; return 0 ;;
+    *) cm_warn "stall.sh: nudge counter not updated: $n worker rows match this lane on that host (it needs exactly one)"; return 0 ;; esac
+  cm_ledger_write "$pick"' as $m | .workers[$m[0]] += {nudges: (((.workers[$m[0]].nudges // 0) | tonumber? // 0) + 1), lastNudgeAt: $at}' \
+    --arg h "$host" --arg p "$path" --arg n "$name" --arg at "$NOW_ISO" || cm_warn "stall.sh: nudge counter not updated: the ledger write was refused"
+  return 0
+}
+
 do_act() { # <kind> <name> <verb> <text> <host|""> <path|"">
   local kind="$1" name="$2" verb="$3" text="$4" host="$5" path="$6" rung rec
   case "$kind" in lane|pr|ask) ;; *) usage "--act: kind must be lane, pr or ask (the value given is not repeated)" ;; esac
@@ -312,6 +336,7 @@ do_act() { # <kind> <name> <verb> <text> <host|""> <path|"">
     fi
   fi
   act_append "$rec" || { cm_warn "stall.sh: could not append to $ACTIONS"; exit 1; }
+  if [ "$verb" = nudge ] && [ "$kind" = lane ]; then nudge_count "$name" "$host" "$path"; fi
   printf 'recorded %s %s%s %s (rung %s) at %s\n' "$kind" "$name" "${host:+@$host}" "$verb" "$rung" "$NOW_ISO"
   exit 0
 }
