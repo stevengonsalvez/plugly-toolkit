@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# cm-test: rm-cleanup (its EXIT trap rm -rf-s its own mktemp dir; CM_TEST_KEEP_TMP=1 keeps it)
+# temp-register.sh (test, #256 E-T28): a register of temporary things (credentials, certificates, tunnels, demo debris) with
+# names, owner and expiry only. Covers: add, list, done; check names what is expired or due inside the window and prints names
+# only (never the owner, never a value); a token given as a name, an owner or an extra argument is refused without being
+# repeated and never reaches the file; a register that cannot be read fails loudly, never as "nothing due".
+#
+#   scripts/test/temp-register.sh     # exit 0 when every case passes
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+T="$HERE/../temp-register.sh"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-tempreg-t.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
+if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then echo "temp dir missing" >&2; exit 1; fi
+trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
+PASS=0; FAIL=0
+pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "${2:-}"; }
+export CM_HOME="$ROOT/home" CM_NOW=2026-11-24T12:00:00Z; unset CM_TEMP_WARN_H
+printf 'schema: concertmaster.config/v1\nproject: { id: acme }\ngithub: { org: AcmeOrg, main_repo: acme-app }\n' > "$ROOT/config.yaml"
+export CM_CONFIG="$ROOT/config.yaml"
+F="$CM_HOME/temp-register.json"
+tr_() { OUT="$(bash "$T" "$@" 2>"$ROOT/err")"; RC=$?; ERR="$(cat "$ROOT/err")"; }
+
+tr_ check
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ ! -e "$F" ] && pass "no register yet: check is quiet, exit 0, and makes no file" || fail "empty" "rc=$RC $OUT $ERR"
+tr_ add preview-tunnel --owner lane-web --expires 2026-11-30
+A=$RC; tr_ add demo-db --owner lane-api --expires 2026-11-24T11:00:00Z; B=$RC; tr_ add staging-cert --owner lane-ops --expires 2026-11-25T08:00:00Z; C=$RC
+[ "$A$B$C" = 000 ] && [ "$(jq -c '[.entries[] | keys] | unique' "$F")" = '[["expires","name","owner"]]' ] \
+  && pass "add keeps name, owner and expiry, and nothing else" || fail "add" "$A$B$C $ERR $(cat "$F" 2>/dev/null)"
+[ "$(jq -r '.entries[] | select(.name == "preview-tunnel") | .expires' "$F")" = 2026-11-30T23:59:59Z ] && pass "a date alone means the end of that day" || fail "date" "$(cat "$F")"
+[ "$(stat -c %a "$F" 2>/dev/null || stat -f %Lp "$F")" = 600 ] && pass "the register is owner-only" || fail "mode" "$(ls -l "$F")"
+tr_ list
+[ "$RC" = 0 ] && [ "$(printf '%s\n' "$OUT" | head -n 1)" = "demo-db	lane-api	2026-11-24T11:00:00Z" ] && [ "$(printf '%s\n' "$OUT" | wc -l)" = 3 ] \
+  && pass "list: name, owner, expiry, soonest first" || fail "list" "rc=$RC $OUT"
+tr_ check
+[ "$RC" = 1 ] && [ "$OUT" = "temp-register: EXPIRED demo-db
+temp-register: DUE staging-cert" ] && pass "check: exit 1, the expired and the due-within-24h by name only; the one a week out is not named" || fail "check" "rc=$RC $OUT"
+CM_TEMP_WARN_H=1 tr_ check
+[ "$RC" = 1 ] && [ "$OUT" = "temp-register: EXPIRED demo-db" ] && pass "CM_TEMP_WARN_H narrows the window" || fail "window" "rc=$RC $OUT"
+tr_ add staging-cert --owner lane-ops --expires 2026-12-24
+[ "$RC" = 0 ] && [ "$(jq '.entries | length' "$F")" = 3 ] && [ "$(jq -r '.entries[] | select(.name == "staging-cert") | .expires' "$F")" = 2026-12-24T23:59:59Z ] \
+  && pass "add of a known name replaces it (a renewal)" || fail "renew" "$(cat "$F")"
+tr_ "done" demo-db; A=$RC; tr_ check; B=$RC
+[ "$A$B" = 00 ] && [ -z "$OUT" ] && [ "$(jq '.entries | length' "$F")" = 2 ] && pass "done takes the entry out" || fail "done" "$A$B $OUT $ERR"
+tr_ "done" never-there
+[ "$RC" = 2 ] && pass "done of an unknown name: exit 2" || fail "done unknown" "rc=$RC $OUT"
+
+# a value never gets in, and is never repeated back
+TOK="gh""p_$(printf 'a%.0s' $(seq 1 36))"; before="$(cat "$F")"; BAD=""
+for try in "add|$TOK|--owner|o|--expires|2026-12-01" "add|n|--owner|$TOK|--expires|2026-12-01" "add|n|--owner|o|--expires|2026-12-01|$TOK" "add|n|--owner|o|--expires|$TOK" "add|n|--value|$TOK" "done|$TOK" "$TOK"; do
+  IFS='|' read -r -a args <<<"$try"; tr_ "${args[@]}"
+  [ "$RC" = 2 ] && ! grep -qF "$TOK" <<<"$OUT$ERR" || BAD="$BAD [${args[0]} ${#args[@]} rc=$RC]"
+done
+[ -z "$BAD" ] && [ "$(cat "$F")" = "$before" ] && pass "a token as a name, an owner, a date or an extra argument: exit 2, not repeated, the file unchanged" || fail "token" "$BAD"
+BAD=""; for d in 2026-13-01 2026-02-30 tomorrow 2026-12-01T10:00:00+01:00; do tr_ add x --owner o --expires "$d"; [ "$RC" = 2 ] || BAD="$BAD [$d rc=$RC]"; done
+[ -z "$BAD" ] && pass "a date that does not exist or is not UTC is refused" || fail "dates" "$BAD"
+tr_ add x --owner o; [ "$RC" = 2 ] && pass "no expiry: refused (a temporary thing has one)" || fail "no expiry" "rc=$RC"
+# a hand-edited entry that looks like a credential is not printed
+jq --arg t "$TOK" '.entries += [{name: $t, owner: "o", expires: "2026-11-01T00:00:00Z"}]' "$F" > "$F.x" && mv "$F.x" "$F"
+tr_ check; A="$RC"; O1="$OUT$ERR"; tr_ list; O2="$OUT$ERR"
+[ "$A" = 2 ] && ! grep -qF "$TOK" <<<"$O1$O2" && pass "a credential-shaped entry written by hand: exit 2, never printed by check or list" || fail "hand token" "rc=$A"
+# unreadable is never "nothing due"
+BAD=""; for body in 'not json' '{"entries":{}}' '{"entries":[{"name":"a"}]}' '{"entries":[{"name":"a","owner":"o","expires":"soon"}]}' ''; do
+  printf '%s' "$body" > "$F"; tr_ check; [ "$RC" = 2 ] && [ -n "$ERR" ] || BAD="$BAD [$body rc=$RC]"; done
+[ -z "$BAD" ] && pass "a register that cannot be read: exit 2 and says so, never a clean check" || fail "unreadable" "$BAD"
+
+printf '%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" = 0 ]
