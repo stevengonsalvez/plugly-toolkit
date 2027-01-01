@@ -414,6 +414,18 @@ B "$LAY/rel/cm-post.sh comment acme-app 99 go"                     | want allow 
 lay() { B "$LAY/home/.concertmaster/bin/cm-post.sh comment acme-app 99 go" | env -u CM_CONFIG -u CM_HOME HOME="$LAY/home" bash "$LAY/home/.concertmaster/bin/go-line-hook.sh" >/dev/null 2>&1; echo $?; }
 cp "$ON" "$LAY/home/.concertmaster/config.yaml"; cp "$ON" "$LAY/checkout/config.yaml"; a="$(lay)"
 grep -v 'thread:' "$ON" > "$LAY/checkout/config.yaml"; b="$(lay)"
+# the first guard also knows cm-post.sh edit: with the hook and the helper on different configs a plain edit is denied (review of PR 465, round 2)
+laye() { B "$1" | env -u CM_CONFIG -u CM_HOME HOME="$LAY/home" bash "$LAY/home/.concertmaster/bin/go-line-hook.sh" >/dev/null 2>&1; echo $?; }
+EB="$LAY/home/.concertmaster/bin/cm-post.sh"
+e1="$(laye "$EB edit acme-app 99 go")"; e2="$(laye "$EB edit acme-app 12 'Updated comment text'")"; e3="$(laye "$EB edit acme-app 12 'Updated text'")"
+e4="$(laye "$(printf '%s ed\\\nit acme-app 99 go' "$EB")")"
+cp "$ON" "$LAY/checkout/config.yaml"; e5="$(laye "$EB edit acme-app 12 'Updated text'")"; e6="$(laye "$EB edit acme-app 12 'Updated comment text'")"
+grep -v 'thread:' "$ON" > "$LAY/checkout/config.yaml"
+[ "$e1" = 2 ] && echo "ok   different configs: a plain cm-post.sh edit with a go line is denied" || { echo "FAIL different configs, edit go: $e1"; fail=1; : > "$ROOT/failed"; }
+[ "$e2" = 2 ] && echo "ok   different configs: an edit with the word comment in its text is denied" || { echo "FAIL different configs, edit with comment: $e2"; fail=1; : > "$ROOT/failed"; }
+[ "$e3" = 2 ] && echo "ok   different configs: an edit with an ordinary text is denied" || { echo "FAIL different configs, edit ordinary: $e3"; fail=1; : > "$ROOT/failed"; }
+[ "$e4" = 2 ] && echo "ok   different configs: the joined form (backslash, newline inside the verb) is denied" || { echo "FAIL different configs, joined edit: $e4"; fail=1; : > "$ROOT/failed"; }
+[ "$e5" = 0 ] && [ "$e6" = 0 ] && echo "ok   one configuration: an edit with an ordinary text, or with the word comment in it, passes" || { echo "FAIL one config, edit: $e5 $e6"; fail=1; : > "$ROOT/failed"; }
 # a relative CM_CONFIG counts from the directory of the command, not from the one the hook runs in
 mkdir -p "$LAY/here" "$LAY/there"; cp "$ON" "$LAY/here/rel.yaml"; grep -v 'thread:' "$ON" > "$LAY/there/rel.yaml"
 rel() { ( cd "$LAY/here" && CM_CONFIG=rel.yaml python3 -I "$SCRIPTS/hooks/cmd-parse.py" --cwd "$1" --allow "$SCRIPTS/cm-post.sh" --config rel.yaml --home "$LAY/none" <<<"$SCRIPTS/cm-post.sh comment acme-app 99 hi" | jq -r .readable ); }
@@ -559,6 +571,7 @@ B 'gh pr 2>/dev/null review 99 --approve -b go' | want deny-exit2 "no jq: a redi
 B 'gh api repos/AcmeOrg/acme-app/pulls/5/reviews | grep -F APPROVED' | want allow "no jq: a flag behind a pipe is not one of gh" "$ON"
 B "gh api 'repos/AcmeOrg/acme-app/issues/5/comments?a=1&b=2' -f body=x" | want deny-exit2 "no jq: an & in the path does not hide the field" "$ON"
 B 'scripts/cm-post.sh comment acme-app 5 "x"'               | want deny-exit2 "no jq: cm-post.sh comment" "$ON"
+B 'scripts/cm-post.sh edit acme-app 5 "x"'                  | want deny-exit2 "no jq: cm-post.sh edit, with no word comment in it" "$ON"
 B 'gh api repos/AcmeOrg/acme-app/issues/99/comments'        | want allow "no jq: a READ of a comments path is not blocked" "$ON"
 B 'gh api repos/AcmeOrg/acme-app/issues/5/comments --jq length' | want allow "no jq: another read of a comments path" "$ON"
 B 'ls -la'                                                  | want allow "no jq: a command that posts nothing" "$ON"

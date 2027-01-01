@@ -288,6 +288,24 @@ done
 : > "$GHLOG"
 CM_CONFIG="$ROOT/edit.yaml" "$P" comment acme-app 12 --step "" "text" >/dev/null 2>&1; RC=$?
 check "comment with an empty --step: exit 2, nothing posted (--step is only for ready)" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+echo "--- edit: the stored body is compared with the prefix as it is, no stripping (review of PR 465, round 2)"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: " [cm] "\n  own_login: acme-bot\n'; } > "$ROOT/edit-space.yaml"
+cat > "$ROOT/c-space.json" <<'JSON'
+[{"id":201,"user":{"login":"acme-bot"},"body":" [cm] a line posted with a prefix that starts with a space"},{"id":202,"user":{"login":"acme-bot"},"body":"[cm] a newer line without the leading space"}]
+JSON
+cat > "$ROOT/c-indent.json" <<'JSON'
+[{"id":301,"user":{"login":"acme-bot"},"body":"[cm] posted with the prefix"},{"id":302,"user":{"login":"acme-bot"},"body":"  [cm] an indented text by the same login, not posted with the prefix"}]
+JSON
+: > "$GHLOG"
+STUB_COMMENTS="$ROOT/c-space.json" CM_CONFIG="$ROOT/edit-space.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit: a prefix that starts with a space is found again (201, not the newer 202 without the space)" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/201 " "$GHLOG"'
+: > "$GHLOG"
+STUB_COMMENTS="$ROOT/c-indent.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit: an indented text by the same login is not chosen (301 is edited, not the newer 302)" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/301 " "$GHLOG"'
+: > "$GHLOG"
+echo '[{"id":401,"user":{"login":"acme-bot"},"body":"  [cm] only an indented text"}]' > "$ROOT/c-only-indent.json"
+STUB_COMMENTS="$ROOT/c-only-indent.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit: only an indented text by the login: refused (exit 2), nothing patched" '[ "$RC" = 2 ] && [ "$(patches)" = 0 ]'
 unset STUB_COMMENTS
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
