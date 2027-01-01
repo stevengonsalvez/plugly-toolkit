@@ -333,7 +333,7 @@ host. A lead may run on any agent and may move hosts; the protocol must not chan
 
 ### Model
 
-- Run on `claude-sonnet-5-5` at effort high (`cfg.lanes[].model`). Spawn your workers the same
+- Run on `claude-sonnet-5-6` at effort high (`cfg.lanes[].model`). Spawn your workers the same
   way unless the concertmaster says otherwise in writing. A stronger model only when the concertmaster
   asks for one in writing (the review of record is the pr-sweeper's, never a lead's).
 
@@ -474,7 +474,7 @@ from CI to the job log, not only to the job summary.
 - Definition of done: every brief, handed item or task-changing instruction you give a worker ends with a task-shaped `DONE:` line and
   `NOT DONE:` line (a nudge that keeps its task points back to the brief; § Definition of done); run `scripts/handoff.sh dod <brief>` before the send. Your own
   comment is never a bare `cm:idle`: it names the task you are on or the event you wait for.
-- Model: you run `claude-sonnet-5-5` at effort high, and so does every worker you spawn
+- Model: you run `claude-sonnet-5-6` at effort high, and so does every worker you spawn
   (SKILL.md § Spawn recipe). A stronger model only when the concertmaster asks for one in writing (the review of record is the pr-sweeper's).
 - Lane health, every loop: run `scripts/lane-health.sh --lead <your worker id> --act --line` and put the
   `cm:health ...` line it prints in your comment. It resumes a child that stopped after running fine ONCE
@@ -1125,7 +1125,7 @@ Decompose the epic into small PRs with explicit order and file ownership, and
 post that plan as "cm:blocked plan ready: <path>" once, before spawning, so
 {{owner}} can approve it. Then spawn one worker per PR (single-task brief), at
 most {{max_parallel}} at once, stacked only when the plan says so. Every worker
-runs `claude-sonnet-5-5` at effort high (SKILL.md § Spawn recipe); a stronger model only
+runs `claude-sonnet-5-6` at effort high (SKILL.md § Spawn recipe); a stronger model only
 when the concertmaster asks for one in writing. Each PR ends at cm:merge-ready on a PASS gates line, ready on
 everything except review= (no review of its own); the pr-sweeper runs the review of record and merges. Keep a running plan file with each
 PR's state, and mirror each planned PR as a bead under epic {{beads_epic}}
@@ -1152,7 +1152,7 @@ You are a single-task worker, spawned by the {{spawner}} for:
 {{task: one paragraph, with issue/PR link and acceptance criteria}}
 
 Ticket link: this worktree is linked to the task's issue (the spawn passed it). Check it in the worktree list; if the link is missing, set it with the fleet CLI's `worktree set --worktree active --issue <n>` for the issue the task names. When your PR exists, `worktree set --worktree active --pr <n>`. If the task names no issue, do no work: set "cm:blocked no issue for this task" (no ticket, no work).
-Model: `claude-sonnet-5-5`, effort high. Work in this worktree only. For anything non-trivial write a short plan first
+Model: `claude-sonnet-5-6`, effort high. Work in this worktree only. For anything non-trivial write a short plan first
 (/plan), then implement, then drive it with .agents/skills/ready-to-ship/SKILL.md
 until {{evidence_cmd}} is ready on everything except review= (the review of record is the pr-sweeper's and starts
 after your cm:merge-ready). Run no review of your own: the pr-sweeper runs the one review of

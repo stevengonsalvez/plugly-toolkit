@@ -1220,7 +1220,7 @@ resume_session() {
   local key="$1" host="$2" path="$3" sid="$4" rt="$5" model="$6" eff="$7" byp="${8:-false}" bin cmd cli out h waited n bottom tsid why footwhat pstate footok wpid
   local -a hs
   RS_OK=0; RS_WHY=""; RS_HANDLE=""
-  # spawn.expected_model is a display form for spawn-verify (sonnet-5.5), not a CLI model id: never used here.
+  # spawn.expected_model is a display form for spawn-verify (sonnet-5.6), not a CLI model id: never used here.
   # ponytail: effort falls back to spawn.expected_effort even for a model from the old command line; every lane is
   # started with --effort, so this only bites a hand-started session. Per-lane effort in lanes[] if that changes.
   [ -n "$model" ] || model="$(lane_model "$key")"

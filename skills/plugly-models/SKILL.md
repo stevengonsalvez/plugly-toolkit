@@ -62,7 +62,7 @@ Needs only `python3` and the `plugly` CLI on PATH.
 ## Changing a model (not done by this skill)
 
 Switching is a write, so confirm first. Send `/model <id>` to an idle session with
-`plugly terminal send --terminal <handle> --text '/model claude-sonnet-5-5' --enter` (add
+`plugly terminal send --terminal <handle> --text '/model claude-sonnet-5-6' --enter` (add
 `--environment <host>` for a remote one), and read the footer again to verify. A bare `/model` is not
 recorded until the session has run a turn, so a session resumed after a restart can come back on its
 old model; the resume command should pass `--model` explicitly.
