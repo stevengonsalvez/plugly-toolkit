@@ -16,7 +16,7 @@
 # Output, one line per path, then the exit:
 #   0  stack-check: OK      the merge holds exactly the child's changes on the default branch
 #   1  stack-check: LOST    a path whose merge result differs, or a conflict resolved to the child's side or without a line
-#                           the default branch added
+#                           (or a copy of one) the default branch added
 #   2  stack-check: ...     usage, or a commit that cannot be read or is not that shape: nothing was checked
 #   3  stack-check: READ    only conflicts resolved by hand, with every added line of the default branch present: a script
 #                           cannot show that nothing was lost, so read these paths
@@ -42,6 +42,8 @@ done
 [ -n "$M" ] && [ -n "$BOTTOM" ] && [ -n "$DEFAULT" ] || usage
 
 g() { git -C "$REPO" "$@"; }
+# every path is read from the repository root: from a subdirectory git merge-tree would give them relative to it
+top="$(g rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] && REPO="$top"   # a bare repository has none: as given
 commit() { g rev-parse --verify --quiet --end-of-options "$1^{commit}" || die "cannot read the commit $1 in $REPO"; }
 M="$(commit "$M")" || exit 2
 BOTTOM="$(commit "$BOTTOM")" || exit 2
@@ -56,37 +58,40 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-stack.XXXXXX")" || die "cannot create a tem
 trap 'rm -rf -- "${TMP:?}"' EXIT
 g merge-tree --write-tree -z --name-only --no-messages --merge-base="$BOTTOM" "$P1" "$P2" >"$TMP/merge" 2>/dev/null
 [ $? -le 1 ] || die "git merge-tree failed (git 2.40 or later is needed)"
-mapfile -d '' -t out <"$TMP/merge"
-tree="${out[0]:-}"
+# NUL-delimited reads and plain lists: macOS ships bash 3.2
+tree="" conflicted=()
+{ IFS= read -r -d '' tree; while IFS= read -r -d '' p; do [ -z "$p" ] || conflicted+=("$p"); done; } <"$TMP/merge"
 [[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] || die "git merge-tree gave no tree"
-declare -A conflicted=()
-for p in "${out[@]:1}"; do [ -z "$p" ] || conflicted["$p"]=1; done
+is_conflicted() { local c; for c in ${conflicted[@]+"${conflicted[@]}"}; do [ "$c" != "$1" ] || return 0; done; return 1; }
 g diff-tree -r -z --name-only --no-renames "$tree" "$M^{tree}" >"$TMP/differs" || die "cannot compare the trees"
-mapfile -d '' -t differs <"$TMP/differs"
 
 lost=0 toread=0
-for p in "${differs[@]}"; do
-  [ -n "${conflicted[$p]:-}" ] && continue
+while IFS= read -r -d '' p; do
+  ! is_conflicted "$p" || continue
   say "LOST $p (the merge does not hold the default branch's state plus the child's own change)"; lost=1
-done
+done <"$TMP/differs"
 
 blob() { g rev-parse --verify --quiet "$1:$2" || echo none; }
-for p in "${!conflicted[@]}"; do
-  theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
+fill() { : >"$1"; [ "$2" = none ] || g cat-file blob "$2" >"$1" || die "cannot read a file of the merge"; } # fill <file> <blob>
+copies() { grep -cxF -e "$1" "$2" || true; }                                                           # copies <line> <file>
+for p in ${conflicted[@]+"${conflicted[@]}"}; do
+  base="$(blob "$BOTTOM" "$p")" theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
   if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then say "LOST $p (conflict resolved to the child's side)"; lost=1; continue; fi
   if { [ "$theirs" = none ] && [ "$got" != none ]; } || { [ "$theirs" != none ] && [ "$got" = none ]; }; then
     say "LOST $p (the default branch $([ "$theirs" = none ] && echo deleted || echo keeps) it, the merge does not follow)"; lost=1; continue
   fi
-  # every line the default branch added since the bottom must be in the result
-  g diff --no-color --no-ext-diff --no-textconv --no-renames -U0 "$BOTTOM" "$P2" -- ":(literal)$p" \
+  # every line the default branch added since the bottom must be in the result, in as many copies as the default branch has,
+  # less the copies the child itself took out
+  g diff --no-color --no-ext-diff --no-textconv --no-renames -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" \
     | awk '/^@@/ { h = 1; next } h && /^\+/ { print substr($0, 2) }' >"$TMP/added" || die "cannot read the default branch's change of $p"
-  : >"$TMP/got"; [ "$got" = none ] || g cat-file blob "$got" >"$TMP/got" || die "cannot read $p in the merge"
+  fill "$TMP/base" "$base"; fill "$TMP/ours" "$ours"; fill "$TMP/theirs" "$theirs"; fill "$TMP/got" "$got"
   missing="" n=0
   while IFS= read -r line; do
     [[ "$line" =~ [^[:space:]] ]] || continue
-    grep -qxF -e "$line" "$TMP/got" || { n=$((n + 1)); [ -n "$missing" ] || missing="$line"; }
+    removed=$(( $(copies "$line" "$TMP/base") - $(copies "$line" "$TMP/ours") )); [ "$removed" -gt 0 ] || removed=0
+    [ "$(copies "$line" "$TMP/got")" -ge $(( $(copies "$line" "$TMP/theirs") - removed )) ] || { n=$((n + 1)); [ -n "$missing" ] || missing="$line"; }
   done <"$TMP/added"
-  if [ "$n" -gt 0 ]; then say "LOST $p ($n line(s) the default branch added are not in it, first: ${missing:0:80})"; lost=1
+  if [ "$n" -gt 0 ]; then say "LOST $p ($n line(s) the default branch added are not in it, or not in as many copies, first: ${missing:0:80})"; lost=1
   else say "READ $p (conflict resolved by hand)"; toread=1; fi
 done
 

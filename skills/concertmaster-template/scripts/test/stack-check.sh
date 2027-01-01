@@ -66,6 +66,25 @@ stack; g checkout -q child; put gone.txt child-edit; save "child edits gone.txt"
 reparent; put gone.txt child-edit-more; amend_merge; run
 is "a file main deleted, changed by the child and kept by the resolution: exit 1" 1 '^stack-check: LOST gone.txt'
 
+# from a subdirectory of the repository the paths are still read from its root
+stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta; save "main edits b"
+reparent; put b.txt alpha child-beta main-beta; amend_merge; mkdir -p "$R/sub"
+runsub() { OUT="$("$SC" "$(g rev-parse child)" --bottom "$BOTTOM" --default main --repo "$R/sub" 2>&1)"; RC=$?; }
+runsub; is "run from a subdirectory: a resolution that keeps main's line is to be read (exit 3), not lost" 3 '^stack-check: READ b.txt'
+g reset -q --hard HEAD~1; reparent; put b.txt alpha something-else; amend_merge; runsub
+is "...and a dropped line of main is exit 1, naming the line" 1 'first: main-beta'
+if grep -q '\.\./' <<<"$OUT"; then fail "paths from the root" "$OUT"; else pass "...with every path given from the repository root"; fi
+
+# copies are counted: main adds a second "alpha", the hand resolution keeps only one
+stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta alpha; save "main adds a second alpha"
+reparent; put b.txt alpha child-beta main-beta; amend_merge; run
+is "main added a second copy of a line and the resolution dropped it: exit 1" 1 '^stack-check: LOST b.txt'
+g reset -q --hard HEAD~1; reparent; put b.txt alpha child-beta main-beta alpha; amend_merge; run
+is "...and with both copies kept it is to be read: exit 3" 3 '^stack-check: READ b.txt'
+
+# macOS ships bash 3.2, which has neither of these
+if grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC" >/dev/null; then fail "bash 3.2" "$(grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC")"; else pass "the script uses nothing bash 3.2 lacks (no mapfile, no associative array)"; fi
+
 stack; g checkout -q main; put b.txt alpha beta main-added; save later; reparent
 M="$(g rev-parse child)"
 bad() { OUT="$("$SC" "$@" 2>&1)"; RC=$?; }
