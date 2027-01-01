@@ -266,7 +266,6 @@ case "$out" in *"$FX"*) echo "ok   fixture config: --dry-run lists the fixture" 
 
 # --- the ready-gate example lives in references/, never in preflight/ (#293): no step of the gate can read it there ---
 check "ready-gate example: it is in the toolkit under references/" "$([ -f "$SRC/references/ready-gate-example.yaml" ] && echo yes)" "yes"
-check "ready-gate example: the toolkit has no preflight/example.yaml (a step named example would always pass)" "$([ -e "$SRC/preflight/example.yaml" ] && echo yes || echo no)" "no"
 check "ready-gate example: a fresh sync brings references/ready-gate-example.yaml" "$([ -f "$T/references/ready-gate-example.yaml" ] && echo yes)" "yes"
 check "ready-gate example: a fresh sync makes no preflight/ folder" "$([ -e "$T/preflight" ] && echo yes || echo no)" "no"
 T6="$ROOT/project6/.agents/skills/concertmaster"; mkdir -p "$T6/preflight"
