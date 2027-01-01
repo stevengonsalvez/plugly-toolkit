@@ -22,7 +22,7 @@ scripts/cm-post.sh ready <repo> <number> --step <step> "<text>"
 ```
 
 `preflight/<step>.yaml` lists `checks`. Each check is a READ-ONLY command and the output it must print (`expect`, exact
-after trimming, or `expect_re`). Start from `preflight/example.yaml`. A check never writes, deploys or sends; a check
+after trimming, or `expect_re`). Start from `references/ready-gate-example.yaml` (a model, not a step: copy it to `preflight/<step>.yaml`). A check never writes, deploys or sends; a check
 that must change something is not a pre-flight check. Nothing a check prints is kept: the receipt holds the check name
 and a pass or fail.
 
