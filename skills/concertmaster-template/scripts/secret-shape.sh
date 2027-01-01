@@ -48,6 +48,7 @@ _ss_grep() {
   rc=("${PIPESTATUS[@]}")
   [ "${rc[1]}" -eq 0 ] && return 0
   [ "${rc[1]}" -eq 1 ] && [ "${rc[0]}" -eq 0 ] && return 1
+  _SS_ERR=1
   return 0
 }
 
@@ -56,7 +57,7 @@ _ss_phrase() {
   _ss_grep "$_SS_RAW" "$1" && return 0
   local bt bts rc cr lc rest noglob=0
   bts="$(printf '%s' "$1" | grep -Eao -- "$_SS_BEARER")"; rc=$?
-  [ "$rc" -le 1 ] || return 0   # a grep error is a hit, never "no Bearer"
+  [ "$rc" -le 1 ] || { _SS_ERR=1; return 0; }   # a grep error is a hit, never "no Bearer"
   # No here-string, here-document or read from here on: each needs a temp file, and a failed redirection skips the command
   # silently, which would read as "no match". Splitting is done with parameter expansion only.
   rest="$bts"
@@ -64,8 +65,8 @@ _ss_phrase() {
     case "$rest" in *$'\n'*) bt="${rest%%$'\n'*}"; rest="${rest#*$'\n'}" ;; *) bt="$rest"; rest="" ;; esac
     [ -n "$bt" ] && [[ "${bt##*[[:space:]]}" =~ [0-9] ]] && return 0
   done
-  cr="$(printf '%s' "$1" | tr '\r' ' ')" || return 0   # a failed tr would leave no words to check: a hit
-  lc="$(printf '%s' "$cr" | tr '[:upper:]' '[:lower:]')" || return 0
+  cr="$(printf '%s' "$1" | tr '\r' ' ')" || { _SS_ERR=1; return 0; }   # a failed tr would leave no words to check: a hit
+  lc="$(printf '%s' "$cr" | tr '[:upper:]' '[:lower:]')" || { _SS_ERR=1; return 0; }
   local IFS=$' \t\n' i j n k
   local -a w l
   case $- in *f*) noglob=1 ;; esac
@@ -111,7 +112,7 @@ _ss_blank40() {
 secret_shaped() {
   local b
   _ss_phrase "$1" && return 0
-  b="$(_ss_blank40 "$1")" || return 0   # preprocessing failed: fail closed, never scan an empty string as clean
+  b="$(_ss_blank40 "$1")" || { _SS_ERR=1; return 0; }   # preprocessing failed: fail closed, never scan an empty string as clean
   _ss_grep "($_SS_PREFIX|$_SS_LONG)" "$b"
 }
 
@@ -119,8 +120,27 @@ secret_shaped() {
 secret_shaped_prefix() {
   local b
   _ss_phrase "$1" && return 0
-  b="$(_ss_blank40 "$1")" || return 0
+  b="$(_ss_blank40 "$1")" || { _SS_ERR=1; return 0; }
   _ss_grep "($_SS_PREFIX)" "$b"
+}
+
+# secret_shaped_rc / secret_shaped_prefix_rc <text>: the same checks with a third answer. 0 a credential shape, 1 clean, 2 the
+# scan itself failed (a helper such as grep, sed or tr errored): the plain functions above read that as a hit, which is right for
+# a gate but wrong for a caller that must not treat a broken scanner as a credential.
+_SS_ERR=0
+secret_shaped_rc() {
+  local r
+  _SS_ERR=0; secret_shaped "$1"; r=$?
+  [ "$r" -ne 0 ] && return 1
+  [ "$_SS_ERR" -eq 0 ] || return 2
+  return 0
+}
+secret_shaped_prefix_rc() {
+  local r
+  _SS_ERR=0; secret_shaped_prefix "$1"; r=$?
+  [ "$r" -ne 0 ] && return 1
+  [ "$_SS_ERR" -eq 0 ] || return 2
+  return 0
 }
 
 # secret_gate <text>: 0 when the text COULD be credential-shaped, with no fork (bash regex only). secret_shaped and
