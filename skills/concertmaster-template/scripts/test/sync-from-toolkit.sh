@@ -264,18 +264,22 @@ out="$("$SYNC" --dry-run "$T5" 2>&1)"
 check "fixture config: --dry-run writes nothing" "$(tree_hash "$T5")" "$BEFORE5"
 case "$out" in *"$FX"*) echo "ok   fixture config: --dry-run lists the fixture" ;; *) echo "FAIL dry-run does not list $FX: $out"; fail=1 ;; esac
 
-# --- preflight/example.yaml: copied, a project's own step files are never touched or pruned (#293) ---
-check "preflight: the example file is in the toolkit" "$([ -f "$SRC/preflight/example.yaml" ] && echo yes)" "yes"
-check "preflight: a fresh sync copies preflight/example.yaml" "$([ -f "$T/preflight/example.yaml" ] && echo yes)" "yes"
+# --- the ready-gate example lives in references/, never in preflight/ (#293): no step of the gate can read it there ---
+check "ready-gate example: it is in the toolkit under references/" "$([ -f "$SRC/references/ready-gate-example.yaml" ] && echo yes)" "yes"
+check "ready-gate example: the toolkit has no preflight/example.yaml (a step named example would always pass)" "$([ -e "$SRC/preflight/example.yaml" ] && echo yes || echo no)" "no"
+check "ready-gate example: a fresh sync brings references/ready-gate-example.yaml" "$([ -f "$T/references/ready-gate-example.yaml" ] && echo yes)" "yes"
+check "ready-gate example: a fresh sync makes no preflight/ folder" "$([ -e "$T/preflight" ] && echo yes || echo no)" "no"
 T6="$ROOT/project6/.agents/skills/concertmaster"; mkdir -p "$T6/preflight"
-printf 'schema: concertmaster.config/v1\nproject:\n  name: Six\nworktrees:\n  plugly_repo: six-app\n' > "$T6/config.yaml"; printf 'checks: []\n' > "$T6/preflight/cutover.yaml"; printf 'stale: true\n' > "$T6/preflight/example.yaml"
-OWN6="$(cksum < "$T6/preflight/cutover.yaml")"
+printf 'schema: concertmaster.config/v1\nproject:\n  name: Six\nworktrees:\n  plugly_repo: six-app\n' > "$T6/config.yaml"
+printf 'checks:\n  - name: own\n    cmd: "false"\n    expect: "x"\n' > "$T6/preflight/example.yaml"; printf 'checks: []\n' > "$T6/preflight/cutover.yaml"
+OWN6="$(tree_hash "$T6/preflight")"
 out="$("$SYNC" --dry-run "$T6" 2>&1)"
-case "$out" in *"update  preflight/example.yaml"*) echo "ok   preflight: --dry-run lists the changed example file" ;; *) echo "FAIL preflight dry-run: $out"; fail=1 ;; esac
-check "preflight: --dry-run does not list the project's own step file" "$(grep -c "cutover.yaml" <<<"$out")" "0"
+check "ready-gate example: --dry-run does not name a file under preflight/" "$(grep -c 'preflight/' <<<"$out")" "0"
+"$SYNC" "$T6" >/dev/null 2>&1
+check "ready-gate example: a sync leaves a project's own preflight/ byte for byte (a step named example included)" "$(tree_hash "$T6/preflight")" "$OWN6"
 "$SYNC" --prune "$T6" >/dev/null 2>&1
-check "preflight: --prune updates the example file" "$(cmp -s "$SRC/preflight/example.yaml" "$T6/preflight/example.yaml" && echo same)" "same"
-check "preflight: --prune keeps the project's own step file, byte for byte" "$(cksum < "$T6/preflight/cutover.yaml")" "$OWN6"
+check "ready-gate example: --prune leaves a project's own preflight/ byte for byte" "$(tree_hash "$T6/preflight")" "$OWN6"
+check "ready-gate example: the sync brought references/ready-gate-example.yaml here too" "$([ -f "$T6/references/ready-gate-example.yaml" ] && echo yes)" "yes"
 
 "$SYNC" "$ROOT/nope" >/dev/null 2>&1; check "missing target refused (exit 2)" "$?" "2"
 "$SYNC" "$SRC" >/dev/null 2>&1; check "source as target refused (exit 2)" "$?" "2"
