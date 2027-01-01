@@ -93,11 +93,15 @@ cm_resolve_claude() {
 # scrollback above proves nothing). Patterns use alternation, never a bracket holding multibyte
 # characters, so they behave the same under the C locale (cron, systemd, non-interactive ssh).
 
-# A session switched with the API id shows it as it is (`claude-sonnet-5-6 · eff high`): where that id starts a line (after only
-# spaces, box drawing or logo blocks, the place of a banner or status line) it is read in the display form, so one parser serves both.
+# A session switched with the API id shows it as it is (`claude-sonnet-5-6 · eff high`), and a model can carry a date or a `[1m]`
+# suffix (#472). Where a model starts a line (after only spaces, box drawing or logo blocks, the place of a banner or status line)
+# it is read in the display form with no suffix, so one parser serves all. A status line whose model is still in no known form
+# becomes one that no model matches: it must fail as the bottom-most line, never leave an older banner above to answer for it.
 screen_win() {
+  local pre='^(([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='(sonnet|opus|haiku|fable)'
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
-    sed -E 's/^(([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)claude-(sonnet|opus|haiku|fable)-([0-9]+)-([0-9]+)([^0-9-]|$)/\1\3-\4.\5\6/'
+    sed -E -e "s/$pre(claude-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?(\\[[0-9A-Za-z]+\\])?([[:space:]]|\$)/\\1\\4-\\5.\\6\\9/" \
+      -e "s/$pre(claude-[^[:space:]]+|$fam-[0-9.]*[^0-9.[:space:]][^[:space:]]*)[[:space:]]+(·|•|\\|)[[:space:]]+eff(ort)?[[:space:]]/\\1unread-0 · eff /"
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
