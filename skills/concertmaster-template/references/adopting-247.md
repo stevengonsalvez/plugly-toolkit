@@ -179,7 +179,7 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 | `scripts/merge.sh` | the merge step in one call, pinned to one head | merging lane (pr-sweeper) | #260 |
 
 New references: `references/review-briefs.md` (#248), `references/ready-gate.md`, `references/go-identity.md`,
-`preflight/example.yaml` (#250), `references/practice-rules.md` (#254).
+`preflight/example.yaml` (#250; the sync copies it, #293), `references/practice-rules.md` (#254).
 
 ## Pending
 
@@ -202,7 +202,7 @@ The rows of the #247 PR plan not built in these PRs (scratch retention, tick car
 
 1. See what would change, with the toolkit's copy: `<toolkit>/skills/concertmaster-template/scripts/sync-from-toolkit.sh --dry-run --source <toolkit>/skills/concertmaster-template <your skill dir>`. It changes nothing and lists the files to add and update.
 2. Preview the fail-closed rows with the toolkit's copy: `<toolkit>/skills/concertmaster-template/scripts/config-check.sh --config <your skill dir>/config.yaml`. Fix every `FAIL`: the fail-closed table explains the ones from #247; a `FAIL` it does not list comes from an older check your copy predates (for example `backup.host`), and its own line says what to set. Two older breaks are in the fail-closed table, both from #242: `github.only_repos` (a config-check `FAIL`) and `flock(1)`, which config-check does not test: check each host where the concertmaster session or the tick runs has it (`command -v flock`; macOS: `brew install flock`). Move `merge.review_round_cap` to `review.max_rounds`. If your `merge.command` holds `--match-head-commit`, leave it until step 8: your current merge path may still rely on it, and config-check's FAIL on it is the one FAIL allowed until then.
-3. Apply your takes: run the toolkit's `sync-from-toolkit.sh` without `--dry-run` (it then lists the config keys the example documents that your `config.yaml` lacks), or build each take through your own lane. The sync copies only `scripts/`, `references/`, `companions/`, `SKILL.md`, `README.md` and `config.example.yaml`, so if you take the ready gate, copy `<toolkit>/skills/concertmaster-template/preflight/example.yaml` into `<your skill dir>/preflight/` by hand (#293). The steps below need the new scripts, so they come after this one.
+3. Apply your takes: run the toolkit's `sync-from-toolkit.sh` without `--dry-run` (it then lists the config keys the example documents that your `config.yaml` lacks), or build each take through your own lane. The sync copies `scripts/`, `references/`, `companions/`, `SKILL.md`, `README.md`, `config.example.yaml` and the one file `preflight/example.yaml` (#293). A project's own step files in `preflight/` are never changed or pruned, so if you take the ready gate, copy `preflight/example.yaml` to `preflight/<step>.yaml` and replace its checks. The steps below need the new scripts, so they come after this one.
 4. Run your copy's `scripts/config-check.sh` again; it must pass, apart from the `--match-head-commit` FAIL if your `merge.command` still holds it, which step 8 clears.
 5. Run `scripts/state.sh init`.
 6. Arm `scripts/lane-watch.sh` in a background shell of the concertmaster session, on the host the tick runs on, with its default interval (`--interval` under 60 s is refused). Re-arm it after each exit.
