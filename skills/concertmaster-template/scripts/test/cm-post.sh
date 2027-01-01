@@ -220,6 +220,7 @@ CM_GO_LINE_THREAD= CM_GO_LINE_PATTERN= CM_CONFIG="$ROOT/go.yaml" "$P" comment ac
 check "an EMPTY CM_GO_LINE_THREAD and CM_GO_LINE_PATTERN in the environment fall back to the config: a go line is still refused" '[ "$A" = 2 ] && [ "$(calls "$GHLOG")" = "$G7" ]'
 
 echo "--- edit: the concertmaster's own newest comment is edited, never a new one created"
+unset CM_OWN_LOGIN   # the login comes from the config in these cases; the one case that sets the variable does so on its own line
 { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: acme-bot\n'; } > "$ROOT/edit.yaml"
 { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n'; } > "$ROOT/edit-nologin.yaml"
 { cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: acme-bot\ngo_line:\n  thread: "acme-app#99"\n  pattern: "^(go|approved)([ .!]|$)"\n'; } > "$ROOT/edit-go.yaml"
@@ -306,6 +307,19 @@ check "edit: an indented text by the same login is not chosen (301 is edited, no
 echo '[{"id":401,"user":{"login":"acme-bot"},"body":"  [cm] only an indented text"}]' > "$ROOT/c-only-indent.json"
 STUB_COMMENTS="$ROOT/c-only-indent.json" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
 check "edit: only an indented text by the login: refused (exit 2), nothing patched" '[ "$RC" = 2 ] && [ "$(patches)" = 0 ]'
+echo "--- edit: a login with an underscore (enterprise managed accounts) is a login (review of PR 465, round 3)"
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'post:\n  own_prefix: "[cm] "\n  own_login: operator_acme\n'; } > "$ROOT/edit-under.yaml"
+cat > "$ROOT/c-under.json" <<'JSON'
+[{"id":501,"user":{"login":"Operator_Acme"},"body":"[cm] own line of a managed account"},{"id":502,"user":{"login":"operatorxacme"},"body":"[cm] a newer line of another login"}]
+JSON
+: > "$GHLOG"
+STUB_COMMENTS="$ROOT/c-under.json" CM_CONFIG="$ROOT/edit-under.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+check "edit with a login that holds an underscore: its comment (501, login case ignored) is found and PATCHed" '[ "$RC" = 0 ] && [ "$(patches)" = 1 ] && grep -q "^api -X PATCH repos/AcmeOrg/acme-app/issues/comments/501 " "$GHLOG"'
+for bad in "bad login" "a/b" "_lead" "a;b"; do
+  : > "$GHLOG"
+  STUB_COMMENTS="$ROOT/c-under.json" CM_OWN_LOGIN="$bad" CM_CONFIG="$ROOT/edit.yaml" "$P" edit acme-app 12 "again" >/dev/null 2>&1; RC=$?
+  check "edit with the login '$bad': refused (exit 2), no gh call" '[ "$RC" = 2 ] && [ "$(calls "$GHLOG")" = 0 ]'
+done
 unset STUB_COMMENTS
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
