@@ -288,7 +288,7 @@ redact_json_strings() {
     rep='.text |= (tostring | split("\n") | map(if fold | IN($b[0][]) then $wh else . end) | join("\n"))'
   else
     list=". as \$d | ( ($DIGEST_PATHS | .[] as \$p | (\$d | getpath(\$p) | fold)), (if (\$d | type) == \"object\" and ((\$d.workers // null) | type) == \"object\" then (\$d.workers | keys[] | fold) else empty end) ) | select(length >= 8 and test(\$gate))"
-    rep="$DIGEST_WHO_DEF . as \$d | reduce ($DIGEST_PATHS | .[]) as \$p (.; getpath(\$p) as \$v | if (\$v | fold) | IN(\$b[0][]) then setpath(\$p; \$wh) | (if (\$p[-1] | type) == \"string\" and (\$p[-1] | IN(\"text\", \"question\", \"blockedQuestion\")) then setpath(\$p[:-1] + [\$p[-1] + \"Who\"]; who(\$v)) else . end) else . end)
+    rep="$DIGEST_WHO_DEF . as \$d | reduce ($DIGEST_PATHS | .[]) as \$p (.; getpath(\$p) as \$v | if (\$v | fold) | IN(\$b[0][]) then setpath(\$p; if \$p[-1] == \"headBranch\" then \"\(\$wh) #\((\$b[0] | index(\$v | fold)) + 1)\" else \$wh end) | (if (\$p[-1] | type) == \"string\" and (\$p[-1] | IN(\"text\", \"question\", \"blockedQuestion\")) then setpath(\$p[:-1] + [\$p[-1] + \"Who\"]; who(\$v)) else . end) else . end)
       | if type == \"object\" and ((.workers // null) | type) == \"object\" then .workers |= (to_entries | to_entries | map(.key as \$i | .value | if (.key | fold) | IN(\$b[0][]) then .key = \"\(\$wh) #\(\$i + 1)\" else . end) | from_entries) else . end"
   fi
   jq -r --argjson skip "$DIGEST_SKIP" --arg gate "$DIGEST_WH_GATE" "$DIGEST_FOLD $list" "$f/doc.json" > "$f/cand.raw" \
@@ -313,7 +313,8 @@ redact_ledger_fields() {
   # not the exit number of jq (it is 5 for text that is not JSON and 2 for a file it cannot open): first check that the snapshot can be read,
   # then any jq failure is the unreadable-ledger case, which the report names itself
   txt="$(cat "$snap" 2>/dev/null)" || { cm_warn "digest: the ledger snapshot cannot be read: no digest built"; return 1; }
-  jq empty <<<"$txt" >/dev/null 2>&1 || { printf '%s' "$snap"; return 0; }
+  # a failed check of any kind: write a fixed text that is not JSON over the snapshot, so the report shows the unreadable-ledger case and can never read an unchecked text
+  jq empty <<<"$txt" >/dev/null 2>&1 || { printf '{' > "$snap" || { cm_warn "digest: the ledger snapshot could not be blanked: no digest built"; return 1; }; printf '%s' "$snap"; return 0; }
   red="$(redact_json_strings "$txt")" || return 1
   if [ "$red" != "$txt" ]; then printf '%s\n' "$red" > "$snap.red" && mv "$snap.red" "$snap" || { cm_warn "digest: the redacted ledger could not be stored: no digest built"; return 1; }; fi
   printf '%s' "$snap"

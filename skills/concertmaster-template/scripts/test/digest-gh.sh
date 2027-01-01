@@ -764,7 +764,8 @@ OUT="$(run --full)"; RC=$?
 check "two deployments with withheld names: the digest is built" "$RC" "0"
 lacks "two deployments with withheld names: none of either text is printed" "$OUT" "Zq7Kd2"
 lacks "two deployments with withheld names: none of the second text is printed" "$OUT" "Hp3Rt8"
-check "two deployments with withheld names: each has its own number (#1 and #2)" "$(printf '%s\n' "$OUT" | grep -Ec 'withheld: looks like a credential\] #[12]')" "2"
+check "two deployments with withheld names: each is listed, each with its own number" "$(printf '%s\n' "$OUT" | grep -E '^- \[withheld: looks like a credential\] #[0-9]+ at ' | grep -Eo '#[0-9]+' | sort -u | wc -l | tr -d ' ')" "2"
+check "two deployments with withheld names: the failed one is told apart from the good one" "$(printf '%s\n' "$OUT" | grep -Ec 'credential\] #[0-9]+ at .*no prod deploy job succeeded')" "1"
 export CM_CONFIG="$ROOT/config.yaml"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
