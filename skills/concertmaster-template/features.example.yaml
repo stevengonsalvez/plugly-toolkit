@@ -66,12 +66,14 @@ technical:
 needs:
   ledger_key: ownerNeeds   # the ledger list the concertmaster keeps: id, text, feature, since, optional item
 
-# A sentence in the owner's words for a change, made once and stored.
-words:
-  # The model runs in an empty folder with no tools and no MCP servers: what it reads (titles and texts of pull requests) is never trusted.
-  # A list keeps the empty argument; a plain string is split on spaces.
-  command: [claude, -p, --tools, "", --strict-mcp-config]
-  batch: 15
+# A sentence in the owner's words for a change, made once and stored. Off until you set a command. What is sent to the
+# model is each change's title and the first 1800 characters of its description, credentials removed; private names in
+# that text are not removed, so turn it on only where that provider may read them. The model runs with no tools, no MCP
+# servers and an empty folder, and is killed at the deadline. A list keeps the empty argument.
+# words:
+#   command: [claude, -p, --tools, "", --strict-mcp-config]
+#   batch: 15
+#   timeout_seconds: 180
 
 news:
   min_gap_hours: 12        # a publish within this of the previous one keeps comparing with the older snapshot
