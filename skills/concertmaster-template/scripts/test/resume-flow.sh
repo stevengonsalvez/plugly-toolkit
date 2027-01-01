@@ -496,6 +496,20 @@ for st in parked asleep done; do
 done
 resume_state "$BYIDLEDGER" byid-lane '"running"'
 check "control: the row matched by worktreeId and still running is resumed" '[ "$(creates)" = 1 ]'
+# round 2 (#239): the worktree id match is for the same host only: a parked row on ANOTHER host with the same worktree id does not stop this lane
+printf '%s' "$BYIDLEDGER" > "$CM_HOME/ledger.json"
+: > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+printf '%s' '.workers["w-other"] = {"lane": "byid-other", "host": "remote-1", "agent": "claude", "path": "/y/elsewhere", "worktreeId": "wt-by-id", "state": "parked"}' > "$STUB/flip-jq"
+OUT="$("$SCRIPTS/resume.sh" --lane byid-lane 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+rm -f "$STUB/flip-jq"; rm -rf -- "${CM_HOME:?}/resume.lock"
+check "a parked row on another host with the same worktree id does not stop the resume" '[ "$(creates)" = 1 ]'
+# ten not-resumable rows and one resumable row: still unknown (the counts are compared as numbers, not read by one digit)
+printf '%s' "$DEVLEDGER" > "$CM_HOME/ledger.json"
+: > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
+printf '%s' '. as $l | reduce range(0; 10) as $i ($l; .workers["w-p\($i)"] = {"lane": "dev-sweeper-p\($i)", "host": "local", "agent": "claude", "path": "/x/dev-sweeper", "state": "parked"})' > "$STUB/flip-jq"
+OUT="$("$SCRIPTS/resume.sh" --lane dev-sweeper 2>/dev/null)"; CALLS="$(cat "$STUB/calls.log")"
+rm -f "$STUB/flip-jq"; rm -rf -- "${CM_HOME:?}/resume.lock"
+check "ten parked rows and one resumable row: unknown, needs a look, nothing created" 'has_line "dev-sweeper +unknown +.*resumable.*not resumable.*needs a look" && [ "$(creates)" = 0 ]'
 # a resumable row and a not-resumable row on the same worktree: unknown (it needs a look), never a silent block with no ask
 printf '%s' "$DEVLEDGER" > "$CM_HOME/ledger.json"
 : > "$STUB/calls.log"; rm -f -- "${STUB:?}"/handle-* "${STUB:?}/n" "${STUB:?}"/pscount-*; rm -rf -- "${CM_HOME:?}/resume.attempts"
