@@ -85,6 +85,14 @@ is "...and with both copies kept it is to be read: exit 3" 3 '^stack-check: READ
 # macOS ships bash 3.2, which has neither of these
 if grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC" >/dev/null; then fail "bash 3.2" "$(grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC")"; else pass "the script uses nothing bash 3.2 lacks (no mapfile, no associative array)"; fi
 
+# the child merged the default branch once already, after the bottom: a line that came in then looks like the child's own when
+# the default branch takes it back out, so the check cannot judge the shape
+stack; g checkout -q main; put b.txt alpha beta main-added; save later; reparent
+g checkout -q main; put b.txt alpha beta; save "take main-added back out"; g checkout -q child
+g merge -q --no-ff --no-commit main >/dev/null 2>&1; g checkout -q HEAD -- b.txt; amend_merge
+grep -q main-added "$R/b.txt" && pass "(the second merge keeps the line main took out)" || fail "setup second merge" "$(cat "$R/b.txt")"
+run; is "the child took the default branch in after the bottom: exit 2, not OK" 2 'after --bottom'
+
 stack; g checkout -q main; put b.txt alpha beta main-added; save later; reparent
 M="$(g rev-parse child)"
 bad() { OUT="$("$SC" "$@" 2>&1)"; RC=$?; }

@@ -17,7 +17,8 @@
 #   0  stack-check: OK      the merge holds exactly the child's changes on the default branch
 #   1  stack-check: LOST    a path whose merge result differs, or a conflict resolved to the child's side or without a line
 #                           (or a copy of one) the default branch added
-#   2  stack-check: ...     usage, or a commit that cannot be read or is not that shape: nothing was checked
+#   2  stack-check: ...     usage, or a commit that cannot be read or is not that shape: nothing was checked. That includes a child
+#                           that took the default branch in after --bottom (a merge base of the two parents is not in --bottom)
 #   3  stack-check: READ    only conflicts resolved by hand, with every added line of the default branch present: a script
 #                           cannot show that nothing was lost, so read these paths
 # shortcut: a merge driver set by .gitattributes is honoured by git merge-tree; a driver that keeps one side would hide a loss.
@@ -53,6 +54,12 @@ read -r -a parents <<<"$(g rev-list --parents -n 1 "$M")"
 P1="${parents[1]}" P2="${parents[2]}"
 g merge-base --is-ancestor "$BOTTOM" "$P1" || die "--bottom is not in the first parent: the child was not stacked on it"
 g merge-base --is-ancestor "$P2" "$DEFAULT" || die "the second parent is not on the default branch"
+# a default-branch commit taken in after the bottom is a second source of lines that --bottom does not hold: taken back out on the
+# default branch later, such a line would look like the child's own. Every merge base of the parents must be inside --bottom
+bases="$(g merge-base --all "$P1" "$P2")" || die "cannot find the merge base of the two parents"
+for b in $bases; do
+  g merge-base --is-ancestor "$b" "$BOTTOM" || die "the child took the default branch in after --bottom (merge base ${b:0:12}): this check cannot judge that, read the merge by hand"
+done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-stack.XXXXXX")" || die "cannot create a temp dir"
 trap 'rm -rf -- "${TMP:?}"' EXIT
