@@ -141,7 +141,7 @@ own=""
 if [ "$kind" = edit ]; then
   own="$(printf '%s' "${CM_OWN_LOGIN-$(cm_cfg .post.own_login)}" | tr '[:upper:]' '[:lower:]')"
   [ -n "$own" ] || die "refused: post.own_login is not set (env CM_OWN_LOGIN), so no comment can be proven to be yours; nothing was edited" 2
-  [[ $own =~ ^[a-z0-9][a-z0-9-]*(\[bot\])?$ ]] || die "refused: post.own_login '$own' is not a GitHub login; nothing was edited" 2
+  [[ $own =~ ^[a-z0-9][a-z0-9_-]*(\[bot\])?$ ]] || die "refused: post.own_login '$own' is not a GitHub login; nothing was edited" 2
 fi
 
 # 5. post, the body from a private file
