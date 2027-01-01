@@ -11,7 +11,11 @@
 #     private repo plugly-research (scripts/research-salvage.sh: secret scan, signed commit, push
 #     to main); the removal then waits for that push, and a secret-shaped file or a failed push
 #     keeps the worktree. OFF by default: the filing is still being hardened (plugly-toolkit#233).
-#   add --no-research-salvage <reason> to skip that filing (the reason is printed)
+#   add --no-research-salvage <reason> to skip that filing (the reason is printed). Mind the order: when a filing push failed and
+#     origin has moved on since, the next filing drops the unpushed commit of that failed run (dropped=<n> on its result line, also on
+#     a FAILED line; the subjects are on stderr); a worktree removed with this flag after the failed push loses that note for good.
+#     A note whose text looks like a credential is not filed, and so is a clean one with a 24+ character mixed digit and letter
+#     segment in a dashed run (a nix store path, request-id-<32 hex>): reword it or skip the filing with a reason
 #   add --close-handle <h> (repeatable) to allow closing that agent terminal
 #   add --force-standing <ask-id> ONLY for a standing-lane removal the owner
 #     approved: the ledger ask must be {kind:"remove-standing",
@@ -2472,6 +2476,14 @@ research_run() {
   local a=()
   # a credential in the archive url would ride in the argument list of the helper or of ssh: refuse before anything starts
   case "${CM_RESEARCH_REPO:-}" in http://*@*|https://*@*|*://*:*@*|*\?*|*\#*) echo "RESEARCH $WT FAILED the archive repo url carries a credential (userinfo or a query string): use ssh or a git credential helper"; return 1 ;; esac
+  # a token-shaped url (a vendor prefix in the path) would reach the ssh argv before the remote scan runs: refuse it here as well
+  if [ -n "${CM_RESEARCH_REPO:-}" ]; then
+    # clean is the only answer that goes on: a hit, a failed scan and a library that cannot be loaded all refuse
+    ( . "$HERE/secret-shape.sh" || exit 2; . "$HERE/research-salvage.sh" || exit 2; _rs_secret_text_rc "$CM_RESEARCH_REPO" ) >/dev/null 2>&1
+    if [ $? -ne 1 ]; then
+      echo "RESEARCH $WT FAILED the archive repo url carries a credential (a token-shaped part), or the check could not run: use ssh or a git credential helper"; return 1
+    fi
+  fi
   [ -z "${CM_RESEARCH_REPO:-}" ] || a+=(--repo "$CM_RESEARCH_REPO")
   [ -z "${CM_RESEARCH_CLONE:-}" ] || a+=(--clone "$CM_RESEARCH_CLONE")
   # bounded on this host too (a hung git prompt, a signing agent that waits): rrun times out over ssh only
@@ -2692,8 +2704,22 @@ for p in "$@"; do
 done' "$SALVAGE_REL" "$WT" "$@" || fail "salvage copy or verification (nothing removed)"
   printf 'salvaged to %s on %s\n' "$SALVAGE_DIR" "$HOST"
 fi
+RS_FP_SET=0
+# rs_fp_recheck: the notes must still be the ones the filing read. Called after rm_bd_runtime (which can take a while over ssh) and
+# right before the worktree is removed, in both removal branches; a false refusal when a note changed meanwhile is fine.
+rs_fp_recheck() {
+  local now
+  [ "$RS_FP_SET" -eq 1 ] || return 0
+  now="$(rrun "$RS_FP_SCRIPT" "$WT")" || fail "cannot re-read the research notes before the removal (nothing removed)"
+  [ "$now" = "$RS_FP" ] || fail "a research note was written or changed while it was being filed or after (nothing removed): re-run so the latest bytes are filed"
+}
+# shellcheck disable=SC2016  # fixed script text: the worktree arrives as $1
+RS_FP_SCRIPT='cd -- "$1" 2>/dev/null || exit 1; for f in .agents/research/*.md .agents/plans/*-spec.md; do if [ -f "$f" ] && [ ! -L "$f" ]; then cksum -- "$f" || exit 1; fi; done'
 # Research and specs go to plugly-research BEFORE anything is removed; a failed push keeps the worktree.
 if [ "$SALVAGE" -eq 1 ] && [ -z "$NO_RESEARCH_REASON" ] && [ "$RESEARCH_PUSH" -eq 1 ]; then
+  # the notes as they stand BEFORE the filing: a note written while it runs, or any time before the removal, is not what was filed
+  RS_FP="$(rrun "$RS_FP_SCRIPT" "$WT")" || fail "cannot fingerprint the research notes before the filing (nothing removed)"
+  RS_FP_SET=1
   RS_RC=0; RS_OUT="$(research_run --apply 2>&1)" || RS_RC=$?
   RS_OUT="$(printf '%s\n' "$RS_OUT" | grep '^RESEARCH ' | tail -n 1 | cut -c 1-400)"
   [ "$RS_RC" -eq 0 ] || fail "research salvage (nothing removed): ${RS_OUT:-no output, exit $RS_RC}; fix it or re-run with --no-research-salvage <reason>"
@@ -2780,9 +2806,11 @@ if [ -n "$ROW" ]; then
       || fail "comment archive (nothing removed)"
   fi
   rm_bd_runtime
+  rs_fp_recheck
   plugly_cmd worktree rm --worktree "id:$WID" --json || fail "plugly worktree rm"
 else
   rm_bd_runtime
+  rs_fp_recheck
   if [ "$HOST" = local ]; then
     git -C "$MAINDIR" worktree remove "$WT" || fail "git worktree remove"
     if [ -n "${BRANCH:-}" ] && [ -n "$MERGED_PR" ]; then
