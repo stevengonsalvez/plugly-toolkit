@@ -87,7 +87,7 @@ reset; ledger
 printf '[]' > "$STUB/merged.json"; printf '[]' > "$STUB/open.json"
 # a ledger where ONE field holds the value V (the others are plain), so a leak names its field
 valledger() { # valledger <field> <value>
-  jq -n --arg v "$2" --arg f "$1" --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
+  jq -n --arg v0 "$2" --arg f "$1" --arg at "$(ago 1)" '($v0 | gsub("@@NL@@"; "\n") | gsub("@@NUL@@"; "\u0000")) as $v | {schema: "concertmaster.ledger/v1", prs: {},
     workers: {"w1": {state: "blocked-on-owner", lane: "L1",
         task: (if $f == "task" then $v else "MARKtask" end),
         blockedQuestion: (if $f == "blockedQuestion" then $v else "MARKblocked" end)}},
@@ -114,14 +114,15 @@ for f in task blockedQuestion question what meaning text; do
   leak_case ".$f token past the cut" "$f" "$(fill $n)$TOK" "Zq7Kd"
 done
 # 2. the lane text is cut after the check, not before: a long run of tabs folds to one space, so the start of a token past the first cut was printed
-leak_case ".text with a run of tabs before the token" text "$(printf '\\t%.0s' $(seq 1 595))$TOK" "Zq7Kd"
-# 3. the check reads the text the report prints: a keyword on one line and the value on the next
-for n in 100 110 120 130 140 150; do
-  leak_case ".blockedQuestion keyword and value on two lines (filler $n)" blockedQuestion "$(fill $n)password:\n$PW" "$PW"
+leak_case ".text with a run of tabs before the token" text "x$(printf '\\t%.0s' $(seq 1 595))$TOK" "Zq7Kd"
+# 3. the check reads the text the report prints: a keyword on one line and the value on the next. The filler puts the cut right after
+# "password: hunter" (the value's first six letters, which the final line check does not flag alone), so a check that reads the raw lines leaks it.
+for n in 136 140 144 148 152; do
+  leak_case ".blockedQuestion keyword and value on two lines (filler $n)" blockedQuestion "$(fill $n)password:@@NL@@$PW" "hunter"
 done
-for n in 20 30 40 50; do leak_case ".task keyword and value on two lines (filler $n)" task "$(fill $n)password:\n$PW" "$PW"; done
+for n in 36 40 44 48 52; do leak_case ".task keyword and value on two lines (filler $n)" task "$(fill $n)password:@@NL@@$PW" "hunter"; done
 # 4. a NUL in the text: the check fires and the replacement has to as well
-for n in 20 30 40 50; do leak_case ".task keyword, a NUL, the value (filler $n)" task "$(fill $n)password:\u0000$PW" "$PW"; done
+for n in 36 40 44 48 52; do leak_case ".task keyword, a NUL, the value (filler $n)" task "$(fill $n)password:@@NUL@@$PW" "hunter"; done
 # 5. controls: a long path, a 40-hex sha and a URL in the same fields still print
 jq -n --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
   workers: {"w2": {state: "blocked-on-owner", lane: "L2", task: "/srv/data/releases/current/shared/config", blockedQuestion: "0123456789abcdef0123456789abcdef01234567 https://example.test/some/long/path/name"}}}' > "$L"
