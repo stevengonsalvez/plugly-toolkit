@@ -1568,8 +1568,9 @@ LEDGER_OK=0
 # SELFROW is that fleet name (worktrees.self_host, or CM_SELF_HOST) when the target is `local` and this machine answers as it (the rule of
 # the unread-host check); a row naming it is a row of this host. Empty for any other target: a row of another machine is never taken.
 SELFROW=""
-# cm_on_self($sn): the row names this machine (edge spaces and case ignored, like cm_host_may_be)
-SELF_JQ='def cm_on_self($sn): $sn != "" and (.host | type) == "string" and ((.host | sub("^\\s+"; "") | sub("\\s+$"; "") | ascii_downcase) == ($sn | ascii_downcase)); '
+# cm_on_self($sn): the row names this machine (edge spaces and case ignored, like cm_host_may_be). A control character inside the name is
+# taken out first (cm_strip, so this goes after CM_JQ_NAME_DEFS): such a row is taken and then refused as unreadable, never skipped
+SELF_JQ='def cm_on_self($sn): $sn != "" and (.host | type) == "string" and ((.host | cm_strip | sub("^\\s+"; "") | sub("\\s+$"; "") | ascii_downcase) == ($sn | ascii_downcase)); '
 if [ "$HOST" = local ]; then
   _sn="${CM_SELF_HOST:-$(cm_cfg .worktrees.self_host local)}"
   if [ "$_sn" != local ] && [ "$(cm_resolve_self_host "$_sn")" = local ]; then SELFROW="$_sn"; fi
@@ -1592,7 +1593,7 @@ elif [ -n "$WT" ]; then
   elif ! WG_WHY="$(cm_workers_gate "$LEDGER" asks)"; then
     check ledger "UNKNOWN ($WG_WHY)"
     gate "ledger held: $WG_WHY (standing and beads state unknown)"
-  elif ! CANDS="$(jq -r --arg h "$HOST" --arg sn "$SELFROW" "$SELF_JQ $CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS"' .workers | to_entries[]
+  elif ! CANDS="$(jq -r --arg h "$HOST" --arg sn "$SELFROW" "$CM_JQ_STATE_DEFS $CM_JQ_NAME_DEFS $SELF_JQ"' .workers | to_entries[]
           | select(.value | type == "object")
           | select((.value | cm_host_may_be($h)) or ((.value.host | type == "string") and (.value.host | cm_strip) == $h) or (.value | cm_on_self($sn)) or (.value | cm_wild))
           | select((.value.state | cm_state_dead) | not)

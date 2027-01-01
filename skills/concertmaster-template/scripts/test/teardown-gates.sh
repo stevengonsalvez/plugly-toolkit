@@ -352,6 +352,8 @@ lrow self-box
 CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "ledger row with the fleet name, self_host set to it, target local: found" 0 'single-task worker' "$W1"
 lrow "  Self-Box "
 CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "the same row with a capital and edge spaces: held, never grants standing" 3 'standing state unknown on ledger worker' "$W1"
+ledger "{\"workers\":{\"w-a\":{\"host\":\"self-box\",\"path\":\"$W1\",\"standing\":false},\"w-b\":{\"host\":\"self-\\tbox\",\"path\":\"$W1\",\"standing\":true}}}"
+CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "a second row with a tab inside the fleet name: refused, never skipped" 3 'ledger unreadable: standing and beads state unknown' "$W1"
 lrow other-box
 CM_CONFIG="$ROOT/config-self.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "a row of another machine with the same path: not taken" 3 'no live ledger worker' "$W1"
 lrow self-box
