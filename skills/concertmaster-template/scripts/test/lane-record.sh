@@ -34,6 +34,10 @@ lanes:
   - { name: lane-hh, standing: true, issue: 13 }
   - { name: lane-hs, standing: true, issue: 14 }
   - { name: lane-hx, standing: true, issue: 15 }
+  - { name: lane-hu, standing: true, issue: 16 }
+  - { name: lane-hv, standing: true, issue: 17 }
+  - { name: lane-ha, standing: true, issue: 18 }
+  - { name: lane-hc, standing: true, issue: 19 }
 EOF
 yq '.github.record_repo = "ops-records" | .lanes[0].issue = 12' "$ROOT/config.yaml" > "$ROOT/other.yaml"
 export CM_CONFIG="$ROOT/config.yaml"
@@ -148,6 +152,34 @@ hp "$FULL" lane-hx
 [ "$RC" = 1 ] && [ "$(( $(posts) - P0 ))" = 1 ] && [ "$(jq 'length' "$STUB/issue-15.json")" = 1 ] && case "$OUT" in *"cannot record a handover"*) true ;; *) false ;; esac \
   && ok "...and the second pass posts nothing (one comment in total): exit 1 with the same reason" || bad "untrusted second pass" "rc=$RC comments=$(jq 'length' "$STUB/issue-15.json") $OUT"
 mv "$STUB/assoc" "$STUB/assoc.off"
+
+# ---- round 2 of the review: the stop before a second post is for the same account; an @ is part of the shape; a credential is never printed ----
+# another untrusted account wrote the identical block first: the owner who posts it now is recorded (exit 0)
+jq -n --arg b "cm247-handover lane-hu"$'\n'"$FULL" '[{id: 1, created_at: "2026-11-24T15:00:00Z", body: $b, author_association: "NONE", user: {login: "acct-x"}}]' > "$STUB/issue-16.json"
+hp "$FULL" lane-hu
+[ "$RC" = 0 ] && [ "$(jq 'length' "$STUB/issue-16.json")" = 2 ] && [ "$(jq -r '.[1].author_association' "$STUB/issue-16.json")" = OWNER ] \
+  && ok "an identical block by another untrusted account does not stop the owner: posted, exit 0" || bad "other account" "rc=$RC comments=$(jq 'length' "$STUB/issue-16.json") $OUT"
+# the same untrusted account twice: one comment in total
+echo NONE > "$STUB/assoc"; echo acct-y > "$STUB/login"
+hp "$FULL" lane-hv; hp "$FULL" lane-hv
+[ "$RC" = 1 ] && [ "$(jq 'length' "$STUB/issue-17.json")" = 1 ] && ok "the same untrusted account twice: exit 1 and one comment in total" || bad "same account" "rc=$RC comments=$(jq 'length' "$STUB/issue-17.json") $OUT"
+# the login cannot be read: post
+touch "$STUB/user-fail"; hp "$FULL" lane-hv
+[ "$(jq 'length' "$STUB/issue-17.json")" = 2 ] && ok "the login cannot be read: the block is posted" || bad "login unreadable" "rc=$RC comments=$(jq 'length' "$STUB/issue-17.json") $OUT"
+mv "$STUB/user-fail" "$STUB/user-fail.off"; mv "$STUB/assoc" "$STUB/assoc.off3"; mv "$STUB/login" "$STUB/login.off"
+# an @ in a block is part of the shape rule: a newer trusted comment with one does not hide the older block
+hp "$FULL" lane-ha
+jq '. + [{id: 30, created_at: "2026-11-24T16:00:00Z", body: "cm247-handover lane-ha\nprs: ping @someone\nqueue: y\nrules: z", author_association: "OWNER"}]' "$STUB/issue-18.json" > "$STUB/x" && mv "$STUB/x" "$STUB/issue-18.json"
+AT2="$(jq -r '.[0].created_at' "$STUB/issue-18.json")"
+lr handover-read lane-ha
+[ "$RC" = 0 ] && [ "$OUT" = "$AT2 cm247-handover lane-ha"$'\n'"$FULL" ] && ok "handover-read: a newer trusted block with an @ does not hide the older block" || bad "at in read" "rc=$RC $OUT"
+# a credential-shaped block (built at run time) is not printed: exit 1, the reason, none of the text
+TOK="gh""p_$(printf 'b%.0s' $(seq 1 36))"
+hp "$FULL" lane-hc
+jq --arg t "$TOK" '. + [{id: 31, created_at: "2026-11-24T17:00:00Z", body: ("cm247-handover lane-hc\nprs: " + $t + "\nqueue: y\nrules: z"), author_association: "OWNER"}]' "$STUB/issue-19.json" > "$STUB/x" && mv "$STUB/x" "$STUB/issue-19.json"
+lr handover-read lane-hc
+[ "$RC" = 1 ] && case "$OUT" in *"credential"*) true ;; *) false ;; esac && case "$OUT" in *"$TOK"*|*bbbbbbbb*) false ;; *) true ;; esac \
+  && ok "handover-read: a block that looks like a credential is not printed: exit 1 with the reason, none of the text" || bad "credential read" "rc=$RC $OUT"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

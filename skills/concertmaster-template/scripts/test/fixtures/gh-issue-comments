@@ -2,32 +2,41 @@
 # Stub gh for the lane-record and ledger-rebuild tests: issue comments kept in $STUB/issue-<n>.json.
 #   gh api [--paginate] repos/<o>/<r>/issues/<n>/comments[?..]       prints the list, in pages of 2 with --paginate
 #   gh api -X POST repos/<o>/<r>/issues/<n>/comments -f body=<text>  appends an OWNER comment, prints it
+#   gh api user [--jq .login]                                        prints the login in $STUB/login (default acct-owner); fails when $STUB/user-fail exists
 # created_at is $STUB/clock when that file exists, else the real UTC time; author_association is $STUB/assoc when that file
-# exists (an account outside OWNER, MEMBER, COLLABORATOR), else OWNER. $STUB/gh-fail makes every call fail.
+# exists (an account outside OWNER, MEMBER, COLLABORATOR), else OWNER; the comment's user.login is the login. $STUB/gh-fail makes every call fail.
 # Every call is logged to $STUB/gh.log as "<METHOD> <path>".
 set -uo pipefail
-method=GET; path=""; body=""; pages=0
+method=GET; path=""; body=""; pages=0; jqarg=0
 while [ $# -gt 0 ]; do
   case "$1" in
     api) ;;
     -X|--method) method="$2"; shift ;;
     -f|--raw-field) case "$2" in body=*) body="${2#body=}" ;; esac; shift ;;
     --paginate) pages=1 ;;
+    --jq) jqarg=1; shift ;;
+    user) path=user ;;
     repos/*) path="$1" ;;
   esac
   shift
 done
 echo "$method $path" >> "$STUB/gh.log"
 [ -e "$STUB/gh-fail" ] && { echo "HTTP 502: stub failure" >&2; exit 1; }
+if [ "$path" = user ]; then
+  [ ! -e "$STUB/user-fail" ] || { echo "HTTP 401: stub failure" >&2; exit 1; }
+  login="$(cat "$STUB/login" 2>/dev/null || echo acct-owner)"
+  if [ "$jqarg" = 1 ]; then echo "$login"; else jq -nc --arg l "$login" '{login: $l}'; fi
+  exit 0
+fi
 n="$(printf '%s' "$path" | sed -n 's#^repos/[^/]*/[^/]*/issues/\([0-9][0-9]*\)/comments.*#\1#p')"
 [ -n "$n" ] || { echo "stub gh: unexpected path $path" >&2; exit 1; }
 f="$STUB/issue-$n.json"
 [ -s "$f" ] || echo '[]' > "$f"
 if [ "$method" = POST ]; then
   at="$(cat "$STUB/clock" 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"
-  assoc="$(cat "$STUB/assoc" 2>/dev/null || echo OWNER)"
-  jq --arg b "$body" --arg at "$at" --arg n "$n" --arg a "$assoc" \
-    '. + [{id: (length + 1), created_at: $at, body: $b, author_association: $a,
+  assoc="$(cat "$STUB/assoc" 2>/dev/null || echo OWNER)"; login="$(cat "$STUB/login" 2>/dev/null || echo acct-owner)"
+  jq --arg b "$body" --arg at "$at" --arg n "$n" --arg a "$assoc" --arg l "$login" \
+    '. + [{id: (length + 1), created_at: $at, body: $b, author_association: $a, user: {login: $l},
            html_url: "https://github.example/issues/\($n)#issuecomment-\(length + 1)"}]' "$f" > "$f.new" && mv "$f.new" "$f"
   jq -c 'last' "$f"
 elif [ "$pages" = 1 ]; then
