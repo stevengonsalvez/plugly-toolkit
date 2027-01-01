@@ -93,8 +93,8 @@ cm_resolve_claude() {
 # scrollback above proves nothing). Patterns use alternation, never a bracket holding multibyte
 # characters, so they behave the same under the C locale (cron, systemd, non-interactive ssh).
 
-# A session switched with the API id shows it as it is (`claude-sonnet-5-6 · eff high`), and a model can carry a date or a `[1m]`
-# suffix (#472). Where a model starts a line (after only spaces, box drawing or logo blocks, the place of a banner or status line)
+# A session switched with the API id shows it as it is (`claude-sonnet-5-6 · eff high`), and a model can carry a date, a `[1m]`
+# or (the toolkit's own status line) a `·1m` suffix (#472). Where a model starts a line (after only spaces, box drawing or logo blocks, the place of a banner or status line)
 # it is read in the display form, single spaces and no suffix, so one parser serves all. A banner or status line whose model is
 # still in no known form becomes one that no model matches: it must fail as the bottom-most line, never leave an older banner
 # above to answer for it. Ordinary words before `with <x> effort` (`Claude Code runs with high effort`) are no banner. A line that names a second model is cut after its first banner or status form for the same reason.
@@ -103,7 +103,7 @@ screen_win() {
   local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]' ver='[ -]?([^ ]*[0-9][^ ]*|[Ll]atest)?( ?[[(][^])]*[])])?'
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
     sed -E -e 's/[[:space:]]+/ /g' \
-      -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?( ?\\[1[Mm]\\])?( |\$)/\\1\\4-\\5.\\6\\9/" \
+      -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?( ?\\[1[Mm]\\]|·1[Mm])?( |\$)/\\1\\4-\\5.\\6\\9/" \
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
       -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /"
 }

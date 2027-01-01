@@ -424,7 +424,8 @@ suffix_pane() { printf '│   claude-sonnet-5-6 with high effort · Claude Max\n
 sfx56() { rc "$SV" check --file "$P/$1.txt" --model sonnet-5.6 --effort high; }
 suffix_pane 'opus-5.5[1m]' sfx-opus; suffix_pane 'claude-sonnet-5-5[1m]' sfx-api; suffix_pane 'claude-haiku-4-5-20251001' sfx-dated
 suffix_pane 'claude-opus-5-5-fast' sfx-fast; suffix_pane 'claude-opus-5' sfx-nominor; suffix_pane 'claude-sonnet-5-6[1m]' sfx-same
-for pair in sfx-opus=opus-5.5 sfx-api=sonnet-5.5 sfx-dated=haiku-4.5; do
+suffix_pane 'sonnet-5.6·1m' sfx-ctxsame; suffix_pane 'opus-5.5·1m' sfx-ctx   # the form baselines/claude-code-4.5/statusline.sh prints for a 1M session
+for pair in sfx-ctx=opus-5.5 sfx-opus=opus-5.5 sfx-api=sonnet-5.5 sfx-dated=haiku-4.5; do
   f="${pair%=*}"; m="${pair#*=}"
   check "read: $f reads the status line as $m, not the banner above" test "$(readf $f.txt 2>&1)" = "live: $m high"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
@@ -433,8 +434,10 @@ for f in sfx-fast sfx-nominor; do
   check "read: $f (a model in no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
-check "read: sfx-same (the expected model with [1m]) reads as sonnet-5.6" test "$(readf sfx-same.txt 2>&1)" = "live: sonnet-5.6 high"
-check "check: sfx-same passes for sonnet-5.6" test "$(sfx56 sfx-same)" = 0
+for f in sfx-same sfx-ctxsame; do
+  check "read: $f (the expected model with a 1M suffix) reads as sonnet-5.6" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
+  check "check: $f passes for sonnet-5.6" test "$(sfx56 $f)" = 0
+done
 
 # any case, any suffix, spaces: a status line that starts with a model and is not in the exact known form is never skipped (round 2 of PR 478)
 case_pane() { printf '│   claude-sonnet-5-6[1m] with high effort · Claude Max\n❯\n  %s · 🟢 0/50 · ctx [█░░░░░] 31%%\n' "$1" > "$P/$2.txt"; }
