@@ -186,6 +186,8 @@ lane journal too (`scripts/lane-journal.sh append <lane> <status>`, `references/
 the concertmaster files it and sets `workers.<id>.handoverFile` (SKILL.md § Retire and
 teardown, check 3). A `cm:done` with no filed status is sent back for it.
 
+Each pass a lane also keeps its handover block on its issue (open PRs with their heads, queue, rules of the lane: `printf '%s\n' "prs: ..." "queue: ..." "rules: ..." | scripts/lane-record.sh handover-post <lane>`; it posts only on a change; each of the three lines needs text behind it, `none` for an empty one), so an agent of any vendor can take the lane over from `scripts/lane-record.sh handover-read <lane>`.
+
 A lead (and any worker that owns another worktree) also posts these, each on its own line
 (a multi-line `--comment $'cm:running ...\ncm:child <name>\ncm:followup ...'`; a " | " also separates
 them) after the first-line `cm:<state>`:
