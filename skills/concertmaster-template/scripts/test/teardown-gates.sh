@@ -278,6 +278,23 @@ CM_CONFIG="$ROOT/config-ign3.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1
 # one omitted id that two entries match (raw and encoded form of the same id both in the config) is counted once
 { cat "$CM_CONFIG"; printf 'health:\n  ignore_hosts: [env-gone-1, "env/x", "env%%2Fx"]\n'; } > "$ROOT/config-ign4.yaml"
 CM_CONFIG="$ROOT/config-ign4.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["local"],"omittedHostIds":["runtime:env%2Fx"]}}' run "one id matching two entries: counted once" 0 'no cross-store children; 1 server id a remote list left out and health.ignore_hosts names' "$W1"
+# a host the config names (hosts.per_host, health.host_aliases) that the host list does not (#235): its worktrees are never read, so a
+# child there would be invisible. It counts as unread and the removal is refused with its name, unless health.ignore_hosts names it
+cfg_with() { yq "$1" "$CM_CONFIG" > "$2"; }
+cfg_with '.hosts.per_host["cloud-box"] = {"role": "general"}' "$ROOT/config-ph.yaml"
+cfg_with '.hosts.per_host["cloud-box"] = {"role": "general"} | .health.ignore_hosts = ["cloud-box"]' "$ROOT/config-ph-ign.yaml"
+cfg_with '.hosts.per_host["remote-1"] = {"role": "general"} | .hosts.per_host.local = {"role": "general"}' "$ROOT/config-ph-listed.yaml"
+cfg_with '.health.host_aliases["cloud-box"] = ["vm-0-12"]' "$ROOT/config-ha.yaml"
+cfg_with '.health.host_aliases["remote-1"] = ["vm-0-12"]' "$ROOT/config-ha-listed.yaml"
+CM_CONFIG="$ROOT/config-ph.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "per_host names a host the list lacks: refused, named" 3 'unread host cloud-box' "$W1"
+CM_CONFIG="$ROOT/config-ph.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "per_host unread host: the xstore check says unknown" 3 'xstore .*UNKNOWN' "$W1"
+CM_CONFIG="$ROOT/config-ph-ign.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "the same host in health.ignore_hosts: clear" 0 'no cross-store children' "$W1"
+CM_CONFIG="$ROOT/config-ph-listed.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "per_host hosts that are in the list (by name, and local): clear" 0 'no cross-store children' "$W1"
+CM_CONFIG="$ROOT/config-ha.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "host_aliases names a host the list lacks: refused, named" 3 'unread host cloud-box' "$W1"
+out="$(CM_CONFIG="$ROOT/config-ha.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_PATH="$W1" "$TD" local "$W1" 2>&1)"
+if ! grep -q 'unread host vm-0-12' <<<"$out" && grep -q 'unread host cloud-box:' <<<"$out"; then PASS=$((PASS + 1)); printf 'PASS %-58s\n' "host_aliases: only the key is a host, the alias name vm-0-12 is not"; else FAIL=$((FAIL + 1)); printf 'FAIL %-58s\n%s\n' "host_aliases: only the key is a host, the alias name vm-0-12 is not" "$out"; fi
+CM_CONFIG="$ROOT/config-ha-listed.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "host_aliases for a listed host: its alias names are no host, clear" 0 'no cross-store children' "$W1"
+STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "a config without hosts.per_host host names: unchanged, clear" 0 'no cross-store children' "$W1"
 # a child whose environment is named like the count marker still refuses and is named (the marker is matched whole)
 STUB_R1='#left-out 3' STUB_XSTORE=inst-wt-1 run "a child on an environment named like the count marker: refused" 3 'has cross-store child worktrees' "$W1"
 STUB_R1='#left-out staging' STUB_XSTORE=inst-wt-1 run "a child on an environment named '#left-out staging': names the child" 3 'xchild' "$W1"

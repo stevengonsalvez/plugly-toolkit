@@ -520,7 +520,7 @@ xstore_children() {
   ( trap 'rm -rf -- "${d:?}"' EXIT; xstore_scan "$d" "$@" )
 }
 xstore_scan() {
-  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids cand par max
+  local d="$1" pinst="$2" pinstall="${3:-}" hl h ps wid sh ign rtok i total=0 cnt evid kids cand par max unread
   local -a hs hosts
   par="${XSTORE_PAR:-4}"; max="${XSTORE_MAX:-300}"
   case "$par" in ''|*[!0-9]*|0) return 2 ;; esac
@@ -528,6 +528,16 @@ xstore_scan() {
   ign="$(cm_cfg_json .health.ignore_hosts '[]')"
   hl="$(cm_timeout 30 "$PLUGLY" host list --json 2>/dev/null)" || return 2
   cm_list_ok hosts "$hl" || return 2
+  # A host the config names (hosts.per_host, and the keys of health.host_aliases) that this host list does not name was never read: a
+  # child of this worktree there would be invisible, and nothing said a host was missed (#235). health.ignore_hosts says it is left
+  # out on purpose, and the target host is the one being torn down. The name goes out as "#unread-host <name>" lines, status 2.
+  unread="$(printf '%s' "$CM_CFG_JSON" | jq -r --arg host "$HOST" --argjson ign "$ign" --argjson hl "$hl" '
+    ([ (.hosts.per_host | if type == "object" then keys[] else empty end), (.health.host_aliases | if type == "object" then keys[] else empty end) ] | unique) as $cfg
+    | ([ $hl.result.hosts[]? | (if .kind == "local" then "local" else empty end), ((.name // empty), (.id // empty)) | strings ]) as $listed
+    | ($ign | if type == "array" then [.[] | strings] else [] end) as $skip
+    | $cfg[] | select(. as $n | ($listed | index($n)) == null and ($skip | index($n)) == null and $n != $host)
+    | if test("\\A[A-Za-z0-9._@~%+-]+\\z") then . else @json end' 2>/dev/null)" || return 2
+  if [ -n "$unread" ]; then printf '%s\n' "$unread" | sed 's/^/#unread-host /'; return 2; fi
   # the runtime: ids that are no gap: the env id of every environment host this scan reads (not ignored: an ignored host is never read),
   # and every id health.ignore_hosts names itself. A host NAME never matches an id, and the local host has no environment id. Lower case.
   rtok="$(printf '%s' "$hl" | jq -c --argjson ign "$ign" '[ ((.result.hosts[]? | select(.kind == "environment") | select(((.name // "") | IN($ign[])) | not) | .id | strings | select(IN($ign[]) | not)), ($ign[]? | strings)) | ascii_downcase | (., @uri) | ascii_downcase ] | unique' 2>/dev/null)" || return 2
@@ -944,6 +954,10 @@ elif PS="$(plugly_cmd worktree ps --limit 500 --json 2>/dev/null)"; then
       if [ "$XRC" = 3 ]; then
         check xstore "UNKNOWN (over the limit: $XKIDS show calls needed, XSTORE_MAX ${XSTORE_MAX:-300})"
         refuse "the cross-store check needs $XKIDS worktree show calls (hosts whose worktree list has no crossStoreParent field), over the limit of ${XSTORE_MAX:-300}: state unknown; every host's list was read, no show call was made"
+      elif [ "$XRC" = 2 ] && printf '%s\n' "$XKIDS" | grep -q '^#unread-host '; then
+        XUNR="$(printf '%s\n' "$XKIDS" | sed -n 's/^#unread-host //p' | tr '\n' ' ' | sed 's/ $//')"
+        check xstore "UNKNOWN (unread host: $XUNR)"
+        refuse "unread host $XUNR: named in hosts.per_host or health.host_aliases, but not in the host list read here and not in health.ignore_hosts (its worktrees were not read, so a child there is unseen): pair it with this machine, or add it to health.ignore_hosts on purpose"
       elif [ "$XRC" != 0 ]; then
         check xstore "UNKNOWN (another host could not be read)"
         refuse "could not read every other host for cross-store children: state unknown"
