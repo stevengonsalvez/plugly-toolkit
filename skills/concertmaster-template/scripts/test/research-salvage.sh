@@ -495,7 +495,7 @@ for mode in eperm blind; do
   check "EPERM ($mode): the lock of a live owner is not taken over" "$(cut -d' ' -f1 "$CM_RESEARCH_CLONE.lock/owner" 2>/dev/null)" "$LIVEO"
   kill "$RSB" 2>/dev/null; wait "$RSB" 2>/dev/null
 done
-check "EPERM: the stopped workers keep their staging dirs inside the test dir, not the system temp dir" "$([ "$(find "$ROOT/livetmp" -maxdepth 1 -name 'cm-research.*' | wc -l)" -ge 1 ] && echo inside)" "inside"
+check "EPERM: a worker stopped by TERM removes its staging dir (the test dir, not the system temp dir, is searched)" "$(find "$ROOT/livetmp" -maxdepth 1 -name 'cm-research.*' | wc -l | tr -d ' ')" "0"
 kill "$LIVEO" 2>/dev/null; wait "$LIVEO" 2>/dev/null
 rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
 
@@ -557,5 +557,99 @@ OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash -s -- lane < "$SD/salv3.sh" 2>&1)"; RC=
 check "salv3 streamed alone, research files: FAILED, not a success" "$RC:$(printf '%s' "$OUT" | grep -c 'RESULT lane FAILED.*research-unavailable')" "1:1"
 OUT="$(cat "$SD/secret-shape.sh" "$SD/research-salvage.sh" "$SD/salv3.sh" | CM_WORKTREE_BASE="$ROOT/wts" bash -s -- secretlane 2>&1)"; RC=$?
 check "salv3 streamed with helpers: a secret blocks" "$(printf '%s' "$OUT" | grep -c 'research-blocked')" "1"
+
+# ---- plugly-toolkit#233 follow-ups ----
+# git stub: KIND says what to do on `push`; a shared counter file lets a case move origin by a commit per push
+mkdir -p "$ROOT/gbin"; REALGIT="$(command -v git)"
+cat > "$ROOT/gbin/git" <<EOF
+#!/bin/bash
+real="$REALGIT"
+case " \$* " in
+  *" --name-only "*) [ -z "\${RS_MARK:-}" ] || : > "\$RS_MARK" ;;
+esac
+case " \$* " in
+  *" push "*)
+    case "\${RS_PUSH_KIND:-}" in
+      moveonce|moveall)
+        if [ "\$RS_PUSH_KIND" = moveall ] || [ ! -e "\$RS_FLAG" ]; then
+          : > "\$RS_FLAG"; n=\$(cat "\$RS_FLAG.n" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > "\$RS_FLAG.n"
+          ( cd "$ROOT/seed" && "\$real" pull -q origin main && f="moved-\$(basename "\$RS_FLAG")-\$n.txt" && printf 'moved %s\n' "\$n" > "\$f" && "\$real" add -- "\$f" && "\$real" -c commit.gpgsign=false commit -q -m "move \$n" && "\$real" push -q origin main ) >/dev/null 2>&1
+          exit 1
+        fi ;;
+      edit) printf 'edited while filing\n' >> "\$RS_EDIT" ;;
+    esac ;;
+esac
+exec "\$real" "\$@"
+EOF
+chmod +x "$ROOT/gbin/git"
+R1="$ROOT/retry1"; mklane "$R1"; printf '# Retry note\n\nx\n' > "$R1/.agents/research/retry1.md"
+OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=moveonce RS_FLAG="$ROOT/flag1" research_salvage --apply "$R1" 2>&1)"; RC=$?
+check "origin moves during the first push (exit 10): one retry files the note" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+check "retry: the note and its row reached origin" "$(origin_has "research/${TODAY}_retry1.md"):$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c 'Retry note')" "yes:1"
+R2="$ROOT/retry2"; mklane "$R2"; printf '# Retry two\n\nx\n' > "$R2/.agents/research/retry2.md"
+C20="$(origin_count)"
+OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=moveall RS_FLAG="$ROOT/flag2" research_salvage --apply "$R2" 2>&1)"; RC=$?
+check "origin moves on every push: FAILED after 3 attempts" "$RC:$(printf '%s' "$OUT" | grep -c 'moved on 3 attempts')" "1:1"
+check "3 attempts: exactly three pushes were tried" "$(cat "$ROOT/flag2.n")" "3"
+R3="$ROOT/edit3"; mklane "$R3"; printf '# Edit note\n\nx\n' > "$R3/.agents/research/edit3.md"
+OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=edit RS_EDIT="$R3/.agents/research/edit3.md" research_salvage --apply "$R3" 2>&1)"; RC=$?
+check "a hook-time edit of the worktree note: FAILED, not ok" "$RC:$(printf '%s' "$OUT" | grep -c 'note changed while it was being filed'):$(printf '%s' "$OUT" | grep -c 'ok new=')" "1:1:0"
+# a re-run after the failed attempts files both notes (clone is left clean or finishable)
+OUT="$(research_salvage --apply "$R2" 2>&1)"; RC=$?
+check "after 3 failed attempts a plain re-run files the note" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+
+# a commit left by a failed run is dropped when origin moved on: the result line and stderr say how many
+mkdir -p "$ROOT/hooks-flag2"; HK="$CM_RESEARCH_REPO/hooks/pre-receive"
+printf '#!/bin/sh\n[ -e "%s/reject" ] && exit 1\nexit 0\n' "$ROOT/hooks-flag2" > "$HK"; chmod +x "$HK"
+D1="$ROOT/drop1"; mklane "$D1"; printf '# Drop one\n\nx\n' > "$D1/.agents/research/drop1.md"
+: > "$ROOT/hooks-flag2/reject"; research_salvage --apply "$D1" >/dev/null 2>&1
+mv -- "$ROOT/hooks-flag2/reject" "$ROOT/hooks-flag2/reject.off"
+( cd "$ROOT/seed" && git pull -q origin main && printf 'x\n' > later.txt && git add -- later.txt && git -c commit.gpgsign=false commit -q -m later && git push -q origin main )
+OUT="$(research_salvage --apply "$D1" 2>&1)"; RC=$?
+check "a dropped unpushed commit is counted on the ok line and said on stderr" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1 .* dropped=1$'):$(printf '%s' "$OUT" | grep -c 'dropped 1 unpushed commit')" "0:1:1"
+OUT="$(research_salvage --apply "$D1" 2>&1)"
+check "a later clean run has no dropped= field" "$(printf '%s' "$OUT" | grep -c 'dropped=')" "0"
+mv -- "$HK" "$HK.off"
+
+# a note filed by hand: on main, no INDEX row. The dedupe hit adds the row only, no second copy
+M1="$ROOT/manual1"; mklane "$M1"; printf '# Hand filed\n\nbody\n' > "$M1/.agents/research/hand.md"
+( cd "$ROOT/seed" && git pull -q origin main && cp -- "$M1/.agents/research/hand.md" "research/${TODAY}_hand.md" && git add -- "research/${TODAY}_hand.md" && git -c commit.gpgsign=false commit -q -m "by hand" && git push -q origin main )
+OUT="$(research_salvage --apply "$M1" 2>&1)"; RC=$?
+check "same blob filed by hand without a row: the row is added, no second copy" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=0 skipped=1'):$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c "\](research/${TODAY}_hand.md)"):$(origin_has "research/${TODAY}_hand-2.md")" "0:1:1:no"
+C21="$(origin_count)"; OUT="$(research_salvage --apply "$M1" 2>&1)"
+check "the row is not added twice on a re-run" "$(git -C "$CM_RESEARCH_REPO" show main:INDEX.md | grep -c "\](research/${TODAY}_hand.md)"):$(( $(origin_count) - C21 ))" "1:0"
+
+# a long lowercase token that mixes digits and letters reads as a secret even with dashes, a 40 hex commit id in a name does not
+TKN="$(printf 'a1b2c3d4%.0s' 1 2 3 4 5 6)"   # 48 lowercase hex characters
+check "token-<48 hex>: a hit" "$(_rs_secret_text "note token-$TKN here" && echo hit || echo clean)" "hit"
+check "deploy-key-<50 hex>: a hit" "$(_rs_secret_text "deploy-key-${TKN}ab" && echo hit || echo clean)" "hit"
+check "a 40 hex commit id in a kebab name: clean" "$(_rs_secret_text "review-of-0123456789abcdef0123456789abcdef01234567-notes" && echo hit || echo clean)" "clean"
+check "a long kebab slug of short words: clean" "$(_rs_secret_text "a-very-long-kebab-case-slug-that-names-a-research-note-about-secret-handling" && echo hit || echo clean)" "clean"
+
+# the outgoing scan: a failing blanking is a scanner failure (the commit is kept), not a credential (the commit dropped)
+FS="$ROOT/failsed"; mkdir -p "$FS"; SEDREAL="$(command -v sed)"
+# from the outgoing scan's first git read on, every sed call of the credential scanner fails (the scan's own two row filters keep working)
+printf '#!/bin/sh\ncase "$*" in *"^| "*|*"(^|/)"*) exec "%s" "$@" ;; esac\n[ -e "$RS_MARK" ] && exit 2\nexec "%s" "$@"\n' "$SEDREAL" "$SEDREAL" > "$FS/sed"; chmod +x "$FS/sed"
+F1="$ROOT/sedfail1"; mklane "$F1"; printf '# Sed fail\n\nx\n' > "$F1/.agents/research/sedfail.md"
+C22="$(origin_count)"
+OUT="$(PATH="$ROOT/gbin:$FS:$PATH" RS_MARK="$ROOT/mark1" research_salvage --apply "$F1" 2>&1)"; RC=$?
+check "the outgoing scan fails (stub sed): FAILED as unreadable, commit kept, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'cannot read what would be pushed'):$(( $(origin_count) - C22 )):$(git -C "$CM_RESEARCH_CLONE" rev-list --count origin/main..HEAD)" "1:1:0:1"
+OUT="$(research_salvage --apply "$F1" 2>&1)"; RC=$?
+check "after the scanner works again the kept commit is pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=')" "0:1"
+
+# the lock owner file cannot be written: the lock is freed and the run fails
+LK="$ROOT/lockbin"; mkdir -p "$LK"
+printf '#!/bin/bash\nfor a in "$@"; do case "$a" in *.lock) "%s" -m 500 -- "$a"; exit $? ;; esac; done\nexec "%s" "$@"\n' "$(command -v mkdir)" "$(command -v mkdir)" > "$LK/mkdir"; chmod +x "$LK/mkdir"
+L1="$ROOT/lockfail1"; mklane "$L1"; printf '# Lock fail\n\nx\n' > "$L1/.agents/research/lockfail.md"
+OUT="$(PATH="$LK:$PATH" research_salvage --apply "$L1" 2>&1)"; RC=$?
+check "lock owner not writable: FAILED with the reason, lock gone" "$RC:$(printf '%s' "$OUT" | grep -c 'cannot write the lock owner'):$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "1:1:free"
+
+# TERM after the clone is proven clean: the clone is clean, the lock is free, origin is untouched
+TG="$ROOT/termgit"; mkdir -p "$TG"
+printf '#!/bin/sh\ncase " $* " in *" commit "*) kill -TERM "$(cut -d" " -f1 "$CM_RESEARCH_CLONE.lock/owner")"; sleep 2 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$TG/git"; chmod +x "$TG/git"
+T2="$ROOT/term2"; mklane "$T2"; printf '# Term two\n\nx\n' > "$T2/.agents/research/term2.md"
+C23="$(origin_count)"
+( PATH="$TG:$PATH"; research_salvage --apply "$T2" >/dev/null 2>&1 )
+check "TERM at the commit: the clone is clean, the lock is free, origin untouched" "$(git -C "$CM_RESEARCH_CLONE" status --porcelain --untracked-files=all | wc -l | tr -d ' '):$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free):$(( $(origin_count) - C23 ))" "0:free:0"
 
 exit "$fail"

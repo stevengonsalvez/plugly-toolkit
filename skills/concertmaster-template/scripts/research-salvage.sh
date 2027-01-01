@@ -71,21 +71,26 @@ _rs_date() { # <worktree> <rel-file>: last commit date, else mtime date (GNU or 
 }
 
 # _rs_blank_kebab <text>: each all-lowercase dashed run (a kebab-case slug, a ruler) is blanked, so the long-run rule does not
-# fire on it. A mixed-case token with a dash inside is NOT blanked (cutting it at the dash would hide it): repeat for adjacent runs.
+# fire on it. A mixed-case token with a dash inside is NOT blanked (cutting it at the dash would hide it). Nor is a run with a
+# segment of 24+ characters that mixes digits and letters (a hex or base32 blob such as `token-<48 hex>`), unless that segment is
+# exactly 40 hex characters (a commit id in a file name). A failed awk is a failed blanking: the caller reads it as a hit.
 _rs_blank_kebab() {
-  local t prev
-  t="$1"
-  while :; do
-    prev="$t"
-    t="$(printf '%s' "$t" | sed -E 's/(^|[^A-Za-z0-9_-])([a-z0-9_]*-+)+[a-z0-9_]*([^A-Za-z0-9_-]|$)/\1 \3/g')" || return 1   # failed sed: caller reads it as a hit
-    [ "$t" != "$prev" ] || break
-  done
-  printf '%s' "$t"
+  printf '%s' "$1" | awk '
+    function conv(t,   n, i, a, g) {
+      if (t !~ /-/ || t ~ /[A-Z]/) return t
+      n = split(t, a, "-")
+      for (i = 1; i <= n; i++) { g = a[i]
+        if (length(g) >= 24 && g ~ /[0-9]/ && g ~ /[a-z]/ && !(length(g) == 40 && g ~ /^[0-9a-f]+$/)) return t }
+      return " "
+    }
+    { out = ""; s = $0
+      while (match(s, /[A-Za-z0-9_-]+/)) { out = out substr(s, 1, RSTART - 1) conv(substr(s, RSTART, RLENGTH)); s = substr(s, RSTART + RLENGTH) }
+      print out s }'
 }
 
 # _rs_secret <file>: 0 when the file looks like it holds a credential: the prefix and phrase shapes on the raw text, the
 # long-run rule on the text with lowercase kebab runs blanked.
-# shortcut: an all-lowercase dashed token of 40+ characters passes as a slug; upgrade to a word-list check if one ever shows up.
+# shortcut: an all-lowercase dashed token of 40+ characters made of short words passes as a slug; a word-list check needs a corpus of real notes.
 # A file that cannot be read counts as a hit (never as clean).
 _rs_secret() {
   local t k rc
@@ -108,6 +113,15 @@ _rs_secret_text() {
   secret_shaped "$k"
 }
 
+# _rs_out_hit <text>: 0 hit, 1 clean, 2 the scanner itself failed. A failing helper (sed, tr, grep) makes the scan read ANY text as a
+# hit, so a hit is believed only when plain words still read clean right after it. For the outgoing scan, where a failure must keep
+# the pending commits instead of dropping them as if they held a credential.
+_rs_out_hit() {
+  _rs_secret_text "$1" || return 1
+  ! _rs_secret_text 'plain words' || return 2
+  return 0
+}
+
 # _rs_unlock <lock>: remove the lock only while it is still ours (owner = this run's pid and host), so a successor's lock
 # is never deleted by a late cleanup
 _rs_unlock() {
@@ -120,8 +134,16 @@ _rs_unlock() {
 # Never a rebase: two hosts that each add an INDEX row in the same hunk conflict for ever. Run only after _rs_ours_ahead, so
 # what is dropped is this script's own unpushed commit; the worktree behind it was kept (its run FAILED), so a later run files it again.
 _rs_sync() {
+  local n
   git -C "$1" merge -q --ff-only origin/main >/dev/null 2>&1 && return 0
-  git -C "$1" reset -q --hard origin/main >/dev/null 2>&1
+  n="$(git -C "$1" rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
+  git -C "$1" reset -q --hard origin/main >/dev/null 2>&1 || return 1
+  # a commit left by an earlier FAILED run is dropped here: say so (its worktree may be gone after --no-research-salvage)
+  if [ "${n:-0}" -gt 0 ] 2>/dev/null; then
+    _RS_DROPPED=$(( ${_RS_DROPPED:-0} + n ))
+    echo "research-salvage: dropped $n unpushed commit(s) of an earlier failed run (origin/main moved); the worktree that made them is filed again on this run" >&2
+  fi
+  return 0
 }
 
 _rs_fail() { printf 'RESEARCH %s FAILED %s\n' "$_RS_WT" "$1"; return 1; }
@@ -174,10 +196,12 @@ _rs_out_scan() {
   idx_rows="$(printf '%s' "$idx" | sed -n '/^| /p')" || return 2
   idx_other="$(printf '%s' "$idx" | sed '/^| /d')" || return 2
   msgs="$(git -C "$1" log --format=%B origin/main..HEAD 2>/dev/null)" || return 2
-  _rs_secret_text "$names" && return 1
-  _rs_secret_text "$added" && return 1
-  _rs_secret_text "$idx_other" && return 1
-  _rs_secret_text "$msgs" && return 1
+  local t h
+  for t in "$names" "$added" "$idx_other" "$msgs"; do
+    _rs_out_hit "$t"; h=$?
+    [ "$h" -ne 0 ] || return 1   # a credential shape
+    [ "$h" -eq 1 ] || return 2   # the scanner failed: not a hit, the pending commits are kept
+  done
   _rs_rows_hit "$idx_rows"; rr=$?
   [ "$rr" -ne 0 ] || return 1   # a credential shape in a row
   [ "$rr" -eq 1 ] || return 2   # a scanner failure is not a hit: the pending commits are kept
@@ -197,7 +221,7 @@ _rs_added() {
 # markdown glue ( [ ] ( ) | \ ) read as spaces: the glue sticks to the words the phrase rules look at, and a link target must not
 # become the "value" that follows a heading such as `Password:`. Split with parameter expansion only (no here-string, no temp file).
 _rs_rows_hit() {
-  local rest="$1" line cells cell u
+  local rest="$1" line cells cell u h
   while [ -n "$rest" ]; do
     case "$rest" in *$'\n'*) line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}" ;; *) line="$rest"; rest="" ;; esac
     case "$line" in '| '*) ;; *) continue ;; esac
@@ -205,7 +229,9 @@ _rs_rows_hit() {
     while [ -n "$cells" ]; do
       case "$cells" in *' | '*) cell="${cells%%' | '*}"; cells="${cells#*' | '}" ;; *) cell="$cells"; cells="" ;; esac
       u="$(printf '%s' "$cell" | sed -E 's#\]\((research|specs)/[^)]*\)#]#g; s/[][()|\\]/ /g')" || return 2
-      if _rs_secret_text "$u"; then return 0; fi
+      _rs_out_hit "$u"; h=$?
+      [ "$h" -ne 0 ] || return 0
+      [ "$h" -eq 1 ] || return 2
     done
   done
   return 1
@@ -227,10 +253,15 @@ _rs_count_notes() {
 
 _rs_reset() { git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; git -C "$1" clean -fdq >/dev/null 2>&1; }   # only ever the dedicated clone
 
+# a run that is killed (a timeout, an ssh hangup) removes its staging dir before it exits; the clone's own handlers in _rs_locked
+# free the lock in the subshell that holds it
 research_salvage() {
   local stage rc
   stage="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/cm-research.XXXXXX")" || { echo "research-salvage: cannot create a staging dir" >&2; return 1; }
+  _RS_STAGE="$stage"
+  trap 'rm -rf -- "${_RS_STAGE:?}"; exit 129' HUP; trap 'rm -rf -- "${_RS_STAGE:?}"; exit 130' INT; trap 'rm -rf -- "${_RS_STAGE:?}"; exit 143' TERM
   _rs_main "$stage" "$@"; rc=$?
+  trap - HUP INT TERM
   rm -rf -- "${stage:?}"
   return "$rc"
 }
@@ -305,7 +336,7 @@ _rs_main() {
   # a token-shaped url (a vendor prefix in the path, say) would ride in git's argument list: refuse it as well, never print it
   if _rs_secret_text "$repo"; then _rs_fail "the archive repo url carries a credential: use ssh or a git credential helper instead"; return 1; fi
   # the url as git will really use it, after the host's url.<base>.insteadOf rules (no network): checked BEFORE a clone or fetch
-  eff="$(git ls-remote --get-url "$repo" 2>/dev/null)"
+  eff="$(cd / && git ls-remote --get-url "$repo" 2>/dev/null)"   # from /: the cwd's own repo config must not rewrite it
   if [ -z "$eff" ] || _rs_url_bad "$eff" || _rs_secret_text "$eff"; then _rs_fail "the archive repo url, after the host's url rewrite rules, carries a credential or cannot be resolved: use ssh or a git credential helper instead"; return 1; fi
   if [ "$apply" -eq 0 ]; then printf 'RESEARCH %s would-copy=%s (scan clean)\n' "$_RS_WT" "${#files[@]}"; return 0; fi
 
@@ -345,7 +376,8 @@ _rs_main() {
 
 # _rs_attempt: one filing pass; shares _rs_locked's variables (bash dynamic scope). 0 done, 1 failed (reported), 10 origin moved
 _rs_attempt() {
-  n_new=0; n_skip=0; want=(); wsrc=(); newp=(); pushed=0; rows=""; i=0
+  local osr
+  n_new=0; n_rows=0; n_skip=0; want=(); wsrc=(); newp=(); pushed=0; rows=""; i=0
   _rs_ours_ahead "$clone" || { _rs_fail "clone has a commit ahead of origin/main that this script did not make: use a dedicated clone"; return 1; }
   _rs_sync "$clone" || { _rs_fail "clone main cannot be brought onto origin/main: fix $clone by hand"; return 1; }
   [ -f "$clone/INDEX.md" ] || { _rs_fail "no INDEX.md in $clone"; return 1; }
@@ -365,7 +397,18 @@ _rs_attempt() {
       # compared with what HEAD holds, not with a file on disk: an ignored or unstaged copy proves nothing was filed
       _rs_blob_same "$clone" "HEAD:${cand#"$clone"/}" "$f" && { same="$cand"; break; }
     done
-    if [ -n "$same" ]; then n_skip=$((n_skip + 1)); want+=("${same#"$clone"/}"); wsrc+=("$f"); continue; fi
+    if [ -n "$same" ]; then
+      n_skip=$((n_skip + 1)); want+=("${same#"$clone"/}"); wsrc+=("$f")
+      # filed by hand (or by a run whose row was lost): the note is on main but INDEX.md has no row for it: add the row only
+      if ! grep -qF -- "]($dir/${same##*/})" "$clone/INDEX.md" 2>/dev/null; then
+        date="${same##*/}"; date="${date:0:10}"
+        title="$(_rs_title_raw "$f")"; [ -n "$title" ] || title="$slug"
+        src="$(_rs_src_raw "$f" "$branch")"; tags="$(_rs_tags_raw "$f")"
+        rows="$(printf '| %s | [%s](%s/%s) | %s | %s |\n%s' "$date" "$(_rs_md "$(_rs_cell "$title")")" "$dir" "$(_rs_cell "${same##*/}")" "$(_rs_md "$(_rs_cell "$src")")" "$(_rs_md "$(_rs_cell "$tags")")" "$rows")"
+        n_rows=$((n_rows + 1))
+      fi
+      continue
+    fi
     date="$(_rs_date "$wt" "$rel")"
     dest="$clone/$dir/${date}_$slug.md"; k=2
     while [ -e "$dest" ]; do dest="$clone/$dir/${date}_$slug-$k.md"; k=$((k + 1)); done
@@ -376,15 +419,15 @@ _rs_attempt() {
     tags="$(_rs_tags_raw "$f")"
     # truncate first, then escape: a cut can never leave a dangling backslash; source and tags are escaped like the title
     rows="$(printf '| %s | [%s](%s/%s) | %s | %s |\n%s' "$date" "$(_rs_md "$(_rs_cell "$title")")" "$dir" "$(_rs_cell "$(basename -- "$dest")")" "$(_rs_md "$(_rs_cell "$src")")" "$(_rs_md "$(_rs_cell "$tags")")" "$rows")"
-    n_new=$((n_new + 1))
+    n_new=$((n_new + 1)); n_rows=$((n_rows + 1))
   done
-  if [ "$n_new" -gt 0 ]; then
+  if [ "$n_rows" -gt 0 ]; then
     # new rows go right under the header separator, above the older rows (the rows of one run come out in reverse file order)
     RS_ROWS="$rows" awk 'BEGIN { done = 0 } { print } !done && /^\|[-| ]+\|[[:space:]]*$/ { print ENVIRON["RS_ROWS"]; done = 1 }
       END { if (!done) exit 3 }' "$clone/INDEX.md" > "$clone/INDEX.md.new" && mv -- "$clone/INDEX.md.new" "$clone/INDEX.md" \
       || { rm -f -- "$clone/INDEX.md.new"; _rs_reset "$clone"; _rs_fail "INDEX.md has no table to add rows to"; return 1; }
     # stage exactly the scanned notes and the INDEX, nothing else that happens to sit in the clone
-    git -C "$clone" add -- INDEX.md "${newp[@]}" || { _rs_reset "$clone"; _rs_fail "git add failed"; return 1; }
+    git -C "$clone" add -- INDEX.md ${newp[@]+"${newp[@]}"} || { _rs_reset "$clone"; _rs_fail "git add failed"; return 1; }
     # every new note must be in the index: an ignore rule can leave the INDEX update staged alone
     # and the staged blob must be the staged bytes: an attributes rule that rewrites them fails BEFORE anything is committed
     i=0
@@ -393,7 +436,7 @@ _rs_attempt() {
       i=$((i + 1))
     done
     i=0
-    if ! git -C "$clone" commit -q -S -m "docs(research): salvage $n_new file(s) from lane $branch" >/dev/null 2>&1; then
+    if ! git -C "$clone" commit -q -S -m "docs(research): salvage $n_rows file(s) from lane $branch" >/dev/null 2>&1; then
       _rs_reset "$clone"
       _rs_fail "signed commit failed (no unsigned fallback; is the signing key available on this host?)"; return 1
     fi
@@ -424,9 +467,9 @@ _rs_attempt() {
 # _rs_locked <wt> <repo> <clone> <stage> <branch> <staged-files...>: the clone work, run in a subshell by the caller, which holds the
 # lock; the trap here frees the lock when that subshell is killed. Prints the RESEARCH line.
 _rs_locked() {
-  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags sha pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu osr
+  local c wt="$1" repo="$2" clone="$3" stage="$4" branch="$5" f rel dir slug date dest base cand k same n_new=0 n_skip=0 title src tags sha n_rows pushed=0 want=() wsrc=() newp=() i=0 st rows="" before pu
   shift 5
-  _RS_LOCK="$clone.lock"
+  _RS_LOCK="$clone.lock"; _RS_DROPPED=0
   trap '_rs_unlock "$_RS_LOCK"' EXIT
   _RS_CLONE="$clone"
   # until the clone is proven ours and clean, a signal only frees the lock: a reset here would wipe a stranger's or the user's changes
@@ -462,21 +505,21 @@ _rs_locked() {
   for attempt in 1 2 3; do
     : "attempt $attempt"
     _rs_attempt "$@"; rc=$?
-    [ "$rc" -eq 10 ] || break
-    _rs_fetch "$clone" || { _rs_fail "cannot fetch origin main"; return 1; }
+    [ "$rc" -eq 10 ] || break   # 10 comes after a fetch that saw origin move: the next pass starts from it
   done
   [ "$rc" -ne 10 ] || { _rs_fail "origin main moved on 3 attempts in a row: re-run"; return 1; }
   [ "$rc" -eq 0 ] || return 1
   # the proof the worktree may go: every note (new or already filed) is on origin/main now, not just on this clone's disk
   _rs_fetch "$clone" || { _rs_fail "cannot re-read origin main to verify the push"; return 1; }
   # origin/main must hold the very bytes that were staged (an attributes rule could have rewritten line endings)
+  i=0
   for c in ${want[@]+"${want[@]}"}; do
     _rs_blob_same "$clone" "origin/main:$c" "${wsrc[$i]}" || { _rs_fail "$c on origin/main is missing or differs from the staged note"; return 1; }
     i=$((i + 1))
   done
   sha=none
   [ "$pushed" -eq 0 ] || sha="$(git -C "$clone" rev-parse --short HEAD 2>/dev/null || echo none)"
-  printf 'RESEARCH %s ok new=%s skipped=%s commit=%s\n' "$_RS_WT" "$n_new" "$n_skip" "$sha"
+  printf 'RESEARCH %s ok new=%s skipped=%s commit=%s%s\n' "$_RS_WT" "$n_new" "$n_skip" "$sha" "$([ "${_RS_DROPPED:-0}" -eq 0 ] || printf ' dropped=%s' "$_RS_DROPPED")"
 }
 
 if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
