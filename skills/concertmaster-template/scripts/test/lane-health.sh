@@ -902,6 +902,16 @@ OUT="$(CM_SELF_PATH="$W/epic-big" lhj --all)"
 # shellcheck disable=SC2034  # RC is read inside the check string
 RC=$?
 check "CM_SELF_PATH alone (host local): its own worktree is left out, exit 0" '[ -z "$(word "$OUT" epic-big)" ] && [ "$RC" = 0 ]' "$OUT"
+OUT="$(CM_SELF_PATH="$W/epic-big/" lhj --all)"
+# shellcheck disable=SC2034  # RC is read inside the check string
+RC=$?
+check "a trailing slash on CM_SELF_PATH names the same folder: left out, exit 0" '[ -z "$(word "$OUT" epic-big)" ] && [ "$RC" = 0 ]' "$OUT"
+sed 's/^    host-f: \[vm-0-12\]$/    host-f: [vm-0-12]\n    host-zz: [testbox]/' "$ROOT/config.yaml" > "$ROOT/cfg-alias.yaml"
+grep -q 'host-zz' "$ROOT/cfg-alias.yaml" || bad "test setup: alias not written" "$(cat "$ROOT/cfg-alias.yaml")"
+OUT="$(CM_CONFIG="$ROOT/cfg-alias.yaml" CM_SELF_PATH="$W/epic-big" CM_SELF_HOST=host-zz lhj --all)"
+# shellcheck disable=SC2034  # RC is read inside the check string
+RC=$?
+check "CM_SELF_HOST is an alias of this machine (health.host_aliases): the own worktree is left out" '[ -z "$(word "$OUT" epic-big)" ] && [ "$RC" = 0 ]' "$OUT"
 OUT="$(CM_SELF_PATH="$W/epic-big" CM_SELF_HOST=some-other-host lhj --all)"
 check "CM_SELF_HOST names another host: the same path here is still listed" '[ "$(word "$OUT" epic-big)" = unknown ]' "$OUT"
 OUT="$(CM_CONFIG="$ROOT/cfg-self.yaml" CM_SELF_HOST=some-other-host lhj --all)"

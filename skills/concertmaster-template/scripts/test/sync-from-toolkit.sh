@@ -147,8 +147,25 @@ check "CM_CONFIG refusal leaves the scripts untouched" "$(cksum < "$T6/scripts/l
 printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T6/config.yaml"
 out="$(CM_CONFIG="$ROOT/env-bad.yaml" "$SYNC" "$T6" 2>&1)"; rc=$?
 check "CM_CONFIG wins over a good target config.yaml (lib.sh order): refused" "$rc" "1"
+mkdir -p "$CM_HOME"; printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$CM_HOME/config.yaml"
 out="$(CM_CONFIG=none "$SYNC" --dry-run "$T6" 2>&1)"; rc=$?
-check "CM_CONFIG=none reads no file: the bad file is not looked at" "$rc" "0"
+check "CM_CONFIG=none drops the CM_CONFIG and CM_HOME files (both bad here): the good target config decides" "$rc" "0"
+mv -- "$CM_HOME/config.yaml" "$CM_HOME/config.yaml.off"
+# a bad target config is refused whichever file wins (main refuses it): with none, and with a good config of another project in CM_CONFIG
+T8="$ROOT/project-badtarget/.agents/skills/concertmaster"; mkdir -p "$T8/scripts"; printf '# old script\n' > "$T8/scripts/lib.sh"; OLD8="$(cksum < "$T8/scripts/lib.sh")"
+printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$T8/config.yaml"
+printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: other-app\n' > "$ROOT/env-good.yaml"
+out="$(CM_CONFIG=none "$SYNC" "$T8" 2>&1)"; rc=$?
+check "bad target config with CM_CONFIG=none: refused (exit 1)" "$rc" "1"
+case "$out" in *"$T8/config.yaml sets unsupported cli: bogus"*) echo "ok   none: the refusal names the target config" ;; *) echo "FAIL none refusal text: $out"; fail=1 ;; esac
+out="$(CM_CONFIG="$ROOT/env-good.yaml" "$SYNC" "$T8" 2>&1)"; rc=$?
+check "bad target config with CM_CONFIG set to a good file of another project: refused (exit 1)" "$rc" "1"
+check "both refusals leave the scripts untouched" "$(cksum < "$T8/scripts/lib.sh")" "$OLD8"
+# an unreadable file is not selected, as in lib.sh (-r)
+T9="$ROOT/project-unreadable/.agents/skills/concertmaster"; mkdir -p "$T9/scripts"; cp "$ROOT/env-good.yaml" "$T9/config.yaml"
+cp "$ROOT/env-bad.yaml" "$ROOT/env-bad-locked.yaml"; chmod 000 "$ROOT/env-bad-locked.yaml"
+if [ "$(id -u)" != 0 ]; then out="$(CM_CONFIG="$ROOT/env-bad-locked.yaml" "$SYNC" --dry-run "$T9" 2>&1)"; rc=$?; check "an unreadable CM_CONFIG file is skipped like lib.sh does: the target config decides" "$rc" "0"; fi
+chmod 644 "$ROOT/env-bad-locked.yaml"
 T7="$ROOT/project-homecfg/.agents/skills/concertmaster"; mkdir -p "$T7/scripts" "$CM_HOME"; printf '# old script\n' > "$T7/scripts/lib.sh"
 printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$CM_HOME/config.yaml"
 out="$("$SYNC" "$T7" 2>&1)"; rc=$?
