@@ -210,9 +210,13 @@ is denied. A `~` in an unquoted word was and is refused by the glob rule, so it 
   `gh issue|pr comment --edit-last` is read by its `--body` (a go line on the thread is denied, another body or another number passes);
   with no inline body it opens an editor and is denied on the thread. A substitution that holds a `gh` comment, review, edit, close or reopen
   is denied, also inside a `cm-post.sh comment` call; a `cm-post.sh comment` call in a substitution is denied too, another `cm-post.sh` call is not. Checked against the real `gh` (2.106): an attached value
-  with one leading `=` (`-b=go`) is accepted and read as `go`, so the hook reads it the same way. Not shown from the binary: that every
-  `*.github.com` host reads as `github.com` (a call to such a host failed on name resolution); that rule follows the `gh` source and
-  the test `-R www.github.com/OWNER/REPO`.
+  with one leading `=` (`-b=go`) is accepted and read as `go`, so the hook reads it the same way. Every
+  `*.github.com` host reads as `github.com`, also in upper case: `gh repo view` on `www.github.com/OWNER/REPO`, `api.github.com/OWNER/REPO`,
+  `zzz.github.com/OWNER/REPO` and `WWW.GitHub.COM/OWNER/REPO` all answered with the `github.com` repository, while `notgithub.com/OWNER/REPO`
+  was sent to that host itself (gh 2.106; read-only calls, nothing posted). This is the rule of the library `gh` uses
+  (`NormalizeHostname` in `pkg/auth` of `cli/go-gh`: lower-case the host, then a `.github.com` suffix is `github.com`). The same function
+  maps `*.github.localhost` and `*.ghe.com` tenancy hosts, but to hosts other than `github.com`, so they stay another repository here.
+  Tests: `-R www.github.com/OWNER/REPO`, the upper-case forms, `notgithub.com`, `github.com.example.com` and `acme.ghe.com`.
   Another number (compared as an integer: `099` is `99`) or another repository (`-R [HOST/]OWNER/REPO` or a URL; another host is another
   repository) passes. An empty `CM_GO_LINE_THREAD` or `CM_GO_LINE_PATTERN` falls back to the config. Off while either config key is empty.
   Without `jq` only a command that can post is denied. Test: `scripts/test/go-line-hook.sh`.
