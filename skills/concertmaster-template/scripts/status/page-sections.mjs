@@ -302,6 +302,13 @@ export function finishedSection(model, o) {
       markdown: grp.join('\n\n') || 'Nothing merged yet.'
     })
   }
+  if (model.finished.noteProblems.length) {
+    fin.push({
+      type: 'text',
+      id: 'finished-notes',
+      markdown: model.finished.noteProblems.map((n) => `- ${n}`).join('\n')
+    })
+  }
   return sec('finished', 'Finished work', 'By version, sorted by feature, in words for you.', fin)
 }
 

@@ -446,3 +446,26 @@ test('a secret that stands alone on the line below its name is withheld', async 
   const value = ['hun', 'ter2'].join('')
   assert.doesNotMatch(safeText(`pass${'word'}:\n  ${value}\nnext`), /ter2/)
 })
+
+test('release notes come only from the owner, members and collaborators, and the page says what it left out', async () => {
+  const { sortNotes } = await import('./collect.mjs')
+  const issue = (number, author_association) => ({
+    number,
+    author_association,
+    title: '1.2.0: notes and try-out list',
+    state: 'open',
+    html_url: `u${number}`
+  })
+  const { notes, leftOut } = sortNotes(
+    [issue(9, 'NONE'), issue(8, 'MEMBER'), issue(7, 'OWNER'), issue(6, 'CONTRIBUTOR')],
+    '^(?<version>[^:]+): notes and try-out list'
+  )
+  assert.deepEqual(
+    notes.map((n) => n.number),
+    [8, 7]
+  )
+  assert.deepEqual(leftOut, [9, 6])
+  const page = JSON.stringify(renderPage(model({ notes, notesLeftOut: leftOut }), config()).doc)
+  assert.match(page, /Several issues match version 1\.2\.0: #8, #7\. The page uses #8\./)
+  assert.match(page, /not the owner, a member or a collaborator: #9, #6\./)
+})

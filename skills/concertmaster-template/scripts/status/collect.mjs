@@ -394,38 +394,55 @@ async function collectVersions(facts, { config, checkoutDir, fetchGit, mergedP }
 }
 
 // ---- the notes and try-out issue of each version ----
+// Anyone can open an issue on a public repository: only these authors speak for a release.
+const NOTE_AUTHORS = ['OWNER', 'MEMBER', 'COLLABORATOR']
+
+/** The search answer's issues whose title names a version, split by whether their author may write release notes. */
+export function sortNotes(items, title) {
+  const re = new RegExp(title)
+  const notes = []
+  const leftOut = []
+  for (const i of items) {
+    const m = re.exec(i.title)
+    if (!m) {
+      continue
+    }
+    if (!NOTE_AUTHORS.includes(i.author_association)) {
+      leftOut.push(i.number)
+      continue
+    }
+    notes.push({
+      version: m.groups?.version ?? m[1],
+      number: i.number,
+      state: String(i.state).toUpperCase(),
+      url: i.html_url,
+      title: i.title
+    })
+  }
+  return { notes, leftOut }
+}
+
 async function collectNotes(facts, { config }) {
   const n = config.versions?.notes_issue
   if (!n) {
     return
   }
-  const re = new RegExp(n.title)
-  const list = await gh([
-    'issue',
-    'list',
-    '-R',
-    n.repo,
-    '--state',
-    'all',
-    '--search',
-    n.search,
-    '--limit',
-    '40',
-    '--json',
-    'number,title,state,url'
+  // `gh issue list` cannot say who an author is to the repository; the search API can.
+  const { items } = await gh([
+    'api',
+    '-X',
+    'GET',
+    'search/issues',
+    '-f',
+    `q=repo:${n.repo} is:issue ${n.search}`,
+    '-f',
+    'sort=created',
+    '-f',
+    'per_page=40'
   ])
-  for (const i of list) {
-    const m = re.exec(i.title)
-    if (m) {
-      facts.notes.push({
-        version: m.groups?.version ?? m[1],
-        number: i.number,
-        state: i.state,
-        url: i.url,
-        title: i.title
-      })
-    }
-  }
+  const { notes, leftOut } = sortNotes(items, n.title)
+  facts.notes.push(...notes)
+  facts.notesLeftOut.push(...leftOut)
 }
 
 // ---- paired computers: the version each reports now ----
@@ -529,6 +546,7 @@ export async function collect({
     issues: [],
     versions: [],
     notes: [],
+    notesLeftOut: [],
     lanes: [],
     blockers: [],
     needs: [],

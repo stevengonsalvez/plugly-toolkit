@@ -184,6 +184,30 @@ function publishedVersions({ facts, changes, tracks, allVersions }) {
   return finishedVersions
 }
 
+/** What the owner is told about release notes the page did not take as they came. */
+function noteProblems(facts) {
+  const byVersion = new Map()
+  for (const n of facts.notes ?? []) {
+    byVersion.set(n.version, [...(byVersion.get(n.version) ?? []), `#${n.number}`])
+  }
+  const problems = [...byVersion]
+    .filter(([, issues]) => issues.length > 1)
+    .map(
+      ([version, issues]) =>
+        `Several issues match version ${mdSafe(version)}: ${issues.slice(0, 10).join(', ')}. The page uses ${issues[0]}.`
+    )
+  const leftOut = facts.notesLeftOut ?? []
+  if (leftOut.length) {
+    problems.push(
+      `Left out of the release notes, because the author is not the owner, a member or a collaborator: ${leftOut
+        .slice(0, 10)
+        .map((number) => `#${number}`)
+        .join(', ')}${leftOut.length > 10 ? ` and ${leftOut.length - 10} more` : ''}.`
+    )
+  }
+  return problems
+}
+
 function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, hasVersions }) {
   const finishedVersions = publishedVersions({ facts, changes, tracks, allVersions })
   const unreleased = changes.filter((c) => !c.inVersion && !c.uncertain)
@@ -209,7 +233,8 @@ function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, h
     cuts,
     noCut: unreleased.filter((c) => !c.cut),
     versions: finishedVersions,
-    nextNote
+    nextNote,
+    noteProblems: noteProblems(facts)
   }
 }
 
