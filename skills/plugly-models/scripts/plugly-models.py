@@ -22,8 +22,12 @@ is listed (unreachable / unread), never skipped silently.
 import argparse, concurrent.futures as cf, fnmatch, json, os, re, shutil, subprocess, sys
 
 os.environ["PATH"] = os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin:/Applications/Plugly.app/Contents/Resources/bin"
-# footer line only: starts the line, effort optional, so a subagent row ("  ⎿ opus-5.5 ...") cannot match
-MODEL_RE = re.compile(r"^[ \t]*((?:opus|sonnet|haiku|fable)-[0-9][0-9.]*(?:\[[0-9a-z]+\])?)(?: · (?:eff ([a-z]+))?|[ \t]*$)", re.M)
+# footer line only: starts the line, effort optional, so a subagent row ("  ⎿ opus-5.5 ...") cannot match.
+# The bundled status line prints "opus-4.7", "opus-4.7·1m" or, from a model id, "opus-4-5-20251101"; a "[1m]" suffix is also read.
+MODEL_RE = re.compile(r"^[ \t]*((?:opus|sonnet|haiku|fable)-[0-9][-0-9.]*(?:·1m|\[[0-9a-z]+\])?)(?: · (?:eff ([a-z]+))?|[ \t]*$)", re.M)
+FOOTER_ROWS = 8   # the footer is the bottom of a live Claude screen: a model printed higher up is scrollback, not the session
+MENU_RE = re.compile(r"What do you want to do|Enter to confirm|Switch model\?|Enter to select|Do you want to |Would you like to |❯ ?[0-9]\. |Esc to cancel")
+LIMIT_RE = re.compile(r"weekly limit|usage limit reached|limit reached")
 LOCAL_NAMES = {"local", "this machine"}
 OTHER_AGENTS = {"codex", "copilot", "antigravity", "gemini", "opencode", "devin", "cursor"}
 ORDER = {"opus": 0, "fable": 1, "sonnet": 2, "haiku": 3, "none": 9, "unread": 8}
@@ -52,23 +56,39 @@ def env_args(env):
     return ["--environment", env]   # "local" pins the read to this machine's own Plugly runtime
 
 
+def worktree_name(t):
+    return repair((t.get("worktreePath") or t.get("worktreeId") or "").rstrip("/").split("/")[-1])
+
+
 def probe(env, t):
     """-> dict for one terminal; model 'none' when no footer is visible, 'unread' when the screen read failed"""
     d = plugly(["terminal", "read", *env_args(env), "--terminal", t.get("handle", ""), "--screen"], 30)
-    wt = repair((t.get("worktreePath") or t.get("worktreeId") or "").rstrip("/").split("/")[-1])
+    wt = worktree_name(t)
     row = dict(host=env, worktree=wt, title=repair(t.get("title") or "")[:60], handle=t.get("handle", ""))
     term = ((d or {}).get("result") or {}).get("terminal") or {}
     tail = term.get("tail")
+    unread = dict(row, model="unread", family="unread", effort="", state="unknown")
     if not d or not d.get("ok") or tail is None:
-        return dict(row, model="unread", family="unread", effort="", state="unknown")
+        return unread
+    # a read that is not the rendered screen (the accumulated stream, or "screen-unavailable") can show an old footer
+    if term.get("source") not in (None, "screen"):
+        return unread
     lines = tail if isinstance(tail, list) else str(tail).split("\n")
-    m = MODEL_RE.findall("\n".join(lines))
+    lines = [x if isinstance(x, str) else str(x) for x in lines]
+    shown = [x for x in lines if x.strip()]
+    if not shown:
+        return unread   # a blank screen says nothing: not a shell, not Claude
+    if term.get("status") == "exited":
+        return dict(row, model="none", family="none", effort="", state="idle")
+    m = MODEL_RE.findall("\n".join(shown[-FOOTER_ROWS:]))
     model, eff = m[-1] if m else ("none", "")
     recent = "\n".join(lines[-14:])
     state = "idle"
     if "esc to interrupt" in recent:
         state = "busy"
-    if re.search(r"weekly limit|What do you want to do|Enter to confirm|Switch model\?|Enter to select", recent):
+    elif LIMIT_RE.search("\n".join(shown[-6:])):
+        state = "dialog"   # a limit notice near the bottom; the same words in the transcript above a busy turn do not count
+    if MENU_RE.search("\n".join(shown[-10:])):
         state = "dialog"
     return dict(row, model=model, family=model.split("-")[0] if model != "none" else "none", effort=eff, state=state)
 
@@ -94,8 +114,10 @@ def main():
     hostfail = not hosts_json or not hosts_json.get("ok")
     hosts_json = hosts_json or {}
     envs = ["local"] + [h["name"] for h in (hosts_json.get("result") or {}).get("hosts", []) if h.get("kind") == "environment" and h.get("name")]
-    if a.host and hostfail:
-        print(f"host list failed, cannot resolve: {', '.join(h for h in a.host if h not in LOCAL_NAMES) or ', '.join(a.host)}", file=sys.stderr)
+    remote_asked = [h for h in (a.host or []) if h not in LOCAL_NAMES]
+    local_only = bool(a.host) and not remote_asked
+    if hostfail and remote_asked:
+        print(f"host list failed, cannot resolve: {', '.join(remote_asked)}", file=sys.stderr)
         sys.exit(2)
     if a.host:
         want = ["local" if h in LOCAL_NAMES else h for h in a.host]
@@ -104,10 +126,16 @@ def main():
             print(f"unknown host: {', '.join(unknown)}. known: this machine (local), {', '.join(e for e in envs if e != 'local')}", file=sys.stderr)
             sys.exit(2)
         envs = [e for e in envs if e in want]
-    unreachable, work = (["saved environments (host list failed)"] if hostfail else []), []
+    # a run scoped to this machine does not need the host list: its failure is not reported as a blind spot
+    hostfail_shown = hostfail and not local_only
+    unreachable, work = (["saved environments (host list failed)"] if hostfail_shown else []), []
     for e in envs:
-        d = plugly(["terminal", "list", *env_args(e)], 120)
+        d = plugly(["terminal", "list", *env_args(e), "--limit", "1000"], 120)
         res = (d or {}).get("result") or {}
+        if d and d.get("ok") and res.get("truncated"):   # cut at the limit: ask once for a much larger page
+            d2 = plugly(["terminal", "list", *env_args(e), "--limit", "10000"], 180)
+            if d2 and d2.get("ok") and isinstance((d2.get("result") or {}).get("terminals"), list):
+                d, res = d2, d2["result"]
         if not d or not d.get("ok") or not isinstance(res.get("terminals"), list):
             unreachable.append(e); continue
         if res.get("truncated") or (res.get("hostScope") or {}).get("omittedHostIds"):
@@ -115,14 +143,14 @@ def main():
         for t in res["terminals"]:
             if (t.get("agentIdentity") or "claude") in OTHER_AGENTS:
                 continue   # a Codex, Copilot or other agent pane has no Claude status line
+            if a.worktree and not fnmatch.fnmatch(worktree_name(t), a.worktree):
+                continue   # a one-lane check reads one screen, not every screen
             work.append((e, t))
     with cf.ThreadPoolExecutor(max(1, a.jobs)) as ex:
         rows = list(ex.map(lambda x: probe(*x), work))
 
     if a.model:   # unread rows stay: they might be the model asked for
         rows = [r for r in rows if r["family"] in (a.model, "unread")]
-    if a.worktree:
-        rows = [r for r in rows if fnmatch.fnmatch(r["worktree"], a.worktree)]
     if a.state:
         rows = [r for r in rows if r["state"] == a.state or r["family"] == "unread"]
     counts = {}
@@ -133,7 +161,7 @@ def main():
     shown.sort(key=lambda r: (ORDER.get(r["family"], 5), r["host"], r["worktree"]))
 
     if a.json:
-        print(json.dumps({"unreachable": unreachable, "counts": counts, "sessions": shown}, indent=1)); return
+        print(json.dumps({"unreachable": unreachable, "hostListFailed": hostfail_shown, "counts": counts, "sessions": shown}, indent=1)); return
     print("sessions by model: " + (", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: ORDER.get(kv[0], 5))) or "none")
           + (f" | not read: {', '.join(unreachable)}" if unreachable else "")
           + (f" | unread screens: {unread}" if unread else ""))
@@ -169,6 +197,56 @@ def self_test():
         for bad in ('{"ok":false}', "[]"):
             r = subprocess.run([sys.executable, "-I", __file__, "--host", "box1"], capture_output=True, text=True, env=dict(env, FAKE_HOSTFAIL=bad))
             assert r.returncode == 2 and "host list failed, cannot resolve: box1" in r.stderr, (bad, r.returncode, r.stderr)
+    # round of #236: formats, live footer, unread screens, states
+    assert found("  opus-4.7·1m · eff high") == [("opus-4.7·1m", "high")] and found("sonnet-4.6·1m") == [("sonnet-4.6·1m", "")]
+    assert found("opus-4-5-20251101 · eff low") == [("opus-4-5-20251101", "low")] and not found("opus-x-1 · eff low")
+    real_plugly = globals()["plugly"]
+    def read(tail, source="screen", status="running"):
+        body = {"handle": "h", "status": status, "tail": tail}
+        if source:
+            body["source"] = source
+        globals()["plugly"] = lambda args, timeout: {"ok": True, "result": {"terminal": body}}
+        return probe("local", {"handle": "h", "worktreePath": "/w/lane"})
+    foot = "  opus-5.5 · eff high · ctx 3%"
+    assert read(["x", foot])["model"] == "opus-5.5"
+    assert read(["x", foot], source="stream")["family"] == "unread" and read(["x", foot], source="screen-unavailable")["family"] == "unread"
+    assert read(["", "  ", ""])["family"] == "unread" and read([])["family"] == "unread"
+    assert read([foot] + ["$ ls"] * 10)["family"] == "none", "a footer in scrollback is not a live footer"
+    assert read(["x", foot], status="exited")["family"] == "none"
+    assert read(["weekly limit reached earlier", "esc to interrupt", foot])["state"] == "busy"
+    assert read(["... esc to interrupt", "Do you want to proceed?", "  1. Yes", "  2. No", foot])["state"] == "dialog"
+    assert read(["... esc to interrupt", "❯ 1. Yes", "  2. No", foot])["state"] == "dialog"
+    assert read(["You have hit your weekly limit", foot])["state"] == "dialog"
+    assert read(["all good", foot])["state"] == "idle"
+    globals()["plugly"] = real_plugly
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, "plugly")
+        log = os.path.join(d, "calls.log")
+        with open(fake, "w") as f:
+            f.write("""#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+case "$1 $2" in
+  "host list") [ -n "$FAKE_HOSTFAIL" ] && { echo '{"ok":false}'; exit 0; }
+    echo '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"}]}}' ;;
+  "terminal list")
+    case "$*" in *"--limit 10000"*) echo '{"ok":true,"result":{"terminals":[{"handle":"t1","worktreePath":"/w/alpha"},{"handle":"t2","worktreePath":"/w/beta"}]}}' ;;
+      *) echo '{"ok":true,"result":{"truncated":true,"terminals":[{"handle":"t1","worktreePath":"/w/alpha"}]}}' ;; esac ;;
+  "terminal read") echo '{"ok":true,"result":{"terminal":{"source":"screen","status":"running","tail":["  opus-5.5 · eff high"]}}}' ;;
+esac
+""")
+        os.chmod(fake, 0o755)
+        env = dict(os.environ, PATH=d + ":" + os.environ.get("PATH", ""), FAKE_LOG=log)
+        r = subprocess.run([sys.executable, "-I", __file__, "--json", "--worktree", "beta"], capture_output=True, text=True, env=env)
+        out = json.loads(r.stdout)
+        assert [x["worktree"] for x in out["sessions"]] == ["beta"] and out["hostListFailed"] is False, r.stdout
+        calls = open(log).read()
+        assert calls.count("terminal read") == 1 and "--limit 10000" in calls, calls
+        r = subprocess.run([sys.executable, "-I", __file__, "--json", "--host", "local"], capture_output=True, text=True, env=dict(env, FAKE_HOSTFAIL="1"))
+        out = json.loads(r.stdout)
+        assert r.returncode == 0 and out["unreachable"] == [] and out["hostListFailed"] is False, (r.returncode, r.stdout, r.stderr)
+        r = subprocess.run([sys.executable, "-I", __file__, "--json"], capture_output=True, text=True, env=dict(env, FAKE_HOSTFAIL="1"))
+        out = json.loads(r.stdout)
+        assert out["hostListFailed"] is True and out["unreachable"] == ["saved environments (host list failed)"], r.stdout
     print("self-test ok")
 
 
