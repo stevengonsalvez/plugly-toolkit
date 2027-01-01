@@ -313,6 +313,37 @@ cfg_with '.hosts.per_host["env-self"] = {"role": "general"} | .health.host_alias
 CM_CONFIG="$ROOT/config-selfenv.yaml" CM_SELF_HOST=env-self STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "CM_SELF_HOST names the machine: the local host, clear" 0 'no cross-store children' "$W1"
 cfg_with '.worktrees.self_host = "self-box" | .hosts.per_host["self-box"] = {"role": "general"}' "$ROOT/config-self-nomatch.yaml"
 CM_CONFIG="$ROOT/config-self-nomatch.yaml" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 run "self_host this machine does not answer as: not the local host, refused" 3 'unread host self-box' "$W1"
+# review of #459, round 3: the own name counts as read only when the local host is read (it is in the host list, or it is the host being
+# torn down), and a host is covered by the name the scan reads it with (`local`, else name, else id), not by its id when it has a name
+cat > "$ROOT/bin/ssh" <<'S'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; --) shift; break ;; *) break ;; esac; done
+shift
+exec bash -c "$*"
+S
+chmod +x "$ROOT/bin/ssh"
+HL_NOLOCAL='{"ok":true,"result":{"hosts":[{"kind":"environment","id":"e1","name":"remote-1"},{"kind":"environment","id":"e9","name":"remote-9"}]}}'
+HL_LOCAL='{"ok":true,"result":{"hosts":[{"kind":"local","id":"local","name":"this machine"},{"kind":"environment","id":"e1","name":"remote-1"},{"kind":"environment","id":"e9","name":"remote-9"}]}}'
+ledger "{\"workers\":{\"w-a\":{\"host\":\"remote-9\",\"path\":\"$W1\",\"standing\":false}}}"
+rx() { # rx <label> <want> <pattern> <config> <host list body>: remote-9 is torn down over the stub ssh, remote-1 is read
+  local label="$1" want="$2" pat="$3" cfg="$4" hl="$5" out rc
+  out="$(CM_CONFIG="$cfg" STUB_HL_BODY_SET=1 STUB_HL_BODY="$hl" STUB_XSTORE=inst-wt-1 STUB_XSTORE_UNRELATED=1 STUB_XSTORE_PS='{"worktrees":[],"hostScope":{"hostIds":["e1"],"omittedHostIds":[]}}' \
+    STUB_PATH="$W1" CM_SSH_TARGET=fleet-box CM_SSH_EXPECT_HOSTNAME="$(hostname -s)" "$TD" remote-9 "$W1" 2>&1)"; rc=$?
+  if [ "$rc" = "$want" ] && grep -q -- "$pat" <<<"$out"; then PASS=$((PASS + 1)); printf 'PASS %-58s rc=%s\n' "$label" "$rc"
+  else FAIL=$((FAIL + 1)); printf 'FAIL %-58s rc=%s want=%s\n%s\n' "$label" "$rc" "$want" "$out"; fi
+  RXOUT="$out"
+}
+cfg_with '.worktrees.self_host = "self-box" | .hosts.per_host["self-box"] = {"role": "general"} | .health.host_aliases["self-box"] = ["'"$MYHN"'"]' "$ROOT/config-rx-self.yaml"
+cfg_with '.hosts.per_host.local = {"role": "general"}' "$ROOT/config-rx-local.yaml"
+rx "remote target, no local row: the own name (self_host) is unread, refused" 3 'unread host self-box' "$ROOT/config-rx-self.yaml" "$HL_NOLOCAL"
+rx "remote target, no local row: the default self_host (per_host.local) is named local" 3 'unread host local' "$ROOT/config-rx-local.yaml" "$HL_NOLOCAL"
+rx "remote target, a local row in the list: the own name is clear" 0 'no cross-store children' "$ROOT/config-rx-self.yaml" "$HL_LOCAL"
+rx "remote target, a local row in the list: per_host.local is clear" 0 'no cross-store children' "$ROOT/config-rx-local.yaml" "$HL_LOCAL"
+cfg_with '.hosts.per_host["e1"] = {"role": "general"}' "$ROOT/config-rx-id.yaml"
+rx "a configured host named like the id of a listed host: refused, named" 3 'unread host e1' "$ROOT/config-rx-id.yaml" "$HL_LOCAL"
+rm -f -- "$ROOT/bin/ssh"
+one "$W1" '"standing":false'
+
 # a child whose environment is named like the count marker still refuses and is named (the marker is matched whole)
 STUB_R1='#left-out 3' STUB_XSTORE=inst-wt-1 run "a child on an environment named like the count marker: refused" 3 'has cross-store child worktrees' "$W1"
 STUB_R1='#left-out staging' STUB_XSTORE=inst-wt-1 run "a child on an environment named '#left-out staging': names the child" 3 'xchild' "$W1"
