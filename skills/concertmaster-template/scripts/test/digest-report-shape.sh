@@ -352,7 +352,7 @@ OUT="$(run --full)"; RC=$?
 check "withhold: exit 0" "$RC" "0"
 lacks "a credential-shaped ask question never reaches --full" "$OUT" "$TOKD"
 lacks "nor any part of it" "$OUT" "qqqqqqqqqqqqqqqqqqqq"
-has "its Blocked row is withheld, the bullet kept" "$(sec "$OUT" 'Blocked on you')" "- [withheld: looks like a credential]"
+has "its Blocked row keeps the lane and the id, the answer is withheld" "$(sec "$OUT" 'Blocked on you')" "- lane-t: ask t-tok | answer: [withheld: looks like a credential]"
 has "a long kebab-case lane name is not taken for a credential (its row is kept)" "$(sec "$OUT" 'Blocked on you')" "- ${LONGLANE:0:40}: ask t-long | answer: merge the long one?"
 GOUT="$(run)"
 lacks "the group text never carries it either" "$GOUT" "qqqqqqqqqqqqqqqqqqqq"

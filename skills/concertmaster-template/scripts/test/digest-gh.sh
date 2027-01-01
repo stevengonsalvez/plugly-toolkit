@@ -702,7 +702,7 @@ lacks "no temp dir: no token in what was printed" "$OUT" "Zq7Kd2"
 REALJQ="$(command -v jq)"; mkdir -p "$ROOT/jqfail"
 cat > "$ROOT/jqfail/jq" <<STUB
 #!/bin/sh
-case "\$*" in *"paths(type"*) exit 5 ;; esac
+case "\$*" in *"keys_unsorted"*) exit 5 ;; esac
 exec "$REALJQ" "\$@"
 STUB
 chmod +x "$ROOT/jqfail/jq"
@@ -712,13 +712,74 @@ lacks "the field-reading jq fails: no token in what was printed" "$OUT" "Zq7Kd2"
 # (3) one snapshot: the ledger is replaced while the scan runs; the report shows the snapshot that was scanned, never the new file
 cat > "$ROOT/jqfail/jq" <<STUB
 #!/bin/sh
-case "\$*" in *"paths(type"*) printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{},"violations":[{"agent":"a","host":"h","worktree":"w","handle":"t","title":"SWAPPED-IN-TITLE"}]}' > "$L" ;; esac
+case "\$*" in *ghOpenF*) printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{},"violations":[{"agent":"a","host":"h","worktree":"w","handle":"t","title":"SWAPPED-IN-TITLE"}]}' > "$L" ;; esac
 exec "$REALJQ" "\$@"
 STUB
 jq -n '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}, violations: [{agent: "a", host: "h", worktree: "w", handle: "t", title: "ORIGINAL-TITLE"}]}' > "$L"
 OUT="$(PATH="$ROOT/jqfail:$PATH" run --full)"
 has "the report shows the snapshot that was scanned" "$OUT" "ORIGINAL-TITLE"
 lacks "a ledger replaced during the scan is not shown" "$OUT" "SWAPPED-IN-TITLE"
+
+# 102. round 1 of #444: a value the report decides with is not replaced: a tooling PR whose only file has a long mixed name stays tooling
+reset; ledger
+printf '[]' > "$STUB/open.json"
+{ prf 8020 "fix: long file name" 1 ".agents/skills/concertmaster/""Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni12.md"; } | jq -s -c . > "$STUB/merged.json"
+OUT="$(run)"
+lacks "a tooling PR with a long mixed file name is still hidden as tooling" "$OUT" "#8020"
+OWN="$(run --full)"
+has "control: the same PR is listed in the owner view" "$OWN" "#8020"
+
+# 103. round 2 of #444, point 1: a text to withhold inside an ARRAY document (open PRs, merged PRs, deploys) does not stop the digest
+reset; ledger
+cp "$ROOT/config.base.yaml" "$ROOT/config.yaml"
+{ cat "$ROOT/config.base.yaml"; printf 'digest:\n  deploy_workflow: Release Deploy\n  deploy_job: Ship to Prod\n'; } > "$ROOT/config.deploy.yaml"
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+TOKB="Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+jq -nc --arg tok "$TOKB" --arg at "$(ago 2)" '[{number: 9301, title: "fix: merged change", mergedAt: $at, author: {login: "alice"}, url: "u", headRefName: $tok}]' > "$STUB/merged.json"
+OUT="$(run --full)"; RC=$?
+check "a merged PR list with a text to withhold: the digest is built" "$RC" "0"
+lacks "a merged PR list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
+echo '[]' > "$STUB/merged.json"
+jq -nc --arg tok "$TOKB" '[{number: 9302, title: "fix: open change", isDraft: false, reviewDecision: "REVIEW_REQUIRED", url: "u", headRefName: $tok}]' > "$STUB/open.json"
+OUT="$(run --full)"; RC=$?
+check "an open PR list with a text to withhold: the digest is built" "$RC" "0"
+lacks "an open PR list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
+echo '[]' > "$STUB/open.json"
+{ runrec 4300 "v9.4.300-$TOKB" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"
+runjobs 4300 2.6 "Ship to Prod=success"
+OUT="$(run --full)"; RC=$?
+check "a deploy list with a text to withhold: the digest is built" "$RC" "0"
+lacks "a deploy list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
+export CM_CONFIG="$ROOT/config.yaml"
+
+# 104. round 3 of #444, point 2: two deployments whose branch names are both withheld are both in the report (the report joins on that name)
+reset; ledger
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+TOKC="Hp3Rt8Yc2N""vK6wLq9ZdX""f4BmS7jA1e""UgT5oO0Xi"
+{ runrec 4401 "v9.4.401-$TOKB" failure 4 3.5; runrec 4402 "v9.4.402-$TOKC" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"
+runjobs 4401 3.6 "Ship to Prod=failure"; runjobs 4402 2.6 "Ship to Prod=success"
+OUT="$(run --full)"; RC=$?
+check "two deployments with withheld names: the digest is built" "$RC" "0"
+lacks "two deployments with withheld names: none of either text is printed" "$OUT" "Zq7Kd2"
+lacks "two deployments with withheld names: none of the second text is printed" "$OUT" "Hp3Rt8"
+check "two deployments with withheld names: each is listed, each with its own number" "$(printf '%s\n' "$OUT" | grep -E '^- \[withheld: looks like a credential\] #[0-9]+ at ' | grep -Eo '#[0-9]+' | sort -u | wc -l | tr -d ' ')" "2"
+check "two deployments with withheld names: the failed one is told apart from the good one" "$(printf '%s\n' "$OUT" | grep -Ec 'credential\] #[0-9]+ at .*no prod deploy job succeeded')" "1"
+export CM_CONFIG="$ROOT/config.yaml"
+
+# 105. round 4 of #444: the number of a withheld deployment name comes from the key the report joins on (case and a leading v do not count)
+reset; ledger
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+{ runrec 4501 "v9.4.501-$TOKB" failure 4 3.5; runrec 4502 "9.4.501-$TOKB" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"
+runjobs 4501 3.6 "Ship to Prod=failure"; runjobs 4502 2.6 "Ship to Prod=success"
+OUT="$(run --full)"; RC=$?
+check "one release, a failed run named v.. and a good run named without the v, both withheld: the digest is built" "$RC" "0"
+lacks "one release, both names withheld: none of the text is printed" "$OUT" "Zq7Kd2"
+check "one release, both names withheld: one deployment" "$(printf '%s\n' "$OUT" | grep -Ec '^- \[withheld: looks like a credential\] #[0-9]+ at ')" "1"
+check "one release, both names withheld: it is the good one" "$(printf '%s\n' "$OUT" | grep -c 'no prod deploy job succeeded')" "0"
+export CM_CONFIG="$ROOT/config.yaml"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
