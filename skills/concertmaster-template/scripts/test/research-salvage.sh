@@ -702,4 +702,10 @@ OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=edit RS_EDIT="$C1/.agents/research/c
 check "a drop, then a note edited while filing: the FAILED line still says dropped=1" "$RC:$(printf '%s' "$OUT" | grep -c 'note changed while it was being filed.* dropped=1$')" "1:1"
 mv -- "$HK" "$HK.off"
 
+# ---- round 2 of the review of #453 ----
+# a worktree folder named `lane dropped=7` is not a count of dropped commits
+DN="$ROOT/lane dropped=7"; mklane "$DN"; printf '# Named folder\n\nx\n' > "$DN/.agents/research/named.md"
+OUT="$(PATH="$ROOT/gbin:$PATH" RS_PUSH_KIND=edit RS_EDIT="$DN/.agents/research/named.md" research_salvage --apply "$DN" 2>&1)"; RC=$?
+check "a folder named 'lane dropped=7': the FAILED line carries no dropped= count" "$RC:$(printf '%s' "$OUT" | grep -c 'note changed while it was being filed'):$(printf '%s' "$OUT" | grep -c 'FAILED.*dropped=')" "1:1:0"
+
 exit "$fail"

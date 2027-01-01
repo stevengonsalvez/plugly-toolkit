@@ -378,12 +378,14 @@ _rs_main() {
   # owner to match: _RS_MADE says this process made it, and the handler removes it in that window
   _RS_HELD="$lock"; _RS_MADE="$lock"
   # a lock whose owner file cannot be written could never be recognised as ours or as stale: free it and fail
-  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || { rm -rf -- "${lock:?}"; _RS_HELD=""; _RS_MADE=""; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
+  (umask 077; printf '%s %s\n' "$$" "$host" > "$lock/owner") || { _RS_HELD=""; _RS_MADE=""; rm -rf -- "${lock:?}"; _rs_fail "cannot write the lock owner file in $lock"; return 1; }
   _RS_MADE=""
   out="$(_rs_locked "$wt" "$repo" "$clone" "$stage" "$br" "${files[@]}")" || rc=$?
   _rs_unlock "$lock"; _RS_HELD=""
   # the count of dropped commits was set inside the $( ): carry it out from the result line, for a failure found below
-  case "$out" in *" dropped="*) _RS_DROPPED="${out##* dropped=}"; _RS_DROPPED="${_RS_DROPPED%%[!0-9]*}"; : "${_RS_DROPPED:=0}" ;; esac
+  # (only digits at the very end of the line count: a worktree folder named `lane dropped=7` is not a count)
+  _rs_d="${out##* dropped=}"
+  case "$_rs_d" in ''|*[!0-9]*) ;; *) [ "$_rs_d" != "$out" ] && _RS_DROPPED="$_rs_d" ;; esac
   if [ "$rc" -eq 0 ]; then   # a note saved again while we filed: what reached origin is the older bytes, so say so (the worktree stays)
     for f in "${files[@]}"; do
       cmp -s -- "$f" "$wt/${f#"$stage"/}" 2>/dev/null || { _rs_fail "a note changed while it was being filed: re-run so the latest bytes are filed"; return 1; }
