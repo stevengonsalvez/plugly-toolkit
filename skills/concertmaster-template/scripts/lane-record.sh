@@ -4,6 +4,8 @@
 #
 #   scripts/lane-record.sh post <lane> <state-line>   # one `cm:state <lane> <state-line>` comment, only on a change
 #   scripts/lane-record.sh read <lane>                # the newest one: `<created_at> cm:state <lane> <state-line>`
+#   scripts/lane-record.sh handover-post <lane>       # the handover block from stdin, one comment, only when it changed (#293)
+#   scripts/lane-record.sh handover-read <lane>       # the newest: `<created_at> cm247-handover <lane>`, then the block
 #
 # The issue is config lanes[].issue (a number) in github.org/github.record_repo (default github.main_repo).
 # <state-line> is one line, at most 200 characters, no `@` (it would notify), nothing credential-shaped; its first
@@ -13,6 +15,11 @@
 # ledger: nothing is posted (run scripts/ledger-rebuild.sh first), so a tick without a ledger cannot spam the issue.
 # read takes only comments by an OWNER, MEMBER or COLLABORATOR (anyone can comment on an issue) whose whole body
 # is that one line; it prints nothing when there is none.
+# The handover block (P-T11) is what the next agent on a lane, of any vendor, needs: its open PRs with their heads, its
+# queue and its rules. It is a comment on the same issue whose first line is `cm247-handover <lane>`, then the block:
+# at most 40 lines and 3000 characters, with a line starting `prs:`, one `queue:` and one `rules:`, no `@`, nothing
+# credential-shaped (refused with exit 2, no gh call). handover-post reads the newest trusted block first and posts
+# only when the new one differs, so a lane may call it every pass. Same trust rule as read; it writes no ledger field.
 # Exit: 0 posted, unchanged, or read; 1 gh failed or the ledger write failed (the reason on stderr: report it,
 # never stop the tick on it); 2 usage, a lane with no issue, or a refused line; 3 the ledger belongs to another
 # project. Env: CM_GH_TIMEOUT (default 60 s per gh call).
@@ -31,8 +38,9 @@ cmd="${1:-}"; lane="${2:-}"
 case "$cmd" in
   post) [ $# -eq 3 ] || die "usage: lane-record.sh post <lane> <state-line>" 2 ;;
   read) [ $# -eq 2 ] || die "usage: lane-record.sh read <lane>" 2 ;;
-  -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-  *) die "usage: lane-record.sh post <lane> <state-line> | read <lane>" 2 ;;
+  handover-post|handover-read) [ $# -eq 2 ] || die "usage: lane-record.sh $cmd <lane>" 2 ;;
+  -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+  *) die "usage: lane-record.sh post <lane> <state-line> | read <lane> | handover-post <lane> | handover-read <lane>" 2 ;;
 esac
 command -v gh >/dev/null 2>&1 || die "gh not found" 1
 
@@ -41,6 +49,32 @@ issue="$(cm_cfg_json '.lanes' '[]' | jq -r --arg l "$lane" '[.[]? | select(.name
 rrepo="$(cm_cfg .github.record_repo "$CM_REPO")"
 if [ -z "$CM_ORG" ] || [ -z "$rrepo" ]; then die "github.org and github.record_repo (or main_repo) must be set" 2; fi
 api="repos/$CM_ORG/$rrepo/issues/$issue/comments"
+
+if [ "$cmd" = handover-post ] || [ "$cmd" = handover-read ]; then
+  if [ "$cmd" = handover-post ]; then
+    block="$(cat)"; block="${block%"${block##*[![:space:]]}"}"
+    case "$block" in *@*) die "refused: the block has an @ in it (it would notify)" 2 ;; esac
+    [ "$(printf '%s\n' "$block" | wc -l)" -le 40 ] && [ "${#block}" -le 3000 ] || die "refused: the block is over 40 lines or 3000 characters" 2
+    for k in prs queue rules; do printf '%s\n' "$block" | grep -q "^$k:" || die "refused: the block has no '$k:' line" 2; done
+    if printf '%s' "$block" | cm_text_looks_secret; then die "refused: the block looks like it holds a credential" 2; fi
+  fi
+  err="$(mktemp "${TMPDIR:-/tmp}/cm-lane-record.XXXXXX")" || die "cannot create a temp file" 1
+  trap 'rm -f -- "${err:?}"' EXIT
+  raw="$(cm_timeout "$GH_TIMEOUT" gh api --paginate "$api?per_page=100" 2>"$err")" \
+    || die "gh read of $CM_ORG/$rrepo#$issue failed: $(head -c 200 "$err" | tr '\n' ' ')" 1
+  newest="$(printf '%s' "$raw" | jq -sr --arg m "cm247-handover $lane" '
+    [ (add // [])[] | select((.author_association // "") | IN("OWNER", "MEMBER", "COLLABORATOR"))
+      | (.body // "" | sub("\\s+$"; "")) as $b | select(($b | split("\n")[0] | sub("\\r$"; "")) == $m)
+      | {at: (.created_at // ""), id: (.id // 0), body: $b} ]
+    | sort_by(.at, .id) | last // empty | "\(.at) \(.body)"' 2>/dev/null)" \
+    || die "the comments of $CM_ORG/$rrepo#$issue were not a comment list" 1
+  if [ "$cmd" = handover-read ]; then [ -z "$newest" ] || printf '%s\n' "$newest"; exit 0; fi
+  if [ "$(printf '%s\n' "$newest" | tail -n +2)" = "$block" ]; then printf 'lane-record: %s handover unchanged\n' "$lane"; exit 0; fi
+  resp="$(cm_timeout "$GH_TIMEOUT" gh api -X POST "$api" -f body="cm247-handover $lane"$'\n'"$block" 2>"$err")" \
+    || die "gh post to $CM_ORG/$rrepo#$issue failed (nothing recorded, the next pass tries again): $(head -c 200 "$err" | tr '\n' ' ')" 1
+  printf 'lane-record: %s handover posted %s\n' "$lane" "$(printf '%s' "$resp" | jq -r '.html_url // "(no url)"' 2>/dev/null)"
+  exit 0
+fi
 
 if [ "$cmd" = read ]; then
   err="$(mktemp "${TMPDIR:-/tmp}/cm-lane-record.XXXXXX")" || die "cannot create a temp file" 1

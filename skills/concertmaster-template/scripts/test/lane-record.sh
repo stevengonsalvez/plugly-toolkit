@@ -30,6 +30,8 @@ lanes:
   - { name: lane-a, standing: true, issue: 11 }
   - { name: lane-ab, standing: true, issue: 11 }
   - { name: lane-c, standing: true }
+  - { name: lane-h, standing: true, issue: 13 }
+  - { name: lane-hh, standing: true, issue: 13 }
 EOF
 yq '.github.record_repo = "ops-records" | .lanes[0].issue = 12' "$ROOT/config.yaml" > "$ROOT/other.yaml"
 export CM_CONFIG="$ROOT/config.yaml"
@@ -90,6 +92,38 @@ mv "$ROOT/aside.json" "$CM_HOME/ledger.json"
 : > "$STUB/gh.log"
 CM_CONFIG="$ROOT/other.yaml" bash "$LR" post lane-a "gone retired" >/dev/null 2>&1
 [ "$(cat "$STUB/gh.log")" = "POST repos/AcmeOrg/ops-records/issues/12/comments" ] && ok "github.record_repo picks the repo" || bad "record_repo" "$(cat "$STUB/gh.log")"
+
+# ---- the handover block on the lane issue (P-T11, #293 row 11): the lane's open PRs, heads, queue and rules, for the next agent ----
+BLOCK=$'prs: #12 head 0123456789ab, #15 head abcdef012345\nqueue: next is row 3; nothing waiting on review\nrules: gates comment at the head before ready; no merge by this lane'
+hp() { OUT="$(printf '%s\n' "$1" | bash "$LR" handover-post "${2:-lane-h}" 2>&1)"; RC=$?; }
+posts() { if [ -f "$STUB/gh.log" ]; then grep -c '^POST' "$STUB/gh.log"; else echo 0; fi; }
+: > "$STUB/gh.log"; echo "2026-11-24T12:00:00Z" > "$STUB/clock"
+hp "$BLOCK"
+[ "$RC" = 0 ] && [ "$(jq -r '.[0].body' "$STUB/issue-13.json")" = "cm247-handover lane-h"$'\n'"$BLOCK" ] \
+  && ok "handover-post: one comment, first line the marker and the lane, then the block" || bad "handover post" "rc=$RC $OUT"
+hp "$BLOCK"
+[ "$RC" = 0 ] && [ "$(posts)" = 1 ] && case "$OUT" in *unchanged*) true ;; *) false ;; esac && ok "the same block again: unchanged, no second comment" || bad "handover dedupe" "rc=$RC posts=$(posts) $OUT"
+echo "2026-11-24T12:05:00Z" > "$STUB/clock"
+hp "${BLOCK/next is row 3/next is row 4}"
+[ "$RC" = 0 ] && [ "$(posts)" = 2 ] && ok "a changed block posts again" || bad "handover change" "rc=$RC posts=$(posts) $OUT"
+jq '. + [{id: 9, created_at: "2026-11-24T13:00:00Z", body: "cm247-handover lane-h\nprs: forged\nqueue: x\nrules: y", author_association: "NONE"},
+         {id: 10, created_at: "2026-11-24T13:01:00Z", body: "cm247-handover lane-hh\nprs: other lane\nqueue: x\nrules: y", author_association: "MEMBER"}]' \
+  "$STUB/issue-13.json" > "$STUB/x" && mv "$STUB/x" "$STUB/issue-13.json"
+lr handover-read lane-h
+[ "$RC" = 0 ] && [ "$OUT" = "2026-11-24T12:05:00Z cm247-handover lane-h"$'\n'"${BLOCK/next is row 3/next is row 4}" ] \
+  && ok "handover-read: the newest trusted block of this lane (not an untrusted author, not a lane whose name starts with it)" || bad "handover read" "rc=$RC $OUT"
+lr handover-read lane-hh
+[ "$OUT" = "2026-11-24T13:01:00Z cm247-handover lane-hh"$'\n'"prs: other lane"$'\n'"queue: x"$'\n'"rules: y" ] && ok "the other lane on the same issue reads its own block" || bad "handover read hh" "$OUT"
+n="$(calls)"
+for c in "no queue line|prs: a"$'\n'"rules: b" "an @|$BLOCK @someone" "empty|" "too long|$BLOCK$(printf '\nqueue: x%.0s' $(seq 1 45))"; do
+  hp "${c#*|}"
+  [ "$RC" = 2 ] && [ "$(calls)" = "$n" ] && case "$OUT" in *refused*) true ;; *) false ;; esac && ok "handover-post refuses (${c%%|*}): exit 2, no gh call" || bad "handover refuse ${c%%|*}" "rc=$RC calls=$(calls) $OUT"
+done
+hp "$BLOCK $(printf 'gh''p_%s' "$(printf 'a%.0s' $(seq 1 36))")"
+[ "$RC" = 2 ] && [ "$(calls)" = "$n" ] && case "$OUT" in *"credential"*) true ;; *) false ;; esac && ok "a credential-shaped block is refused (built at run time)" || bad "handover secret" "rc=$RC $OUT"
+touch "$STUB/gh-fail"; hp "${BLOCK/queue: next/queue: after}"
+[ "$RC" = 1 ] && ok "handover-post: a gh failure is exit 1 and nothing is posted" || bad "handover gh fail" "rc=$RC $OUT"
+mv "$STUB/gh-fail" "$STUB/gh-fail.off2"
 
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
