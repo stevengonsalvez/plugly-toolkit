@@ -175,7 +175,7 @@ main() {
   rm -rf -- "${R:?}/legacy"
   # the ask ages of this run count only now that the run is published (asks.sh --commit): a tick that was interrupted
   # and is run again ages each ask once (#384)
-  if [ -s "$O/asks-seen.json" ]; then "$skill/scripts/asks.sh" --commit "$O" || echo "TICK WARNING: asks.sh --commit failed for $O: the ask ages may be saved already (only the last rename can have failed); the staged file stays and the next tick applies it again"; fi
+  if [ -s "$O/asks-seen.json" ]; then "$skill/scripts/asks.sh" --commit "$O" || echo "TICK WARNING: asks.sh --commit failed for $O: the ask ages may or may not be saved (see the asks.sh warning above); the staged file stays and the next tick applies it again"; fi
   # prune (we hold the lock, so any other run that is not whole is a crash leftover): never the run `tick` links to,
   # the 2 newest whole runs stay, the rest go. Names start with a fixed-width UTC time, so a reverse sort is newest first.
   cur="$(readlink -f -- "$T")"; keep=0
