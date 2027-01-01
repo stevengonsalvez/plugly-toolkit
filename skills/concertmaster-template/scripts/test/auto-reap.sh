@@ -188,6 +188,28 @@ for src in saved flag; do
   has "unread host ($src): the lane of a read host is still REAPED" "$(rowof REAPED w-near)" "removed"
   check "unread host ($src): only the read host's lane went to teardown, exit 0" "$(tdcalls w-far)$(tdcalls w-near)$RC" "030"
 done
+# #457: an UNREAD line that lane-wake-check.sh cut in the middle of a UTF-8 character (head -c 120) must still hold its host. In a UTF-8
+# locale GNU grep takes the file for binary and answers "binary file matches" with no line: the host was no longer held and its lanes
+# could be removed. The check runs in a UTF-8 locale and the grep it needs is the system's GNU one.
+UTF8=""; for l in C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8; do if LC_ALL=$l locale charmap 2>/dev/null | grep -qx 'UTF-8'; then UTF8="$l"; break; fi; done
+if [ -z "$UTF8" ]; then bad "an UNREAD host line cut inside a character still holds its host" "no UTF-8 locale on this machine: the case could not run"
+else
+  reset; classify "$(item w-near done-merged MERGED)" "$(item w-far done-merged MERGED box-b)"; comments "$(cmt w-near 'cm:done x')" "$(cmt w-far 'cm:done x' box-b)"
+  ledger "$(worker w-near w-near)" "$(worker w-far w-far '{"host":"box-b"}')"
+  printf 'UNREAD box-b: terminal list not read \xe2\x80 ok is not true\n' > "$CM_HOME/last-wake.txt"
+  LC_ALL="$UTF8" run --apply; : > "$CM_HOME/last-wake.txt"
+  has "UNREAD line cut inside a UTF-8 character ($UTF8): the host's lane is BLOCKED" "$(rowof BLOCKED w-far)" "wake check"
+  has "UNREAD line cut inside a UTF-8 character ($UTF8): the lane of a read host is still REAPED" "$(rowof REAPED w-near)" "removed"
+  check "UNREAD line cut inside a UTF-8 character ($UTF8): only the read host's lane went to teardown, exit 0" "$(tdcalls w-far)$(tdcalls w-near)$RC" "030"
+  # the two parts of the saved wake check must add up to its lines: a filter that drops a line and still says success is CHECK INCOMPLETE
+  mkdir -p "$ROOT/dropbin"; printf '#!/usr/bin/env bash\ncase " $* " in *" -v "*) ;; *"^UNREAD"*) exit 0 ;; esac\nexec /usr/bin/grep "$@"\n' > "$ROOT/dropbin/grep"; chmod +x "$ROOT/dropbin/grep"
+  reset; classify "$(item w-near done-merged MERGED)" "$(item w-far done-merged MERGED box-b)"; comments "$(cmt w-near 'cm:done x')" "$(cmt w-far 'cm:done x' box-b)"
+  ledger "$(worker w-near w-near)" "$(worker w-far w-far '{"host":"box-b"}')"
+  printf 'UNREAD box-b: terminal list not read\n' > "$CM_HOME/last-wake.txt"
+  PATH="$ROOT/dropbin:$PATH" run --apply; : > "$CM_HOME/last-wake.txt"
+  has "a wake line lost by the filter: CHECK INCOMPLETE, exit 3" "$OUT$(cat "$ROOT/err")" "CHECK INCOMPLETE"
+  check "a wake line lost by the filter: nothing went to teardown, exit 3" "$(tdcalls w-far)$(tdcalls w-near)$RC" "003"
+fi
 # the dropped lines go to stderr, not stdout (stdout is TSV under --verdicts), and the exit text no longer says nothing was read
 reset; classify "$(item w-ok done-merged MERGED)"; ledger "$(worker w-ok w-ok)"; printf 'UNREAD w-odd: standing not boolean\n' > "$CM_HOME/last-wake.txt"
 run --apply; : > "$CM_HOME/last-wake.txt"
