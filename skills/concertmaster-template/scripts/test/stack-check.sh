@@ -3,8 +3,8 @@
 # stack-check.sh (test, #256 D-T29): hermetic repos in a temp dir. A stack (bottom, then child on it), the bottom squashed onto
 # main, main moved on, and the child re-parented by a merge commit. Covers: a clean re-parent (exit 0); a merge that drops a
 # change of main, also where git's own merge would keep the child's side without a word (main took a line of the bottom back
-# out); a file main deleted and the merge kept (exit 1); a conflict resolved by hand with main's lines kept (exit 3, read it) and
-# with them dropped (exit 1); bad input (exit 2); and that the check changes no ref, no file and no index.
+# out); a file main deleted and the merge kept (exit 1); a conflict resolved by hand (exit 3, read it; a line of main that is not there
+# as written is named) or to the child's side (exit 1); merge drivers; bad input (exit 2); and that the check changes no ref, file or index.
 #
 #   scripts/test/stack-check.sh     # exit 0 when every case passes
 set -uo pipefail
@@ -60,7 +60,24 @@ is "a conflict resolved by hand with main's line kept: exit 3, to be read" 3 '^s
 g reset -q --hard HEAD~1; reparent; put b.txt alpha child-beta; amend_merge; run
 is "a conflict resolved to the child's side: exit 1" 1 '^stack-check: LOST b.txt'
 g reset -q --hard HEAD~1; reparent; put b.txt alpha something-else; amend_merge; run
-is "a conflict resolved with main's line gone: exit 1, says which" 1 'main-beta'
+is "a conflict resolved with main's line gone: exit 3, says which" 3 '^stack-check: READ b.txt.*first: main-beta'
+g reset -q --hard HEAD~1; reparent; put b.txt alpha main-child-beta; amend_merge; run
+is "both edits of one line joined is a right resolution: to be read (exit 3), not LOST" 3 '^stack-check: READ b.txt.*first: main-beta'
+
+# a merge driver that keeps the child's side hides the loss from git: never an OK
+for d in "b.txt merge=keep" "b.txt merge=union"; do
+  stack; g config merge.keep.driver true; g checkout -q child; put b.txt alpha child-beta; save "child edits b"
+  g checkout -q main; put b.txt alpha main-beta; save "main edits b"; printf '%s\n' "$d" > "$R/.git/info/attributes"; reparent; run
+  case "$d" in
+    *keep) is "a driver of the config kept the child's side: exit 1, not OK" 1 '^stack-check: LOST b.txt' ;;
+    *) is "the built-in union driver merged the path: to be read (exit 3), not OK" 3 '^stack-check: READ b.txt' ;;
+  esac
+done
+
+# a text file marked -diff: the lines main added are still read
+stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta; save "main edits b"
+reparent; put b.txt alpha something-else; amend_merge; echo 'b.txt -diff' > "$R/.git/info/attributes"; run
+is "a -diff file with main's line gone: exit 3, says which" 3 'first: main-beta'
 
 stack; g checkout -q child; put gone.txt child-edit; save "child edits gone.txt"; g checkout -q main; g rm -q gone.txt; save "delete gone.txt"
 reparent; put gone.txt child-edit-more; amend_merge; run
@@ -72,15 +89,15 @@ reparent; put b.txt alpha child-beta main-beta; amend_merge; mkdir -p "$R/sub"
 runsub() { OUT="$("$SC" "$(g rev-parse child)" --bottom "$BOTTOM" --default main --repo "$R/sub" 2>&1)"; RC=$?; }
 runsub; is "run from a subdirectory: a resolution that keeps main's line is to be read (exit 3), not lost" 3 '^stack-check: READ b.txt'
 g reset -q --hard HEAD~1; reparent; put b.txt alpha something-else; amend_merge; runsub
-is "...and a dropped line of main is exit 1, naming the line" 1 'first: main-beta'
+is "...and a dropped line of main is named (exit 3)" 3 'first: main-beta'
 if grep -q '\.\./' <<<"$OUT"; then fail "paths from the root" "$OUT"; else pass "...with every path given from the repository root"; fi
 
 # copies are counted: main adds a second "alpha", the hand resolution keeps only one
 stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta alpha; save "main adds a second alpha"
 reparent; put b.txt alpha child-beta main-beta; amend_merge; run
-is "main added a second copy of a line and the resolution dropped it: exit 1" 1 '^stack-check: LOST b.txt'
+is "main added a second copy of a line and the resolution dropped it: exit 3, names it" 3 '^stack-check: READ b.txt.*first: alpha'
 g reset -q --hard HEAD~1; reparent; put b.txt alpha child-beta main-beta alpha; amend_merge; run
-is "...and with both copies kept it is to be read: exit 3" 3 '^stack-check: READ b.txt'
+is "...and with both copies kept nothing is named: exit 3" 3 '^stack-check: READ b.txt (conflict resolved by hand)$'
 
 # macOS ships bash 3.2, which has neither of these
 if grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC" >/dev/null; then fail "bash 3.2" "$(grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC")"; else pass "the script uses nothing bash 3.2 lacks (no mapfile, no associative array)"; fi

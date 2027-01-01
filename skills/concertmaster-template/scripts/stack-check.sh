@@ -15,13 +15,14 @@
 #
 # Output, one line per path, then the exit:
 #   0  stack-check: OK      the merge holds exactly the child's changes on the default branch
-#   1  stack-check: LOST    a path whose merge result differs, or a conflict resolved to the child's side or without a line
-#                           (or a copy of one) the default branch added
+#   1  stack-check: LOST    a path whose merge result differs, or a conflict resolved to the child's side
 #   2  stack-check: ...     usage, or a commit that cannot be read or is not that shape: nothing was checked. That includes a child
 #                           that took the default branch in after --bottom (a merge base of the two parents is not in --bottom)
-#   3  stack-check: READ    only conflicts resolved by hand, with every added line of the default branch present: a script
-#                           cannot show that nothing was lost, so read these paths
-# shortcut: a merge driver set by .gitattributes is honoured by git merge-tree; a driver that keeps one side would hide a loss.
+#   3  stack-check: READ    only conflicts resolved by hand: a script cannot show that nothing was lost, so read these paths. A
+#                           line (or a copy of one) the default branch added that is not there as written is named: it was
+#                           dropped, or joined with the child's edit of the same line
+# A merge driver (one of the config, or the built-in union) can drop a change without a conflict: each is made to fail here, so a
+# path it would have merged is a conflict to read, never an OK.
 set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 
@@ -63,7 +64,9 @@ done
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-stack.XXXXXX")" || die "cannot create a temp dir"
 trap 'rm -rf -- "${TMP:?}"' EXIT
-g merge-tree --write-tree -z --name-only --no-messages --merge-base="$BOTTOM" "$P1" "$P2" >"$TMP/merge" 2>/dev/null
+drivers=(-c merge.union.driver=false)
+while IFS= read -r -d '' k; do drivers+=(-c "$k=false"); done < <(g config -z --name-only --get-regexp '^merge\..*\.driver$')
+g "${drivers[@]}" merge-tree --write-tree -z --name-only --no-messages --merge-base="$BOTTOM" "$P1" "$P2" >"$TMP/merge" 2>/dev/null
 [ $? -le 1 ] || die "git merge-tree failed (git 2.40 or later is needed)"
 # NUL-delimited reads and plain lists: macOS ships bash 3.2
 tree="" conflicted=()
@@ -87,9 +90,9 @@ for p in ${conflicted[@]+"${conflicted[@]}"}; do
   if { [ "$theirs" = none ] && [ "$got" != none ]; } || { [ "$theirs" != none ] && [ "$got" = none ]; }; then
     say "LOST $p (the default branch $([ "$theirs" = none ] && echo deleted || echo keeps) it, the merge does not follow)"; lost=1; continue
   fi
-  # every line the default branch added since the bottom must be in the result, in as many copies as the default branch has,
-  # less the copies the child itself took out
-  g diff --no-color --no-ext-diff --no-textconv --no-renames -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" \
+  # every line the default branch added since the bottom should be in the result, in as many copies as the default branch has,
+  # less the copies the child itself took out. One that is not is named, not judged: a right resolution can join both edits of a line
+  g diff --no-color --text --no-ext-diff --no-textconv --no-renames -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" \
     | awk '/^@@/ { h = 1; next } h && /^\+/ { print substr($0, 2) }' >"$TMP/added" || die "cannot read the default branch's change of $p"
   fill "$TMP/base" "$base"; fill "$TMP/ours" "$ours"; fill "$TMP/theirs" "$theirs"; fill "$TMP/got" "$got"
   missing="" n=0
@@ -98,8 +101,9 @@ for p in ${conflicted[@]+"${conflicted[@]}"}; do
     removed=$(( $(copies "$line" "$TMP/base") - $(copies "$line" "$TMP/ours") )); [ "$removed" -gt 0 ] || removed=0
     [ "$(copies "$line" "$TMP/got")" -ge $(( $(copies "$line" "$TMP/theirs") - removed )) ] || { n=$((n + 1)); [ -n "$missing" ] || missing="$line"; }
   done <"$TMP/added"
-  if [ "$n" -gt 0 ]; then say "LOST $p ($n line(s) the default branch added are not in it, or not in as many copies, first: ${missing:0:80})"; lost=1
-  else say "READ $p (conflict resolved by hand)"; toread=1; fi
+  if [ "$n" -gt 0 ]; then say "READ $p (conflict resolved by hand; $n line(s) the default branch added are not in it as written, or not in as many copies, first: ${missing:0:80})"
+  else say "READ $p (conflict resolved by hand)"; fi
+  toread=1
 done
 
 [ "$lost" = 0 ] || exit 1
