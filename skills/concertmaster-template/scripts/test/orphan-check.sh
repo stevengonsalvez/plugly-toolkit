@@ -820,6 +820,24 @@ for ord in ab ba; do
   OUT="$(run_check "$FXK")"; rc=$?
   [ "$rc" -eq 0 ] && ok "rows of the parent path agree ($ord): the children are clean" || bad "agreeing parent rows $ord" "rc=$rc out=$OUT"
 done
+# a path that starts to disagree only through another one: mid has a row under the disagreeing twin and a row under the root, and the kid
+# names the row under the root
+for ord in ab ba; do
+  FXN="$ROOT/fx460n-$ord"; mkfx "$FXN"
+  TA="$(wt twin-a | jq -c --arg p "$SHP" '.path=$p')"; TB="$(wt twin-b | jq -c --arg p "$SHP" '.path=$p')"
+  MA="$(wt mid-a twin-a | jq -c --arg p "$SHP-mid" '.path=$p')"; MB="$(wt mid-b | jq -c --arg p "$SHP-mid" '.path=$p')"
+  KN="$(wt kid-n mid-b)"
+  if [ "$ord" = ab ]; then mkps "$FXN" "[$TA,$TB,$MA,$MB,$KN]"; else mkps "$FXN" "[$KN,$MB,$MA,$TB,$TA]"; fi
+  echo "$par_root" > "$FXN/show-twin-a.json"; show_none "$FXN" twin-b; echo "$par_root" > "$FXN/show-mid-b.json"
+  echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"twin-a"}}}' > "$FXN/show-mid-a.json"
+  echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"mid-b"}}}' > "$FXN/show-kid-n.json"
+  OUT="$(run_check "$FXN")"; rc=$?
+  [ "$rc" -eq 3 ] && ok "a path that disagrees through another path ($ord): exit 3" || bad "nested disagreement rc $ord" "rc=$rc out=$OUT"
+  has "a child of a path that disagrees through another path ($ord): unverified" "UNVERIFIED-WT local acme/alpha/kid-n (parent-unverified)"
+  echo "$par_root" > "$FXN/show-twin-b.json"
+  OUT="$(run_check "$FXN")"; rc=$?
+  [ "$rc" -eq 0 ] && ok "the same paths, all rows agree ($ord): clean" || bad "nested agreement $ord" "rc=$rc out=$OUT"
+done
 # a parent on another host: the child is on mac-1, its parent instance is on this host
 for ord in ab ba; do
   FXM="$ROOT/fx460m-$ord"; mkfx "$FXM"

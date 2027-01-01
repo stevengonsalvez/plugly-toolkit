@@ -1155,9 +1155,14 @@ if not os.path.exists(budget_file):
 
     # the paths whose rows disagree, and every row whose walk passed through one of them: its outcome hangs on which row of that path
     # the parent id named (or which one came first in the list), so it is unverified, whatever the walk ended with (#460)
-    disagree = {key for key, rows in row_out.items() if not rows_agree(rows)}
-    for key, rows in row_out.items():
-        row_out[key] = [(lb, [], [], [(key[0], lb)], via) if via & disagree else (lb, fl, ul, uv, via) for lb, fl, ul, uv, via in rows]
+    # A path can start to disagree only when one of its own rows is rewritten, so this repeats until nothing changes (a row is rewritten once)
+    while True:
+        disagree = {key for key, rows in row_out.items() if not rows_agree(rows)}
+        after = {key: [(lb, [], [], [(key[0], lb)], via) if via & disagree else (lb, fl, ul, uv, via) for lb, fl, ul, uv, via in rows]
+                 for key, rows in row_out.items()}
+        if after == row_out:
+            break
+        row_out = after
 
     for (env, _k), rows in row_out.items():
         if rows_agree(rows):
