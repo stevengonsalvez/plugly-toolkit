@@ -25,14 +25,19 @@ os.environ["PATH"] = os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local
 # footer line only: starts the line, effort optional, so a subagent row ("  ⎿ opus-5.5 ...") cannot match.
 # The bundled status line prints "opus-4.7", "opus-4.7·1m" or, from a model id, "opus-4-5-20251101"; a "[1m]" suffix is also read.
 MODEL_RE = re.compile(r"^[ \t]*((?:opus|sonnet|haiku|fable)-[0-9][-0-9.]*(?:·1m|\[[0-9a-z]+\])?)(?: · (?:eff ([a-z]+))?|[ \t]*$)", re.M)
-# The footer is the row under Claude's input box, at the bottom of the screen: a border row right above it, and at most one row below
-# (a hint). A model higher up, or one followed by the shell of a session that ended, is scrollback, not the session.
+# The footer is in the status rows under the LAST input box of the screen (its bottom border is the last rule row), and nothing but
+# status rows follows. The bundled status line prints a folder and git row, then the model row, then (with the Reflect helper) up to
+# four timeline rows; Claude itself may add a permission row. A model higher up, or one followed by the shell of a session that
+# ended, is scrollback, not the session.
 BOX_EDGE_RE = re.compile(r"^[ \t]*[╭╰┌└]?[─━═]{3,}[╮╯┐┘]?[ \t]*$")
-ROWS_BELOW_FOOTER = 1
+ROWS_BEFORE_MODEL = 1    # the folder and git row
+STATUS_AFTER_RE = re.compile(r"^[ \t]*(?:[A-Z]{2,5}:(?: |$)|[⏵⏸])")   # a timeline row ("TOK: ..."), or the permission row ("⏵⏵ ...")
+ROWS_AFTER_MODEL = 5
 # a menu: its controls, or a question together with at least two numbered options ("Do you want to refactor this?" alone is text)
 MENU_CONTROL_RE = re.compile(r"What do you want to do|Enter to confirm|Switch model\?|Enter to select|Esc to cancel")
 MENU_QUESTION_RE = re.compile(r"Do you want to |Would you like to ")
 OPTION_ROW_RE = re.compile(r"^[ \t│]*(?:❯ ?)?[0-9]+\. +\S", re.M)
+SELECTED_OPTION_RE = re.compile(r"^[ \t│]*❯ ?[0-9]+\. +\S", re.M)
 LIMIT_RE = re.compile(r"weekly limit|usage limit reached|limit reached")
 LOCAL_NAMES = {"local", "this machine"}
 OTHER_AGENTS = {"codex", "copilot", "antigravity", "gemini", "opencode", "devin", "cursor"}
@@ -94,11 +99,15 @@ def probe(env, t):
     if not shown:
         return unread   # a blank screen says nothing: not a shell, not Claude
     model, eff = "none", ""
-    for i in range(len(shown) - 1, max(-1, len(shown) - 2 - ROWS_BELOW_FOOTER), -1):
-        m = MODEL_RE.findall(shown[i])
-        if m and i > 0 and BOX_EDGE_RE.match(shown[i - 1]):
-            model, eff = m[-1]
-            break
+    edges = [i for i, x in enumerate(shown) if BOX_EDGE_RE.match(x)]
+    if edges:
+        status = shown[edges[-1] + 1:]
+        for k, srow in enumerate(status):
+            m = MODEL_RE.findall(srow)
+            if m and k <= ROWS_BEFORE_MODEL and len(status) - 1 - k <= ROWS_AFTER_MODEL \
+                    and all(STATUS_AFTER_RE.match(x) for x in status[k + 1:]):
+                model, eff = m[-1]
+                break
     recent = "\n".join(shown[-14:])
     state = "idle"
     if "esc to interrupt" in recent:
@@ -106,7 +115,8 @@ def probe(env, t):
     elif LIMIT_RE.search("\n".join(shown[-6:])):
         state = "dialog"   # a limit notice near the bottom; the same words in the transcript above a busy turn do not count
     near = "\n".join(shown[-10:])
-    if MENU_CONTROL_RE.search(near) or (MENU_QUESTION_RE.search(near) and len(OPTION_ROW_RE.findall(near)) >= 2):
+    options = len(OPTION_ROW_RE.findall(near))
+    if MENU_CONTROL_RE.search(near) or (options >= 2 and (MENU_QUESTION_RE.search(near) or SELECTED_OPTION_RE.search(near))):
         state = "dialog"
     return dict(row, model=model, family=model.split("-")[0] if model != "none" else "none", effort=eff, state=state)
 
