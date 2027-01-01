@@ -270,6 +270,10 @@ redact_titles() {
 # (DIGEST_WH_GATE): a text outside it can never be a credential there, so the bash check (0.3 ms a text) is not run on it.
 # fold is linear (codepoints, split on a plain space): a regex gsub is quadratic on a 200000 character text with 100000 control characters.
 # A text with none of those characters and no doubled or end space is already folded: one regex test skips the work (18 times faster on plain text).
+# DIGEST_WHO_DEF: the report's who() (the first waiting-on name found in a text, else the first name; keep it equal to the one in the report program).
+# A text replaced by DIGEST_WH would be given to the first person whatever it named, so the pass works the name out from the original text and
+# carries it next to the withheld text as <key>Who (the name only, never the text) for the three keys who() reads: text, question, blockedQuestion.
+DIGEST_WHO_DEF='def esc: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)"); def who($txt): ($txt // "" | tostring | ascii_downcase) as $t | ([ $waitNames[] as $n | ($n | ascii_downcase | esc) as $re | ([ $t | match("(?<![a-z0-9])" + $re + "(?![a-z0-9])"; "g") | .offset ] | .[0]) as $o | select($o != null) | {n: $n, o: $o} ] | sort_by(.o) | .[0].n) // $waitNames[0];'
 # DIGEST_PATHS lists the paths of the strings, without going into a skipped key (a 100-file list of a pull request is not walked).
 DIGEST_SKIP='["path","paths","files","url","htmlUrl","state","status","kind","class","rung","sha","oid","headRefOid","number","worktreeId","tag"]'
 DIGEST_FOLD='def sp: . <= 32 or (. >= 127 and . <= 160) or . == 173 or . == 847 or . == 1564 or . == 4447 or . == 4448 or . == 5760 or . == 6158 or (. >= 8192 and . <= 8207) or (. >= 8232 and . <= 8239) or (. >= 8287 and . <= 8303) or . == 12288 or . == 12644 or . == 65279 or (. >= 65529 and . <= 65531) or (. >= 917504 and . <= 917631); def fold0: explode | map(if sp then 32 else . end) | implode | split(" ") | map(select(. != "")) | join(" "); def fold: if test("[[:cntrl:]\u0080-\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\u3164\ufeff\ufff9-\ufffb\\x{e0000}-\\x{e007f}]|[^\\S ]|  |^ | $") then fold0 else . end;'
@@ -284,8 +288,8 @@ redact_json_strings() {
     rep='.text |= (tostring | split("\n") | map(if fold | IN($b[0][]) then $wh else . end) | join("\n"))'
   else
     list=". as \$d | ( ($DIGEST_PATHS | .[] as \$p | (\$d | getpath(\$p) | fold)), (if (\$d | type) == \"object\" and ((\$d.workers // null) | type) == \"object\" then (\$d.workers | keys[] | fold) else empty end) ) | select(length >= 8 and test(\$gate))"
-    rep=". as \$d | reduce ($DIGEST_PATHS | .[]) as \$p (.; if (getpath(\$p) | fold) | IN(\$b[0][]) then setpath(\$p; \$wh) else . end)
-      | if (.workers // null | type) == \"object\" then .workers |= (to_entries | to_entries | map(.key as \$i | .value | if (.key | fold) | IN(\$b[0][]) then .key = \"\(\$wh) #\(\$i + 1)\" else . end) | from_entries) else . end"
+    rep="$DIGEST_WHO_DEF . as \$d | reduce ($DIGEST_PATHS | .[]) as \$p (.; getpath(\$p) as \$v | if (\$v | fold) | IN(\$b[0][]) then setpath(\$p; \$wh) | (if (\$p[-1] | type) == \"string\" and (\$p[-1] | IN(\"text\", \"question\", \"blockedQuestion\")) then setpath(\$p[:-1] + [\$p[-1] + \"Who\"]; who(\$v)) else . end) else . end)
+      | if type == \"object\" and ((.workers // null) | type) == \"object\" then .workers |= (to_entries | to_entries | map(.key as \$i | .value | if (.key | fold) | IN(\$b[0][]) then .key = \"\(\$wh) #\(\$i + 1)\" else . end) | from_entries) else . end"
   fi
   jq -r --argjson skip "$DIGEST_SKIP" --arg gate "$DIGEST_WH_GATE" "$DIGEST_FOLD $list" "$f/doc.json" > "$f/cand.raw" \
     || { cm_warn "digest: the texts could not be read to check them for a credential: no digest built"; return 1; }
@@ -296,7 +300,7 @@ redact_json_strings() {
   done < "$f/cand.txt" || { cm_warn "digest: the texts could not be checked: no digest built"; return 1; }
   if [ ! -s "$f/bad.txt" ]; then printf '%s' "$j"; return 0; fi
   jq -Rn '[inputs]' < "$f/bad.txt" > "$f/bad.json" || { cm_warn "digest: the list of withheld texts could not be written: no digest built"; return 1; }
-  jq -c --arg wh "$DIGEST_WH" --argjson skip "$DIGEST_SKIP" --slurpfile b "$f/bad.json" "$DIGEST_FOLD $rep" "$f/doc.json" \
+  jq -c --arg wh "$DIGEST_WH" --argjson skip "$DIGEST_SKIP" --argjson waitNames "$WAIT_NAMES" --slurpfile b "$f/bad.json" "$DIGEST_FOLD $rep" "$f/doc.json" \
     || { cm_warn "digest: the texts could not be redacted: no digest built"; return 1; }
 }
 # redact_ledger_fields: one snapshot of the ledger is taken, every text of it goes through redact_json_strings, and the report reads that
@@ -306,9 +310,10 @@ redact_ledger_fields() {
   local snap="${DTMP:-}/ledger.snap.json" txt red rc
   if [ -z "${DTMP:-}" ] || [ ! -d "$DTMP" ]; then cm_warn "digest: no temp dir, the ledger texts cannot be checked for a credential: no digest built"; return 1; fi
   cp "$LEDGER" "$snap" 2>/dev/null || { cm_warn "digest: cannot copy the ledger to check its texts: no digest built"; return 1; }
-  rc=0; jq empty "$snap" >/dev/null 2>&1 || rc=$?
-  case "$rc" in 0) ;; 2) printf '%s' "$snap"; return 0 ;; *) cm_warn "digest: the ledger could not be read to check its texts: no digest built"; return 1 ;; esac
-  txt="$(cat "$snap")"
+  # not the exit number of jq (it is 5 for text that is not JSON and 2 for a file it cannot open): first check that the snapshot can be read,
+  # then any jq failure is the unreadable-ledger case, which the report names itself
+  txt="$(cat "$snap" 2>/dev/null)" || { cm_warn "digest: the ledger snapshot cannot be read: no digest built"; return 1; }
+  jq empty <<<"$txt" >/dev/null 2>&1 || { printf '%s' "$snap"; return 0; }
   red="$(redact_json_strings "$txt")" || return 1
   if [ "$red" != "$txt" ]; then printf '%s\n' "$red" > "$snap.red" && mv "$snap.red" "$snap" || { cm_warn "digest: the redacted ledger could not be stored: no digest built"; return 1; }; fi
   printf '%s' "$snap"
@@ -485,6 +490,8 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
          | ([ $t | match("(?<![a-z0-9])" + $re + "(?![a-z0-9])"; "g") | .offset ] | .[0]) as $o
          | select($o != null) | {n: $n, o: $o} ] | sort_by(.o) | .[0].n) // $waitNames[0];
 
+  # who2: the name the pass carried for a withheld text (<key>Who), else who() of the text
+  def who2($o; $k): (($o | objects | .[$k + "Who"]) // null) as $w | if ($w | type) == "string" and ($waitNames | index($w)) != null then $w else who($o[$k]) end;
   def tagkey: (. // "" | tostring | ascii_downcase | ltrimstr("v"));
   def depline: "\(.tag) at \(.at | uk)\(if (.prs | length) > 0 then ": " + (.prs | map(ref) | join(" ")) else "" end)\(if .conflict == true then " (ledger says done, gh: no prod deploy job succeeded)" else "" end)";
 
@@ -735,10 +742,10 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
             (if ($act | length) == 0 then (if ($L.unreach | length) > 0 then "- none read" else "- none" end) else ($act[] | "- \(.lane) on \(.host): \(.first.tag) \(.first.text | .[0:140])" | sub("\\s+$"; "")) end),
             ($L.unreach[] | "- host not read: \(.host) (\(.error | clean | .[0:80])), its lanes are not listed") end ),
     "",
-    ( [ ( ($lanesF[0].wts // [])[] | select(.first.tag | IN("merged", "done", "closed", "abandoned", "retire", "retired") | not) | .lane as $ln | .host as $h | .waits[] | {w: who(.text), t: "\($ln) on \($h): \(.tag) \(.text | .[0:120])"} ),
-        ( $asks[] | select(.state == "open") | {w: who(.question), t: "ask: \(.question // "" | tostring | .[0:200] | clean | .[0:100]) (open \(.askedAt | ago))"} ),
+    ( [ ( ($lanesF[0].wts // [])[] | select(.first.tag | IN("merged", "done", "closed", "abandoned", "retire", "retired") | not) | .lane as $ln | .host as $h | .waits[] | {w: who2(.; "text"), t: "\($ln) on \($h): \(.tag) \(.text | .[0:120])"} ),
+        ( $asks[] | select(.state == "open") | {w: who2(.; "question"), t: "ask: \(.question // "" | tostring | .[0:200] | clean | .[0:100]) (open \(.askedAt | ago))"} ),
         ( $workers[] | select((.state | cm_state_norm) == "blocked-on-owner")
-          | {w: who(.blockedQuestion), t: "\(.lane // "-" | clean) \(.task // .id | clean | .[0:60]): \(.blockedQuestion // "see concertmaster" | tostring | .[0:200] | clean | .[0:100])"} ) ] as $wait
+          | {w: who2(.; "blockedQuestion"), t: "\(.lane // "-" | clean) \(.task // .id | clean | .[0:60]): \(.blockedQuestion // "see concertmaster" | tostring | .[0:200] | clean | .[0:100])"} ) ] as $wait
       | ( if $lanesF[0] == null then ["lane asks not read: the fleet CLI is not available"]
           else [ $lanesF[0].unreach[] | "lane asks not read on \(.host): \(.error | clean | .[0:80])" ] end ) as $unread
       | ( if $ghOpen == null then []

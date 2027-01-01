@@ -197,11 +197,11 @@ STUB
 chmod +x "$ROOT/cpstub/cp"
 jq -n --arg t "$(fill 60)$TOK" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {"w1": {state: "blocked-on-owner", lane: "L1", task: "t", blockedQuestion: $t}}}' > "$L"
 OUT="$(STUB_CP=garbage PATH="$ROOT/cpstub:$PATH" run --full)"; RC=$?
-rc_is "a snapshot that is not JSON: no digest (exit 1)" "$RC" 1
+check "a snapshot that is not JSON: no digest (exit non-zero)" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
 lacks "a snapshot that is not JSON: nothing of the text is printed" "$OUT" "Zq7Kd"
 has "a snapshot that is not JSON: the report names a ledger it cannot read, not a failed check" "$(cat "$ROOT/err")" "has a shape this report cannot read"
 OUT="$(STUB_CP=unreadable PATH="$ROOT/cpstub:$PATH" run --full)"; RC=$?
-rc_is "a snapshot that cannot be read: no digest (exit 1)" "$RC" 1
+check "a snapshot that cannot be read: no digest (exit non-zero)" "$([ "$RC" != 0 ] && echo yes || echo no)" "yes"
 lacks "a snapshot that cannot be read: nothing of the text is printed" "$OUT" "Zq7Kd"
 has "a snapshot that cannot be read: the pass says so" "$(cat "$ROOT/err")" "snapshot cannot be read"
 chmod -R u+rw "$ROOT" 2>/dev/null
