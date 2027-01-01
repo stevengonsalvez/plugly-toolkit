@@ -1741,6 +1741,11 @@ printf '#!/bin/bash\ncase "$*" in *.agents/*) n=$(cat "%s/fp.n" 2>/dev/null || e
 out="$(env "${RSENV[@]}" PATH="$ROOT/fpbin:$PATH" STUB_PATH="$W27" STUB_PLUGLY_NONE=1 "$TD" local "$W27" --apply --salvage --research-push 2>&1)"; rc=$?
 if [ "$rc" = 4 ] && grep -q 'a research note was written or changed while it was being filed or after' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS note changed after the filing: teardown stops, rc=4"; else FAIL=$((FAIL + 1)); echo "FAIL fingerprint rc=$rc: $out"; fi
 exists "note changed after the filing: worktree kept" "$W27/.agents/research/lane-note.md" yes
+# the same change with a Plugly row for the worktree (the other removal branch, plugly worktree rm): the recheck runs there too
+W29="$(mkwt ops-r9)"; rfiles "$W29"; one "$W29" '"standing":false'; rm -f "$ROOT/fp.n"
+out="$(env "${RSENV[@]}" PATH="$ROOT/fpbin:$PATH" STUB_PATH="$W29" "$TD" local "$W29" --apply --salvage --research-push 2>&1)"; rc=$?
+if [ "$rc" = 4 ] && grep -q 'a research note was written or changed while it was being filed or after' <<<"$out" && ! grep -q 'done: .* torn down' <<<"$out"; then PASS=$((PASS + 1)); echo "PASS note changed after the filing, Plugly row: teardown stops, rc=4, no plugly worktree rm"; else FAIL=$((FAIL + 1)); echo "FAIL note changed after the filing, Plugly row rc=$rc: $out"; fi
+exists "note changed after the filing, Plugly row: worktree kept" "$W29/.agents/research/lane-note.md" yes
 
 echo "== repeated-key gate: a ledger that says one thing to its writer and another to jq refuses teardown"
 ledger "{\"workers\":{\"w-a\":$(w "$W1" '"standing":false,"standing":false')}}"
