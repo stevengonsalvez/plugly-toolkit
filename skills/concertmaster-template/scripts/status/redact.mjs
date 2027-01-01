@@ -13,6 +13,8 @@ export const redact = (t) => String(t ?? '').replace(/\bBearer\s+\S+/gi, `Bearer
  */
 export const mdSafe = (t) =>
   String(t ?? '')
+    // a backslash would decode to the character after it: gone before the address rules look
+    .replace(/\\/g, '')
     .replace(/\[/g, '(')
     .replace(/\]/g, ')')
     .replace(/[<>`]/g, '')
