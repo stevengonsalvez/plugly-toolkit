@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// run.mjs: the glue of /cm-status. scripts/status.sh calls it; it holds no rule of its own.
+//   collect (collect.mjs) -> model (model.mjs) -> page / chat / explain (page.mjs) -> check or publish -> snapshot
+//
+//   node run.mjs page    --config <json> --home <dir> [--facts <file>] [--out <file>] [--publish] [--save] [--no-fetch]
+//   node run.mjs chat    --config <json> --home <dir> [--facts <file>]
+//   node run.mjs explain <feature> --config <json> --home <dir> [--facts <file>] [--publish]
+//   node run.mjs words   --config <json> --home <dir> [--facts <file>] [--limit <n>]
+//
+// State under <home>/status/: facts.json, words.json, snapshots/<time>.json, item-<name>.json (the published item id).
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { collect, run } from './collect.mjs';
+import { buildModel } from './model.mjs';
+import { renderPage, renderChat, renderExplain } from './page.mjs';
+import { readPublished } from './publish.mjs';
+
+const argv = process.argv.slice(2);
+const mode = argv[0];
+const pos = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !(i > 0 && all[i - 1].startsWith('--') && !['--publish', '--save', '--no-fetch'].includes(all[i - 1])));
+const opt = (n, d = null) => { const i = argv.indexOf(`--${n}`); return i > 0 ? argv[i + 1] : d; };
+const has = (n) => argv.includes(`--${n}`);
+const iso = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+const readJson = (p, d) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
+
+const config = JSON.parse(readFileSync(opt('config'), 'utf8'));
+const cli = process.env.CM_STATUS_CLI || config.cli || 'plugly';
+const home = opt('home');
+const dir = join(home, 'status');
+mkdirSync(join(dir, 'snapshots'), { recursive: true });
+
+async function loadFacts() {
+  const given = opt('facts');
+  if (given) return JSON.parse(readFileSync(given, 'utf8'));
+  const facts = await collect({ config, home, checkout: opt('checkout'), fetchGit: !has('no-fetch'), cli });
+  writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts));
+  const bad = Object.entries(facts.sources).filter(([, s]) => !s.ok);
+  const dead = facts.lanes.filter((l) => l.dead).map((l) => l.name);
+  if (dead.length) process.stderr.write(`status: ${dead.length} agents are in the ledger but not found alive, or silent for 7 days; they are not shown and set no colour: ${dead.join(', ')}\n`);
+  if (bad.length) process.stderr.write(`status: could not read ${bad.map(([n, s]) => `${n} (${s.error})`).join('; ')}\n`);
+  return facts;
+}
+
+// "New since you looked" must not be used up by a page nobody opened. Until the host says a page was opened (issue 1864),
+// a publish within news.min_gap_hours (12) of the previous one keeps comparing with the snapshot that one compared with.
+function baseline(prev, now) {
+  if (!prev) return { base: null, cmp: null };
+  const gap = (config.news?.min_gap_hours ?? 12) * 3600000;
+  if (Date.parse(now) - Date.parse(prev.at) < gap) return { base: prev.cmp ?? null, cmp: prev.cmp ?? null };
+  return { base: prev, cmp: prev };
+}
+
+const lastSnapshot = () => {
+  const files = readdirSync(join(dir, 'snapshots')).filter((f) => f.endsWith('.json')).sort();
+  return files.length ? readJson(join(dir, 'snapshots', files[files.length - 1]), null) : null;
+};
+const saveSnapshot = (snap) => {
+  writeFileSync(join(dir, 'snapshots', `${snap.at.replace(/[:]/g, '')}.json`), JSON.stringify(snap));
+  const files = readdirSync(join(dir, 'snapshots')).filter((f) => f.endsWith('.json')).sort();
+  for (const f of files.slice(0, Math.max(0, files.length - 60))) unlinkSync(join(dir, 'snapshots', f));
+};
+
+async function itemCall(args, file) {
+  const out = await run(cli, ['item', ...args, '--file', file, '--json'], { timeout: 120000 }).catch((e) => e.stdout || String(e.message));
+  try { return JSON.parse(out); } catch { return { ok: false, raw: String(out).slice(0, 600) }; }
+}
+
+/** Check (always) and publish (only with --publish) one page file. The same item is revised in place. */
+async function deliver(name, body, file) {
+  const scope = { type: 'project', projectId: config.project.item_scope };
+  const key = join(dir, `item-${name}.json`);
+  const known = readJson(key, null);
+  const doc = known ? { itemId: known.itemId, baseRevision: known.revision, ...body } : { scope, ...body };
+  writeFileSync(file, JSON.stringify(doc, null, 1));
+  let chk = await itemCall(['check'], file);
+  // A host from before reading refuses `living`: the page goes without it and says so.
+  if (chk.ok === false && doc.living && /living|too old|update plugly/i.test(JSON.stringify(chk))) {
+    delete doc.living;
+    writeFileSync(file, JSON.stringify(doc, null, 1));
+    chk = await itemCall(['check'], file);
+    if (chk.ok !== false) process.stderr.write('This host is too old to pin the page in To read; the page goes without `living`.\n');
+  }
+  const problems = chk.ok === false ? chk : null;
+  if (!has('publish')) return { file, checked: !problems, problems };
+  if (problems) return { file, checked: false, problems };
+  const pub = await itemCall(['publish'], file);
+  if (pub.ok === false) return { file, checked: true, published: false, problems: pub };
+  const { itemId, revision } = readPublished(pub);
+  writeFileSync(key, JSON.stringify({ itemId, revision }));
+  return { file, checked: true, published: true, itemId, revision };
+}
+
+async function words() {
+  const facts = await loadFacts();
+  const store = join(dir, 'words.json');
+  const have = readJson(store, {});
+  const model = buildModel({ facts, config, words: have, prev: null, now: iso() });
+  // only what the page shows: the first `list` changes of each feature in each group it opens
+  const max = config.limits?.list ?? 10;
+  const groups = [model.finished.cuts.map((k) => k.changes), [model.finished.noCut.filter((c) => !c.technical)], ...model.finished.versions.slice(0, config.limits?.versions_open ?? 3).map((v) => [v.changes])].flat(1);
+  const want = new Map();
+  // every change that fits no feature needs a guess, shown or not
+  for (const c of model.unsortedAll) want.set(c.number, c);
+  for (const g of groups) {
+    const per = new Map();
+    for (const c of g) { const k = c.feature ?? 'unsorted'; per.set(k, (per.get(k) ?? 0) + 1); if (per.get(k) <= max) want.set(c.number, c); }
+  }
+  const todo = [...want.values()].filter((c) => !have[c.number]?.sentence || (!c.feature && have[c.number].feature === undefined)).slice(0, Number(opt('limit', 1000)));
+  process.stderr.write(`words: ${want.size} changes shown, ${todo.length} without a sentence\n`);
+  const slug = config.repos[0].slug;
+  const texts = [];
+  for (let i = 0; i < todo.length; i += 8) {
+    const got = await Promise.all(todo.slice(i, i + 8).map(async (c) => {
+      const pr = JSON.parse(await run('gh', ['pr', 'view', String(c.number), '-R', slug, '--json', 'title,body'], { timeout: 30000 }).catch(() => '{}'));
+      return { number: c.number, title: c.title, text: String(pr.body ?? '').replace(/\r/g, '').slice(0, 1800) };
+    }));
+    texts.push(...got);
+  }
+  const [bin, ...base] = config.words.command.split(/\s+/);
+  const batch = config.words.batch ?? 15;
+  const parts = [];
+  for (let i = 0; i < texts.length; i += batch) parts.push(texts.slice(i, i + batch));
+  let doneN = 0;
+  const one = async (part) => {
+    const prompt = [
+      'For each change below, write for the owner of a product, who is not a programmer. Reply with ONLY a JSON array, one object per change:',
+      '{"number": <number>, "sentence": "...", "try": "..." or null, "feature": "<one id from the feature list>" or null}',
+      `feature: the one feature this change belongs to, by its id, only if you are fairly sure. The features: ${JSON.stringify(config.features.map((f) => ({ id: f.id, about: f.sentence })))}`,
+      'sentence: what the owner gets, one plain sentence of at most 140 characters, starting with a verb or the thing (for example "Send a task to a bot from the issue menu"). No code words, no file names, no issue or pull request numbers, no "fix" or "feat", no em-dash.',
+      'try: one sentence on how to try it by hand, only if the text says or clearly implies where to click or what to do; else null. Never invent a step.',
+      'If a change is only internal (tests, build, cleanup), say in plain words what it protects, for example "Keeps the tests from leaving files behind".',
+      '', JSON.stringify(part),
+    ].join('\n');
+    const reply = await new Promise((resolve, reject) => {
+      const p = spawn(bin, [...base], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = ''; let err = '';
+      p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
+      p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.slice(0, 300) || `exit ${code}`))));
+      p.stdin.end(prompt);
+    }).catch((e) => { process.stderr.write(`words: batch failed: ${e.message}\n`); return ''; });
+    const m = /\[[\s\S]*\]/.exec(reply);
+    let arr = [];
+    try { arr = m ? JSON.parse(m[0]) : []; } catch { arr = []; }
+    for (const a of arr) if (a && Number.isInteger(a.number) && typeof a.sentence === 'string' && a.sentence.trim()) have[a.number] = { sentence: a.sentence.replace(/\u2014/g, ',').trim().slice(0, 200), try: typeof a.try === 'string' ? a.try.replace(/\u2014/g, ',').trim().slice(0, 200) : null, feature: config.features.some((f) => f.id === a.feature) ? a.feature : null, at: iso() };
+    writeFileSync(store, JSON.stringify(have));
+    doneN += part.length;
+    process.stderr.write(`words: ${doneN} of ${texts.length}\n`);
+  };
+  // three model calls at a time
+  for (let i = 0; i < parts.length; i += 3) await Promise.all(parts.slice(i, i + 3).map(one));
+}
+
+async function main() {
+  if (mode === 'words') return words();
+  const facts = await loadFacts();
+  const wordsStore = readJson(join(dir, 'words.json'), {});
+  const now = iso();
+  const prev = lastSnapshot();
+  const { base, cmp } = baseline(prev, now);
+  const model = buildModel({ facts, config, words: wordsStore, prev, base, now });
+  const keep = (x) => (x ? { at: x.at, mergedNumbers: x.mergedNumbers, versions: x.versions, needIds: x.needIds, features: x.features } : null);
+  model.snapshot.cmp = keep(cmp);
+  if (mode === 'chat') { process.stdout.write(`${renderChat(model, config)}\n`); return; }
+  if (mode === 'page') {
+    const { doc, folded } = renderPage(model, config);
+    const res = await deliver('status', doc, opt('out', join(dir, 'page-item.json')));
+    if (has('publish') || has('save')) saveSnapshot(model.snapshot);
+    process.stdout.write(`${JSON.stringify({ ...res, dead: model.dead, folded, bytes: Buffer.byteLength(JSON.stringify(doc)), snapshot: has('publish') || has('save') })}\n`);
+    return;
+  }
+  if (mode === 'explain') {
+    const doc = renderExplain(model, pos[0], config);
+    const res = await deliver(`explain-${pos[0]}`, doc, opt('out', join(dir, `explain-${pos[0]}.json`)));
+    process.stdout.write(`${JSON.stringify(res)}\n`);
+    return;
+  }
+  process.stderr.write('usage: run.mjs page|chat|explain <feature>|words\n');
+  process.exit(2);
+}
+main().catch((e) => { process.stderr.write(`status: ${e.stack ?? e.message}\n`); process.exit(1); });
