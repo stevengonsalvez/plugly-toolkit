@@ -98,10 +98,11 @@ cm_resolve_claude() {
 # it is read in the display form with no suffix, so one parser serves all. A status line whose model is still in no known form
 # becomes one that no model matches: it must fail as the bottom-most line, never leave an older banner above to answer for it.
 screen_win() {
-  local pre='^(([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='(sonnet|opus|haiku|fable)'
+  local pre='^(([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]-' sep='[[:space:]]+(·|•|\|)[[:space:]]+[Ee][Ff][Ff]([Oo][Rr][Tt])?[[:space:]]'   # any case, as screen_live reads it (sed has no portable flag for it)
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
-    sed -E -e "s/$pre(claude-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?(\\[[0-9A-Za-z]+\\])?([[:space:]]|\$)/\\1\\4-\\5.\\6\\9/" \
-      -e "s/$pre(claude-[^[:space:]]+|$fam-[0-9.]*[^0-9.[:space:]][^[:space:]]*)[[:space:]]+(·|•|\\|)[[:space:]]+eff(ort)?[[:space:]]/\\1unread-0 · eff /"
+    sed -E -e "s/$pre($api)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?(\\[1[Mm]\\])?([[:space:]]|\$)/\\1\\4-\\5.\\6\\9/" \
+      -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?$sep/b" \
+      -e "s/$pre($api|${fam}[ -]?[0-9]).*$sep/\\1unread-0 · eff /"
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
