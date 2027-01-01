@@ -729,5 +729,29 @@ lacks "a tooling PR with a long mixed file name is still hidden as tooling" "$OU
 OWN="$(run --full)"
 has "control: the same PR is listed in the owner view" "$OWN" "#8020"
 
+# 103. round 2 of #444, point 1: a text to withhold inside an ARRAY document (open PRs, merged PRs, deploys) does not stop the digest
+reset; ledger
+cp "$ROOT/config.base.yaml" "$ROOT/config.yaml"
+{ cat "$ROOT/config.base.yaml"; printf 'digest:\n  deploy_workflow: Release Deploy\n  deploy_job: Ship to Prod\n'; } > "$ROOT/config.deploy.yaml"
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+TOKB="Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+jq -nc --arg tok "$TOKB" --arg at "$(ago 2)" '[{number: 9301, title: "fix: merged change", mergedAt: $at, author: {login: "alice"}, url: "u", headRefName: $tok}]' > "$STUB/merged.json"
+OUT="$(run --full)"; RC=$?
+check "a merged PR list with a text to withhold: the digest is built" "$RC" "0"
+lacks "a merged PR list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
+echo '[]' > "$STUB/merged.json"
+jq -nc --arg tok "$TOKB" '[{number: 9302, title: "fix: open change", isDraft: false, reviewDecision: "REVIEW_REQUIRED", url: "u", headRefName: $tok}]' > "$STUB/open.json"
+OUT="$(run --full)"; RC=$?
+check "an open PR list with a text to withhold: the digest is built" "$RC" "0"
+lacks "an open PR list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
+echo '[]' > "$STUB/open.json"
+{ runrec 4300 "v9.4.300-$TOKB" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"
+runjobs 4300 2.6 "Ship to Prod=success"
+OUT="$(run --full)"; RC=$?
+check "a deploy list with a text to withhold: the digest is built" "$RC" "0"
+lacks "a deploy list with a text to withhold: none of it is printed" "$OUT" "Zq7Kd2"
+export CM_CONFIG="$ROOT/config.yaml"
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

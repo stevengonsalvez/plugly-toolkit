@@ -166,5 +166,45 @@ check "the temp dir cannot be written after the listing: the digest exits non-ze
 lacks "the temp dir cannot be written: no token in what was printed" "$OUT" "Zq7Kd"
 chmod -R u+w "$ROOT/tmpd" 2>/dev/null
 
+# 9. round 2, point 2: a withheld text keeps the person it names. Two configured names (Owner, Reviewer): the second one is named in the text.
+waiting_reviewer() { sed -n '/^Waiting on Reviewer/,/^$/p' <<<"$1"; }
+waiting_owner() { sed -n '/^Waiting on Owner/,/^$/p' <<<"$1"; }
+attr_case() { # attr_case <label>: $OUT is the digest; the withheld row sits under Reviewer, not under Owner
+  has "$1: the withheld row is under the person the text names" "$(waiting_reviewer "$OUT")" "$WH"
+  lacks "$1: and not under the other person" "$(waiting_owner "$OUT")" "$WH"
+  lacks "$1: none of the text is printed" "$OUT" "Zq7Kd"
+}
+jq -n --arg t "Reviewer please decide: $(fill 60)$TOK" --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {},
+  asks: [{state: "open", id: "a1", issue: 5, question: $t, askedAt: $at}]}' > "$L"
+export STUB_LANE_TEXT="MARKtext"; OUT="$(run --full)"; attr_case "an open ask question naming the second person"
+jq -n --arg t "Reviewer please decide: $(fill 60)$TOK" '{schema: "concertmaster.ledger/v1", prs: {},
+  workers: {"w1": {state: "blocked-on-owner", lane: "L1", task: "t", blockedQuestion: $t}}}' > "$L"
+OUT="$(run --full)"; attr_case "a blocked question naming the second person"
+jq -n '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}}' > "$L"
+export STUB_LANE_TEXT="Reviewer please decide: $(fill 60)$TOK"; OUT="$(run --full)"; attr_case "a lane comment naming the second person"
+export STUB_LANE_TEXT="MARKtext"
+
+# 10. round 2, point 3: the ledger snapshot. A cp stub makes the snapshot (ledger.snap.json) not JSON, or not readable.
+mkdir -p "$ROOT/cpstub"; REALCP="$(command -v cp)"
+cat > "$ROOT/cpstub/cp" <<STUB
+#!/bin/sh
+"$REALCP" "\$@" || exit \$?
+for last; do :; done
+case "\$last" in *ledger.snap.json)
+  case "\${STUB_CP:-}" in garbage) printf '{"oops' > "\$last" ;; unreadable) chmod 000 "\$last" ;; esac ;;
+esac
+STUB
+chmod +x "$ROOT/cpstub/cp"
+jq -n --arg t "$(fill 60)$TOK" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {"w1": {state: "blocked-on-owner", lane: "L1", task: "t", blockedQuestion: $t}}}' > "$L"
+OUT="$(STUB_CP=garbage PATH="$ROOT/cpstub:$PATH" run --full)"; RC=$?
+rc_is "a snapshot that is not JSON: no digest (exit 1)" "$RC" 1
+lacks "a snapshot that is not JSON: nothing of the text is printed" "$OUT" "Zq7Kd"
+has "a snapshot that is not JSON: the report names a ledger it cannot read, not a failed check" "$(cat "$ROOT/err")" "has a shape this report cannot read"
+OUT="$(STUB_CP=unreadable PATH="$ROOT/cpstub:$PATH" run --full)"; RC=$?
+rc_is "a snapshot that cannot be read: no digest (exit 1)" "$RC" 1
+lacks "a snapshot that cannot be read: nothing of the text is printed" "$OUT" "Zq7Kd"
+has "a snapshot that cannot be read: the pass says so" "$(cat "$ROOT/err")" "snapshot cannot be read"
+chmod -R u+rw "$ROOT" 2>/dev/null
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
