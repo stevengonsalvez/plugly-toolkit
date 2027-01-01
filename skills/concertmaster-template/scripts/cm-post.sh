@@ -14,7 +14,8 @@
 # `edit` finds the newest comment on that issue or pull request whose author login is post.own_login (case ignored) AND whose
 # body starts with post.own_prefix (the body as stored, no white space stripped from either), and PATCHes its body. No post.own_login configured (env CM_OWN_LOGIN wins), or no such comment:
 # exit 2, nothing written. `--send`, `--host` and `--step` are refused with edit (exit 2) when they are written, whatever their value:
-# an edit sends no pointer.
+# an edit sends no pointer. `--host` only says where the `--send` terminal is: written on comment or ready with no `--send` handle it is
+# refused (exit 2, nothing written), so it is never ignored without a word.
 #
 # "-" reads the text from stdin. The text is posted as `<post.own_prefix><text>`. A lane posting its own line (the
 # in-session review line, references/lanes.md) passes --no-prefix: the line is posted exactly as given, and every other check
@@ -85,6 +86,7 @@ if [ "$kind" = edit ]; then
   [ -z "$given" ] || die "usage: edit takes no${given} (only --no-prefix and the text)" 2
 fi
 [ "$kind" = ready ] || case "$given" in *--step*) die "usage: --step is only for ready" 2 ;; esac
+case "$given" in *--host*) [ -n "$handle" ] || die "usage: --host is only with --send <handle> (it names the host of that terminal)" 2 ;; esac
 [ "$text" != "-" ] || text="$(cat)"
 [ -n "$text" ] || die "usage: the text is empty" 2
 [[ $repo =~ ^[A-Za-z0-9._-]+$ ]] || die "usage: bad repo name" 2

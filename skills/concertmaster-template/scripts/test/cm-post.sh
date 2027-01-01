@@ -322,5 +322,16 @@ for bad in "bad login" "a/b" "_lead" "a;b"; do
 done
 unset STUB_COMMENTS
 
+echo "--- a --host with no --send does nothing, so it is refused (issue 468)"
+for form in comment ready; do
+  : > "$GHLOG"; : > "$CLILOG"; extra=(); [ "$form" != ready ] || extra=(--step review)
+  OUT="$("$P" "$form" acme-app 12 ${extra[@]+"${extra[@]}"} --host box2 "a note" 2>&1)"; RC=$?
+  check "$form: --host without --send is refused by name (exit 2), no gh call, no CLI call" '[ "$RC" = 2 ] && grep -q -- "--host is only with --send" <<<"$OUT" && [ "$(calls "$GHLOG")" = 0 ] && [ "$(calls "$CLILOG")" = 0 ]'
+done
+: > "$GHLOG"; OUT="$("$P" comment acme-app 12 --send "" --host box2 "a note" 2>&1)"; RC=$?
+check "--host with an empty --send handle is refused the same way (exit 2, no gh call)" '[ "$RC" = 2 ] && grep -q -- "--host is only with --send" <<<"$OUT" && [ "$(calls "$GHLOG")" = 0 ]'
+: > "$GHLOG"; OUT="$("$P" comment acme-app 12 --host "" "a note" 2>&1)"; RC=$?
+check "--host written with an empty value and no --send is refused too (exit 2, no gh call)" '[ "$RC" = 2 ] && grep -q -- "--host is only with --send" <<<"$OUT" && [ "$(calls "$GHLOG")" = 0 ]'
+
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
