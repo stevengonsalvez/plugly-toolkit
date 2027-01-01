@@ -27,11 +27,17 @@ fi
 deploy() { for p in ${APM_DEPLOY:-}; do rm -rf "${HOME:?}/$p"; mkdir -p "$HOME/$p"; echo "# deployed" >"$HOME/$p/SKILL.md"; done; deploy_audit; }
 # security-audit, which the ref's apm.yml installs (external skill): APM_SA=new (default) the pinned upstream skill, old the bundled one
 # the migration replaces (no upstream markers), none apm exits 0 and deploys nothing of it
+# nofile: SKILL.md names both validators but validate-findings.cjs is not there; agents-only: the pinned skill in ~/.agents/skills only,
+# the old bundled one still in ~/.claude/skills
+pinned_audit() { rm -rf "$1"; mkdir -p "$1"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$1/SKILL.md"; : >"$1/validate-findings.cjs"; }
+old_audit() { rm -rf "$1"; mkdir -p "$1"; echo "# security-audit (single-file red/blue/auditor)" >"$1/SKILL.md"; }
 deploy_audit() {
   sa="$HOME/.claude/skills/security-audit"
   case "${APM_SA:-new}" in
-    new) rm -rf "$sa"; mkdir -p "$sa"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$sa/SKILL.md" ;;
-    old) rm -rf "$sa"; mkdir -p "$sa"; echo "# security-audit (single-file red/blue/auditor)" >"$sa/SKILL.md" ;;
+    new) pinned_audit "$sa" ;;
+    old) old_audit "$sa" ;;
+    nofile) pinned_audit "$sa"; rm -f "$sa/validate-findings.cjs" ;;
+    agents-only) old_audit "$sa"; pinned_audit "$HOME/.agents/skills/security-audit" ;;
   esac
 }
 # what a killed or failing apm leaves behind: a hook entry merged into settings.json, MCP servers into ~/.claude.json (which the
@@ -1077,7 +1083,7 @@ killed_run() {
 echo "apm $*" >>"$CALLS"
 j="$HOME/.apm/.fleet-install.journal"
 line="$(grep '^backup ' "$j")" && b="${line#*path=}" && [ -f "$b/complete" ] && echo "journaled-and-complete" >>"$CALLS"
-mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"   # the pinned skill, which the script now requires
+mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"; : >"$HOME/.claude/skills/security-audit/validate-findings.cjs"   # the pinned skill, which the script now requires
 echo lock-v2 >"$HOME/.apm/apm.lock.yaml"
 exit 0
 EOF
@@ -1405,7 +1411,7 @@ echo "apm $*" >>"$CALLS"
 line="$(grep '^backup ' "$HOME/.apm/.fleet-install.journal")" && b="${line#*path=}"
 echo "journaled-path $b" >>"$CALLS"
 echo "mode $(stat -c %a "$b" 2>/dev/null || stat -f %Lp "$b") $(stat -c %a "$(dirname "$b")" 2>/dev/null || stat -f %Lp "$(dirname "$b")")" >>"$CALLS"
-mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"   # the pinned skill, which the script now requires
+mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"; : >"$HOME/.claude/skills/security-audit/validate-findings.cjs"   # the pinned skill, which the script now requires
 echo lock-v2 >"$HOME/.apm/apm.lock.yaml"
 exit 0
 STUB
@@ -2567,7 +2573,7 @@ for p in .codex/skills/foo .gemini/skills/foo .config/opencode/skills/bar; do
   [ -L "$b/tree/$p" ] && echo "backup-has-link $p" >>"$CALLS"
   mkdir -p "$HOME/$p"; echo "# deployed" >"$HOME/$p/SKILL.md"
 done
-mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"   # the pinned skill, which the script now requires
+mkdir -p "$HOME/.claude/skills/security-audit"; printf 'validate-findings.cjs\nvalidate-coverage-ledger.cjs\n' >"$HOME/.claude/skills/security-audit/SKILL.md"; : >"$HOME/.claude/skills/security-audit/validate-findings.cjs"   # the pinned skill, which the script now requires
 echo lock-v2 >"$HOME/.apm/apm.lock.yaml"; exit 0
 APM
   run "$FI" --ref $SHA --plugins none
@@ -3088,4 +3094,18 @@ FIND
   run "$FI" --ref $SHA --plugins none
   [ "$status" -eq 0 ]
   grep -q 'validate-coverage-ledger.cjs' "$HOME/.claude/skills/security-audit/SKILL.md"
+}
+
+@test "security-audit: SKILL.md names both validators but validate-findings.cjs is missing: the run fails" {
+  APM_SA=nofile run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *security-audit* ]]
+}
+
+@test "security-audit: a good copy in ~/.agents/skills does not excuse the old bundled one left in ~/.claude/skills: the run fails" {
+  mkdir -p "$HOME/.claude/skills/security-audit"; echo "# security-audit (single-file red/blue/auditor)" >"$HOME/.claude/skills/security-audit/SKILL.md"
+  APM_SA=agents-only run "$FI" --ref $SHA --plugins none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *security-audit* ]]
+  grep -q 'red/blue/auditor' "$HOME/.claude/skills/security-audit/SKILL.md"
 }
