@@ -76,7 +76,7 @@ else
   INC+=("lane-wake-check.sh not run (no readable ledger)"); printf 'UNREAD lane-wake-check.sh not run\n'
 fi
 # a host the wake check could not read: those lanes were not judged
-while LC_ALL=C IFS= read -r line; do
+while LC_ALL=C IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     UNREAD*) INC+=("wake check: $(printf '%s' "$line" | LC_ALL=C tr -c ' -~' '?' | cut -c1-100)") ;;
   esac
