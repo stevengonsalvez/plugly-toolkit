@@ -230,8 +230,8 @@ PAGE_BAD=""
 if printf '%s' "$JSON" | jq -e '.owner.page_allow != null and (.owner.page_allow | type) != "array"' >/dev/null 2>&1; then
   PAGE_BAD="owner.page_allow must be a list of program names or absolute paths"
 elif [ -n "$OPAGE" ]; then
-  # one entry per line, read from the array (an entry with a space stays one entry; no word splitting, no glob)
-  PALLOW="$(printf '%s' "$JSON" | jq -r '(.owner.page_allow // [])[] | if type == "string" then . else "[not a string]" end')"
+  # one entry per line, read from the array (an entry with a space stays one entry; no word splitting, no glob; a line break is shown as \n, which no entry may hold)
+  PALLOW="$(printf '%s' "$JSON" | jq -r '(.owner.page_allow // [])[] | if type == "string" then gsub("\r"; "\\r") | gsub("\n"; "\\n") else "[not a string]" end')"
   BADE=""; while IFS= read -r e; do [ -n "$e" ] || continue; cm_page_allow_ok "$e" || BADE="$BADE [$e]"; done <<< "$PALLOW"
   if [ -n "$BADE" ]; then PAGE_BAD="owner.page_allow entries must be a plain program name or an absolute path, not:$BADE"
   elif [ -z "$PALLOW" ]; then PAGE_BAD="owner.page_command is set but owner.page_allow is empty: name the pager program in owner.page_allow"
