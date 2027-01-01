@@ -122,7 +122,7 @@ out="$("$SYNC" "$T" 2>&1)"
 case "$out" in *"0 added, 0 updated"*) echo "ok   run after drift repair changes nothing" ;; *) echo "FAIL repeat after drift: $out"; fail=1 ;; esac
 
 # --- prune --------------------------------------------------------------------------------------
-"$SYNC" --prune "$T" >/dev/null 2>&1
+"$SYNC" --prune "$T" >/dev/null 2>&1; check "prune: the run exits 0" "$?" "0"
 check "prune: project-only script removed" "$([ -f "$T/scripts/acme-extra.sh" ] && echo yes || echo no)" "no"
 check "prune: backup file kept" "$([ -f "$T/scripts/lib.sh.bak-20260101" ] && echo yes)" "yes"
 check "prune: config.yaml untouched" "$(cksum < "$T/config.yaml")" "$CFG_BEFORE"
@@ -254,7 +254,7 @@ check "fixture config: one that differs is updated" "$(cmp -s "$SRC/$FX" "$T5/$F
 check "fixture config: the root config.yaml is byte for byte the same" "$(cksum < "$T5/config.yaml")" "$ROOTCFG5"
 check "fixture config: a project-only nested config.yaml outside fixtures is the same" "$(cksum < "$T5/scripts/local/config.yaml")" "$NEST5"
 printf 'stale: true\n' > "$T5/$FX"; printf 'x\n' > "$T5/$FX.bak"; printf 'x\n' > "$T5/$FX.orig"; printf 'x\n' > "$T5/$FX.rej"
-"$SYNC" --prune "$T5" >/dev/null 2>&1
+"$SYNC" --prune "$T5" >/dev/null 2>&1; check "fixture config: --prune exits 0" "$?" "0"
 check "fixture config: --prune keeps the root config.yaml" "$(cksum < "$T5/config.yaml")" "$ROOTCFG5"
 check "fixture config: --prune keeps a project-only nested config.yaml outside fixtures" "$(cksum < "$T5/scripts/local/config.yaml")" "$NEST5"
 check "fixture config: --prune still updates the fixture" "$(cmp -s "$SRC/$FX" "$T5/$FX" && echo same)" "same"
@@ -272,11 +272,11 @@ T6="$ROOT/project6/.agents/skills/concertmaster"; mkdir -p "$T6/preflight"
 printf 'schema: concertmaster.config/v1\nproject:\n  name: Six\nworktrees:\n  plugly_repo: six-app\n' > "$T6/config.yaml"
 printf 'checks:\n  - name: own\n    cmd: "false"\n    expect: "x"\n' > "$T6/preflight/example.yaml"; printf 'checks: []\n' > "$T6/preflight/cutover.yaml"
 OWN6="$(tree_hash "$T6/preflight")"
-out="$("$SYNC" --dry-run "$T6" 2>&1)"
+out="$("$SYNC" --dry-run "$T6" 2>&1)"; rc=$?; check "ready-gate example: --dry-run exits 0" "$rc" "0"
 check "ready-gate example: --dry-run does not name a file under preflight/" "$(grep -c 'preflight/' <<<"$out")" "0"
-"$SYNC" "$T6" >/dev/null 2>&1
+"$SYNC" "$T6" >/dev/null 2>&1; check "ready-gate example: the sync exits 0" "$?" "0"
 check "ready-gate example: a sync leaves a project's own preflight/ byte for byte (a step named example included)" "$(tree_hash "$T6/preflight")" "$OWN6"
-"$SYNC" --prune "$T6" >/dev/null 2>&1
+"$SYNC" --prune "$T6" >/dev/null 2>&1; check "ready-gate example: --prune exits 0" "$?" "0"
 check "ready-gate example: --prune leaves a project's own preflight/ byte for byte" "$(tree_hash "$T6/preflight")" "$OWN6"
 check "ready-gate example: the sync brought references/ready-gate-example.yaml here too" "$([ -f "$T6/references/ready-gate-example.yaml" ] && echo yes)" "yes"
 

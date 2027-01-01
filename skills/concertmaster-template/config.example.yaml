@@ -223,6 +223,21 @@ tick:
     - { name: roster, cmd: 'scripts/roster.sh' }
     - { name: programme, needs: [discover], cmd: 'scripts/classify.sh < "$CM_HOME/last-discover.json" > "$CM_HOME/last-classify.json.new" && mv "$CM_HOME/last-classify.json.new" "$CM_HOME/last-classify.json" && scripts/programme-rollup.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" > "$CM_TICK_OUT/programmes.md"' }
     - { name: asks, cmd: 'scripts/asks.sh', requires: [python3, cli] }
+    # #293: the drive ladder, listing only. Every lane, PR and ask with no progress for 30 minutes or more, with its rung. It never records an
+    # action (scripts/stall.sh --act is the session's), and a due row (stall.sh exit 4, NO-ACTION) is let through as rc 0: a stalled lane does not fail the tick.
+    # --since is the start of the tick (the file the runner writes in the run directory: $CM_TICK_OUT/start), so an action recorded earlier in this tick counts as acted; a missing or unreadable start fails the step (exit 3), never the present time.
+    # The asks are read with --peek into the run directory, so the asks step's ages are not counted twice. Exit 3 (an input missing or stale) still fails the step.
+    - name: stall
+      needs: [discover, classify]
+      requires: [jq, python3, cli]
+      cmd: |
+        since="$(cat "$CM_TICK_OUT/start" 2>/dev/null)"
+        case "$since" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) echo "stall: no tick start time in $CM_TICK_OUT/start (missing or not a time): nothing judged"; exit 3 ;; esac
+        scripts/asks.sh --json --peek > "$CM_TICK_OUT/stall-asks.json" || exit 1
+        scripts/stall.sh --classify "$CM_HOME/last-classify.json" --discover "$CM_HOME/last-discover.json" --asks "$CM_TICK_OUT/stall-asks.json" --ledger "$CM_HOME/ledger.json" --since "$since"
+        rc=$?
+        if [ "$rc" -eq 4 ]; then rc=0; fi
+        exit "$rc"
     - { name: owner-asks-overdue, cmd: 'scripts/owner-ask.sh overdue' }   # prints "apply default" for each owner ask past its deadline
     - { name: state-check, cmd: 'scripts/state.sh check', on_fail: fail }   # refuses a state path that does not exist
     - { name: pane-stalls, cmd: 'scripts/pane-stalls.sh', requires: [python3, cli] }
