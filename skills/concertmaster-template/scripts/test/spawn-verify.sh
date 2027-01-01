@@ -484,6 +484,10 @@ for f in cs-wide cs-widebanner cs-two; do
   check "read: $f reads the line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 max"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
+case_pane 'Claude Code runs with high effort by default.' cs-words; case_pane 'Opus runs with max effort' cs-words2
+for f in cs-words cs-words2; do
+  check "read: $f (a sentence, no banner) leaves the banner above to answer" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
+done
 for f in cs-prose cs-banner cs-second; do
   check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1

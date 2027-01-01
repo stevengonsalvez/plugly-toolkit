@@ -97,15 +97,15 @@ cm_resolve_claude() {
 # suffix (#472). Where a model starts a line (after only spaces, box drawing or logo blocks, the place of a banner or status line)
 # it is read in the display form, single spaces and no suffix, so one parser serves all. A banner or status line whose model is
 # still in no known form becomes one that no model matches: it must fail as the bottom-most line, never leave an older banner
-# above to answer for it. A line that names a second model is cut after its first banner or status form for the same reason.
+# above to answer for it. Ordinary words before `with <x> effort` (`Claude Code runs with high effort`) are no banner. A line that names a second model is cut after its first banner or status form for the same reason.
 screen_win() {
   local pre='^(( |│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]'   # any case, as screen_live reads it (sed has no portable flag for it)
-  local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]'
+  local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]' ver='[ -]?([^ ]*[0-9][^ ]*|[Ll]atest)?( ?[[(][^])]*[])])?'
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
     sed -E -e 's/[[:space:]]+/ /g' \
       -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?( ?\\[1[Mm]\\])?( |\$)/\\1\\4-\\5.\\6\\9/" \
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
-      -e "s/$pre($api[ -]|$fam).*($eff|$with).*/\\1unread-0 · eff /"
+      -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /"
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
