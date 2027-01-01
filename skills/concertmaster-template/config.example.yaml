@@ -344,6 +344,9 @@ merge:
     ready_value: MERGE_READY
     review_verdict: ".agents/skills/pr-sweep/scripts/verdict-at-head.sh {pr} {head}"
     ci_gate: "gh pr checks {pr} --required"   # required: a command, or none to skip it (merge.sh says so)
+    # true: scripts/merge.sh refuses a head that does not contain the branch it merges into (gh api compare, behind_by 0), read
+    # after the other gates. Every PR then needs the base merged in (and gated again) before its merge. Default false.
+    require_current_base: false
     verify_merged: ".agents/skills/pr-sweep/scripts/verify-merge.sh {pr} -R {org}/{repo}"   # the repo like the merge command; {org} {repo} are filled
   approved_only_classes: [auth, payments]
 
