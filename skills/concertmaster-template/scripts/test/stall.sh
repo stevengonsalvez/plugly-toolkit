@@ -2140,6 +2140,7 @@ T0_KEEP="$T0"; NOW_KEEP="$CM_NOW"; unset CM_NOW; T0="$(date -u +%FT%TZ)"
 stepfix() { # stepfix <idle minutes>
   reset; W="$ROOT/g13b-in"; ITEMS="$(arr "$(item stuck1 idle "$1")")"; gen "$W"
   cp "$W/cls.json" "$G/cm/last-classify.json"; cp "$W/disc.json" "$G/cm/last-discover.json"; cp "$W/led.json" "$G/cm/ledger.json"
+  printf '%s\n' "$(ago 5)" > "$G/out/start"   # what tick-runner.sh writes for the run: date -u +%Y-%m-%dT%H:%M:%SZ, in $CM_TICK_OUT/start
 }
 runstep() { ( cd "$G" && CM_HOME="$G/cm" CM_TICK_OUT="$G/out" bash -c "$CMD" > "$G/step.out" 2> "$G/step.err" </dev/null ); echo $?; }
 stepfix 95
@@ -2160,6 +2161,25 @@ mv "$G/cm/last-classify.json.set-aside" "$G/cm/last-classify.json"
 stepfix 5
 check "G4 nothing stalled: the step exits 0" "$(runstep)" "0"
 has "G4 nothing stalled: the summary says so" "$(cat "$G/step.out")" "stall: 0 stalled"
+# the start of the tick, not the time of the step (review of #466): an action recorded after the tick started and before the step ran is "acted this tick"
+stepfix 35
+printf '%s\n' "$(ago 4)" > "$G/out/start"
+CM_HOME="$G/cm" CM_NOW="$(ago 2)" bash "$SCRIPT" --act lane stuck1 nudge "nudged earlier in this tick" --ledger "$G/cm/ledger.json" --host local >/dev/null 2>&1 </dev/null
+ACT_LINES="$(wc -l < "$G/cm/stall-actions.ndjson" | tr -d ' ')"
+check "G5 an action recorded between the tick start and the step: the step exits 0" "$(runstep)" "0"
+has "G5 ...and the row counts it as acted this tick (--since is the tick start)" "$(cat "$G/step.out")" "1 acted this tick"
+check "G5 ...and the step recorded nothing itself" "$(wc -l < "$G/cm/stall-actions.ndjson" | tr -d ' ')" "$ACT_LINES"
+# no start time, or one that is not a time: the step fails and says so, with no fallback to the present
+mv "$G/out/start" "$G/out/start.set-aside"
+check "G6 no start file: the step fails (exit 3)" "$(runstep)" "3"
+has "G6 ...and says the tick start time is missing" "$(cat "$G/step.out")" "tick start time"
+check "G6 ...and judged nothing (no summary line)" "$(grep -Ec '^stall: [0-9]+ stalled' "$G/step.out")" "0"
+for BADSTART in "" "not-a-time" "2026-11-16 12:00:00" "$(ago 4) extra"; do
+  printf '%s\n' "$BADSTART" > "$G/out/start"
+  check "G7 start time '$BADSTART' is not a time: the step fails (exit 3)" "$(runstep)" "3"
+  has "G7 ...and says so" "$(cat "$G/step.out")" "tick start time"
+done
+mv "$G/out/start.set-aside" "$G/out/start"
 T0="$T0_KEEP"; [ -z "$NOW_KEEP" ] || export CM_NOW="$NOW_KEEP"; reset
 
 # ---- 14. no fleet CLI, no gh --------------------------------------------------------------------------------------------
