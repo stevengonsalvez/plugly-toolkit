@@ -102,7 +102,8 @@ screen_win() {
   local pre='^(( |│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]'   # any case, as screen_live reads it (sed has no portable flag for it)
   local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]' ver='[ -]?([^ ]*[0-9][^ ]*|[Ll]atest)?( ?[[(][^])]*[])])?'
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
-    sed -E -e 's/[[:space:]]+/ /g' \
+    sed -E -e 's/[[:space:]]+/ /g' -e 's/( [Ee][Ff][Ff]([Oo][Rr][Tt])? [[:alpha:]]+)⚡/\1/' \
+      -e "s/$pre$api $fam ([0-9]+[.][0-9]+(·1[Mm])?$eff)/\\1\\3-\\4/" \
       -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?( ?\\[1[Mm]\\]|·1[Mm])?( |\$)/\\1\\4-\\5.\\6\\9/" \
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
       -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /"
@@ -113,7 +114,7 @@ screen_win() {
 model_re() {
   local m e
   m="$(printf '%s' "$(norm_model "$1")" | sed 's/[.]/\\./g; s/-/[ -]/g')"
-  e="$(norm_effort "$2")"; [ "$e" != medium ] || e='(medium|med)'
+  e="$(norm_effort "$2")"; case "$e" in medium) e='(medium|med)' ;; low) e='(low|lo)' ;; xhigh) e='(xhigh|xhi)' ;; esac
   printf '(%s with %s effort)|(%s[[:space:]]+(·|•|\\|)[[:space:]]+eff(ort)?[[:space:]]+%s([[:space:]]|$))' "$m" "$e" "$m" "$e"
 }
 
@@ -121,8 +122,9 @@ model_re() {
 norm_model() {
   printf '%s' "$1" | sed -E 's/^claude-//; s/^((sonnet|opus|haiku|fable)-[0-9]+)-([0-9]+)$/\1.\3/'
 }
-# norm_effort <effort>: the status line shortens medium to `med`; both mean medium.
-norm_effort() { case "$1" in med) echo medium ;; *) printf '%s\n' "$1" ;; esac; }
+# norm_effort <effort>: the toolkit's status line shortens low, medium and xhigh to `lo`, `med` and `xhi` (and puts `⚡` behind the
+# effort in fast mode, which screen_win takes off).
+norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh ;; *) printf '%s\n' "$1" ;; esac; }
 
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both

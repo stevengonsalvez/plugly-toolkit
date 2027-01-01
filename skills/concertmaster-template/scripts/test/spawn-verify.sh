@@ -453,6 +453,17 @@ for f in cs-fast cs-space cs-space2 cs-context; do
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
 
+# every effort the toolkit's own status line prints (baselines/claude-code-4.5/statusline.sh: lo, med, high, xhi, other words as they are), with and without its fast-mode sign
+for pair in lo=low med=medium high=high xhi=xhigh max=max; do
+  for fast in '' '⚡'; do
+    case_pane "sonnet-5.6·1m · eff ${pair%=*}$fast" ef; w="${pair#*=}"; o=max; [ "$w" != max ] || o=low
+    check "the status line's 'eff ${pair%=*}$fast' reads as $w, and check passes for it only" test "$(readf ef.txt 2>&1)/$(rc "$SV" check --file "$P/ef.txt" --model sonnet-5.6 --effort "$w")/$(rc "$SV" check --file "$P/ef.txt" --model sonnet-5.6 --effort "$o")" = "live: sonnet-5.6 $w/0/1"
+  done
+done
+
+case_pane 'claude fable 5.2·1m · eff high' ef-fable   # its display name when the script does not know the family
+check "the status line's 'claude fable 5.2·1m' reads as fable-5.2, not as the banner above" test "$(readf ef-fable.txt 2>&1)/$(sfx56 ef-fable)" = "live: fable-5.2 high/1"
+
 # a model with no number, and a real banner with a second model later on its line (round 3 of PR 478)
 case_pane 'opus-latest · eff high' nn-latest; case_pane 'opus · eff high' nn-bare
 for f in nn-latest nn-bare; do
