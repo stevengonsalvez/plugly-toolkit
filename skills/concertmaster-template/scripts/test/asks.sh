@@ -409,8 +409,18 @@ if CM_HOME="$ROOT/home55" "$S/tick-runner.sh" --preflight >"$ROOT/pre.out" 2>&1;
   tickcfg "$TICKASKS
     - { name: block, cmd: 'mkdir -p \"\$CM_TICK_OUT/asks-seen.json.done/asks-seen.json/x\"' }"
   runner "$ROOT/t10.out"; PUB="$(readlink -f "$ROOT/home55/tick")"
-  [ -s "$PUB/asks-seen.json" ] && [ "$(jq -S -c . "$SEEN55R")" = "$(jq -S -c . "$PUB/asks-seen.json")" ] && grep -q 'TICK WARNING' "$ROOT/t10.out" && ! grep -q 'asks-seen.json is unchanged' "$ROOT/t10.out" && grep -q 'may be saved already' "$ROOT/t10.out" \
-    && pass "r1.7: a failed last rename warns that the ages may be saved already (not 'unchanged')" || fail "r1.7 commit warning" "$(grep -a 'TICK WARNING' "$ROOT/t10.out" | head -c 200)"
+  [ -s "$PUB/asks-seen.json" ] && [ "$(jq -S -c . "$SEEN55R")" = "$(jq -S -c . "$PUB/asks-seen.json")" ] && grep -q 'TICK WARNING' "$ROOT/t10.out" && ! grep -q 'asks-seen.json is unchanged' "$ROOT/t10.out" && grep -q 'may or may not be saved (see the asks.sh warning above)' "$ROOT/t10.out" \
+    && pass "r1.7: a failed last rename warns that the ages may or may not be saved (not 'unchanged')" || fail "r1.7 commit warning" "$(grep -a 'TICK WARNING' "$ROOT/t10.out" | head -c 200)"
+  # #457: the destination is a directory, so commit_run fails BEFORE any age is saved: the warning must not say they may be saved
+  # already; it sends the reader to the asks.sh warning and says the staged file stays for the next tick
+  rm -rf -- "$PUB/asks-seen.json.done"   # the previous case left a directory where the staged file is marked done: start clean
+  tickcfg "$TICKASKS
+    - { name: dirdest, cmd: 'mv -f \"$SEEN55R\" \"$SEEN55R.bak\" && mkdir \"$SEEN55R\"' }"
+  runner "$ROOT/t11.out"; PUB="$(readlink -f "$ROOT/home55/tick")"
+  [ -d "$SEEN55R" ] && [ -s "$PUB/asks-seen.json" ] && [ ! -e "$PUB/asks-seen.json.done" ] && grep -q 'is a directory: ages not saved' "$ROOT/t11.out" \
+    && grep -q 'TICK WARNING: asks.sh --commit failed' "$ROOT/t11.out" && grep -q 'the ask ages may or may not be saved (see the asks.sh warning above); the staged file stays and the next tick applies it again' "$ROOT/t11.out" && ! grep -q 'may be saved already' "$ROOT/t11.out" \
+    && pass "a destination that is a directory: the warning says the ages may or may not be saved, names the asks.sh warning, and the staged file stays" || fail "dir destination warning" "$(grep -a 'TICK WARNING\|directory' "$ROOT/t11.out" | head -c 300)"
+  rmdir "$SEEN55R" 2>/dev/null; mv -f "$SEEN55R.bak" "$SEEN55R" 2>/dev/null
 else
   echo "SKIP guard runner cases: tick-runner.sh --preflight fails here ($(head -c 100 "$ROOT/pre.out"))"
 fi

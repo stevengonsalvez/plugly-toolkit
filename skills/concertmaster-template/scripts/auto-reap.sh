@@ -121,10 +121,18 @@ if [ -z "$WAKE" ]; then WAKE="$CM_HOME/last-wake.txt"; [ -r "$WAKE" ] || { WAKE=
 # to the sweep to report; a file that cannot be filtered is CHECK INCOMPLETE (exit 3).
 WAKE_IN="$TMP/wake.in"; : > "$TMP/wake.unread"
 if [ -r "$WAKE" ]; then
-  grep -v '^UNREAD' -- "$WAKE" > "$WAKE_IN" 2>/dev/null; grc=$?
+  # LC_ALL=C and -a: lane-wake-check.sh cuts an error text with head -c, which can end inside a UTF-8 character. In a UTF-8 locale GNU grep
+  # then takes the file for binary and answers "binary file matches" with no line and exit 0: an UNREAD host line would be lost and its
+  # host no longer held. The bytes are read as bytes, and the two parts must add up to the lines of the input (#457).
+  LC_ALL=C grep -a -v '^UNREAD' -- "$WAKE" > "$WAKE_IN" 2>/dev/null; grc=$?
   [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
-  grep '^UNREAD' -- "$WAKE" > "$TMP/wake.unread" 2>/dev/null; grc=$?
+  LC_ALL=C grep -a '^UNREAD' -- "$WAKE" > "$TMP/wake.unread" 2>/dev/null; grc=$?
   [ "$grc" -le 1 ] || { echo "auto-reap: CHECK INCOMPLETE: the wake check $WAKE could not be read line by line; nothing acted on"; exit 3; }
+  n_all="$(LC_ALL=C grep -a -c '' -- "$WAKE" 2>/dev/null)"; n_in="$(LC_ALL=C grep -a -c '' -- "$WAKE_IN" 2>/dev/null)"; n_un="$(LC_ALL=C grep -a -c '' -- "$TMP/wake.unread" 2>/dev/null)"
+  case "$n_all$n_in$n_un" in *[!0-9]*|"") n_all=x ;; esac
+  if [ "$n_all" = x ] || [ "$((n_in + n_un))" != "$n_all" ]; then
+    echo "auto-reap: CHECK INCOMPLETE: the lines of the wake check $WAKE were not all sorted into judged and UNREAD lines; nothing acted on"; exit 3
+  fi
   [ ! -s "$TMP/wake.unread" ] || sed 's/^/auto-reap: wake check line not judged here: /' "$TMP/wake.unread" >&2
 else WAKE_IN="$WAKE"; fi
 SW_ARGS=(--classify "$CLS" --discover "$DISC" --ledger "$LEDGER" --wake "$WAKE_IN")
@@ -206,7 +214,7 @@ jq -r --argjson selfs "$SELFS" --argjson hmap "$HMAP" "$CANON"' .hosts[] | selec
 cat "$TMP/badhosts.txt" "$TMP/goodhosts.txt" > "$TMP/knownhosts.txt"
 printf '%s\n' "$NAMES" | while IFS= read -r nm; do [ -n "$nm" ] && canon_host "$nm"; done >> "$TMP/knownhosts.txt"
 : > "$TMP/unreadhosts.txt"
-while IFS= read -r ln; do
+while LC_ALL=C IFS= read -r ln || [ -n "$ln" ]; do
   tok="${ln#UNREAD }"; tok="${tok%%:*}"; [ -n "$tok" ] || continue
   # the reasons lane-wake-check.sh prints for a LEDGER ROW are the closed list below; any other reason is a host line and holds, so a
   # reason this script does not know is never taken as a row. A worker whose id is a host name is therefore not that host.

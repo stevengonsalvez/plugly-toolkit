@@ -584,11 +584,12 @@ cm_page_allow_ok() {
 }
 
 # cm_page_allow_list: the entries of owner.page_allow, one per line. Read from the JSON array one string per line, so an entry
-# that holds a space stays ONE entry (it matches nothing). A value that is no array is an empty list. Only a test run
+# that holds a space stays ONE entry (it matches nothing). An entry that holds a line break (or a carriage return) is left out: read
+# line by line it would be two entries, so it matches nothing. A value that is no array is an empty list. Only a test run
 # (CM_TEST=1) may replace it with the space-separated env CM_OWNER_PAGE_ALLOW; outside one the env is ignored, so it cannot widen the list.
 cm_page_allow_list() {
   if [ "${CM_TEST:-}" = 1 ] && [ "${CM_OWNER_PAGE_ALLOW+set}" = set ]; then (set -f; printf '%s\n' $CM_OWNER_PAGE_ALLOW); return 0; fi
-  printf '%s' "$CM_CFG_JSON" | jq -r 'if (.owner.page_allow | type) == "array" then .owner.page_allow[] | select(type == "string") else empty end' 2>/dev/null || true
+  printf '%s' "$CM_CFG_JSON" | jq -r 'if (.owner.page_allow | type) == "array" then .owner.page_allow[] | select(type == "string" and (test("[\n\r]") | not)) else empty end' 2>/dev/null || true
 }
 
 # cm_page_shape_ok <command>: true when an owner pager command (config owner.page_command) has the one accepted shape: ONE
