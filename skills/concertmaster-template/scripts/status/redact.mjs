@@ -2,7 +2,7 @@
 // writes, a last pass), so a stored sentence or an agent's task cannot carry one either.
 // The shapes of lib.sh (CM_JQ_TOKEN_RE): a known key prefix, or a long random word.
 const TOKEN =
-  /(?:sk-|sk_live_|sk_test_|rk_live_|rk_test_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|xapp-|glpat-|whsec_|sbp_|sb_secret_|sntrys_|sntryu_|AKIA|ASIA|AIza|npm_|hf_|e2b_|cfut_|cfat_|eyJ)[A-Za-z0-9_\-.]{6,}|(?<![A-Za-z0-9_\-+/=])[A-Za-z0-9_\-+/=]{40,}/g
+  /(?:sk-|sk_live_|sk_test_|rk_live_|rk_test_|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|xox[abeprs]-|xapp-|glpat-|whsec_|sbp_|sb_secret_|sntrys_|sntryu_|AKIA|ASIA|AIza|npm_|hf_|e2b_|cfut_|cfat_|eyJ)[A-Za-z0-9_\-.]{6,}[A-Za-z0-9_\-.+/=]*|(?<![A-Za-z0-9_\-+/=])[A-Za-z0-9_\-+/=]{40,}/g
 // Every run is bounded, so no input makes a pattern cost more than a fixed amount per position.
 const USERINFO = /\b[\w.+-]{0,64}:[^\s/]{0,2048}@(?=[\w.-]+)/g
 export const WITHHELD = '(withheld)'

@@ -414,3 +414,11 @@ test('a long token, a password with an at sign and long user information are wit
     /secretpw|uuuuuuuu/
   )
 })
+
+test('a key with a prefix is withheld to the end of its run, also when the run holds + / or =', async () => {
+  const { redact } = await import('./redact.mjs')
+  const tail = 'Zk3+Qw9/Lm2=Xy7'.repeat(4)
+  for (const key of [`AKIAIOSFODNN7EXAMPLE/${tail}`, `eyJhbGciOi${tail}`, `sk-abcdef${tail}`]) {
+    assert.doesNotMatch(redact(`see ${key} now`), /Zk3|Qw9|Lm2|Xy7/, key)
+  }
+})
