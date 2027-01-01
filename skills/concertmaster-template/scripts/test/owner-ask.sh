@@ -139,6 +139,10 @@ check "a config without the key leaves every pager unpaged" '{ cat "$HERE/fixtur
 # point 1 of round 1: one config entry that holds a space is one entry, never two
 { cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: x\n  page_command: "/bin/sh -c {text}"\n  page_allow:\n    - "%s/bin/pager /bin/sh"\n' "$ROOT"; } > "$ROOT/spacelist.yaml"
 check "one list entry that holds a space ('<pager> /bin/sh') does not put /bin/sh on the list" 'refused h CM_CONFIG="$ROOT/spacelist.yaml" CM_OWNER_PAGE_COMMAND="/bin/sh -c {text}"'
+# #457: one entry of two lines is one entry that matches nothing, never two allowed programs
+{ cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: x\n  page_command: "/bin/sh -c {text}"\n  page_allow:\n    - "%s/bin/pager\\n/bin/sh"\n' "$ROOT"; } > "$ROOT/breaklist.yaml"
+check "one list entry with a line break ('<pager>' then '/bin/sh') does not put /bin/sh on the list" 'refused k CM_CONFIG="$ROOT/breaklist.yaml" CM_OWNER_PAGE_COMMAND="/bin/sh -c {text}"'
+check "the list from the config has no line of an entry that holds a line break, a carriage return included" '. "$SCRIPTS/lib.sh"; CM_CFG_JSON="$(jq -cn --arg a "$ROOT/bin/pager"$'"'"'\n'"'"'"/bin/sh" --arg b "pager"$'"'"'\r'"'"'"sh" --arg c "/usr/bin/ok" "{owner:{page_allow:[\$a,\$b,\$c]}}")"; [ "$(cm_page_allow_list)" = "/usr/bin/ok" ]'
 { cat "$HERE/fixtures/config.test.yaml"; printf 'owner:\n  page_to: x\n  page_command: "%s/bin/pager {to} {text}"\n  page_allow: "%s/bin/pager"\n' "$ROOT" "$ROOT"; } > "$ROOT/stringlist.yaml"
 check "a plain string in place of the list counts as an empty list at run time" 'refused i CM_CONFIG="$ROOT/stringlist.yaml"'
 # point 4: the env list is a test hook

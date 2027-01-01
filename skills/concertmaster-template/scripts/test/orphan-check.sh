@@ -776,6 +776,26 @@ OUT="$(run_check "$FX29")"; rc=$?
 n="$(grep -c 'ORPHAN-WT local acme/alpha/wt-dup' <<<"$OUT")"
 [ "$n" -eq 1 ] && ok "two rows with one path are reported once" || bad "dedupe" "count=$n out=$OUT"
 
+# #457: the parent of BOTH rows of one path is read; when they disagree the path is unverified, whatever the order of the list
+SHP='/home/u/plugly/workspaces/alpha/twin'
+par_root='{"ok":true,"result":{"worktree":{"parentWorktreeId":"root-1"}}}'
+for ord in ab ba; do
+  FXT="$ROOT/fx457-$ord"; mkfx "$FXT"
+  TA="$(wt twin-a | jq -c --arg p "$SHP" '.path=$p')"; TB="$(wt twin-b | jq -c --arg p "$SHP" '.path=$p')"
+  if [ "$ord" = ab ]; then mkps "$FXT" "[$TA,$TB]"; else mkps "$FXT" "[$TB,$TA]"; fi
+  show_none "$FXT" twin-a; echo "$par_root" > "$FXT/show-twin-b.json"
+  OUT="$(run_check "$FXT")"; rc=$?
+  [ "$rc" -eq 3 ] && has "two rows of one path, one with a parent and one without ($ord): unverified, exit 3" "UNVERIFIED-WT local acme/alpha/twin (parent-unverified)" || bad "twin rows $ord" "rc=$rc out=$OUT"
+  hasnt "two rows of one path that disagree ($ord): no ORPHAN-WT line" "ORPHAN-WT"
+  n="$(grep -c 'twin' <<<"$OUT")"
+  [ "$n" -eq 1 ] && ok "two rows of one path that disagree ($ord): one line for the path" || bad "twin one line $ord" "count=$n out=$OUT"
+done
+FXT="$ROOT/fx457-both"; mkfx "$FXT"
+mkps "$FXT" "[$(wt twin-a | jq -c --arg p "$SHP" '.path=$p'),$(wt twin-b | jq -c --arg p "$SHP" '.path=$p')]"
+echo "$par_root" > "$FXT/show-twin-a.json"; echo "$par_root" > "$FXT/show-twin-b.json"
+OUT="$(run_check "$FXT")"; rc=$?
+[ "$rc" -eq 0 ] && ok "two rows of one path that both have the root as parent: clean" || bad "twin rows both parented" "rc=$rc out=$OUT"
+
 # a reply the report cannot read ends as UNREACHABLE (exit 3), never as findings (exit 1) with a traceback
 FX30="$ROOT/fx30"; mkfx "$FX30"
 BADROW='{"id":"wt-bad","instanceId":"i-bad","repoId":[1],"path":"/home/u/plugly/workspaces/alpha/wt-bad","isMainWorktree":false}'
