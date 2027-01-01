@@ -405,6 +405,20 @@ chmod +x "$ROOT/readbin/plugly-stub"
 check "read --file and check --file need no CLI (a box with no plugly can judge a saved screen)" test "$(CM_CLI_KIND=bogus readf live-status.txt 2>&1)" = "live: sonnet-5.5 high" -a "$(CM_CLI_KIND=bogus "$SV" check --file "$P/live-status.txt" >/dev/null 2>&1; echo $?)" = 0
 check "read --terminal reads the live shape through the CLI" test "$(READ_PANE="$P/live-status.txt" PLUGLY_CLI_COMMAND="$ROOT/readbin/plugly-stub" "$SV" read --terminal term_x 2>&1)" = "live: sonnet-5.5 high"
 
+# a session switched with the API id shows it as it is on the status line (claude-sonnet-5-6 · eff high), issue #471
+printf '❯\n  claude-sonnet-5-6 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/api-status.txt"
+printf '❯\n  sonnet-5.6 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/disp-status.txt"
+printf '❯\n  claude-sonnet-5-5 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/api-other.txt"
+printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n  claude-sonnet-5-5 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/api-switched.txt"
+printf '│   claude-sonnet-5-6 with high effort · Claude Max\n ? for shortcuts\n' > "$P/api-banner.txt"
+for f in api-status disp-status api-banner; do
+  check "read: $f gives 'live: sonnet-5.6 high'" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
+  check "check: $f passes for --model claude-sonnet-5-6 and for sonnet-5.6" test "$(rc "$SV" check --file "$P/$f.txt" --model claude-sonnet-5-6 --effort high)/$(rc "$SV" check --file "$P/$f.txt" --model sonnet-5.6 --effort high)" = 0/0
+done
+check "check: an API id that is not the expected model fails as wrong-model" test "$("$SV" check --file "$P/api-other.txt" --model claude-sonnet-5-6 --effort high 2>/dev/null | cut -c1-25)" = "verify: FAIL wrong-model:"
+check "check: a session switched away (API id on the status line, old banner above) does not pass on the banner" test "$(rc "$SV" check --file "$P/api-switched.txt" --model claude-sonnet-5-6 --effort high)" = 1
+check "read: a switched session reads the status line, not the banner above" test "$(readf api-switched.txt 2>&1)" = "live: sonnet-5.5 high"
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
