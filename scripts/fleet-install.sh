@@ -1185,8 +1185,9 @@ else
   # the pinned upstream skill must be deployed now; if none is, the run is undone. Same markers as step 3 of the README migration note.
   if has 'cloudflare/security-audit-skill/skills/security-audit' "$work/covered.txt"; then
     sa_ok=0
-    while IFS=$'\t' read -r kind t path; do
-      [ "$kind" = skills ] && [ "${path##*/}" = security-audit ] || continue
+    while IFS=$'\t' read -r kind _ path; do
+      [ "$kind" = skills ] || continue
+      [ "${path##*/}" = security-audit ] || continue
       if [ -f "$HOME/$path/SKILL.md" ] && grep -qF 'validate-findings.cjs' "$HOME/$path/SKILL.md" && grep -qF 'validate-coverage-ledger.cjs' "$HOME/$path/SKILL.md"; then sa_ok=1; break; fi
     done <"$work/after.txt"
     [ "$sa_ok" = 1 ] || die "apm install -g exited 0, but no healthy security-audit skill of the pinned upstream version is deployed (missing, or still the old bundled one); restoring the backup"
