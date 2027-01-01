@@ -81,6 +81,12 @@ for _f in "${_cands[@]}"; do
   if [ -n "$_f" ] && [ -r "$_f" ]; then CFG_FILE="$_f"; break; fi
 done
 
+# The chosen config must be a regular file: a directory or a pipe would be skipped by the checks below (or block a read for ever)
+# and an invalid config would go unseen, so it stops the sync before anything is copied.
+if [ -n "$CFG_FILE" ] && [ ! -f "$CFG_FILE" ]; then
+  die "REFUSED: the config $CFG_FILE is not a regular file (a directory or a pipe): point CM_CONFIG at a YAML file, or unset it, before syncing."
+fi
+
 # Cannot be fooled by a config file the project keeps: its hash before and after must match. Taken BEFORE the checks below, so a
 # change between the check and the hash is seen too.
 cfg_hash() {

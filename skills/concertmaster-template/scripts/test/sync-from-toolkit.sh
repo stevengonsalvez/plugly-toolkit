@@ -161,6 +161,18 @@ case "$out" in *"$T8/config.yaml sets unsupported cli: bogus"*) echo "ok   none:
 out="$(CM_CONFIG="$ROOT/env-good.yaml" "$SYNC" "$T8" 2>&1)"; rc=$?
 check "bad target config with CM_CONFIG set to a good file of another project: refused (exit 1)" "$rc" "1"
 check "both refusals leave the scripts untouched" "$(cksum < "$T8/scripts/lib.sh")" "$OLD8"
+# a directory or a pipe as CM_CONFIG: stops before anything is copied, with its path and the reason (the pipe case has a time limit)
+mkdir -p "$ROOT/cfg-as-dir"; mkfifo "$ROOT/cfg-as-pipe" 2>/dev/null
+T10="$ROOT/project-notfile/.agents/skills/concertmaster"; mkdir -p "$T10/scripts"; cp "$ROOT/env-good.yaml" "$T10/config.yaml"; printf '# old script\n' > "$T10/scripts/lib.sh"; OLD10="$(cksum < "$T10/scripts/lib.sh")"
+out="$(CM_CONFIG="$ROOT/cfg-as-dir" timeout 20 "$SYNC" "$T10" 2>&1 </dev/null)"; rc=$?
+check "CM_CONFIG is a directory: refused (exit 1)" "$rc" "1"
+case "$out" in *"$ROOT/cfg-as-dir is not a regular file"*) echo "ok   directory: the refusal names the path and the reason" ;; *) echo "FAIL directory refusal text: $out"; fail=1 ;; esac
+if [ -p "$ROOT/cfg-as-pipe" ]; then
+  out="$(CM_CONFIG="$ROOT/cfg-as-pipe" timeout 20 "$SYNC" "$T10" 2>&1 </dev/null)"; rc=$?
+  check "CM_CONFIG is a pipe: refused (exit 1) within the time limit, not a hang" "$rc" "1"
+  case "$out" in *"$ROOT/cfg-as-pipe is not a regular file"*) echo "ok   pipe: the refusal names the path and the reason" ;; *) echo "FAIL pipe refusal text: $out"; fail=1 ;; esac
+fi
+check "both refusals leave the scripts untouched" "$(cksum < "$T10/scripts/lib.sh")" "$OLD10"
 # an unreadable file is not selected, as in lib.sh (-r)
 T9="$ROOT/project-unreadable/.agents/skills/concertmaster"; mkdir -p "$T9/scripts"; cp "$ROOT/env-good.yaml" "$T9/config.yaml"
 cp "$ROOT/env-bad.yaml" "$ROOT/env-bad-locked.yaml"; chmod 000 "$ROOT/env-bad-locked.yaml"
