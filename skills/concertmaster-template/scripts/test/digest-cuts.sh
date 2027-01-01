@@ -124,6 +124,63 @@ done
 for n in 36 40 44 48 52; do leak_case ".task keyword and value on two lines (filler $n)" task "$(fill $n)${KW}@@NL@@$PW" "hunter"; done
 # 4. a NUL in the text: the check fires and the replacement has to as well
 for n in 36 40 44 48 52; do leak_case ".task keyword, a NUL, the value (filler $n)" task "$(fill $n)${KW}@@NUL@@$PW" "hunter"; done
+# 4b. a worker or a lane row named like a key the pass skips is still checked
+for wk in status files tag path; do
+  jq -n --arg k "$wk" --arg t "$(fill 50)$KW $PW" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {($k): {state: "blocked-on-owner", lane: "L1", task: $t, blockedQuestion: $t}}}' > "$L"
+  OUT="$(run --full)"; RC=$?
+  check "a worker named '$wk': the digest is built and none of the value is printed" "$RC:$(printf '%s' "$OUT" | grep -c hunter)" "0:0"
+  check "a worker named '$wk': its text is withheld" "$(printf '%s' "$OUT" | grep -q 'L1 \[withheld' && echo yes)" "yes"
+done
+
+# 4c. whose ask it is comes from the text as written, not from the words that replace it
+LONGID="Zq7Kd2Wm9X""bR4tYn6HpL""3sVcA8eJf5""GuQ1oTx0Ni"
+askcase() { # askcase <question>: how many lines of Blocked on you and Needs show the one open code ask
+  jq -n --arg q "$1" --arg at "$(jq -nr 'now - 3600 | floor | todate')" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}, asks: [{id: "a1", kind: "code", state: "open", lane: "dev-sweeper", issue: 900, question: $q, files: ["src/components/Card.tsx"], askedAt: $at}]}' > "$L"
+  OUT="$(run --full)" || { echo "no digest"; return; }
+  printf '%s\n' "$OUT" | sed -n '/^Blocked on you/,/^$/p;/^Needs /,/^$/p' | grep -cE 'split the card|withheld'
+}
+check "control: a code ask the lane may decide is not the owner's" "$(askcase "split the card list")" "0"
+check "the same ask with a long mixed id in its text is still not the owner's" "$(askcase "split the card list $LONGID")" "0"
+check "an ask about a migration with a long mixed id in its text is the owner's, in both places" "$(askcase "split the card migration $LONGID")" "2"
+check "its text is withheld" "$(run --full | grep -c "$LONGID")" "0"
+
+# 4d. the same with the lane of the worker, and a ledger that holds the name of the carried field itself
+wkcase() { # wkcase <lane of the worker> <askRaw as JSON>
+  jq -n --arg lane "$1" --argjson raw "$2" --arg at "$(jq -nr 'now - 3600 | floor | todate')" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {w1: {state: "running", lane: $lane, task: "t"}}, asks: [{id: "a1", kind: "code", state: "open", worker: "w1", issue: 900, question: "split the card list", files: ["src/components/Card.tsx"], askedAt: $at} + (if $raw == null then {} else {askRaw: $raw} end)]}' > "$L"
+  OUT="$(run --full)" || { echo "no digest"; return; }
+  printf '%s\n' "$OUT" | sed -n '/^Blocked on you/,/^$/p;/^Needs /,/^$/p' | grep -c 'split the card'
+}
+check "control: an ask of a worker of an ops lane is the owner's" "$(wkcase "ops-sweeper" null)" "2"
+check "the same with a long mixed id in the lane" "$(wkcase "ops-sweeper $LONGID" null)" "2"
+check "control: an ask of a dev worker is not the owner's" "$(wkcase "dev-sweeper" null)" "0"
+check "an askRaw that stands in the ledger decides nothing" "$(wkcase "dev-sweeper" '{"question":"run the migration"}')" "0"
+check "an askRaw that is a text does not stop the digest" "$(wkcase "ops-sweeper" '"x"')" "2"
+# 4e. a large comment of text and control characters in turn is cleaned in linear time
+BIGC="$(jq -nr '[range(40000) | "a\\t"] | join("")')"; L0="$(date +%s)"
+printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{}}' > "$L"; STUB_LANE_TEXT="$BIGC" run --full > /dev/null; RC=$?
+check "an 80000 character comment of letters and tabs: built within 8 s" "$RC:$([ $(( $(date +%s) - L0 )) -le 8 ] && echo yes || echo no)" "0:yes"
+
+# 4f. the cheap gate is linear too: letters and dots in turn, as in a URL scheme that never ends; and a URL with a login in it is still caught
+DOTS="$(jq -nr '[range(20000) | "a."] | join("")')"; L0="$(date +%s)"
+printf '{"schema":"concertmaster.ledger/v1","prs":{},"workers":{}}' > "$L"; STUB_LANE_TEXT="$DOTS" run --full > /dev/null; RC=$?
+check "a 40000 character comment of letters and dots: built within 5 s" "$RC:$([ $(( $(date +%s) - L0 )) -le 5 ] && echo yes || echo no)" "0:yes"
+leak_case ".task with a login in a URL (scheme://name:value@host)" task "$(fill 40)db://bob:""$PW""@h.example" "hunter"
+# 4g. a name that stands in the ledger as if this pass had made it decides nothing: the text says who is waited on
+for pair in "asks question" "workers blockedQuestion"; do
+  set -- $pair
+  jq -n --arg at "$(jq -nr 'now - 3600 | floor | todate')" --arg w "$1" --arg k "$2" --arg n "Reviewer" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {}} + (if $w == "asks" then {asks: [{id: "a1", kind: "secrets", state: "open", question: "who decides this", askedAt: $at} + {($k + "Who"): $n}]} else {workers: {w1: {state: "blocked-on-owner", lane: "L1", task: "t", blockedQuestion: "who decides this", ($k + "Who"): $n}}} end)' > "$L"
+  OUT="$(run --full)"
+  check "a ${2}Who that stands in the ledger is not read" "$(printf '%s\n' "$OUT" | sed -n "/^Waiting on Reviewer/,/^\$/p" | grep -c 'who decides')" "0"
+done
+
+# 4h. a withheld worker id never takes the place of another worker, and keeps the white space the report complains about
+jq -n --arg id "$LONGID" --arg wh "$WH #1" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {($id): {state: "blocked-on-owner", lane: "L1", blockedQuestion: "first row"}, ($wh): {state: "blocked-on-owner", lane: "L1", blockedQuestion: "second row"}}}' > "$L"
+OUT="$(run --full)"
+check "a worker whose id reads like the replacement: both rows are in the report" "$(printf '%s' "$OUT" | grep -q 'first row' && printf '%s' "$OUT" | grep -q 'second row' && echo yes)" "yes"
+padded() { jq -n --arg id "$1" '{schema: "concertmaster.ledger/v1", prs: {}, workers: {($id): {state: "running", lane: "L1", task: "t"}}}' > "$L"; run --full | grep -c 'unreadable (ledger .workers'; }
+check "control: a worker id with a space at its end is named as unreadable" "$([ "$(padded "w1 ")" -gt 0 ] && echo yes)" "yes"
+check "a withheld worker id with a space at its end is named as unreadable too" "$([ "$(padded "$LONGID ")" -gt 0 ] && echo yes)" "yes"
+
 # 5. controls: a long path, a 40-hex sha and a URL in the same fields still print
 jq -n --arg at "$(ago 1)" '{schema: "concertmaster.ledger/v1", prs: {},
   workers: {"w2": {state: "blocked-on-owner", lane: "L2", task: "/srv/data/releases/current/shared/config", blockedQuestion: "0123456789abcdef0123456789abcdef01234567 https://example.test/some/long/path/name"}}}' > "$L"

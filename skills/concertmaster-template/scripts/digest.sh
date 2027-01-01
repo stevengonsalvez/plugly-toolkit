@@ -111,6 +111,9 @@ line_looks_secret() {
 # that mixes upper case and digits.
 DIGEST_WH_WORDS='0\.[0-9A-Fa-f]{8}-|[Bb][Ee][Aa][Rr][Ee][Rr]|[Pp][Aa][Ss][Ss][WwPp]|[Ll][Oo][Gg][Ii][Nn]|[Ss][Ii][Gg][Nn]-?[Ii][Nn]'
 DIGEST_WH_GATE="$_SS_PREFIX|[A-Za-z0-9_-]{20,}|$DIGEST_WH_WORDS"
+# The same gate for jq, whose regex tries the scheme of a URL again at every letter (quadratic on "a.a.a."): any "://" lets the text through, so it is never narrower.
+DIGEST_WH_URL='[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]+@'
+DIGEST_WH_JQGATE="${DIGEST_WH_GATE/"$DIGEST_WH_URL"/://}"
 DIGEST_WH_SLOW="$_SS_PREFIX|-----BEGIN|$DIGEST_WH_WORDS"
 line_secret_fast() {
   local ln="$1" tt m
@@ -263,7 +266,9 @@ redact_titles() {
 # space (so a keyword on one line and its value on the next, tabs, and a NUL are seen as they print). A value that looks like a credential
 # (line_secret_fast, the same check as the final line check) is replaced whole by DIGEST_WH, by its path, so the replacement never depends on
 # how the text reads back. A long path, a 40-hex sha and a URL are not credential-shaped and stay. Not replaced: DIGEST_SKIP, the values the
-# report decides with or joins on (file paths, urls, states, tags, numbers), which it does not print as text. The keys of .workers, shown when
+# report decides with or joins on (file paths, urls, states, tags, numbers, job names), which it does not print as text. A withheld headBranch
+# leaves its join key in headBranchKey (never printed), so it still meets the same tag of the ledger. A withheld field of an ask stays in askRaw
+# (never printed), and the workers as written in workersAsWritten: whose ask it is (ask_owner_why) is read from what the ledger says, as scripts/stall.sh reads it. The keys of .workers, shown when
 # a worker has no .task, are checked the same way. Mode "lines" is for the two files printed line by line (programmes.md, census.txt): each
 # line of .text is one value. FAILS CLOSED (returns 1, so no digest): no temp dir, a jq that fails, a list that cannot be written or read.
 # Only the text null passes unread; anything else must be JSON. The list holds only the texts that pass the same cheap gate line_secret_fast starts with
@@ -275,9 +280,10 @@ redact_titles() {
 # carries it next to the withheld text as <key>Who (the name only, never the text) for the three keys who() reads: text, question, blockedQuestion.
 DIGEST_WHO_DEF='def esc: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)"); def who($txt): ($txt // "" | tostring | ascii_downcase) as $t | ([ $waitNames[] as $n | ($n | ascii_downcase | esc) as $re | ([ $t | match("(?<![a-z0-9])" + $re + "(?![a-z0-9])"; "g") | .offset ] | .[0]) as $o | select($o != null) | {n: $n, o: $o} ] | sort_by(.o) | .[0].n) // $waitNames[0];'
 # DIGEST_PATHS lists the paths of the strings, without going into a skipped key (a 100-file list of a pull request is not walked).
-DIGEST_SKIP='["path","paths","files","url","htmlUrl","state","status","kind","class","rung","sha","oid","headRefOid","number","worktreeId","tag"]'
+DIGEST_SKIP='["path","paths","files","url","htmlUrl","state","status","kind","class","rung","sha","oid","headRefOid","number","worktreeId","tag","jobs"]'
 DIGEST_FOLD='def sp: . <= 32 or (. >= 127 and . <= 160) or . == 173 or . == 847 or . == 1564 or . == 4447 or . == 4448 or . == 5760 or . == 6158 or (. >= 8192 and . <= 8207) or (. >= 8232 and . <= 8239) or (. >= 8287 and . <= 8303) or . == 12288 or . == 12644 or . == 65279 or (. >= 65529 and . <= 65531) or (. >= 917504 and . <= 917631); def fold0: explode | map(if sp then 32 else . end) | implode | split(" ") | map(select(. != "")) | join(" "); def fold: if test("[[:cntrl:]\u0080-\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u3000\u3164\ufeff\ufff9-\ufffb\\x{e0000}-\\x{e007f}]|[^\\S ]|  |^ | $") then fold0 else . end;'
-DIGEST_PATHS='[path(recurse(if type == "object" then (keys_unsorted[] as $k | select(($k | IN($skip[])) | not) | .[$k]) elif type == "array" then .[] else empty end) | select(type == "string"))]'
+# The names of the workers and the lanes are data, not keys: a worker called status is walked like any other.
+DIGEST_PATHS='[path((if type == "object" then ((.workers, .lanes) | if type == "object" or type == "array" then .[] else . end), (keys_unsorted[] as $k | select(($k | IN($skip[], "workers", "lanes")) | not) | .[$k]) else . end) | recurse(if type == "object" then (keys_unsorted[] as $k | select(($k | IN($skip[])) | not) | .[$k]) elif type == "array" then .[] else empty end) | select(type == "string"))]'
 redact_json_strings() {
   local j="$1" mode="${2:-fields}" f="${DTMP:-}" l list rep
   if [ -z "$f" ] || [ ! -d "$f" ]; then cm_warn "digest: no temp dir, the texts cannot be checked for a credential: no digest built"; return 1; fi
@@ -288,10 +294,10 @@ redact_json_strings() {
     rep='.text |= (tostring | split("\n") | map(if fold | IN($b[0][]) then $wh else . end) | join("\n"))'
   else
     list=". as \$d | ( ($DIGEST_PATHS | .[] as \$p | (\$d | getpath(\$p) | fold)), (if (\$d | type) == \"object\" and ((\$d.workers // null) | type) == \"object\" then (\$d.workers | keys[] | fold) else empty end) ) | select(length >= 8 and test(\$gate))"
-    rep="$DIGEST_WHO_DEF . as \$d | reduce ($DIGEST_PATHS | .[]) as \$p (.; getpath(\$p) as \$v | if (\$v | fold) | IN(\$b[0][]) then setpath(\$p; if \$p[-1] == \"headBranch\" then \"\(\$wh) #\(((\$b[0] | map(ascii_downcase | ltrimstr(\"v\"))) | index(\$v | fold | ascii_downcase | ltrimstr(\"v\"))) + 1)\" else \$wh end) | (if (\$p[-1] | type) == \"string\" and (\$p[-1] | IN(\"text\", \"question\", \"blockedQuestion\")) then setpath(\$p[:-1] + [\$p[-1] + \"Who\"]; who(\$v)) else . end) else . end)
-      | if type == \"object\" and ((.workers // null) | type) == \"object\" then .workers |= (to_entries | to_entries | map(.key as \$i | .value | if (.key | fold) | IN(\$b[0][]) then .key = \"\(\$wh) #\(\$i + 1)\" else . end) | from_entries) else . end"
+    rep="$DIGEST_WHO_DEF . as \$d | reduce ($DIGEST_PATHS | .[]) as \$p (.; getpath(\$p) as \$v | if (\$v | fold) | IN(\$b[0][]) then setpath(\$p; if \$p[-1] == \"headBranch\" then \"\(\$wh) #\(((\$b[0] | map(ascii_downcase | ltrimstr(\"v\"))) | index(\$v | fold | ascii_downcase | ltrimstr(\"v\"))) + 1)\" else \$wh end) | (if \$p[-1] == \"headBranch\" then setpath(\$p[:-1] + [\"headBranchKey\"]; \$v | ascii_downcase | ltrimstr(\"v\")) else . end) | (if \$p[0] == \"asks\" and (\$p | length) == 3 then setpath(\$p[:2] + [\"askRaw\", \$p[2]]; \$v) else . end) | (if (\$p[-1] | type) == \"string\" and (\$p[-1] | IN(\"text\", \"question\", \"blockedQuestion\")) then setpath(\$p[:-1] + [\$p[-1] + \"Who\"]; who(\$v)) else . end) else . end)
+      | if type == \"object\" and ((.workers // null) | type) == \"object\" then .workersAsWritten = \$d.workers | .workers |= (to_entries | to_entries | map(.key as \$i | .value | if ((.key | fold) | IN(\$b[0][])) or (.key | fold | startswith(\$wh)) then .key |= (if test(\"^\\\\s\") then \" \" else \"\" end) + \"\(\$wh) #\(\$i + 1)\" + (if test(\"\\\\s$\") then \" \" else \"\" end) else . end) | from_entries) else . end"
   fi
-  jq -r --argjson skip "$DIGEST_SKIP" --arg gate "$DIGEST_WH_GATE" "$DIGEST_FOLD $list" "$f/doc.json" > "$f/cand.raw" \
+  jq -r --argjson skip "$DIGEST_SKIP" --arg gate "$DIGEST_WH_JQGATE" "$DIGEST_FOLD $list" "$f/doc.json" > "$f/cand.raw" \
     || { cm_warn "digest: the texts could not be read to check them for a credential: no digest built"; return 1; }
   LC_ALL=C sort -u "$f/cand.raw" > "$f/cand.txt" || { cm_warn "digest: the texts could not be listed: no digest built"; return 1; }
   : > "$f/bad.txt" || { cm_warn "digest: the list of withheld texts could not be made: no digest built"; return 1; }
@@ -315,6 +321,9 @@ redact_ledger_fields() {
   txt="$(cat "$snap" 2>/dev/null)" || { cm_warn "digest: the ledger snapshot cannot be read: no digest built"; return 1; }
   # a failed check of any kind: write a fixed text that is not JSON over the snapshot, so the report shows the unreadable-ledger case and can never read an unchecked text
   jq empty <<<"$txt" >/dev/null 2>&1 || { printf '{' > "$snap" || { cm_warn "digest: the ledger snapshot could not be blanked: no digest built"; return 1; }; printf '%s' "$snap"; return 0; }
+  # names this pass makes are taken out of the file first, so only the pass can set them
+  txt="$(jq -c 'if type == "object" then del(.workersAsWritten) | (if (.asks | type) == "array" then .asks |= map(if type == "object" then del(.askRaw, .questionWho) else . end) else . end) | (if (.workers | type) == "object" then .workers |= map_values(if type == "object" then del(.blockedQuestionWho) else . end) else . end) else . end' <<<"$txt")" \
+    && printf '%s\n' "$txt" > "$snap" || { cm_warn "digest: the ledger snapshot could not be prepared: no digest built"; return 1; }
   red="$(redact_json_strings "$txt")" || return 1
   if [ "$red" != "$txt" ]; then printf '%s\n' "$red" > "$snap.red" && mv "$snap.red" "$snap" || { cm_warn "digest: the redacted ledger could not be stored: no digest built"; return 1; }; fi
   printf '%s' "$snap"
@@ -339,7 +348,7 @@ else
   trap 'rm -rf -- "${DTMP:?}"' EXIT
   if cm_cli >/dev/null 2>&1; then
     mkdir -p "$DTMP/fleet"
-    cm_fleet_worktrees "$DTMP/fleet" || true
+    CM_FLEET_ERR_MAX=4000 cm_fleet_worktrees "$DTMP/fleet" || true   # the whole message is checked for a credential before it is cut
     NEVER_L="${CM_NEVER_TOUCH:-$(cm_cfg .worktrees.never_touch)}"
     # shellcheck disable=SC2086  # NEVER_L is a space-joined list on purpose
     printf '%s\n' $NEVER_L | tr '[:upper:]' '[:lower:]' | grep . | jq -R . | jq -sc . > "$DTMP/never.json" 2>/dev/null || printf '[]\n' > "$DTMP/never.json"
@@ -349,8 +358,7 @@ else
       li=$((li + 1))
       [ -n "$wl" ] || continue
       # shellcheck disable=SC2016  # jq program
-      jq -c -L "$HERE" --arg host "$hname" --arg self "${CM_SELF_WORKTREE:-}" --slurpfile never "$DTMP/never.json" '
-        include "comment-segs";
+      jq -c -L "$HERE" --arg host "$hname" --arg self "${CM_SELF_WORKTREE:-}" --slurpfile never "$DTMP/never.json" 'include "comment-segs"; '"$DIGEST_FOLD"'
         def clean: tostring | gsub("[[:cntrl:]]+"; " ");
         # a worktree list that is not a list is a host not read (listed under Fleet health), never a host with no
         # lanes; a row that is not an object is dropped and the other rows of the host are still read
@@ -360,7 +368,7 @@ else
         | select((($n | tostring | ascii_downcase) as $l | any($never[0][]; . == $l)) | not)
         | ([ ($w.comment | comment_segs[])
              | capture("^cm:(?<tag>[a-z][a-z-]*)(?::|\\s+|$)\\s*(?<text>.*)$")?
-             | {tag, text: (.text | tostring | clean | sub("^\\s+"; "") | sub("\\s+$"; ""))} ]) as $t
+             | {tag, text: (.text | tostring | fold)} ]) as $t
         | select(($t | length) > 0)
         | {host: $host, lane: ($n | clean | if . == "" then "(unnamed)" else . end), first: $t[0], waits: [ $t[] | select(.tag | IN("ask", "blocked", "waiting-owner")) ],
            self: ($self != "" and ($n | tostring | ascii_downcase) == ($self | ascii_downcase)),
@@ -645,7 +653,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
   | (if $ghDeploys == null then null else
       [ $ghDeploys | to_entries[] | .key as $i | .value | . as $r
         | ([ ($r.jobs // [])[] | select(.name == $deployJob and .conclusion == "success") ] | sort_by(.completedAt // "") | last) as $pj
-        | {k: (if ($r.headBranch // "") == "" then "\u0001g\($i)" else ($r.headBranch | tagkey) end), tag: ($r.headBranch // "?"), ok: ($pj != null),
+        | {k: (if ($r.headBranch // "") == "" then "\u0001g\($i)" else ($r.headBranchKey // ($r.headBranch | tagkey)) end), tag: ($r.headBranch // "?"), wh: ($r.headBranchKey != null), ok: ($pj != null),
            hasJob: (($r.jobs // []) | any(.[]; .name == $deployJob)),
            started: (($r.jobs // []) | any(.[]; .conclusion == "success" or .conclusion == "failure")),
            at: (if $pj != null then (($pj.completedAt | ts) // ($r.updatedAt | ts)) else ($r.updatedAt | ts) end),
@@ -659,7 +667,7 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
   | ([ $keys[] as $k
        | ($gdIn | map(select(.k == $k)) | .[0]) as $g
        | ($ldIn | map(select(.k == $k)) | .[0]) as $l
-       | {at: ($g.at // $l.at), tag: ($l.tag // $g.tag), prs: ([ $ld[] | select(.k == $k) | .prs[] ] | unique),
+       | {at: ($g.at // $l.at), tag: ([ ($gd // [])[] | select(.k == $k and .wh) | .tag ][0] // $l.tag // $g.tag), prs: ([ $ld[] | select(.k == $k) | .prs[] ] | unique),
           conflict: (($gd // []) | (any(.[]; .k == $k) and (any(.[]; .k == $k and .ok) | not)))} ]
      | sort_by(.at)) as $dep
   | (($gd // []) | map(select((.ok | not) and .at != null and .at >= $since and (.k as $k | $keys | index($k) | not))) | sort_by(.at)
@@ -687,10 +695,10 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
     # heading counts it, so a quiet list is never read as complete.
     ( if $full | not then empty else
       ["merged", "done", "closed", "abandoned", "retire", "retired"] as $fin
-      | .workersRaw as $wobj
+      | (.workersAsWritten // .workersRaw) as $wobj
       | def cell: clean | gsub("\\|"; "/") | gsub("^\\s+|\\s+$"; "");
       ([ $asks[] | select(type == "object" and .state == "open")
-         | select(ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn) != null)
+         | select(. + (.askRaw // {}) | ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn) != null)
          | "\(if (.lane | type) == "string" then .lane elif .lane != null then "(invalid lane)"
                elif (.worker | type) == "string" then .worker elif .worker != null then "(invalid worker)"
                else "concertmaster" end | cell | .[0:40])\(if (.issue // null) != null then " #\(.issue | cell)" else "" end): ask \(.id // "?" | cell | .[0:40]) | answer: \(.question // "(no question recorded)" | tostring | .[0:320] | cell | .[0:160]) (\(ask_kind | if . == "" then "no kind" elif IN(ask_known_kinds[]) then cell else "unknown kind" end), open \(.askedAt | ago))" ]
@@ -778,10 +786,10 @@ REPORT="$(TZ="$CM_TZ" jq -r $JQ_FLAGS --argjson now "$NOW_E" --argjson sinceH "$
          elif $lanesF[0] == null then "- lane comments not read: the fleet CLI is not available, their cm:blocked lines are not listed"
          else ($lanesF[0].unreach[] | "- host not read: \(.host | clean | gsub("^\\s+|\\s+$"; "")) (\(.error | clean | gsub("^\\s+|\\s+$"; "") | .[0:80])), its cm:blocked lines are not listed") end),
         "" ),
-    ( if $full | not then empty else .workersRaw as $wobj | section("Needs \($owner)"; [ $workers[] | select((.state | cm_state_norm) == "blocked-on-owner")
+    ( if $full | not then empty else (.workersAsWritten // .workersRaw) as $wobj | section("Needs \($owner)"; [ $workers[] | select((.state | cm_state_norm) == "blocked-on-owner")
         | "\(.lane // "-" | clean) \(.task // .id | clean | .[0:60]): \(.blockedQuestion // "see concertmaster" | tostring | .[0:400] | clean)" ]
       + [ $asks[] | select(type == "object" and .state == "open")
-          | select(ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn) != null)
+          | select(. + (.askRaw // {}) | ask_owner_why(ask_kind; $wobj; $askAllow; $askNever; $askDeny; $askSquash; $askCred; $askAsk; $askOwn) != null)
           | "ask: \(.question // "" | tostring | .[0:160] | clean | .[0:80]) (open \(.askedAt | ago))" ]
       + $listBad) end ),
     ( if $full | not then empty else section("Open follow-ups"; [ (.followUps // [])[] | select(.state != "done")

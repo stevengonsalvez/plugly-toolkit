@@ -768,6 +768,37 @@ check "two deployments with withheld names: each is listed, each with its own nu
 check "two deployments with withheld names: the failed one is told apart from the good one" "$(printf '%s\n' "$OUT" | grep -Ec 'credential\] #[0-9]+ at .*no prod deploy job succeeded')" "1"
 export CM_CONFIG="$ROOT/config.yaml"
 
+# 106. a withheld release that the ledger and gh both know is one deployment, and a failed run still raises the conflict
+for rc in success failure; do
+  reset; ledger
+  export CM_CONFIG="$ROOT/config.deploy.yaml"
+  echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+  jq -c --arg t "v9.4.601-$TOKB" --arg at "$(ago 2.5)" '.deployWindows = [{id: "w1", at: $at, finishedAt: $at, state: "done", tag: $t, prs: []}]' "$L" > "$L.n" && mv "$L.n" "$L"
+  { runrec 4601 "v9.4.601-$TOKB" "$rc" 3 2.5; } | jq -s -c . > "$STUB/runs.json"; runjobs 4601 2.6 "Ship to Prod=$rc"
+  OUT="$(run --full)"; RC=$?
+  check "a withheld release in the ledger and in gh ($rc): built, none of the text printed" "$RC:$(printf '%s' "$OUT" | grep -c 'Zq7Kd2')" "0:0"
+  check "a withheld release in the ledger and in gh ($rc): one deployment" "$(printf '%s\n' "$OUT" | sed -n '/^Deployed/,/^$/p' | grep -c '^- .*withheld')" "1"
+done
+check "a withheld release whose run failed: the conflict with the ledger is named" "$(printf '%s\n' "$OUT" | sed -n '/^Deployed/,/^$/p' | grep -c 'no prod deploy job succeeded')" "1"
+# 106b. the join key is made once: a tag that starts with two v
+reset; ledger
+export CM_CONFIG="$ROOT/config.deploy.yaml"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+jq -c --arg t "vv9.4.603-$TOKB" --arg at "$(ago 2.5)" '.deployWindows = [{id: "w1", at: $at, finishedAt: $at, state: "done", tag: $t, prs: []}]' "$L" > "$L.n" && mv "$L.n" "$L"
+{ runrec 4603 "vv9.4.603-$TOKB" success 3 2.5; } | jq -s -c . > "$STUB/runs.json"; runjobs 4603 2.6 "Ship to Prod=success"
+OUT="$(run --full)"
+check "a withheld release whose tag starts with vv: one deployment" "$(printf '%s\n' "$OUT" | sed -n '/^Deployed/,/^$/p' | grep -c '^- .*withheld')" "1"
+# 107. a job name that looks like a credential is still the configured one
+reset; ledger
+{ cat "$ROOT/config.base.yaml"; printf 'digest:\n  deploy_workflow: Release Deploy\n  deploy_job: "%s"\n' "$TOKB"; } > "$ROOT/config.jobname.yaml"
+export CM_CONFIG="$ROOT/config.jobname.yaml"
+echo '[]' > "$STUB/merged.json"; echo '[]' > "$STUB/open.json"
+{ runrec 4701 v9.4.701 success 3 2.5; } | jq -s -c . > "$STUB/runs.json"; runjobs 4701 2.6 "$TOKB=success"
+OUT="$(run --full)"
+has "a long mixed job name: the deployment is listed" "$OUT" "v9.4.701 at"
+lacks "a long mixed job name: it is not called unproven" "$(printf '%s\n' "$OUT" | grep 'v9.4.701')" "no prod deploy job succeeded"
+export CM_CONFIG="$ROOT/config.yaml"
+
 # 105. round 4 of #444: the number of a withheld deployment name comes from the key the report joins on (case and a leading v do not count)
 reset; ledger
 export CM_CONFIG="$ROOT/config.deploy.yaml"
