@@ -796,6 +796,53 @@ echo "$par_root" > "$FXT/show-twin-a.json"; echo "$par_root" > "$FXT/show-twin-b
 OUT="$(run_check "$FXT")"; rc=$?
 [ "$rc" -eq 0 ] && ok "two rows of one path that both have the root as parent: clean" || bad "twin rows both parented" "rc=$rc out=$OUT"
 
+# #460: a path whose rows disagree also makes every worktree whose chain passes through it unverified, whichever row its parent names
+# and whatever the order of the list: on the same host (a parent id) and across stores (a parent instance, one row listed first)
+for ord in ab ba; do
+  FXK="$ROOT/fx460-$ord"; mkfx "$FXK"
+  TA="$(wt twin-a | jq -c --arg p "$SHP" '.path=$p | .instanceId="i-twin"')"; TB="$(wt twin-b | jq -c --arg p "$SHP" '.path=$p | .instanceId="i-twin"')"
+  KA="$(wt kid-a twin-a)"; KB="$(wt kid-b twin-b)"
+  KX="$(wt kid-x)"
+  if [ "$ord" = ab ]; then mkps "$FXK" "[$TA,$TB,$KA,$KB,$KX]"; else mkps "$FXK" "[$TB,$TA,$KX,$KB,$KA]"; fi
+  show_none "$FXK" twin-a; echo "$par_root" > "$FXK/show-twin-a.json"; show_none "$FXK" twin-b
+  echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"twin-a"}}}' > "$FXK/show-kid-a.json"
+  echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":"twin-b"}}}' > "$FXK/show-kid-b.json"
+  echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":{"parent":{"installationId":"inst-local","workspaceKey":"w","instanceId":"i-twin"}}}}}' > "$FXK/show-kid-x.json"
+  OUT="$(run_check "$FXK")"; rc=$?
+  [ "$rc" -eq 3 ] && ok "rows of a parent path disagree ($ord): exit 3" || bad "disagreeing parent rc $ord" "rc=$rc out=$OUT"
+  has "a child naming the row with a parent ($ord): unverified" "UNVERIFIED-WT local acme/alpha/kid-a (parent-unverified)"
+  has "a child naming the row without a parent ($ord): unverified" "UNVERIFIED-WT local acme/alpha/kid-b (parent-unverified)"
+  has "a child naming the parent by its instance ($ord): unverified" "UNVERIFIED-WT local acme/alpha/kid-x (parent-unverified)"
+  has "the path itself stays unverified ($ord)" "UNVERIFIED-WT local acme/alpha/twin (parent-unverified)"
+  hasnt "no ORPHAN-WT line for a chain through the disagreeing path ($ord)" "ORPHAN-WT"
+  # the rows agree: the children are clean
+  echo "$par_root" > "$FXK/show-twin-b.json"
+  OUT="$(run_check "$FXK")"; rc=$?
+  [ "$rc" -eq 0 ] && ok "rows of the parent path agree ($ord): the children are clean" || bad "agreeing parent rows $ord" "rc=$rc out=$OUT"
+done
+# a parent on another host: the child is on mac-1, its parent instance is on this host
+for ord in ab ba; do
+  FXM="$ROOT/fx460m-$ord"; mkfx "$FXM"
+  echo '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine"},{"kind":"environment","id":"env-mac-1","name":"mac-1"}]}}' > "$FXM/hosts.json"
+  echo '{"ok":true,"result":{"repos":[{"id":"r2","displayName":"beta","path":"/Users/u/code/beta","gitRemoteIdentity":{"canonicalKey":"github.com/acme/beta"}}]}}' > "$FXM/repos-mac-1.json"
+  echo '{"ok":true,"result":{"terminals":[]}}' > "$FXM/tl-mac-1.json"
+  TA="$(wt twin-a | jq -c --arg p "$SHP" '.path=$p | .instanceId="i-twin"')"; TB="$(wt twin-b | jq -c --arg p "$SHP" '.path=$p | .instanceId="i-twin"')"
+  if [ "$ord" = ab ]; then mkps "$FXM" "[$TA,$TB]"; else mkps "$FXM" "[$TB,$TA]"; fi
+  echo "$par_root" > "$FXM/show-twin-a.json"; show_none "$FXM" twin-b
+  cat > "$FXM/wl-mac-1.json" <<'JSON'
+{"ok":true,"result":{"installationId":"inst-mac-1","worktrees":[
+  {"id":"r2::/Users/u/plugly/workspaces/beta/kid-m","instanceId":"inst-kid-m","repoId":"r2","path":"/Users/u/plugly/workspaces/beta/kid-m","isMainWorktree":false}
+]}}
+JSON
+  echo '{"ok":true,"result":{"worktree":{"parentWorktreeId":null,"crossStoreLineage":{"parent":{"installationId":"inst-local","workspaceKey":"w","instanceId":"i-twin"}}}}}' > "$FXM/show-r2___Users_u_plugly_workspaces_beta_kid-m.json"
+  OUT="$(run_check "$FXM")"; rc=$?
+  [ "$rc" -eq 3 ] && has "a child on another host, parent path rows disagree ($ord): unverified" "UNVERIFIED-WT mac-1 acme/beta/kid-m (parent-unverified)" || bad "other host child $ord" "rc=$rc out=$OUT"
+  hasnt "a child on another host, parent rows disagree ($ord): no ORPHAN-WT" "ORPHAN-WT"
+  echo "$par_root" > "$FXM/show-twin-b.json"
+  OUT="$(run_check "$FXM")"; rc=$?
+  [ "$rc" -eq 0 ] && ok "a child on another host, parent rows agree ($ord): clean" || bad "other host agree $ord" "rc=$rc out=$OUT"
+done
+
 # a reply the report cannot read ends as UNREACHABLE (exit 3), never as findings (exit 1) with a traceback
 FX30="$ROOT/fx30"; mkfx "$FX30"
 BADROW='{"id":"wt-bad","instanceId":"i-bad","repoId":[1],"path":"/home/u/plugly/workspaces/alpha/wt-bad","isMainWorktree":false}'
