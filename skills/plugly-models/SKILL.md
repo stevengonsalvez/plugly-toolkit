@@ -31,7 +31,8 @@ Needs only `python3` and the `plugly` CLI on PATH.
 - Each row: family, host, worktree, model, effort, state, title.
 - `state`: `idle` (at the prompt), `busy` (mid-turn), `dialog` (a menu, limit notice or switch prompt is open).
 - `unread` means the screen read failed or timed out, came back as the accumulated stream instead of the rendered screen, or was blank; the model is unknown. These rows are always shown.
-- The model counts only from the footer at the bottom of the screen; a model name higher up (scrollback) or on an exited pane gives `none`.
+- The model counts only from the footer: the row right under Claude's input box, with at most one row below it. A model name higher up (scrollback), a footer left on screen after the session ended, or an exited pane gives `none`.
+- `dialog` needs menu controls, or a question with at least two numbered options; a question in the text alone is not one. `--host local` makes no host list call.
 - A pane with no footer shows as `none` and is hidden unless you pass `--all`. That means a shell, a
   non-Claude agent, or a Claude pane showing a menu or dialog instead of its footer. No model is guessed
   without a footer. Codex, Copilot and
