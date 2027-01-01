@@ -11,9 +11,13 @@ permissions:
 
 # One group per pull request: a new push cancels the run of the old head. A run
 # on main (or a manual run) gets its own group from the run id, so it is never
-# cancelled.
+# cancelled. Only the first attempt joins the group of the pull request: a rerun
+# of an older commit keeps the pull request number and would cancel the run of
+# the current head, so a rerun gets its own group. The attempt is compared with
+# a loose ==, which coerces the string "1" to the number 1 (GitHub expressions
+# docs, Operators), so the text or number type of run_attempt does not matter.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
