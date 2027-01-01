@@ -125,7 +125,9 @@ done
 # Directories copied whole, and the top-level files copied one by one. Everything else in the
 # source (and anything the project keeps beside them) is out of scope.
 ENGINE_DIRS="scripts references companions"
-ENGINE_FILES="SKILL.md README.md config.example.yaml"
+# preflight/example.yaml is one file, not the directory: ready_gate.dir defaults to preflight, where a project keeps its own
+# step files, and --prune would delete them
+ENGINE_FILES="SKILL.md README.md config.example.yaml preflight/example.yaml"
 # The project's overlay: owned by the project, never copied, overwritten or pruned.
 OVERLAY="references/project-local.md"
 QUALIFIED_HOOKS="lane"          # sections named "## <hook>: <qualifier>" only, no stub heading

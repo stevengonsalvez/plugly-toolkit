@@ -264,6 +264,19 @@ out="$("$SYNC" --dry-run "$T5" 2>&1)"
 check "fixture config: --dry-run writes nothing" "$(tree_hash "$T5")" "$BEFORE5"
 case "$out" in *"$FX"*) echo "ok   fixture config: --dry-run lists the fixture" ;; *) echo "FAIL dry-run does not list $FX: $out"; fail=1 ;; esac
 
+# --- preflight/example.yaml: copied, a project's own step files are never touched or pruned (#293) ---
+check "preflight: the example file is in the toolkit" "$([ -f "$SRC/preflight/example.yaml" ] && echo yes)" "yes"
+check "preflight: a fresh sync copies preflight/example.yaml" "$([ -f "$T/preflight/example.yaml" ] && echo yes)" "yes"
+T6="$ROOT/project6/.agents/skills/concertmaster"; mkdir -p "$T6/preflight"
+printf 'schema: concertmaster.config/v1\nproject:\n  name: Six\nworktrees:\n  plugly_repo: six-app\n' > "$T6/config.yaml"; printf 'checks: []\n' > "$T6/preflight/cutover.yaml"; printf 'stale: true\n' > "$T6/preflight/example.yaml"
+OWN6="$(cksum < "$T6/preflight/cutover.yaml")"
+out="$("$SYNC" --dry-run "$T6" 2>&1)"
+case "$out" in *"update  preflight/example.yaml"*) echo "ok   preflight: --dry-run lists the changed example file" ;; *) echo "FAIL preflight dry-run: $out"; fail=1 ;; esac
+check "preflight: --dry-run does not list the project's own step file" "$(grep -c "cutover.yaml" <<<"$out")" "0"
+"$SYNC" --prune "$T6" >/dev/null 2>&1
+check "preflight: --prune updates the example file" "$(cmp -s "$SRC/preflight/example.yaml" "$T6/preflight/example.yaml" && echo same)" "same"
+check "preflight: --prune keeps the project's own step file, byte for byte" "$(cksum < "$T6/preflight/cutover.yaml")" "$OWN6"
+
 "$SYNC" "$ROOT/nope" >/dev/null 2>&1; check "missing target refused (exit 2)" "$?" "2"
 "$SYNC" "$SRC" >/dev/null 2>&1; check "source as target refused (exit 2)" "$?" "2"
 "$SYNC" --source "$ROOT" "$T" >/dev/null 2>&1; check "non-template source refused (exit 2)" "$?" "2"
