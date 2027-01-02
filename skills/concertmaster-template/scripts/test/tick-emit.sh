@@ -209,5 +209,11 @@ rm -f "$STUB/code.upsert"
 check "refusal output never shows the token or tenant" \
   "$(grep -c -e "$TOKEN" -e 't-acme' "$STUB/out")" "0"
 
+# a CM_CONFIG that names a file which cannot be read: exit 0, a warning, nothing queued or sent (#497)
+reset
+check "unreadable CM_CONFIG: exits 0" "$(CM_CONFIG="$ROOT/no-such.yaml" tick)" "rc=0"
+check "unreadable CM_CONFIG: nothing queued, nothing sent" "$(lines "$(OUTBOX)")/$(calls)" "0/0"
+check "unreadable CM_CONFIG: the warning names CM_CONFIG" "$(grep -c 'CM_CONFIG cannot be read' "$STUB/out")" "1"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

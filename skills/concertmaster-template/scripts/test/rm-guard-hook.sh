@@ -476,4 +476,9 @@ t0=$(date +%s); o="$(run "$ssh20")"; t1=$(date +%s)
 # the deny output is valid hook JSON with a reason
 out="$(run 'rm -rf $S/x')"
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" = deny ] && echo "ok   deny JSON shape" || { echo "FAIL deny JSON shape"; fail=1; }
+# a CM_CONFIG that names a file which cannot be read: the session still counts as inside the project (#497)
+nocfg() { jq -n --arg c "$1" --arg w "$CWD" '{tool_name:"Bash",cwd:$w,tool_input:{command:$c}}' | env -u CM_PATH_MATCH -u CM_ORG CM_CONFIG="$HOOK.no-such.yaml" "$HOOK" 2>/dev/null; }
+out="$(nocfg 'plugly worktree rm --worktree id:abc --json')"
+[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ] && echo "ok   unreadable CM_CONFIG: a raw worktree removal is denied" || { echo "FAIL unreadable CM_CONFIG: raw removal allowed"; fail=1; }
+[ -z "$(nocfg 'rm -f notes.txt')" ] && echo "ok   unreadable CM_CONFIG: an ordinary command passes" || { echo "FAIL unreadable CM_CONFIG: ordinary command denied"; fail=1; }
 exit $fail

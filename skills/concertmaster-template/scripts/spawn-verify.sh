@@ -136,8 +136,10 @@ norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh
 
 # A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480):
 # CM_ANY_MODEL_RE wants an effort, so such a line was skipped and an older banner above answered for it. It has no effort to read, so
-# `read` and `check` fail on it. The model is followed by a status separator or nothing; words that only start with a model are not one.
-LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))'
+# `read` and `check` fail on it. A known family is followed by a status separator or nothing; words that only start with a model are not one.
+# Any other name is known by the status line's fields, not by the name (#490): a separator, `ctx` and its `[` bar, whatever stands first
+# (`Nova 5.5`, `mythos-5-2`, `unknown`, `Sonnet 5.5 (1M context)`). Without those fields it is not a model line (`Python 3.12`).
+LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))|[[:space:]](·|•|\|)[[:space:]]+ctx[[:space:]]+\['
 
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both
@@ -178,7 +180,7 @@ screen_live() {
   # Both regexes start at the model (after the same box-drawing prefix the line check below allows), so the FIRST model on the
   # line is the live one: `Opus 4.8 · eff max; Sonnet 5.5 with high effort` is opus, never the second model.
   local re_pre='^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*'
-  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort'
+  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^[:alnum:]]{1,6}with[ ]+([a-z]+)[ ]+effort[[:space:]]*($|;|·|•|\||│|┃|║)'   # only the line end or a separator after `effort`: a sentence is no banner (#492); the gap before `with` is the one CM_ANY_MODEL_RE allows, so a line picked by its `ctx` field is no easier to read as a banner (#490)
   # the status line's own separator (` · `, ` • ` or ` | `) before `eff`, and the effort ends at a space or the line end: an echoed
   # `sonnet-5.5 --effort high` from a wrapped spawn command, `sonnet-5.5, effort high`, `eff high2` or `eff high_extra` is not a status line
   local re_status="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[ ]+(·|•|\|)[ ]+eff(ort)?[ ]+([a-z]+)([ ]|$)'

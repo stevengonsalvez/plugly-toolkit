@@ -150,4 +150,10 @@ bc() { jq -n --arg w "$1" '{tool_name:"SendMessage",cwd:$w,tool_input:{type:"bro
 # the deny output is valid hook JSON naming the fleet CLI
 out="$(run SendMessage 'rs-lead-g-4f')"
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')" = deny ] && printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'plugly terminal send' && echo "ok   deny JSON shape and fix hint" || { echo "FAIL deny JSON shape"; fail=1; }
+# a CM_CONFIG that names a file which cannot be read: the session still counts as inside the project (#497)
+nocfg() { jq -n --argjson i "$1" --arg w "$CWD" --arg s "$SID" '$i + {session_id:$s,cwd:$w}' | env -u CM_PATH_MATCH -u CM_ORG CM_CONFIG="$ROOT/no-such.yaml" "$HOOK" 2>/dev/null; }
+out="$(nocfg '{"tool_name":"SendMessage","tool_input":{"to":"rs-lead-g-4f","message":"hi"}}')"
+[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ] && echo "ok   unreadable CM_CONFIG: a message to a lane is denied" || { echo "FAIL unreadable CM_CONFIG: lane message allowed"; fail=1; }
+nocfg '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"name":"nocfg-helper","prompt":"p"},"tool_response":{"content":[{"type":"text","text":"done"}]}}' >/dev/null
+[ -z "$(nocfg '{"tool_name":"SendMessage","tool_input":{"to":"nocfg-helper","message":"hi"}}')" ] && echo "ok   unreadable CM_CONFIG: a message to the session's own subagent passes" || { echo "FAIL unreadable CM_CONFIG: own subagent denied"; fail=1; }
 exit $fail

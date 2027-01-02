@@ -11,7 +11,7 @@
 # without a project config.yaml next to scripts/ supplying values.
 # A CM_CONFIG that names anything else is the only candidate (#497): when it cannot be read no other file is read, the config counts
 # as broken and the script that sources this stops with exit 2. The hooks, and the scripts that answer for a broken or missing
-# config themselves (the list is at the foot of the config load), go on.
+# config themselves (the list is at the foot of the config load), go on; mc-emit.sh and tick-emit.sh stop with exit 0.
 # It is read once per source with yq (mikefarah v4, or any yq that prints JSON
 # with -o=json) into JSON, then queried with jq. An env var always beats the
 # file, so tests and one-off runs can override any single value.
@@ -117,6 +117,7 @@ if [ -z "$CM_CONFIG_FILE" ] && [ -n "${CM_CONFIG:-}" ] && [ "$CM_CONFIG" != none
   CM_CFG_BROKEN=1
   case "${0##*/}" in   # a hook denies on a broken config itself; the others say so in their own words and exit code
     *-hook.sh|classify.sh|clock-check.sh|config-check.sh|scan-secrets.sh|tick-install.sh|tick-runner.sh) ;;
+    mc-emit.sh|tick-emit.sh) case $- in *i*) return 0 ;; esac; exit 0 ;;   # documented as always exit 0: warn, send nothing
     *) case $- in *i*) return 2 ;; esac; exit 2 ;;   # `return` keeps a person's own shell open
   esac
 fi
