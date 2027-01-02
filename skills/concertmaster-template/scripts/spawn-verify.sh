@@ -36,6 +36,8 @@
 #                                | --file <screen.txt>)
 #       Read the pane and print what the LIVE Claude UI says it runs: `live: <family>-<n>.<m> <effort>`
 #       (sonnet-5.6 high), from the bottom-most banner or status line, the same lines `check` judges.
+#       A status line that starts with a model and has no effort field is the bottom-most model line too: both commands
+#       fail on it, no older banner answers.
 #       Exit 0 only for a known form (family sonnet|opus|haiku|fable, n.m, effort low|medium|high|xhigh|max)
 #       on a pane whose last line is a Claude footer. The model line must START with the model (a line that only quotes
 #       one is not read); a text-less screen is `pane unreadable`. Exit 1 = `read: FAIL <reason>` (no-model-line,
@@ -102,8 +104,10 @@ screen_win() {
   local pre='^(( |│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]'   # any case, as screen_live reads it (sed has no portable flag for it)
   local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]' sfx='( ?\[1[Mm]\]|·1[Mm]| \(1[Mm] [Cc]ontext\))' ver='[ -]?([^ ]*[0-9][^ ]*|[Ll]atest)?( ?[[(][^])]*[])])?'
   local sep='(·|•|\|)' end='( ?[^[:alnum:] ,.].*| )?'   # end: nothing, or a sign that is no comma or full stop (the separator, the side of a box)
+  # the first rule below: one model and two efforts on a line (a display name that holds a banner text or an effort) says nothing certain, so it fails
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
     sed -E -e 's/[[:space:]]+/ /g' -e 's/( [Ee][Ff][Ff]([Oo][Rr][Tt])? [[:alpha:]]+)⚡( |$)/\1\3/' \
+      -e "/($with|$eff).*$fam.*($with|$eff)/!s/$pre.*($with|$eff).*($with| $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( |\$)).*/\\1unread-0 · eff /" \
       -e "s/$pre($api )?$fam ([0-9]+[.][0-9]+$sfx*$eff)/\\1\\4-\\5/" \
       -e "s/$pre$fam ([0-9]+[.][0-9]+)$sfx+($with)/\\1\\3 \\4\\6/" \
       -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?$sfx*( |\$)/\\1\\4-\\5.\\6\\9/" \
@@ -130,6 +134,11 @@ norm_model() {
 # effort in fast mode, which screen_win takes off).
 norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh ;; *) printf '%s\n' "$1" ;; esac; }
 
+# A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480):
+# CM_ANY_MODEL_RE wants an effort, so such a line was skipped and an older banner above answered for it. It has no effort to read, so
+# `read` and `check` fail on it. The model is followed by a status separator or nothing; words that only start with a model are not one.
+LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))'
+
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both
 # commands: `check` can never pass a line `read` would name differently (a second model later on the line, no separator).
@@ -144,7 +153,7 @@ screen_reason() {
   local win other
   win="$(screen_win "$1")"
   if printf '%s\n' "$win" | grep -qiE 'command not found|no such file or directory|not on PATH|permission denied'; then echo command-not-found; return; fi
-  other="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
+  other="$(printf '%s\n' "$win" | grep -iE "$LIVE_LINE_RE" | tail -n 1)"
   if printf '%s\n' "$win" | grep -qiE 'Enter to (select|confirm)|Esc to (cancel|exit)'; then echo "claude-dialog: a menu is open, answer or cancel it first (Claude is live)"; return; fi
   # the bottom-most model line is not one the parser reads (the model does not start it, or it is not a banner or status
   # line): say that, whatever the line names
@@ -177,7 +186,7 @@ screen_live() {
   # The line is the SAME one `check` judges (the bottom-most model line). It must then START with the model, after only spaces
   # or box drawing (not a bullet, a quote marker or words): text that merely quotes a model and effort is not the status line
   # or banner, and a relaunch must never follow it. A bottom-most line of another shape reads as no-model-line (fail safe).
-  line="$(printf '%s\n' "$win" | grep -iE "$CM_ANY_MODEL_RE" | tail -n 1)"
+  line="$(printf '%s\n' "$win" | grep -iE "$LIVE_LINE_RE" | tail -n 1)"
   # ONLY these may stand in front of the model: spaces, box-drawing bars and the logo blocks of the real banner. Anything else
   # (an assistant marker, a bullet, a quote mark, a word) means the line is text on screen, not the banner or status line.
   line="${line%$'\r'}"   # a CRLF line end is not part of the line: `eff high<CR>` still ends the effort
