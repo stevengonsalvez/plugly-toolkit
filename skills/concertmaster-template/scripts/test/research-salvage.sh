@@ -184,7 +184,7 @@ IA="$ROOT/ignalllane"; mklane "$IA"; printf '# Ignall\n\nx\n' > "$IA/.agents/res
 C5="$(origin_count)"
 OUT="$(research_salvage --apply "$IA" 2>&1)"; RC=$?
 check "note ignored by the clone's rules: FAILED, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'git add failed'):$(( $(origin_count) - C5 ))" "1:1:0"
-sed -i '/ignall/d' "$CM_RESEARCH_CLONE/.git/info/exclude"; rm -f "$CM_RESEARCH_CLONE"/research/*_ignall*
+sed -i.bak '/ignall/d' "$CM_RESEARCH_CLONE/.git/info/exclude"; rm -f "$CM_RESEARCH_CLONE/.git/info/exclude.bak" "$CM_RESEARCH_CLONE"/research/*_ignall*
 git -C "$CM_RESEARCH_CLONE" status --porcelain | grep -q . && git -C "$CM_RESEARCH_CLONE" reset -q --hard HEAD
 # an unreadable source dir is a failure, not "none"
 if [ "$(id -u)" != 0 ]; then
