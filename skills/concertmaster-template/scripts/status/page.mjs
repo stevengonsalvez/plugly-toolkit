@@ -6,7 +6,7 @@ import { refOf } from './keys.mjs'
 import { cmpVersion } from './model.mjs'
 import { redactDeep } from './redact.mjs'
 
-import { cell, colourText, plural, forHow, listed } from './page-text.mjs'
+import { cell, colourText, counted, plural, forHow, listed } from './page-text.mjs'
 import { renderChat } from './page-chat.mjs'
 import {
   needsSection,
@@ -32,7 +32,7 @@ function build(model, config, o) {
 
   const counts = model.counts.colours
   const summary = cell(
-    `${model.needs.length ? `${plural(model.needs.length, 'thing')} need you. ` : model.needsUnknown.length ? 'What needs you is unknown. ' : 'No question to this session. '}${counts.red} red, ${counts.amber} amber, ${counts.blue} blue, ${counts.green} green. ${model.finished.unreleased.length} merged, not published${model.finished.uncertain.length ? `, ${model.finished.uncertain.length} more not counted (release history unreadable)` : ''}.`,
+    `${model.needs.length ? `${plural(model.needs.length, 'thing')} need you. ` : model.needsUnknown.length ? 'What needs you is unknown. ' : 'No question to this session. '}${counts.red} red, ${counts.amber} amber, ${counts.blue} blue, ${counts.green} green. ${model.finished.partial && !model.finished.unreleased.length ? 'Merged, not published: unknown' : `${counted(model.finished.unreleased.length, model.finished.partial)} merged, not published`}${model.finished.uncertain.length ? `, ${model.finished.uncertain.length} more not counted (release history unreadable)` : ''}.`,
     190
   )
   return { title: `${model.project} status`, summary, surface: { kind: 'interview', sections } }
@@ -210,10 +210,10 @@ export function renderExplain(model, featureId, config) {
           id: 'pipe',
           title: 'Where its changes are',
           viewBox: { w: 400, h: 84 },
-          alt: `${f.open.length} in work, ${f.waiting.length} merged and not published, ${f.shipped.length} published.`,
+          alt: `${f.open.length} in work, ${counted(f.waiting.length, f.unsure > 0)} merged and not published, ${f.shipped.length} published.`,
           shapes: [
             ['In work', f.open.length],
-            ['Merged, not published', f.waiting.length],
+            ['Merged, not published', counted(f.waiting.length, f.unsure > 0)],
             ['Published', f.shipped.length]
           ].flatMap(([a, n], i) => [
             {
@@ -290,6 +290,9 @@ export function renderExplain(model, featureId, config) {
                     f.open.map((p) => `${p.sentence} (${refOf(p)})`),
                     max
                   )}`
+                : '',
+              f.unsure
+                ? `${plural(f.unsure, 'merged change')} cannot be placed: the release history could not be read.`
                 : '',
               f.waiting.length
                 ? `**Merged, not published** (${f.waiting.length})\n${listed(

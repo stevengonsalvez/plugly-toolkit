@@ -1,6 +1,6 @@
 // page-chat.mjs: the short form of the status page, as text for the chat. Pure.
 import { ageWords } from './model.mjs'
-import { cell, hhmm, forHow, MARK } from './page-text.mjs'
+import { cell, counted, hhmm, forHow, MARK } from './page-text.mjs'
 
 // ---------- the chat form ----------
 
@@ -49,9 +49,9 @@ export function renderChat(model, _config) {
         `${k.changes.length + k.technicalCount} in ${k.version}${k.stopped ? ' (stopped)' : ''}`
     )
     L.push(
-      `Merged and not published: ${n}${cutParts.length ? ` (${cutParts.join(', ')}${model.finished.noCut.length ? `, ${model.finished.noCut.length} in no version` : ''})` : ''}`
+      `Merged and not published: ${counted(n, model.finished.partial)}${cutParts.length ? ` (${cutParts.join(', ')}${model.finished.noCut.length ? `, ${model.finished.noCut.length} in no version` : ''})` : ''}`
     )
-    L.push(...model.finished.branchProblems)
+    L.push(...model.finished.gaps)
     if (model.finished.uncertain.length) {
       L.push(
         `Not counted: ${model.finished.uncertain.length} merged changes, because the release history could not be read`

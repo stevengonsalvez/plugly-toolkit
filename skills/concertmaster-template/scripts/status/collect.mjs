@@ -138,11 +138,13 @@ export function needsFromItems(answer) {
     if (!id) {
       throw new Error('the item list holds an item without an id')
     }
+    // the list answers times in milliseconds, the ledger and GitHub in ISO form
+    const at = i.updatedAt ?? i.createdAt ?? null
     return {
       id: `item:${id}`,
       kind: 'item',
       text: safeText(String(i.title ?? i.summary ?? id)).slice(0, 200),
-      since: i.updatedAt ?? i.createdAt ?? null,
+      since: Number.isFinite(at) ? iso(new Date(at)) : at,
       ref: id
     }
   })
@@ -405,6 +407,7 @@ async function collectCuts(facts, { config, hist, checkoutDir }) {
   return unread
 }
 
+/** Answers why the release branches were not read, or null. */
 async function collectVersions(facts, { config, checkoutDir, fetchGit }) {
   const tracks = config.versions?.tracks ?? []
   if (!tracks.length) {
@@ -425,13 +428,14 @@ async function collectVersions(facts, { config, checkoutDir, fetchGit }) {
     const opts = { hist, checkoutDir, fetchGit, merged: facts.merged }
     facts.versions.push(...(await trackVersions(t, opts)))
   }
-  const unread = await collectCuts(facts, { config, hist, checkoutDir })
-  // Release branches are read from the clone: after a failed fetch they may be old, so the source is not current.
+  // Release branches are read from the clone: after a failed fetch they may be old, so none is shown. The published
+  // versions come from GitHub and stay; a release whose commit the clone lacks is unknown on its own.
   if (fetchError && config.versions?.cuts) {
-    throw new Error('git fetch failed, so the release branches may be out of date')
+    return 'git fetch failed, so the release branches were not read'
   }
   // an unread branch is named on its own: the published versions and the other branches are complete
-  facts.unreadBranches.push(...unread)
+  facts.unreadBranches.push(...(await collectCuts(facts, { config, hist, checkoutDir })))
+  return null
 }
 
 // ---- the notes and try-out issue of each version ----
@@ -554,21 +558,6 @@ async function collectItems(facts, { config, cli }) {
   facts.needs.push(...needsFromItems(r))
 }
 
-function markUnreadableReleases(facts, sources) {
-  // A release whose commit history could not be read says nothing about which changes it holds.
-  for (const repo of new Set(facts.versions.map((v) => v.repo))) {
-    const unreadable = facts.versions.filter((v) => v.repo === repo && v.unknown).map((v) => v.tag)
-    const name = sourceName('versions', repo)
-    if (unreadable.length && sources[name]?.ok) {
-      sources[name] = {
-        ...sources[name],
-        ok: false,
-        error: `release history could not be read for ${unreadable.join(', ')}`
-      }
-    }
-  }
-}
-
 /** The versions of one repository: its tracks, read from its own checkout against its own merged changes. */
 async function repoVersions(part, { config, tag, checkoutDir, fetchGit }) {
   const tracks = (config.versions?.tracks ?? []).filter((t) => trackRepo(config, t) === tag)
@@ -577,7 +566,7 @@ async function repoVersions(part, { config, tag, checkoutDir, fetchGit }) {
   }
   const cuts = tracks.some((t) => t.id === config.versions?.cuts?.track) ? config.versions.cuts : undefined
   const versions = { ...config.versions, tracks, cuts }
-  await collectVersions(part, { config: { versions }, checkoutDir, fetchGit })
+  return collectVersions(part, { config: { versions }, checkoutDir, fetchGit })
 }
 
 export async function collect({
@@ -636,7 +625,7 @@ export async function collect({
         ? null
         : source(sources, sourceName('versions', tag), async () => {
             part.merged = (await githubP)?.merged ?? []
-            await repoVersions(part, { config, tag, checkoutDir, fetchGit })
+            part.noBranches = await repoVersions(part, { config, tag, checkoutDir, fetchGit })
           })
     return { tag, part, githubP, checksP, versionsP }
   })
@@ -658,8 +647,10 @@ export async function collect({
     facts.versions.push(...part.versions.map((v) => ({ ...of, ...v })))
     facts.cuts.push(...part.cuts.map((k) => ({ ...of, ...k })))
     facts.unreadBranches.push(...part.unreadBranches.map((b) => (tag ? `${b} of ${tag}` : b)))
+    if (part.noBranches) {
+      sources[sourceName('branches', tag)] = { ok: false, at: iso(), error: part.noBranches }
+    }
   }
-  markUnreadableReleases(facts, sources)
   // the ledger is as fresh as its last health check: that is what "older than two intervals" is measured on
   stampLedger(sources)
   return facts

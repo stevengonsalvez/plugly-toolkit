@@ -122,7 +122,7 @@ const cutsConfig = config({
   }
 })
 
-test('a failed fetch is said by the versions source, and a deleted release branch is gone after a good one', () => {
+test('a failed fetch is said by the branches source, and a deleted release branch is gone after a good one', () => {
   const dir = temp('fetch')
   const { origin, clone } = originAndClone(dir)
   const env = fakeGh(dir, {})
@@ -135,8 +135,9 @@ test('a failed fetch is said by the versions source, and a deleted release branc
   assert.deepEqual(run().cuts, [])
   git(clone, 'remote', 'set-url', 'origin', join(dir, 'gone'))
   const broken = run()
-  assert.equal(broken.sources.versions.ok, false)
-  assert.match(broken.sources.versions.error, /git fetch failed/)
+  assert.equal(broken.sources.branches.ok, false)
+  assert.match(broken.sources.branches.error, /git fetch failed/)
+  assert.deepEqual(broken.cuts, [])
 })
 
 test('--no-fetch fetches nothing, also not the commit a release names', () => {

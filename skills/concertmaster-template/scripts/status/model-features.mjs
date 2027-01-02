@@ -296,6 +296,8 @@ function featureRow(f, ctx) {
   }
   const { colour, key, reason, since } = colourOf(f, cand, ctx)
   return {
+    // merged changes of this feature that no release is known to hold or not to hold
+    unsure: mine.filter((c) => c.uncertain).length,
     id: f.id,
     name: f.name,
     sentence: f.sentence,
