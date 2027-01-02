@@ -56,6 +56,10 @@ rrepo="$(cm_cfg .github.record_repo "$CM_REPO")"
 if [ -z "$CM_ORG" ] || [ -z "$rrepo" ]; then die "github.org and github.record_repo (or main_repo) must be set" 2; fi
 api="repos/$CM_ORG/$rrepo/issues/$issue/comments"
 
+# gh api --paginate prints one document per page. A reply that exits 0 with no page, or a page that is not an array (`null`, an error
+# object), is a failed read, never an empty comment list (#492).
+PAGES='def pages: if length > 0 and all(.[]; type == "array") then add // [] else error("not a comment list") end; '
+
 if [ "$cmd" = handover-post ] || [ "$cmd" = handover-read ]; then
   # one shape rule, for the block to post and for every block read back: a prs:, a queue: and a rules: line, each with text behind it
   # that is not white space (`none` for an empty one), at most 40 lines and 3000 characters, no @
@@ -73,8 +77,8 @@ if [ "$cmd" = handover-post ] || [ "$cmd" = handover-read ]; then
   raw="$(cm_timeout "$GH_TIMEOUT" gh api --paginate "$api?per_page=100" 2>"$err")" \
     || die "gh read of $CM_ORG/$rrepo#$issue failed: $(head -c 200 "$err" | tr '\n' ' ')" 1
   # every comment of this lane's marker, oldest first, with its author's association and the block under the marker line
-  cands="$(printf '%s' "$raw" | jq -sc --arg m "cm247-handover $lane" "$TRIM"'
-    [ (add // [])[] | (.body // "" | trim) as $b | select((($b | split("\n")[0] // "") | sub("\\r$"; "")) == $m)
+  cands="$(printf '%s' "$raw" | jq -sc --arg m "cm247-handover $lane" "$TRIM$PAGES"'
+    [ pages[] | (.body // "" | trim) as $b | select((($b | split("\n")[0] // "") | sub("\\r$"; "")) == $m)
       | {at: (.created_at // ""), id: (.id // 0), assoc: (.author_association // ""), login: (.user.login // ""), body: $b, block: ($b | sub("^[^\n]*\n?"; ""))} ]
     | sort_by(.at, .id)' 2>/dev/null)" || die "the comments of $CM_ORG/$rrepo#$issue were not a comment list" 1
   newest="$(jq -r "$SHAPE"' [.[] | select((.assoc | IN("OWNER", "MEMBER", "COLLABORATOR")) and shape(.block))] | last // empty | "\(.at) \(.body)"' <<<"$cands")" \
@@ -111,8 +115,8 @@ if [ "$cmd" = read ]; then
   # ponytail: reads every page of the issue; a GraphQL `last:` query if a lane issue grows past a few thousand comments
   raw="$(cm_timeout "$GH_TIMEOUT" gh api --paginate "$api?per_page=100" 2>"$err")" \
     || die "gh read of $CM_ORG/$rrepo#$issue failed: $(head -c 200 "$err" | tr '\n' ' ')" 1
-  printf '%s' "$raw" | jq -sr --arg p "cm:state $lane " '
-    [ (add // [])[] | select((.author_association // "") | IN("OWNER", "MEMBER", "COLLABORATOR"))
+  printf '%s' "$raw" | jq -sr --arg p "cm:state $lane " "$PAGES"'
+    [ pages[] | select((.author_association // "") | IN("OWNER", "MEMBER", "COLLABORATOR"))
       | (.body // "" | sub("\\s+$"; "")) as $b
       | select(($b | startswith($p)) and ($b | test("[\\r\\n]") | not))
       | {at: (.created_at // ""), id: (.id // 0), body: $b} ]
