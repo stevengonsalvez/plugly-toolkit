@@ -32,6 +32,12 @@ printf '{"id":4242,"html_url":"https://example.test/c/4242"}\n'
 STUB
 cat > "$ROOT/bin/plugly-stub" <<STUB
 #!/usr/bin/env bash
+# a screen read is answered from STUB_SCREEN (a plain Claude prompt by default) and logged apart, so the send log holds sends only
+case "\$*" in "terminal read "*)
+  printf '%s\n' "\$*" >> "$CLILOG.read"
+  [ -z "\${STUB_READ_FAIL:-}" ] || exit 1
+  jq -cn --arg s "\${STUB_SCREEN-\$'❯ \n  ? for shortcuts'}" '{ok:true,result:{terminal:{tail:(\$s | split("\n"))}}}'; exit "\${STUB_READ_EXIT:-0}" ;;
+esac
 printf '%s\n' "\$*" >> "$CLILOG"
 [ -z "\${STUB_CLI_FAIL:-}" ] || exit 1
 echo '{"ok":true}'
@@ -74,9 +80,48 @@ check "one state line: time, repo#number, comment id, sent=none" '[ "$(calls "$L
 OUT="$(printf 'line one\nline two\n' | "$P" comment acme-app 13 - --send lane-handle 2>&1)"; RC=$?
 check "stdin text with --send: posted, and one terminal send of the fixed pointer (repo, number, comment id), not the text" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text post acme-app#13 comment 4242 --enter" "$CLILOG" && ! grep -q "line one\|line two" "$CLILOG"'
 check "the state line says sent=lane-handle" 'tail -n 1 "$LOG" | grep -q "acme-app#13 id=4242 sent=lane-handle$"'
+# hard rule 3: what is typed into an open menu answers it, so the screen is read first
+menu() { : > "$CLILOG"; OUT="$(STUB_SCREEN="$1" "$P" comment acme-app 60 "into a menu" --send lane-handle 2>&1)"; RC=$?; }
+for screen in $'Which one?\n❯ 1. Yes\n  2. No\nEnter to select · Esc to cancel' $'Pick one\n  1. keep the branch\n  2. delete it'; do
+  menu "$screen"
+  check "a question menu on the screen: posted, nothing typed, exit 1, sent=refused" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "menu is open there, nothing was typed" && tail -n 1 "$LOG" | grep -q "sent=refused$"'
+done
+: > "$CLILOG"; OUT="$(STUB_READ_FAIL=1 "$P" comment acme-app 61 "no screen" --send lane-handle 2>&1)"; RC=$?
+check "a screen that cannot be read: nothing typed, exit 1" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "screen could not be read"'
+menu ''
+check "an empty screen is not a free prompt: nothing typed" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ]'
+menu $'Plan:\n1. read\n2. write\n❯ \n  ? for shortcuts'
+check "a numbered list above an empty prompt is no menu: sent" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'
+# a real pane: the input box between two rules, then a status bar whose first line is no footer line
+RULE='──────────────────────────────'
+BAR=$'   ~/work/acme  1a2b3c4 ?1\n  sonnet-5.6 · eff high · ctx [██░░] 40%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+pane() { printf '● Done.\n%s\n%s\n%s\n%s%s' "$RULE" "$1" "$RULE" "$BAR" "${2:-}"; }   # pane <prompt line> [footer tail]
+says() { menu "$2"; check "$1" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "'"$3"', nothing was typed" && tail -n 1 "$LOG" | grep -q "sent=refused$"'; }
+goes() { menu "$2"; check "$1" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'; }
+says "a draft in the prompt: nothing typed" "$(pane '❯ half a sentence the lead was writ')" "its prompt holds unsent text"
+says "a draft under an empty prompt line: nothing typed" $'● Done.\n❯ \n  second line of a draft\n  ? for shortcuts' "its prompt holds unsent text"
+says "a draft under an empty prompt line of a busy agent: nothing typed" "$(pane $'❯ \n  second line of a draft' ' · esc to interrupt')" "its prompt holds unsent text"
+says "an old agent screen with a shell prompt below the border: nothing typed" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n~/work/acme $ ' "no agent status line at the bottom"
+says "a round dot is no status line: nothing typed" $'● esc to interrupt is what the help says\n● done' "no agent status line at the bottom"
+goes "a status bar of several lines below the border is sent to" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n  one\n  two\n  three\n  four\n  five\n  ? for shortcuts'
+goes "a boxed empty prompt is sent to" $'╭──────────────────╮\n│ ❯                │\n╰──────────────────╯\n  ? for shortcuts'
+says "a draft in the prompt of a busy agent: nothing typed" "$(pane '❯ queued by hand' ' · esc to interrupt')" "its prompt holds unsent text"
+says "a shell prompt is no agent prompt: nothing typed" $'done\n~/work/acme $ ' "no agent status line at the bottom"
+says "a bare prompt sign with no sign of an agent: nothing typed" $'done\n❯ ' "no agent status line at the bottom"
+goes "an empty prompt above a status bar is sent to" "$(pane '❯ ')"
+goes "a busy agent with an empty prompt is sent to" "$(pane '❯ ' ' · esc to interrupt')"
+says "a screen with no prompt line says nothing certain: nothing typed" $'✻ Working… (12s)\n  ⏵⏵ bypass permissions on · esc to interrupt' "no prompt line"
+says "a draft so long that its prompt line is out of sight: nothing typed" "$(printf '❯ first line\n'; printf '  line %s\n' 1 2 3 4 5 6 7 8 9 10 11 12; printf '  ? for shortcuts')" "no prompt line"
+says "a later line of a draft that is only a prompt sign: nothing typed" $'● Done.\n❯ draft\n  >\n  ? for shortcuts' "its prompt holds unsent text"
+says "a draft that is only a pipe sign: nothing typed" $'● Done.\n❯ |\n  ? for shortcuts' "its prompt holds unsent text"
+says "a pipe sign typed in a boxed prompt: nothing typed" $'╭──────────────────╮\n│ ❯ |              │\n╰──────────────────╯\n  ? for shortcuts' "its prompt holds unsent text"
+: > "$CLILOG"; OUT="$(STUB_READ_EXIT=7 "$P" comment acme-app 62 "failing read" --send lane-handle 2>&1)"; RC=$?
+check "a read that prints a screen and then fails counts as unread: nothing typed" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "screen could not be read, nothing was typed"'
+: > "$CLILOG.read"; : > "$CLILOG"
 : > "$CLILOG"
 "$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1
 check "--host adds the environment selector" 'grep -q -- "--environment box2" "$CLILOG"'
+check "...and the screen is read on that host too" 'grep -q -- "--environment box2" "$CLILOG.read"'
 
 echo "--- failures"
 L0="$(calls "$LOG")"; : > "$CLILOG"
