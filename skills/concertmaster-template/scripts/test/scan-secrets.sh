@@ -289,9 +289,12 @@ x.jsonl"; printf '%s\n' "$TOK" > "$NLP"
 check "a newline path is an error, not a corrupt row" "$(run "$NLP")" "2"
 check "newline path counted" "$(grep '^SUMMARY' "$OUT")" "SUMMARY files=1 hits=0 advisory=0 errors=1"
 
-# an unreadable CM_CONFIG fails closed (no PATH args); with PATH args it is not consulted
-check "unreadable CM_CONFIG exits 2" "$(CM_CONFIG="$ROOT/no-such.yaml" run)" "2"
-check "unreadable CM_CONFIG does not block explicit paths" "$(CM_CONFIG="$ROOT/no-such.yaml" run "$ROOT/clean")" "0"
+# an unreadable CM_CONFIG fails closed (no PATH args); with PATH args it is not consulted. Run from a copy with no config.yaml
+# beside scripts/: in a project copy that has one, lib.sh reads that file in place of the unreadable CM_CONFIG (#494).
+mkdir -p "$ROOT/bare/scripts"; cp "$(dirname "$SCRIPT")"/*.sh "$ROOT/bare/scripts/"
+bare() { bash "$ROOT/bare/scripts/scan-secrets.sh" "$@" > "$OUT" 2> "$ERR"; echo $?; }
+check "unreadable CM_CONFIG exits 2" "$(CM_CONFIG="$ROOT/no-such.yaml" bare)" "2"
+check "unreadable CM_CONFIG does not block explicit paths" "$(CM_CONFIG="$ROOT/no-such.yaml" bare "$ROOT/clean")" "0"
 
 # config shapes that must fail closed
 if [ "$HAVE_YQ" = 1 ]; then
