@@ -44,8 +44,9 @@
 #      comment id nothing is sent at all and the exit is 1 with or without --send (`id=unknown` in the audit line, `sent=refused` with --send):
 #      the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
-#      The screen is read first (hard rule 3): a question menu at its bottom, or a screen that cannot be read, and nothing is typed
-#      (sent=refused, the post stays, exit 1)
+#      The screen is read first (hard rule 3): the pointer is typed only at an empty prompt or while the agent is busy. A question
+#      menu, unsent text in the prompt, a screen that shows neither, or a read that fails: nothing is typed (sent=refused, the post
+#      stays, exit 1, the reason on stderr)
 #
 # Config: post.own_prefix (default "[cm] "), post.own_login (edit only), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
 # one character per line, wins). Env CM_GH_TIMEOUT (a positive whole number of seconds, default 60, per gh call).
@@ -186,13 +187,15 @@ elif [ -n "$handle" ]; then
   if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
     pointer="post $repo#$num comment $cid"   # no prefix: it is configurable text, and a prefix such as [cm] is a shell glob at a prompt
     # shellcheck disable=SC2154  # hostargs is filled by name by cm_cli_host_into (lib.sh), which shellcheck cannot follow
-    # what is typed into an open menu answers it: look first, and type nothing when the screen cannot be read
+    # what is typed into a menu answers it, and onto a draft it is submitted with it: look first. A read that fails is no read,
+    # whatever it printed.
     # shellcheck disable=SC2154
-    bottom="$(cm_timeout 30 "$PLUGLY" terminal read --terminal "$handle" --screen ${hostargs[@]+"${hostargs[@]}"} --json </dev/null 2>/dev/null \
+    raw="$(cm_timeout 30 "$PLUGLY" terminal read --terminal "$handle" --screen ${hostargs[@]+"${hostargs[@]}"} --json </dev/null 2>/dev/null)" || raw=""
+    bottom="$(printf '%s' "$raw" \
       | jq -r 'if .ok == true then (((.result.terminal.tail // empty) | if type == "array" then join("\n") else tostring end | select(length > 0)) // .result.screen // .result.text // .result.output // "") | tostring else "" end' 2>/dev/null \
-      | grep -v '^[[:space:]]*$' | tail -n 12)"
-    if [ -z "$bottom" ]; then sent=refused; why="its screen could not be read"
-    elif cm_menu_on_screen "$bottom"; then sent=refused; why="a question menu is open there"
+      | tr -d '\r' | grep -v '^[[:space:]]*$' | tail -n 12)"
+    why="$(cm_send_refusal "$bottom")"
+    if [ -n "$why" ]; then sent=refused
     elif cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
       sent="$handle"; rc=0
     fi

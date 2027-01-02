@@ -36,7 +36,7 @@ cat > "$ROOT/bin/plugly-stub" <<STUB
 case "\$*" in "terminal read "*)
   printf '%s\n' "\$*" >> "$CLILOG.read"
   [ -z "\${STUB_READ_FAIL:-}" ] || exit 1
-  jq -cn --arg s "\${STUB_SCREEN-\$'❯ \n  ? for shortcuts'}" '{ok:true,result:{terminal:{tail:(\$s | split("\n"))}}}'; exit 0 ;;
+  jq -cn --arg s "\${STUB_SCREEN-\$'❯ \n  ? for shortcuts'}" '{ok:true,result:{terminal:{tail:(\$s | split("\n"))}}}'; exit "\${STUB_READ_EXIT:-0}" ;;
 esac
 printf '%s\n' "\$*" >> "$CLILOG"
 [ -z "\${STUB_CLI_FAIL:-}" ] || exit 1
@@ -92,6 +92,22 @@ menu ''
 check "an empty screen is not a free prompt: nothing typed" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ]'
 menu $'Plan:\n1. read\n2. write\n❯ \n  ? for shortcuts'
 check "a numbered list above an empty prompt is no menu: sent" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'
+# a real pane: the input box between two rules, then a status bar whose first line is no footer line
+RULE='──────────────────────────────'
+BAR=$'   ~/work/acme  1a2b3c4 ?1\n  sonnet-5.6 · eff high · ctx [██░░] 40%\n  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+pane() { printf '● Done.\n%s\n%s\n%s\n%s%s' "$RULE" "$1" "$RULE" "$BAR" "${2:-}"; }   # pane <prompt line> [footer tail]
+says() { menu "$2"; check "$1" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "'"$3"', nothing was typed" && tail -n 1 "$LOG" | grep -q "sent=refused$"'; }
+goes() { menu "$2"; check "$1" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'; }
+says "a draft in the prompt: nothing typed" "$(pane '❯ half a sentence the lead was writ')" "its prompt holds unsent text"
+says "a draft under an empty prompt line: nothing typed" $'● Done.\n❯ \n  second line of a draft\n  ? for shortcuts' "no empty prompt and no busy agent"
+says "a draft in the prompt of a busy agent: nothing typed" "$(pane '❯ queued by hand' ' · esc to interrupt')" "its prompt holds unsent text"
+says "a shell prompt is no agent prompt: nothing typed" $'done\n~/work/acme $ ' "no empty prompt and no busy agent"
+says "a bare prompt sign with no sign of an agent: nothing typed" $'done\n❯ ' "no empty prompt and no busy agent"
+goes "an empty prompt above a status bar is sent to" "$(pane '❯ ')"
+goes "a busy agent with an empty prompt is sent to" "$(pane '❯ ' ' · esc to interrupt')"
+goes "a busy agent that shows no prompt line is sent to" $'✻ Working… (12s)\n  ⏵⏵ bypass permissions on · esc to interrupt'
+: > "$CLILOG"; OUT="$(STUB_READ_EXIT=7 "$P" comment acme-app 62 "failing read" --send lane-handle 2>&1)"; RC=$?
+check "a read that prints a screen and then fails counts as unread: nothing typed" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "screen could not be read, nothing was typed"'
 : > "$CLILOG.read"; : > "$CLILOG"
 : > "$CLILOG"
 "$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1

@@ -779,6 +779,31 @@ cm_transcript_mtime() {
 # bottom ~12 non-empty lines of a screen, never the replayed transcript above it).
 # shellcheck disable=SC2034  # read by boot-sweep.sh
 CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
+# cm_prompt_empty <screen> [box]: the LAST prompt line of the pane is empty and nothing sits under it but the status bar (a footer
+# line, a border): text typed under an empty-looking prompt line, or a prompt with words in it, is a session someone is using
+cm_prompt_empty() { # <screen text> [box]
+  local n rest
+  n="$(printf '%s\n' "$1" | grep -nE '^[[:space:]│|]*[>❯]' | tail -1 | cut -d: -f1)"; [ -n "$n" ] || return 1
+  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$' || return 1
+  # with `box`: a line of the input box's lower edge right under the prompt ends the input; what is below it is the status bar
+  [ "${2:-}" != box ] || ! printf '%s\n' "$1" | sed -n "$((n + 1))p" | grep -qE '^[[:space:]]*[╰└]?─{8,}[╯┘]?[[:space:]]*$' || return 0
+  rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]╭╰─╮╯┌└┐┘│]*$')"
+  [ -z "$rest" ] && return 0
+  [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! printf '%s\n' "$rest" | grep -qvE "$CM_FOOTER_RE"
+}
+# cm_send_refusal <bottom 12 non-blank lines of a screen>: why nothing may be typed into it; nothing when a send is safe. Hard rule 3:
+# only at an empty prompt or while the agent is busy.
+cm_send_refusal() {
+  local last
+  [ -n "$1" ] || { echo "its screen could not be read"; return; }
+  if cm_menu_on_screen "$1"; then echo "a question menu is open there"; return; fi
+  last="$(printf '%s\n' "$1" | grep -E '^[[:space:]│|]*[>❯]' | tail -n 1)"
+  if [ -n "$last" ] && ! printf '%s\n' "$last" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$'; then echo "its prompt holds unsent text"; return; fi
+  if printf '%s\n' "$1" | grep -qiE "$CM_FOOTER_RE|$CM_CLAUDE_RE"; then
+    if printf '%s\n' "$1" | grep -qE 'esc to interrupt' || cm_prompt_empty "$1" box; then return; fi
+  fi
+  echo "its screen shows no empty prompt and no busy agent"
+}
 # cm_menu_on_screen <the bottom of a screen>: a question menu shows (its footer, or two numbered lines after the last empty prompt).
 cm_menu_on_screen() {
   local n
