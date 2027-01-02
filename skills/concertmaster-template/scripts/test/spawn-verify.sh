@@ -597,6 +597,42 @@ for line in 'Sonnet 5.6 with high effort' 'Sonnet 5.6 with high effort · Claude
   check "#492 '$line' is a banner still" test "$("$SV" read --file "$P/b492.txt" 2>&1)" = "live: sonnet-5.6 high"
 done
 
+# ---- #513: four screens left after #491 ----
+old='│   Sonnet 5.6 with high effort · Claude Max'
+pane() { local f="$P/$1.txt"; shift; printf '%s\n' "$old" "$@" > "$f"; }   # the banner of the expected model above the lines under test
+refused() { test "$(readf "$1.txt" 2>&1; echo $?)/$(sfx56 "$1")" = "$(printf 'read: FAIL no-model-line\n1/1')"; }
+answers() { test "$(readf "$1.txt" 2>&1)/$(sfx56 "$1")" = "$2"; }
+
+# 1. a narrow pane breaks the status line before ` · ctx [`: the two halves are one line
+pane n-good '❯' '  sonnet-5.6 · eff high · 🟢 0/50' ' · ctx [█░░░░░] 31%'
+check "#513 narrow pane: a status line broken before ctx is read whole, the good pane passes" answers n-good "live: sonnet-5.6 high/0"
+pane n-wrong '❯' '  opus-5.5 · eff max · 🟢 0/50' ' · ctx [█░░░░░] 31%'
+check "#513 narrow pane: the broken status line of another model answers, not the banner above" answers n-wrong "live: opus-5.5 max/1"
+pane n-unk '❯' '  unknown · eff max · 🟢 0/50' ' · ctx [█░░░░░] 31%'
+check "#513 narrow pane: a broken status line of an unknown model is refused" refused n-unk
+pane n-bare '❯' '  unknown' ' · 🟢 0/50 · ctx [█░░░░░] 31%'
+check "#513 narrow pane: fields broken off an unknown model with no effort are still refused" refused n-bare
+
+# 2. a separator right after `with <x> effort` is a banner, whatever the name looks like
+pane l-sep '│   Mistral Large Instruct v2 Preview with max effort · API Usage Billing' '  ? for shortcuts'
+check "#513 a long custom label with a separator behind the effort is a banner: refused, the older banner does not answer" refused l-sep
+
+# 3. a line that starts with the prompt sign is text the user typed, never the status line
+pane q-ctx '❯ Explain 🟢 0/50 · ctx [bar] 31%' '  ? for shortcuts'
+check "#513 status fields quoted at the prompt are no status line: the banner answers" answers q-ctx "live: sonnet-5.6 high/0"
+pane q-model '❯ opus-5.5 · eff max is what the other lane runs' '  ? for shortcuts'
+check "#513 a model and effort typed at the prompt are no status line" answers q-model "live: sonnet-5.6 high/0"
+pane q-real '❯ Explain 🟢 0/50 · ctx [bar] 31%' '  unknown · eff max · 🟢 0/50 · ctx [█░░░░░] 31%'
+check "#513 an unknown model in the real status line below a quoting prompt is still refused" refused q-real
+
+# 4. the same custom label with nothing behind the effort: the logo blocks or the box sides of a banner tell it from a sentence
+pane l-logo '▝▜█████▛▘  Mistral Large Instruct v2 Preview with max effort' '  ? for shortcuts'
+check "#513 a long custom label behind the logo blocks is a banner: refused" refused l-logo
+pane l-box '│   Mistral Large Instruct v2 Preview with max effort   │' '  ? for shortcuts'
+check "#513 a long custom label between the box sides is a banner: refused" refused l-box
+pane l-words '  Claude Code runs with high effort by default.' '  The review agent always runs the whole set with high effort' '● Every task runs with low effort · then reports' '  ? for shortcuts'
+check "#513 guard: sentences, and a bullet with a separator, stay sentences: the banner answers" answers l-words "live: sonnet-5.6 high/0"
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
