@@ -41,8 +41,24 @@ export function readLedger(home, sources) {
   return l
 }
 
-// puts the live lanes in the facts; answers which lane each change belongs to
-export function ledgerLanes(ledger, facts, now) {
+/** The entry of repos a ledger row works in, as the `repo` of its items: nothing for the first, and with one entry always. */
+const repoOfRow = (ledger, key, w, repos) => {
+  if (repos.length < 2) {
+    return undefined
+  }
+  const pr = Object.values(ledger.prs ?? {}).find(
+    (p) => p.driver === key && p.number === Number(w.pr)
+  )
+  const name = String(w.repo ?? pr?.repo ?? '').toLowerCase()
+  const i = repos.findIndex((r) =>
+    [r.slug?.toLowerCase(), r.slug?.toLowerCase().split('/')[1]].includes(name)
+  )
+  return i > 0 ? repos[i].slug : undefined
+}
+
+// puts the live lanes in the facts; answers which lane each change belongs to: by its number, and `owner/name#number`
+// for a repository other than the first
+export function ledgerLanes(ledger, facts, now, repos = []) {
   const prLane = new Map()
   const quiet = new Set(['retired', 'done', 'torn-down', 'teardown', 'gone'])
   const toPr = [] // [pr, names, alive]
@@ -54,9 +70,11 @@ export function ledgerLanes(ledger, facts, now) {
     // `stopped` is a finding, not an unknown: it should run and has no process, which the colour rules must see
     const found = ['running', 'idle', 'waiting on you', 'stuck', 'stopped', 'asleep'].includes(word)
     const silent = word !== 'asleep' && (!lastAt || now - Date.parse(lastAt) > 7 * 86400000)
+    const repo = repoOfRow(ledger, key, w, repos)
     if (w.pr != null) {
       const alive = known && found && !silent && word !== 'stopped'
-      toPr.push([Number(w.pr), [key, w.lane].filter(Boolean), alive])
+      const at = repo ? `${repo}#${Number(w.pr)}` : Number(w.pr)
+      toPr.push([at, [key, w.lane].filter(Boolean), alive])
     }
     if (!known) {
       continue
@@ -68,6 +86,7 @@ export function ledgerLanes(ledger, facts, now) {
       word: word ?? 'unknown',
       kind: w.kind ?? null,
       pr: w.pr ?? null,
+      ...(repo && { repo }),
       task: safeText(ownerWords(w.task)),
       meaning: safeText(plain(w.health?.meaning)).slice(0, 200),
       dead: !found || silent,
