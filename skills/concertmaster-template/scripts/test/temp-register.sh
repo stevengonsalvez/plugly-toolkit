@@ -107,6 +107,15 @@ GL="gl""pat-abcdefghijkl"; before="$(cat "$F")"; PATH="$ROOT/stub3:$PATH" tr_ ad
 [ "$A$B" = 22 ] && [ "$(cat "$F")" = "$before" ] && ! grep -qF "$GL" <<<"$ERR" && pass "one scanner of the credential check fails: add and check exit 2, nothing stored or printed" || fail "partly broken check" "$A $B"
 LONG="$ROOT/$(printf 'd%.0s' $(seq 1 256))"; CM_HOME="$LONG"; tr_ check; A="$RC$OUT"; tr_ list; B="$RC$OUT"; export CM_HOME="$ROOT/home"
 [ "$A$B" = 22 ] && pass "a CM_HOME with a name too long for the disk: check and list exit 2, never a clean check" || fail "long name" "$A $B"
+# a CM_HOME that goes up from a link: the file is looked for where it is read, not where the text of the path points
+mkdir -p "$ROOT/deep/sub"; ln -s "$ROOT/deep/sub" "$ROOT/link"; printf '{"entries":[{"name":"old","owner":"o","expires":"2026-01-01T00:00:00Z"}]}' > "$ROOT/deep/temp-register.json"
+CM_HOME="$ROOT/link/.."; tr_ check; A="$RC"; B="$OUT"; export CM_HOME="$ROOT/home"
+[ "$A" = 1 ] && grep -q 'EXPIRED old' <<<"$B" && pass "a CM_HOME that goes up from a link: the register there is read, never taken as absent" || fail "link and .." "$A $B"
+# a key of a kind no list knows, and a bot token whose text is broken up by signs
+before="$(cat "$F")"; BAD=""
+for t in "1234567""89:AA""Hk-x_9Qe-7bR_t2Lm-Zp4_wYc8-Nf3_s" "q7Zk2""mPx9Rt4Lw8Bn6Vc3"; do tr_ add "$t" --owner o --expires 2026-12-01; { [ "$RC" = 2 ] && [ -z "$OUT" ] && ! grep -qF "$t" <<<"$ERR"; } || BAD="$BAD [$RC]"; done
+tr_ add staging-certificate-of-the-demo-host-2026 --owner ops-lane --expires 2026-12-01; [ "$RC" = 0 ] || BAD="$BAD [name $RC]"
+printf '%s' "$before" > "$F"; [ -z "$BAD" ] && pass "a bot token and an unknown key are refused, a long name with signs is taken" || fail "key shapes" "$BAD"
 # the reader that lists the names for the credential check fails: nothing is taken as checked
 mkdir -p "$ROOT/stub"; REAL_JQ="$(command -v jq)"
 printf '#!/usr/bin/env bash\ncase "$*" in *".name, .owner"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$REAL_JQ" > "$ROOT/stub/jq"; chmod +x "$ROOT/stub/jq"

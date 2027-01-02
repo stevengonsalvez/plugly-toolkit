@@ -8,7 +8,7 @@
 #   scripts/temp-register.sh check                                      # names only: `temp-register: EXPIRED <name>` / `DUE <name>`
 #
 # <name> and <who> are one plain token (letters, digits, . _ : / -, at most 80). <date> is YYYY-MM-DD (the end of that day,
-# UTC) or YYYY-MM-DDTHH:MM:SSZ. A token that looks like a credential is refused; no refusal repeats what was given.
+# UTC) or YYYY-MM-DDTHH:MM:SSZ. A token that looks like a credential (also any run of 20 letters and digits) is refused; no refusal repeats what was given.
 # File: $CM_HOME/temp-register.json, owner-only. `check` calls an entry DUE inside CM_TEMP_WARN_H hours (default 24).
 # A register is empty only when the file is truly absent; a stored entry is held to the rules of add on every read and write.
 # Exit: 0 done, or nothing due; 1 check found something expired or due; 2 usage, a refused value, or a register that cannot
@@ -24,11 +24,13 @@ die() { printf 'temp-register: %s\n' "$1" >&2; exit 2; }
 usage() { die "usage: temp-register.sh add <name> --owner <who> --expires <date> | done <name> | list | check"; }
 FILE="$CM_HOME/temp-register.json"
 
-secret() { printf '%s' "$1" | cm_text_looks_secret; }
+scanned() { printf '%s' "$1" | cm_text_looks_secret; }
+# the shared check knows the named shapes; a run of 20 or more letters and digits with no sign between them is taken for a key of any other kind
+secret() { [[ "$1" =~ [A-Za-z0-9]{20} ]] || scanned "$1"; }
 # a check whose tools fail says "no credential" to everything: it must first know a made-up one, or nothing is stored or printed
-secret "gh""p_$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)" || die "the credential check does not work on this host: nothing checked, written or printed"
+scanned "gh""p_$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)" || die "the credential check does not work on this host: nothing checked, written or printed"
 # and one whose tools fail says "credential" to everything: a plain word must pass
-if secret plain; then die "the credential check does not work on this host: nothing checked, written or printed"; fi
+if scanned plain; then die "the credential check does not work on this host: nothing checked, written or printed"; fi
 token() { # token <what> <value>: one plain token that does not look like a credential; the value is never repeated
   local LC_ALL=C
   [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$ ]] || die "refused: the $1 must be one plain token (letters, digits, . _ : / -, at most 80)"
@@ -41,7 +43,7 @@ iso() { local o; o="$(jq -rn --arg t "$1" "$ISO"' $t | iso' 2>/dev/null)" && [ -
 
 # the register is truly not there: its folder can be made and entered, and holds no file and no link of that name. A folder that
 # cannot be entered, a name too long for the disk, a CM_HOME that is a file and a link that leads nowhere are all "cannot be read", never "empty"
-absent() { mkdir -p -- "$CM_HOME" 2>/dev/null && (CDPATH='' cd -- "$CM_HOME" 2>/dev/null && [ ! -e "${FILE##*/}" ] && [ ! -L "${FILE##*/}" ]); }
+absent() { mkdir -p -- "$CM_HOME" 2>/dev/null && (CDPATH='' cd -P -- "$CM_HOME" 2>/dev/null && [ ! -e "${FILE##*/}" ] && [ ! -L "${FILE##*/}" ]); }
 # the entries as a JSON list, each one held to the rules of add: exactly name, owner and expires, each in the shape add writes.
 # The file may have been edited by hand, so this runs on every read and before every write; nothing else passes
 read_register() {

@@ -1560,6 +1560,7 @@ _cm_secret_init() {   # lazy: building the case-insensitive names costs forks, a
     "${CM_RE_SECRET_BND}sk-[A-Za-z0-9]{48}"
     'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
     '(AKIA|ASIA)[A-Z0-9]{16}'
+    '(^|[^0-9])[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}'   # a Telegram bot token
     "[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]:@\"']{0,64}:[^/[:space:]@\"']{1,}@"
     "${CM_RE_SECRET_PWNAME}[A-Za-z_]{0,12}[\\\\\"']{0,6}[[:space:]]*[:=][[:space:]]*[\\\\\"']{0,6}[^[:space:]\"',;)}\\\\]{10,}"
     "$(_cm_ci BEARER)[[:space:]]+[A-Za-z0-9._~+/=-]{24,}"
