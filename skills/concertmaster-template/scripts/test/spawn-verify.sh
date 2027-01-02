@@ -524,11 +524,8 @@ for f in cs-wide cs-widebanner cs-two; do
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
 case_pane 'Claude Code runs with high effort by default.' cs-words; case_pane 'Opus runs with max effort' cs-words2
-for f in cs-words; do
-  check "read: $f (a sentence, no banner) leaves the banner above to answer" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
-done
 check "read: cs-banner (a banner with a 1M suffix) reads as opus-4.8 max" test "$(readf cs-banner.txt 2>&1)/$(sfx56 cs-banner)" = "live: opus-4.8 max/1"
-for f in cs-prose cs-second cs-words2; do
+for f in cs-prose cs-second cs-words cs-words2; do   # cs-words carries the status fields here, so it is a status line (#490)
   check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
@@ -541,9 +538,63 @@ for m in 'us.anthropic.claude-opus-4-6 with max effort' 'us.anthropic.claude-opu
   check "check: the banner '$m' does not pass for sonnet-5.6" test "$(sfx56 "cs-unb$i")" = 1
 done
 i=0
-for m in 'Plan 3 runs with high effort by default.' 'The review agent always runs with high effort' '● Every task runs with low effort'; do   # a sentence leaves the banner above to answer
+for m in 'Claude Code runs with high effort by default.' 'Plan 3 runs with high effort by default.' 'The review agent always runs with high effort' '● Every task runs with low effort'; do   # a sentence leaves the banner above to answer
   i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n  %s\n  ? for shortcuts\n' "$m" > "$P/cs-uns$i.txt"
   check "read: the sentence '$m' is no banner" test "$(readf "cs-uns$i.txt" 2>&1)" = "live: sonnet-5.6 high"
+done
+
+# ---- #490: the two limits left after #480 ----
+# 1. a status line with no effort field is known by its fields (separator, ctx), whatever name stands first
+under() { printf '%s\n' '│   Sonnet 5.6 with high effort · Claude Max' '❯' "  $2" '  ? for shortcuts' > "$P/$1.txt"; }   # under <file> <line>: below a banner, above the footer
+under l490-1 'Sonnet 5.5 (1M context) · 🟢 0/50 · ctx [x] 3%'
+under l490-2 'Sonnet 5.5 [1m] · 🟢 0/50 · ctx [x] 3%'
+under l490-3 'Sonnet 5.5·1m · 🟢 0/50 · ctx [x] 3%'
+under l490-4 'Sonnet 5.5 [1m]·1m · 🟢 0/50 · ctx [x] 3%'
+under l490-5 'Nova 5.5 · 🟢 0/50 · ctx [x] 3%'
+under l490-6 'Claude Mythos 5.2 · 🟢 0/50 · ctx [x] 3%'
+under l490-7 'Nova 6 (1M context) · 🟢 0/50 · ctx [x] 3%'
+under l490-8 'claude-mythos-5-2 · 🟢 0/50 · ctx [x] 3%'
+under l490-9 'us.anthropic.claude-opus-4-6 · 🟢 0/50 · ctx [x] 3%'
+under l490-10 'mythos-5-2 · 🟢 0/50 · ctx [x] 3%'
+under l490-11 'unknown · 🟢 0/50 · ctx [x] 3%'
+under l490-12 'Mythos preview | 🟢 0/50 | ctx [x] 3%'
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  check "#490 l490-$i ($(tail -n 2 "$P/l490-$i.txt" | head -n 1 | tr -s ' ' | cut -c1-34)): check fails, the banner above does not answer" test "$(rc "$SV" check --file "$P/l490-$i.txt" --model sonnet-5.6 --effort high)" = 1
+  check "#490 l490-$i: read fails with no-model-line" test "$("$SV" read --file "$P/l490-$i.txt" 2>&1)" = "read: FAIL no-model-line"
+done
+under w490-1 'Step 2 · done'; under w490-2 'Python 3.12 is installed'; under w490-3 'Sonnet 5.6 (1M context) is what the notes name'; under w490-4 'Wrote 2.5 MB · 3 files'; under w490-5 'Python 3.12'; under w490-6 'Nova 5.5'; under w490-7 'Nova 5.5 · done'; under w490-8 '| field | ctx | value |'
+for i in 1 2 3 4 5 6 7 8; do
+  check "#490 w490-$i: other words below the banner are no status line, the banner still answers" test "$(rc "$SV" check --file "$P/w490-$i.txt" --model sonnet-5.6 --effort high)" = 0
+done
+# 2. a prompt of several lines that ends in an effort is no banner: five or more words before `with` stay a sentence
+for m in 'Review PRs 490, 491, 492 with high effort' 'Meta Llama 3.1 70B Instruct with max effort'; do
+  under s490 "$m"
+  check "#490 words of a prompt ('$m'): the banner above still answers" test "$(rc "$SV" check --file "$P/s490.txt" --model sonnet-5.6 --effort high)" = 0
+done
+# 3. a line picked by its `ctx` field is read as a banner only with the gap a banner has before `with`
+for m in 'Sonnet 5.6 ------- with high effort' 'Sonnet 5.6 · · · · with high effort'; do
+  printf '%s\n' '│   Opus 4.8 with max effort · Claude Max' '❯ Compare these settings:' "  $m · ctx [██░░░░] 31%" '  ? for shortcuts' > "$P/g490.txt"
+  check "#490 a long gap before 'with' ('$m') is no banner: read fails" test "$("$SV" read --file "$P/g490.txt" 2>&1)" = "read: FAIL no-model-line"
+  check "#490 ...and check fails for the model it names" test "$(rc "$SV" check --file "$P/g490.txt" --model sonnet-5.6 --effort high)" = 1
+done
+
+# ---- #492 point 1: after `effort` only the end of the line or a separator makes a banner, for every form of the name ----
+over() { printf '%s\n' '│   Opus 5.5 with high effort · Claude Max' '❯' "  $2" '  ? for shortcuts' > "$P/$1.txt"; }   # over <file> <line>: below an Opus banner
+i=0
+for m in 'Sonnet 5.6' 'sonnet-5.6' 'sonnet-5-6' 'claude-sonnet-5-6' 'Claude Sonnet 5.6' 'Sonnet 5.6 (1M context)' 'Sonnet 5.6 [1m]' 'Sonnet 5.6·1m' 'claude-sonnet-5-6[1m]' 'claude-sonnet-5-6-20260101' 'Nova 5.6'; do
+  i=$((i + 1))
+  for tail in 'is what the doc says' ', the doc says' '.'; do
+    case "$tail" in [,.]*) line="$m with high effort$tail" ;; *) line="$m with high effort $tail" ;; esac
+    over s492 "$line"
+    check "#492 '$line': no banner, read fails" test "$("$SV" read --file "$P/s492.txt" 2>&1)" = "read: FAIL no-model-line"
+    check "#492 ...and check does not pass it" test "$(rc "$SV" check --file "$P/s492.txt" --model sonnet-5.6 --effort high)" = 1
+  done
+done
+over s492 'us.anthropic.claude-sonnet-5-6 with high effort is what the doc says'
+check "#492 a provider-prefixed id in a sentence: the banner above answers, as for any sentence" test "$("$SV" read --file "$P/s492.txt" 2>&1)" = "live: opus-5.5 high"
+for line in 'Sonnet 5.6 with high effort' 'Sonnet 5.6 with high effort · Claude Max' 'claude-sonnet-5-6 with high effort | API' '│ Sonnet 5.6 with high effort     │'; do
+  over b492 "$line"
+  check "#492 '$line' is a banner still" test "$("$SV" read --file "$P/b492.txt" 2>&1)" = "live: sonnet-5.6 high"
 done
 
 # resolve: fake HOME, no claude on the login PATH.
