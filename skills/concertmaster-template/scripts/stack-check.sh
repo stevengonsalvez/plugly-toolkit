@@ -24,7 +24,7 @@
 #                           was, so read these paths. The line says what to look at first: the child's side taken whole, a
 #                           file one side deleted, a line (or a copy of one) the default branch added that is not there as
 #                           written (dropped, or joined with the child's edit of the same line), a line the default branch deleted that is back, a
-#                           conflict on a submodule
+#                           conflict on a submodule or a directory
 # A file added in a directory the other side renamed can belong in either place: READ too.
 # A merge driver (one of the config, or the built-in union) can drop a change without a conflict: each is made to fail here, so a
 # path it would have merged is a conflict to read, never an OK.
@@ -126,9 +126,11 @@ for p in ${conflicted[@]+"${conflicted[@]}"}; do
   for s in ${seen[@]+"${seen[@]}"}; do [ "$s" != "$p" ] || continue 2; done; seen+=("$p")   # both merges list it
   base="$(blob "$BOTTOM" "$p")" theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
   toread=1 side=""
-  case "$(entry "$BOTTOM" "$p") $(entry "$P2" "$p") $(entry "$P1" "$p") $(entry "$M" "$p")" in *160000\ commit*)   # a submodule: a commit id, no file to read
-    say "READ $p (conflict on a submodule: compare its commit by hand)"; continue ;;
-  esac
+  other=""
+  for c in "$BOTTOM" "$P2" "$P1" "$M"; do   # by the mode, never by the path text: a submodule is a commit id and a directory a tree, no file to read
+    e="$(entry "$c" "$p")"; case "${e%% *}" in ""|100644|100755|120000) ;; *) other=1 ;; esac
+  done
+  if [ -n "$other" ]; then say "READ $p (conflict on a submodule or a directory: compare it by hand)"; continue; fi
   if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then side="to the child's side"; else side="by hand"; fi
   if { [ "$theirs" = none ] && [ "$got" != none ]; } || { [ "$theirs" != none ] && [ "$got" = none ]; }; then
     say "READ $p (conflict resolved $side; the default branch $([ "$theirs" = none ] && echo deleted || echo keeps) it, the merge does not follow)"; continue

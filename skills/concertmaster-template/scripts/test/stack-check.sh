@@ -163,6 +163,17 @@ g checkout -q -f main; link "$SUB1"; g commit -qm "bottom (squashed, lib)"; g up
 g read-tree main; file both-files; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
 is "a submodule only the bottom holds, replaced by two files: to be read (exit 3), not cannot read" 3 '^stack-check: READ lib (.*submodule'
 
+# the bottom holds a directory where both sides put a file, and a file whose own name holds the text of a submodule entry
+stack; g checkout -q bottom; mkdir "$R/d"; echo in > "$R/d/f"; g add d; g commit -qm "bottom adds d/"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child
+dfile() { g update-index --add --cacheinfo "100644,$(printf '%s\n' "$1" | g hash-object -w --stdin),d"; }   # dfile <content>: d as a file
+g update-index --force-remove d/f; dfile childs-file; g commit -qm "child replaces d with a file"
+g checkout -q -f main; mkdir -p "$R/d"; echo in > "$R/d/f"; g add d; g commit -qm "bottom (squashed, d/)"; g update-index --force-remove d/f; dfile mains-file; g commit -qm "main replaces d with a file"
+g read-tree main; dfile both-files; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
+is "a directory in the bottom, a file on both sides: to be read (exit 3), not cannot read" 3 '^stack-check: READ d (.*directory'
+stack; N='160000 commit log'; g checkout -q bottom; printf 'a\nb\n' > "$R/$N"; g add -- "$N"; g commit -qm "bottom adds a file"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child; printf 'a\nchild\n' > "$R/$N"; g commit -qam "child edits it"
+g checkout -q main; printf 'a\nb\n' > "$R/$N"; g add -- "$N"; g commit -qm "bottom (squashed, file)"; printf 'a\nmain\n' > "$R/$N"; g commit -qam "main edits it"; reparent; printf 'a\nchild\n' > "$R/$N"; amend_merge; run
+is "a file named like a submodule entry keeps its line count" 3 'READ 160000 commit log (.*1 line(s) the default branch added.*first: main'
+
 # a line main deleted that the resolution brings back is named
 stack; g checkout -q bottom; put b.txt alpha beta gamma; save "bottom adds gamma"; BOTTOM="$(g rev-parse HEAD)"
 g checkout -q -B child; put b.txt alpha child-beta gamma; save "child edits b"; g checkout -q main; put b.txt alpha beta gamma; save "bottom (squashed, b)"
