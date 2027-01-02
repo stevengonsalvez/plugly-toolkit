@@ -58,7 +58,7 @@ export const ownsIssuesOf = (f, item, first) =>
 
 /**
  * Order: the issue a change closes; the repository a feature names; the title scope of a feature; a word of its title;
- * its agent; last, the scope of a fallback feature (the app itself). Else null (Not sorted).
+ * its agent; last, the scope or a title word of a fallback feature (the app itself). Else null (Not sorted).
  */
 export function featureOf(item, features, first = '') {
   const issues = item.issues ?? []
@@ -92,7 +92,10 @@ export function featureOf(item, features, first = '') {
     }
   }
   for (const f of features.filter((x) => x.fallback)) {
-    if (scopes.some((s) => (f.scopes ?? []).map((x) => x.toLowerCase()).includes(s))) {
+    if (
+      scopes.some((s) => (f.scopes ?? []).map((x) => x.toLowerCase()).includes(s)) ||
+      (f.words ?? []).some((w) => hasWord(parseTitle(item.title).subject, w))
+    ) {
       return f.id
     }
   }

@@ -24,6 +24,7 @@ clock-check.sh	scan	state,worker	deployWindows worker counted by worker_rows (a 
 comment-fold.sh	none		writes lastComment and moves spawning to running on a cm:running first line through cm_ledger_write; reads no protective field
 config-check.sh	scan	project	reads the config project, not a ledger worker field
 digest.sh	seam	state,issue,worker	every field: scripts/test/fixtures/digest-fields.tsv
+cm-status.sh	scan	state	renders a status document (lane-health.sh or the config key health.document_cmd, whose name matches the discovery grep), never the ledger
 discover.sh	scan	state	display of the worktree comment state
 fleet-read.sh	none		the shared host loop of asks.sh, lessons-recon.sh and fleet-state.sh: it reads the fleet CLI lists and the config key health.ignore_hosts (the word health matches the discovery grep), no ledger field
 fleet-state.sh	scan	state,freeze	ledger freeze read as exactly {state: on|off} or absent, anything else publishes freeze=on (fzbad)

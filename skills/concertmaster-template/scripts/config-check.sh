@@ -162,6 +162,7 @@ opt "tick.every_min is one of the installer's values"   '.tick.every_min' 'IN(1,
 opt "tick.step_timeout_s is whole seconds, 1 or more"  '.tick.step_timeout_s' 'tick_timeout_ok'
 opt "tick.sync_status has repo and log"                 '.tick.sync_status' 'type == "object" and (.repo | type == "string" and length > 0) and (.log | type == "string" and length > 0)'
 opt "tick.steps: unique names, valid on_fail, timeout_s, needs, requires"  '.tick.steps' 'tick_steps_ok'
+opt "health.document_cmd is a path from the skill folder"   '.health.document_cmd' 'type == "string" and (startswith("/") | not)'
 opt "health.cloud is gce or none"                       '.health.cloud' 'IN("gce", "none")'
 opt "health.ignore_hosts is a list of host names"         '.health.ignore_hosts' 'type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9._-]+$"))'
 opt "health.host_aliases maps a host name to a list of host names (a list of name lists belongs in hosts.same_machine)" '.health.host_aliases' \
