@@ -33,7 +33,7 @@ you apply the changes, so first run the toolkit's copy against your config: `<to
 | `watch-check` exits 1 every tick until `lane-watch.sh` is armed (#259) | a dead watch looks like a quiet fleet | arm `scripts/lane-watch.sh` from the concertmaster session, on the host the tick runs on (the pid must be live on that host), before adding the step |
 | `review.max_rounds` above 3 (#248) | the cap is at most 3 | `scripts/review-round.sh` exits 2; set 1, 2 or 3 |
 | a boolean as a `host-health.sh` threshold (#255, #259) | `false` used to fall back to the default | numbers only. The `health.*` thresholds fail at run time; `hosts.min_free_disk_gb` as a boolean is also a config-check `FAIL` |
-| `spawn.expected_model` or `--model` / `--effort` in any other form (#273) | `check` must accept only what `read` parses | a family of `sonnet`, `opus`, `haiku` or `fable` (any case) and a version with a minor: `sonnet-5.5`, `sonnet-5-5`, `claude-sonnet-5-5` or `claude-sonnet-5.5`; effort `low`, `med`, `medium`, `high`, `xhigh` or `max`; anything else exits 2 |
+| `spawn.expected_model` or `--model` / `--effort` in any other form (#273) | `check` must accept only what `read` parses | a family of `sonnet`, `opus`, `haiku` or `fable` (any case) and a version with a minor: `sonnet-5.6`, `sonnet-5-6`, `claude-sonnet-5-6` or `claude-sonnet-5.6`; effort `low`, `med`, `medium`, `high`, `xhigh` or `max`; anything else exits 2 |
 | `github.only_repos` absent or empty (from #242, before #247; config-check) | scope is an allowlist: with no list nothing is in scope, and the warning comes at most once per shell process that reaches the scope check: `concertmaster: config <path> sets no github.only_repos: nothing is in scope` | list your repo names (no globs) under `github.only_repos` |
 | no `flock(1)` on a host where the concertmaster session or the tick runs (from #242, before #247; config-check does not test it) | one tick and one `cm:state` writer at a time: `scripts/tick-runner.sh` refuses every tick with `TICK FAILED: flock missing (util-linux; macOS: brew install flock)` (exit 2), and so does the install preflight (`scripts/tick-install.sh` runs `tick-runner.sh --preflight` before it changes the crontab); `scripts/fleet-state.sh write` refuses with `concertmaster: fleet-state.sh: flock(1) is required to write the cm:state line (util-linux; macOS: brew install flock): nothing written` | install it on each of those hosts (util-linux on Linux; `brew install flock` on macOS) |
 
@@ -152,7 +152,7 @@ Only a warning: `merge.review_round_cap` is no longer read; config-check prints 
 | `merge.gates.ci_gate` | none, required (example `gh pr checks {pr} --required`) | a command or `none`; empty is refused | #260 |
 | `merge.gates.ready_value` | `MERGE_READY` | non-blank string, matched exactly | #262 |
 | `merge.review_round_cap` | removed | use `review.max_rounds` | #253 |
-| `spawn.expected_model` | `sonnet-5.5` | a family (`sonnet`, `opus`, `haiku`, `fable`) and a version with a minor, in the forms listed in the fail-closed table | #273 |
+| `spawn.expected_model` | `sonnet-5.6` | a family (`sonnet`, `opus`, `haiku`, `fable`) and a version with a minor, in the forms listed in the fail-closed table | #273 |
 | `tick.steps` | new entries | `owner-asks-overdue` (#248), `state-check` (#250), `lane-wake-check` and `host-health` (#255), `watch-check` (#259) | as named |
 
 ## New scripts

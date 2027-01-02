@@ -933,10 +933,10 @@ Lead rules:
 - Agent choice: `cfg.lanes[].agent` (default `claude`); `codex` for an
   independent second implementation or a fresh-perspective debug; `agy` for
   research breadth or when the owner asks; an agent in `cfg.agents.forbidden` is never
-  spawned. Model: every Claude session runs `claude-sonnet-5-5` at effort high
-  (`--model claude-sonnet-5-5 --effort high`), and that includes every lead and every worker
+  spawned. Model: every Claude session runs `claude-sonnet-5-6` at effort high
+  (`--model claude-sonnet-5-6 --effort high`), and that includes every lead and every worker
   a lead spawns, unless the concertmaster says otherwise in writing. `cfg.lanes[].model`
-  sets a lane's model (the template default is `claude-sonnet-5-5`). Opus is for an
+  sets a lane's model (the template default is `claude-sonnet-5-6`). Opus is for an
   independent review pass (a subagent verdict) only. A lead's own spawns follow
   `references/lanes.md` § Lead charter.
 - Caps: `hosts.<name>.maxWorkers` per host (seeded from `cfg.hosts.per_host`,
