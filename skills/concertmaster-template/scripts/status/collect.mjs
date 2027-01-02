@@ -325,9 +325,24 @@ async function commitLog(sha, { hist, checkoutDir, fetchGit }) {
   return log
 }
 
+/**
+ * The commit a release tag points to, as the repository of the releases answers it; null when it cannot say. The local
+ * clone is not asked: its tag of that name may be old, or of another repository.
+ */
+async function taggedCommit(repo, tag) {
+  const ref = tag.split('/').map(encodeURIComponent).join('/')
+  const sha = (
+    await run('gh', ['api', `repos/${repo}/commits/tags/${ref}`, '--jq', '.sha'], {
+      timeout: 60000
+    }).catch(() => '')
+  ).trim()
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null
+}
+
 async function releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, fetchGit, merged }) {
   const rel = await gh(['release', 'view', r.tagName, '-R', t.repo, '--json', 'body,url'])
-  const sha = fromRe.exec(rel.body ?? '')?.[1] ?? null
+  // A track that says how the release text names the commit is held to it; one that does not takes the tag's commit.
+  const sha = fromRe ? (fromRe.exec(rel.body ?? '')?.[1] ?? null) : await taggedCommit(t.repo, r.tagName)
   let prs = []
   // Release membership is unknown until a commit log was read: an empty one is not "no changes".
   let unknown = true
@@ -350,7 +365,7 @@ async function releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, fetchGit, mer
 
 async function trackVersions(t, { hist, checkoutDir, fetchGit, merged }) {
   const tagRe = new RegExp(t.tag)
-  const fromRe = new RegExp(t.built_from)
+  const fromRe = t.built_from ? new RegExp(t.built_from) : null
   const list = await gh([
     'release',
     'list',
