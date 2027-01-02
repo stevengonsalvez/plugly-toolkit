@@ -13,7 +13,7 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-queue-test.XXXXXX")" || { echo "cannot cre
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 export CM_HOME="$ROOT/home" HOME="$ROOT/home" MC_BASE_URL="http://127.0.0.1:9" MC_QUIET=1
-export CM_CONFIG=/nonexistent CM_QUEUE_REPO="acme/acme-app"
+export CM_CONFIG=none CM_QUEUE_REPO="acme/acme-app"
 mkdir -p "$ROOT/bin" "$CM_HOME"
 cat > "$ROOT/bin/gh" <<'S'
 #!/usr/bin/env bash

@@ -12,7 +12,7 @@ fail=0
 TMP="$(mktemp -d)" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $TMP" >&2 || rm -rf -- "${TMP:?}"' EXIT
-export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
+export CM_CONFIG=none CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
 unset CM_ALLOW_OPUS_AGENT CM_OPUS_PINNED_TYPES CM_OPUS_REVIEW_TYPES
 CWD="${CWD:-/home/user/plugly/workspaces/acme-app/lane}"
 run() { # $1 = subagent_type, $2 = model ("" = none), $3 = prompt, $4 = cwd (optional)

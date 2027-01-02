@@ -12,7 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-trash-t.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || cm_trash_t "${ROOT:?}"' EXIT
-export HOME="$ROOT/home" CM_HOME="$ROOT/cm" CM_CONFIG=/nonexistent; mkdir -p "$HOME" "$CM_HOME"
+export HOME="$ROOT/home" CM_HOME="$ROOT/cm" CM_CONFIG=none; mkdir -p "$HOME" "$CM_HOME"
 # shellcheck source=SCRIPTDIR/../lib.sh
 . "$HERE/../lib.sh" >/dev/null 2>&1
 type cm_trash >/dev/null 2>&1 || { echo "lib.sh did not load" >&2; exit 1; }

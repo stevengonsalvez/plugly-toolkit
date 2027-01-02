@@ -8,7 +8,7 @@
 set -uo pipefail
 SCRIPTS="$(cd "$(dirname "$0")/.." && pwd)"
 fail=0
-export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme
+export CM_CONFIG=none CM_PATH_MATCH="/acme-app/" CM_ORG=acme
 unset CM_ALLOW_SENDMESSAGE CM_LEDGER CM_SELF_WORKTREE
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-msgguard.XXXXXX")" || exit 1
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT

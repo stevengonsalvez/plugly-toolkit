@@ -74,6 +74,8 @@ case "$TARGET/" in "$SRC"/*) die "target is inside the source tree" 2 ;; esac
 # The config the scripts will read, in lib.sh's order (cm_config_file, same -r test): $CM_CONFIG, the target's own config.yaml, then
 # $CM_HOME/config.yaml; CM_CONFIG=none drops the $CM_CONFIG and $CM_HOME candidates and nothing else. The config the environment
 # points at is checked like the target's; the target's own config.yaml is checked whenever it exists, whichever file wins.
+[ -z "${CM_CONFIG:-}" ] || [ "$CM_CONFIG" = none ] || [ -r "$CM_CONFIG" ] \
+  || die "REFUSED: CM_CONFIG cannot be read: '$CM_CONFIG'. Fix it or unset it before syncing."
 CFG_FILE=""
 _cands=("$TARGET/config.yaml")
 [ "${CM_CONFIG:-}" = none ] || _cands=("${CM_CONFIG:-}" "$TARGET/config.yaml" "${CM_HOME:-$HOME/.concertmaster}/config.yaml")
