@@ -292,7 +292,7 @@ check "newline path counted" "$(grep '^SUMMARY' "$OUT")" "SUMMARY files=1 hits=0
 # an unreadable CM_CONFIG fails closed (no PATH args); with PATH args it is not consulted. Run from a copy with no config.yaml
 # beside scripts/: in a project copy that has one, lib.sh reads that file in place of the unreadable CM_CONFIG (#494).
 mkdir -p "$ROOT/bare/scripts"; cp "$(dirname "$SCRIPT")"/*.sh "$ROOT/bare/scripts/"
-bare() { "$ROOT/bare/scripts/scan-secrets.sh" "$@" > "$OUT" 2> "$ERR"; echo $?; }
+bare() { bash "$ROOT/bare/scripts/scan-secrets.sh" "$@" > "$OUT" 2> "$ERR"; echo $?; }
 check "unreadable CM_CONFIG exits 2" "$(CM_CONFIG="$ROOT/no-such.yaml" bare)" "2"
 check "unreadable CM_CONFIG does not block explicit paths" "$(CM_CONFIG="$ROOT/no-such.yaml" bare "$ROOT/clean")" "0"
 

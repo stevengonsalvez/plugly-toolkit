@@ -19,10 +19,9 @@ SCRIPT="${CM_DMC_SCRIPT:-$HERE/../deploy-migration-check.sh}"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-dmc-test.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
-# A readable config of our own: a path that does not exist falls through to a project's config.yaml beside scripts/, and a fixed
-# path such as /nonexistent is a real directory on some hosts (#494).
-export HOME="$ROOT/home" CM_HOME="$ROOT/home" CM_CONFIG="$ROOT/base.yaml"
-printf 'project:\n  name: Acme\n' > "$CM_CONFIG"
+# none: no config at all. A path that does not exist falls through to a project's config.yaml beside scripts/, and /nonexistent is a
+# real directory on some hosts (#494).
+export HOME="$ROOT/home" CM_HOME="$ROOT/home" CM_CONFIG=none
 unset CM_MIGRATIONS_DIR CM_DMC_WORKFLOWS CM_DMC_MAX_LOCK_MS CM_DMC_MAX_STATEMENT_MS   # the host's environment must not change a case
 mkdir -p "$HOME"
 PASS=0; FAIL=0
