@@ -102,7 +102,9 @@ own_sync() { # own_sync <installLocation> [extra env...]
   local loc="$1"; shift
   jq --arg p "$loc" '{"mk": (.["plugly-toolkit"] | .installLocation = $p)}' \
     "$FX/known_marketplaces.json" > "$BATS_TEST_TMPDIR/km.json"
-  run env KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" PLUGIN_CACHE_DIR=/nonexistent "$@" \
+  # GIT_ALLOW_PROTOCOL: the script fetches from origin, here a real GitHub URL. A fetch that succeeds leaves git's automatic
+  # maintenance writing in the clone in the background, which broke the `rm -rf` of the next URL (#503). No test fetches.
+  run env GIT_ALLOW_PROTOCOL=file KNOWN_MARKETPLACES_FILE="$BATS_TEST_TMPDIR/km.json" PLUGIN_CACHE_DIR=/nonexistent "$@" \
       bash "$REPO_ROOT/skills/sync-learnings/scripts/own-plugin-sync.sh"
   [ "$status" -eq 0 ]
 }
@@ -130,6 +132,7 @@ clone_with_origin() { # clone_with_origin <dir> <url>
     rm -rf "$BATS_TEST_TMPDIR/c"; clone_with_origin "$BATS_TEST_TMPDIR/c" "$url"
     own_sync "$BATS_TEST_TMPDIR/c"
     [[ "$output" == *"own marketplace: mk"* ]] || { echo "not recognised: $url"; return 1; }
+    [ ! -s "$BATS_TEST_TMPDIR/c/.git/FETCH_HEAD" ] || { echo "the test fetched from $url"; return 1; }
   done
 }
 
