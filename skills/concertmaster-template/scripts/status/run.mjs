@@ -7,7 +7,7 @@
 //   node run.mjs explain <feature> --config <json> --home <dir> [--facts <file>] [--publish]
 //   node run.mjs words   --config <json> --home <dir> [--facts <file>] [--limit <n>]
 //
-// State under <home>/status/: facts.json, words.json, snapshots/<time>.json, item-<name>-<project>.json (the published item id of that project).
+// State under <home>/status/: facts.json, words.json, snapshots-<project>/<time>.json, item-<name>-<project>.json (the published item id of that project).
 import {
   readFileSync,
   writeFileSync,
@@ -15,7 +15,8 @@ import {
   mkdirSync,
   readdirSync,
   unlinkSync,
-  rmSync
+  rmSync,
+  renameSync
 } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -25,7 +26,7 @@ import { renderPage, renderChat, renderExplain } from './page.mjs'
 import { readPublished } from './publish.mjs'
 import { withLock } from './publish-guard.mjs'
 import { askModel } from './words-model.mjs'
-import { repoProblem, wordsProblem } from './config-check.mjs'
+import { repoProblem, timezoneProblem, wordsProblem } from './config-check.mjs'
 import { wordsFromReply } from './words-reply.mjs'
 import { redact } from './redact.mjs'
 
@@ -54,7 +55,7 @@ const config = JSON.parse(readFileSync(opt('config'), 'utf8'))
 const cli = process.env.CM_STATUS_CLI || config.cli || 'plugly'
 const home = opt('home')
 const dir = join(home, 'status')
-mkdirSync(join(dir, 'snapshots'), { recursive: true })
+mkdirSync(dir, { recursive: true })
 
 async function loadFacts() {
   const given = opt('facts')
@@ -97,19 +98,34 @@ function baseline(prev, now) {
   return { base: prev, cmp: prev }
 }
 
-const lastSnapshot = () => {
-  const files = readdirSync(join(dir, 'snapshots'))
+// One set of state files for each page of each project: switching `project.item_scope` under one home never reuses the
+// other project's item, lock or snapshots.
+const tag = createHash('sha1').update(String(config.project?.item_scope)).digest('hex').slice(0, 8)
+const stateFile = (name, ext) => join(dir, `${name}-${tag}.${ext}`)
+
+/** The folder of this project's snapshots. The one folder of the first release is moved here once. */
+function snapshotDir() {
+  const own = join(dir, `snapshots-${tag}`)
+  const legacy = join(dir, 'snapshots')
+  if (!existsSync(own) && existsSync(legacy)) {
+    renameSync(legacy, own)
+  }
+  mkdirSync(own, { recursive: true })
+  return own
+}
+const snapshots = () =>
+  readdirSync(snapshotDir())
     .filter((f) => f.endsWith('.json'))
     .sort()
-  return files.length ? readJson(join(dir, 'snapshots', files.at(-1)), null) : null
+const lastSnapshot = () => {
+  const files = snapshots()
+  return files.length ? readJson(join(snapshotDir(), files.at(-1)), null) : null
 }
 const saveSnapshot = (snap) => {
-  writeFileSync(join(dir, 'snapshots', `${snap.at.replace(/[:]/g, '')}.json`), JSON.stringify(snap))
-  const files = readdirSync(join(dir, 'snapshots'))
-    .filter((f) => f.endsWith('.json'))
-    .sort()
+  writeFileSync(join(snapshotDir(), `${snap.at.replace(/[:]/g, '')}.json`), JSON.stringify(snap))
+  const files = snapshots()
   for (const f of files.slice(0, Math.max(0, files.length - 60))) {
-    unlinkSync(join(dir, 'snapshots', f))
+    unlinkSync(join(snapshotDir(), f))
   }
 }
 
@@ -123,11 +139,6 @@ async function itemCall(args, file) {
     return { ok: false, raw: String(out).slice(0, 600) }
   }
 }
-
-// One set of state files for each page of each project: switching `project.item_scope` under one home never reuses the
-// other project's item or lock.
-const tag = createHash('sha1').update(String(config.project?.item_scope)).digest('hex').slice(0, 8)
-const stateFile = (name, ext) => join(dir, `${name}-${tag}.${ext}`)
 
 /** A file of the first release, kept in one piece for one project, is moved into the file of this project once. */
 function moveLegacy(legacy, file) {
@@ -241,6 +252,8 @@ async function words() {
   const max = config.limits?.list ?? 10
   const groups = [
     model.finished.cuts.map((k) => k.changes),
+    // a project without versions lists its merged changes
+    [model.finished.merged],
     [model.finished.noCut.filter((c) => !c.technical)],
     ...model.finished.versions.slice(0, config.limits?.versions_open ?? 3).map((v) => [v.changes])
   ].flat()
@@ -354,11 +367,12 @@ async function words() {
 
 async function main() {
   const problem =
-    mode === 'words'
+    timezoneProblem(config) ??
+    (mode === 'words'
       ? (repoProblem(config) ?? wordsProblem(config))
       : opt('facts')
         ? null
-        : repoProblem(config)
+        : repoProblem(config))
   if (problem) {
     process.stderr.write(`status: ${problem}\n`)
     process.exit(2)

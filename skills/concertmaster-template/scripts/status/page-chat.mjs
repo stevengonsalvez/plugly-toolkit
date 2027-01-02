@@ -12,7 +12,7 @@ export const needsUnknownText = (model) =>
 
 export function renderChat(model, _config) {
   const L = []
-  L.push(`${model.project} status, ${hhmm(model.at)}`)
+  L.push(`${model.project} status, ${hhmm(model.at, model.timezone)}`)
   L.push('')
   L.push(
     model.needs.length

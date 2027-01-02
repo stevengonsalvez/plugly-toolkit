@@ -76,7 +76,7 @@ export function newsSection(model) {
     'news',
     'New since you looked',
     model.sincePrev
-      ? `Compared with the page of ${day(model.sincePrev)} ${hhmm(model.sincePrev)}.`
+      ? `Compared with the page of ${day(model.sincePrev, model.timezone)} ${hhmm(model.sincePrev, model.timezone)}.`
       : 'There is no earlier page, so this is the last 24 hours.',
     [{ type: 'text', id: 'news-list', markdown: newsMd }]
   )
@@ -210,7 +210,7 @@ function versionItem(v, model, max) {
   const grp = groupedByFeature(v.changes, model, max)
   return {
     id: `v-${v.track}-${v.version.replace(/\W/g, '-')}`,
-    title: `${v.label}, published ${day(v.publishedAt)} (${v.changes.length + v.technicalCount})`,
+    title: `${v.label}, published ${day(v.publishedAt, model.timezone)} (${v.changes.length + v.technicalCount})`,
     blocks: [
       {
         type: 'text',
@@ -228,7 +228,7 @@ function versionItem(v, model, max) {
 }
 
 // what did not get an item of its own, folded into one
-function olderItem(olderCuts, older) {
+function olderItem(olderCuts, older, timezone) {
   return {
     id: 'older',
     title: `Older versions (${older.length + olderCuts.length})`,
@@ -247,7 +247,7 @@ function olderItem(olderCuts, older) {
             .slice(0, 30)
             .map(
               (v) =>
-                `- ${v.label}, ${day(v.publishedAt)}: ${plural(v.changes.length + v.technicalCount, 'change')}`
+                `- ${v.label}, ${day(v.publishedAt, timezone)}: ${plural(v.changes.length + v.technicalCount, 'change')}`
             )
         ].join('\n')
       }
@@ -273,7 +273,7 @@ function versionItems(model, o) {
   const olderCuts = model.finished.cuts.slice(cutsShown.length)
   const older = vers.slice(o.versionsOpen)
   if (older.length || olderCuts.length) {
-    acc.push(olderItem(olderCuts, older))
+    acc.push(olderItem(olderCuts, older, model.timezone))
   }
   return acc
 }

@@ -33,7 +33,7 @@ The smallest ledger that works is `{"workers": {}, "blockers": {}, "ownerNeeds":
 | Block | What to put | If you have none |
 |---|---|---|
 | `project` | name, time zone, how often the concertmaster checks (`interval_minutes`), the id the page is published under | required |
-| `repos` | the repositories whose merged changes the page reports; the first is the main one | required |
+| `repos` | the repositories whose merged changes the page reports; the first is the main one. Only changes merged into its `branch` (default `main`) count | required |
 | `versions` | where published versions are recorded (`tracks`: a tag pattern and how the release text names its build commit), where cut but unpublished versions live (`cuts`), the issue that holds the notes and try-out list of a version | **leave `versions` out** and set `project.merge_ships: true` if a merge really deploys: a merged change is then green. Without that setting a merge alone is never evidence of a release and stays blue |
 | `hosts` | `source: plugly` to ask each paired computer for its version; `alias` renames a computer on the page (computer names appear as reported, so alias any that carries a person's name) | leave out: "Where it runs" says unknown |
 | `checks` | the names of required checks. A failed one turns the change red; `feature` is the feature that turns red when one fails on the main branch | `required: []`: GitHub checks are not part of the gate |

@@ -32,15 +32,15 @@ cm_ledger_guard "$CM_HOME/ledger.json" || exit 3
 CONF="${CM_FEATURES:-}"
 for f in "$HERE/../features.yaml" "$CM_HOME/features.yaml"; do [ -n "$CONF" ] && break; [ -r "$f" ] && CONF="$f"; done
 [ -r "$CONF" ] || { cm_warn "status.sh: no features.yaml (see HOW-TO-ADOPT-STATUS.md)"; exit 1; }
-mkdir -p "$CM_HOME/status"
-yq -o=json '.' "$CONF" > "$CM_HOME/status/config.json" || { cm_warn "status.sh: $CONF is not valid yaml"; exit 1; }
+# The config as json stays with this run: a file under $CM_HOME would be shared with a run that starts meanwhile.
+CONF_JSON="$(yq -o=json '.' "$CONF")" || { cm_warn "status.sh: $CONF is not valid yaml"; exit 1; }
 
 # the git clone the history is read from: the one this skill sits in, unless features.yaml names another
-CHECKOUT="$(jq -r '.repos[0].checkout // empty' "$CM_HOME/status/config.json")"
+CHECKOUT="$(jq -r '.repos[0].checkout // empty' <<<"$CONF_JSON")"
 [ -n "$CHECKOUT" ] || CHECKOUT="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || true)"
 
 # the CLI that carries rich items and paired computers: features.yaml `cli`, else the fleet CLI of the project; the collector calls it for paired computers and rich items
-CM_STATUS_CLI="$(jq -r '.cli // empty' "$CM_HOME/status/config.json")"
+CM_STATUS_CLI="$(jq -r '.cli // empty' <<<"$CONF_JSON")"
 [ -n "$CM_STATUS_CLI" ] || CM_STATUS_CLI="$(cm_cli)" || exit 2
 export CM_STATUS_CLI
-exec node "$HERE/status/run.mjs" "$mode" "$@" --config "$CM_HOME/status/config.json" --home "$CM_HOME" ${CHECKOUT:+--checkout "$CHECKOUT"}
+exec node "$HERE/status/run.mjs" "$mode" "$@" --config <(printf '%s' "$CONF_JSON") --home "$CM_HOME" ${CHECKOUT:+--checkout "$CHECKOUT"}

@@ -182,7 +182,7 @@ const source = async (sources, name, fn) => {
 // ---- GitHub ----
 const gh = (a, o) => json('gh', a, o)
 
-async function collectGithub(facts, { slug, limits, prLane }) {
+async function collectGithub(facts, { slug, branch, limits, prLane }) {
   const [merged, open, issues] = await Promise.all([
     gh([
       'pr',
@@ -191,6 +191,9 @@ async function collectGithub(facts, { slug, limits, prLane }) {
       slug,
       '--state',
       'merged',
+      // a change merged into another branch has not shipped
+      '--base',
+      branch,
       '--limit',
       String(limits.merged_window ?? 400),
       '--json',
@@ -272,23 +275,27 @@ async function collectChecks(facts, { config, main, slug }) {
     .split('\n')
     .filter(Boolean)
     .map((l) => JSON.parse(l))
+  // a failure that was read stays, also when another required check has no result
+  facts.main = {
+    failed: runs.filter((r) => ['failure', 'timed_out'].includes(r.conclusion)).map((r) => r.name)
+  }
   const missing = required.filter((n) => !runs.some((r) => r.name === n))
   if (missing.length) {
     throw new Error(`no result for the required check ${missing.join(', ')}`)
   }
-  facts.main = {
-    failed: runs.filter((r) => ['failure', 'timed_out'].includes(r.conclusion)).map((r) => r.name)
-  }
 }
 
 // ---- published versions, and the changes each holds ----
-async function commitLog(sha, { hist, checkoutDir }) {
+async function commitLog(sha, { hist, checkoutDir, fetchGit }) {
   let log = ''
   try {
     log = await run('git', ['log', '--format=%H%x1f%s%x1f%b%x1e', '-n', hist, sha], {
       cwd: checkoutDir ?? undefined
     })
   } catch {
+    if (!fetchGit) {
+      return ''
+    }
     await run('git', ['fetch', '--quiet', 'origin', sha], {
       cwd: checkoutDir ?? undefined,
       timeout: 60000
@@ -300,14 +307,14 @@ async function commitLog(sha, { hist, checkoutDir }) {
   return log
 }
 
-async function releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, merged }) {
+async function releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, fetchGit, merged }) {
   const rel = await gh(['release', 'view', r.tagName, '-R', t.repo, '--json', 'body,url'])
   const sha = fromRe.exec(rel.body ?? '')?.[1] ?? null
   let prs = []
   // Release membership is unknown until a commit log was read: an empty one is not "no changes".
   let unknown = true
   if (sha) {
-    const log = await commitLog(sha, { hist, checkoutDir })
+    const log = await commitLog(sha, { hist, checkoutDir, fetchGit })
     unknown = log.trim() === ''
     prs = changesIn(log, merged)
   }
@@ -323,7 +330,7 @@ async function releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, merged }) {
   }
 }
 
-async function trackVersions(t, { hist, checkoutDir, merged }) {
+async function trackVersions(t, { hist, checkoutDir, fetchGit, merged }) {
   const tagRe = new RegExp(t.tag)
   const fromRe = new RegExp(t.built_from)
   const list = await gh([
@@ -337,7 +344,7 @@ async function trackVersions(t, { hist, checkoutDir, merged }) {
     'tagName,publishedAt,isPrerelease,isDraft'
   ])
   const mine = list.filter((r) => !r.isDraft && !r.isPrerelease && tagRe.test(r.tagName))
-  return Promise.all(mine.map((r) => releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, merged })))
+  return Promise.all(mine.map((r) => releaseOf(r, { t, tagRe, fromRe, hist, checkoutDir, fetchGit, merged })))
 }
 
 // a version that is cut on a branch but not published yet: its changes are on their way
@@ -379,18 +386,26 @@ async function collectVersions(facts, { config, checkoutDir, fetchGit, mergedP }
     return
   }
   await mergedP
-  if (fetchGit && checkoutDir !== undefined) {
+  let fetchError = null
+  if (fetchGit) {
     await run(
       'git',
-      ['fetch', '--quiet', '--tags', 'origin', '+refs/heads/*:refs/remotes/origin/*'],
+      ['fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'],
       { cwd: checkoutDir ?? undefined, timeout: 90000 }
-    ).catch(() => {})
+    ).catch((e) => {
+      fetchError = e
+    })
   }
   const hist = String(config.versions?.history ?? 3000)
   for (const t of tracks) {
-    facts.versions.push(...(await trackVersions(t, { hist, checkoutDir, merged: facts.merged })))
+    const opts = { hist, checkoutDir, fetchGit, merged: facts.merged }
+    facts.versions.push(...(await trackVersions(t, opts)))
   }
   await collectCuts(facts, { config, hist, checkoutDir })
+  // Release branches are read from the clone: after a failed fetch they may be old, so the source is not current.
+  if (fetchError && config.versions?.cuts) {
+    throw new Error('git fetch failed, so the release branches may be out of date')
+  }
 }
 
 // ---- the notes and try-out issue of each version ----
@@ -565,7 +580,7 @@ export async function collect({
   }
 
   const checkoutDir = checkout ?? main?.checkout ?? null
-  const mergedP = source(sources, 'github', () => collectGithub(facts, { slug, limits, prLane }))
+  const mergedP = source(sources, 'github', () => collectGithub(facts, { slug, branch: main?.branch ?? 'main', limits, prLane }))
   const checksP = source(sources, 'checks', () => collectChecks(facts, { config, main, slug }))
   const versionsP = source(sources, 'versions', () =>
     collectVersions(facts, { config, checkoutDir, fetchGit, mergedP })

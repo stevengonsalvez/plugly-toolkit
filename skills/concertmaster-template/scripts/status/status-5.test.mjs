@@ -1,0 +1,299 @@
+// Part 5 of the status tests. Run: node --test .agents/skills/concertmaster/scripts/status/
+// The data comes from test-kit.mjs: names in it are made up, never a real computer or project.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  readFileSync,
+  writeFileSync,
+  mkdtempSync,
+  mkdirSync,
+  chmodSync,
+  existsSync,
+  readdirSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { renderPage, renderChat } from './page.mjs'
+import { timezoneProblem } from './config-check.mjs'
+import { NOW, ago, config, facts, pr, ver, model, feat } from './test-kit.mjs'
+
+const script = (name) => new URL(name, import.meta.url).pathname
+const temp = (name) => mkdtempSync(join(tmpdir(), `cm-status-${name}-`))
+const executable = (file, body) => {
+  writeFileSync(file, body)
+  chmodSync(file, 0o755)
+}
+const git = (cwd, ...args) =>
+  execFileSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  ).trim()
+
+/** A `gh` on PATH that answers from `answers`, and honours `--base` for merged changes. */
+function fakeGh(dir, answers) {
+  const bin = join(dir, 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(dir, 'answers.json'), JSON.stringify(answers))
+  executable(
+    join(bin, 'gh'),
+    `#!/usr/bin/env node
+const a = require(${JSON.stringify(join(dir, 'answers.json'))})
+const argv = process.argv.slice(2)
+const at = argv.indexOf('--base')
+const out = (v) => process.stdout.write(JSON.stringify(v))
+if (argv[0] === 'api') process.stdout.write((a.checks ?? []).map((c) => JSON.stringify(c)).join('\\n'))
+else if (argv[0] === 'pr' && argv.includes('merged')) out((a.merged ?? []).filter((p) => at < 0 || p.base === argv[at + 1]))
+else if (argv[0] === 'release' && argv[1] === 'list') out(a.releases ?? [])
+else if (argv[0] === 'release') out({ body: a.body ?? '', url: null })
+else out([])
+`
+  )
+  return { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` }
+}
+
+/** One run of the collector in its own process, against the fake `gh`. */
+function collected(dir, env, cfg, more = []) {
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg))
+  const out = join(dir, 'facts.json')
+  const run = spawnSync(
+    process.execPath,
+    [
+      script('./collect.mjs'),
+      '--config',
+      join(dir, 'config.json'),
+      '--home',
+      dir,
+      '--out',
+      out,
+      ...more
+    ],
+    { env, encoding: 'utf8' }
+  )
+  assert.equal(run.status, 0, run.stderr)
+  return JSON.parse(readFileSync(out, 'utf8'))
+}
+const repo = { repos: [{ slug: 'acme/app', branch: 'main' }] }
+
+test('a change merged into another branch than the main one is not collected as merged', () => {
+  const dir = temp('base')
+  const change = (number, base) => ({ number, base, title: `feat: ${number}`, mergedAt: NOW })
+  const env = fakeGh(dir, { merged: [change(1, 'main'), change(2, 'develop')] })
+  const got = collected(dir, env, config({ ...repo, versions: undefined, checks: undefined }))
+  assert.deepEqual(
+    got.merged.map((p) => p.number),
+    [1]
+  )
+})
+
+test('a failed required check is kept when another required check has no result', () => {
+  const dir = temp('checks')
+  const env = fakeGh(dir, { checks: [{ name: 'build', conclusion: 'failure' }] })
+  const cfg = config({
+    ...repo,
+    versions: undefined,
+    checks: { required: ['build', 'lint'], feature: 'apps' }
+  })
+  const got = collected(dir, env, cfg)
+  assert.deepEqual(got.main, { failed: ['build'] })
+  assert.equal(got.sources.checks.ok, false)
+  assert.equal(feat(model(got, cfg), 'apps').colour, 'red')
+})
+
+/** An origin with a release branch, and a clone of it. */
+function originAndClone(dir) {
+  const origin = join(dir, 'origin')
+  const clone = join(dir, 'clone')
+  mkdirSync(origin)
+  git(origin, 'init', '-q', '-b', 'main')
+  git(origin, 'commit', '-q', '--allow-empty', '-m', 'feat: first (#1)')
+  git(origin, 'branch', 'release/1.1.0')
+  git(dir, 'clone', '-q', origin, clone)
+  return { origin, clone }
+}
+const cutsConfig = config({
+  ...repo,
+  checks: undefined,
+  versions: {
+    tracks: [{ id: 'desktop', repo: 'acme/app', tag: '^v(.*)$', built_from: 'sha (\\w+)' }],
+    cuts: { track: 'desktop', branch: '^release/(.*)$' }
+  }
+})
+
+test('a failed fetch is said by the versions source, and a deleted release branch is gone after a good one', () => {
+  const dir = temp('fetch')
+  const { origin, clone } = originAndClone(dir)
+  const env = fakeGh(dir, {})
+  const run = () => collected(dir, env, cutsConfig, ['--checkout', clone])
+  assert.deepEqual(
+    run().cuts.map((k) => k.version),
+    ['1.1.0']
+  )
+  git(origin, 'branch', '-q', '-D', 'release/1.1.0')
+  assert.deepEqual(run().cuts, [])
+  git(clone, 'remote', 'set-url', 'origin', join(dir, 'gone'))
+  const broken = run()
+  assert.equal(broken.sources.versions.ok, false)
+  assert.match(broken.sources.versions.error, /git fetch failed/)
+})
+
+test('--no-fetch fetches nothing, also not the commit a release names', () => {
+  const dir = temp('nofetch')
+  const { origin, clone } = originAndClone(dir)
+  git(origin, 'commit', '-q', '--allow-empty', '-m', 'feat: second (#2)')
+  const sha = git(origin, 'rev-parse', 'HEAD')
+  const env = fakeGh(dir, {
+    releases: [{ tagName: 'v1.0.0', publishedAt: NOW, isPrerelease: false, isDraft: false }],
+    body: `sha ${sha}`
+  })
+  const got = collected(dir, env, cutsConfig, ['--checkout', clone, '--no-fetch'])
+  assert.equal(got.versions[0].unknown, true)
+  assert.notEqual(spawnSync('git', ['cat-file', '-e', sha], { cwd: clone }).status, 0)
+})
+
+/** run.mjs with made-up facts, a CLI that only checks, and one config. */
+function runner(name) {
+  const dir = temp(name)
+  executable(join(dir, 'cli.sh'), `#!/usr/bin/env bash\necho '{"ok":true,"result":{}}'\n`)
+  return {
+    dir,
+    run(args, cfg, made, env = {}) {
+      writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg))
+      writeFileSync(join(dir, 'facts.json'), JSON.stringify(made))
+      const out = spawnSync(
+        process.execPath,
+        [
+          script('./run.mjs'),
+          ...args,
+          '--config',
+          join(dir, 'config.json'),
+          '--home',
+          dir,
+          '--facts',
+          join(dir, 'facts.json')
+        ],
+        { encoding: 'utf8', env: { ...process.env, CM_STATUS_CLI: join(dir, 'cli.sh'), ...env } }
+      )
+      assert.equal(out.status, 0, out.stderr)
+      return out
+    }
+  }
+}
+const now = () => new Date().toISOString()
+
+test('a project never compares with, or prunes, the snapshots of another project in the same home', () => {
+  const { dir, run } = runner('snaps')
+  const of = (scope) =>
+    config({ project: { name: 'Acme', interval_minutes: 15, item_scope: scope } })
+  const mergedAt = new Date(Date.now() - 60 * 3600000).toISOString()
+  const made = facts({ at: now(), merged: [pr(1, 'feat(voice): talk', { mergedAt })] })
+  const news = (scope) => {
+    const out = join(dir, 'page.json')
+    run(['page', '--save', '--out', out], of(scope), made)
+    const doc = JSON.parse(readFileSync(out, 'utf8'))
+    return doc.surface.sections.find((x) => x.id === 'news').blocks[0].markdown
+  }
+  news('github:acme/app')
+  assert.match(news('github:other/app'), /in the last 24 hours/)
+  const folders = readdirSync(join(dir, 'status')).filter((f) => f.startsWith('snapshots'))
+  assert.equal(folders.length, 2)
+  for (const folder of folders) {
+    assert.equal(readdirSync(join(dir, 'status', folder)).length, 1)
+  }
+})
+
+test('the one snapshot folder of the first release is moved to the project once', () => {
+  const { dir, run } = runner('legacysnaps')
+  mkdirSync(join(dir, 'status', 'snapshots'), { recursive: true })
+  writeFileSync(
+    join(dir, 'status', 'snapshots', '2027-01-01T000000Z.json'),
+    JSON.stringify({ at: '2027-01-01T00:00:00Z', mergedNumbers: [] })
+  )
+  run(['chat'], config(), facts({ at: now() }))
+  assert.equal(existsSync(join(dir, 'status', 'snapshots')), false)
+  const [folder] = readdirSync(join(dir, 'status')).filter((f) => f.startsWith('snapshots-'))
+  assert.equal(readdirSync(join(dir, 'status', folder)).length, 1)
+})
+
+test('a project without versions gets a sentence for its merged changes', () => {
+  const { dir, run } = runner('mergedwords')
+  const words = join(dir, 'model.mjs')
+  writeFileSync(
+    words,
+    `process.stdout.write(JSON.stringify([{ number: 1, sentence: 'Talk out loud', try: null, feature: null }]))`
+  )
+  const cfg = config({
+    repos: [{ slug: 'acme/app' }],
+    versions: undefined,
+    project: { name: 'Acme', item_scope: 'github:acme/app', merge_ships: true },
+    words: { command: [process.execPath, words], batch: 5 }
+  })
+  const made = facts({ at: now(), merged: [pr(1, 'feat(voice): talk')] })
+  const out = run(['words'], cfg, made)
+  assert.match(out.stderr, /words: 1 of 1/)
+})
+
+test('"Not sorted" is named once where changes of no feature are listed', () => {
+  const c = config({ versions: undefined })
+  const text = JSON.stringify(renderPage(model({ merged: [pr(1, 'feat: odd one')] }, c), c).doc)
+  assert.equal(text.match(/\*\*Not sorted\*\*/g).length, 1)
+})
+
+test('times and dates are cut in project.timezone, and a zone nobody knows is named', () => {
+  const c = config({ project: { name: 'Acme', interval_minutes: 15, timezone: 'Asia/Tokyo' } })
+  assert.match(renderChat(model({}, c), c), /^Acme status, 21:00 GMT\+9$/m)
+  assert.match(renderChat(model({}), config()), /^Acme status, 12:00 UTC$/m)
+  // 20:00 UTC is the next day in Tokyo
+  const late = { ...ver('desktop', '1.0.0', [1]), publishedAt: `${ago(24).slice(0, 10)}T20:00:00Z` }
+  const made = { merged: [pr(1, 'feat(voice): talk')], versions: [late] }
+  assert.match(JSON.stringify(renderPage(model(made, c), c).doc), /published 2027-01-10/)
+  assert.match(timezoneProblem({ project: { timezone: 'Mars/Base' } }), /project\.timezone/)
+  assert.equal(timezoneProblem(c), null)
+})
+
+const haveTools = ['yq', 'jq'].every((t) => spawnSync(t, ['--version']).status === 0)
+
+test('two runs of status.sh at once each read their own config', { skip: !haveTools }, async () => {
+  const dir = temp('tworuns')
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  // stands in for node: waits for HOLD, then prints the config it was handed
+  executable(
+    join(bin, 'node'),
+    `#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = --config ] && conf="$2"; shift; done
+[ -z "\${HOLD:-}" ] || { : > "$HOLD.ready"; while [ ! -e "$HOLD" ]; do sleep 0.05; done; }
+cat "$conf"
+`
+  )
+  const start = (scope, env = {}) => {
+    const features = join(dir, `${scope}.yaml`)
+    writeFileSync(features, `cli: none\nproject:\n  item_scope: ${scope}\n`)
+    const child = spawn('bash', [script('../status.sh'), 'chat'], {
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        CM_HOME: dir,
+        CM_FEATURES: features,
+        ...env
+      }
+    })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (d) => (out += d))
+    child.stderr.on('data', (d) => (err += d))
+    return new Promise((resolve) => child.on('close', (code) => resolve({ code, out, err })))
+  }
+  const hold = join(dir, 'go')
+  const first = start('first', { HOLD: hold })
+  for (let i = 0; i < 200 && !existsSync(`${hold}.ready`); i++) {
+    await new Promise((r) => setTimeout(r, 50))
+  }
+  const second = await start('second')
+  writeFileSync(hold, '')
+  const one = await first
+  assert.equal(second.code, 0, second.err)
+  assert.equal(JSON.parse(second.out).project.item_scope, 'second')
+  assert.equal(JSON.parse(one.out).project.item_scope, 'first', one.err)
+})

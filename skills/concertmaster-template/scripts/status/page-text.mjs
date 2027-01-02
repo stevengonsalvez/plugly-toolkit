@@ -12,8 +12,18 @@ export const cell = (s, n = 200) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
 }
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-export const hhmm = (iso) => `${iso.slice(11, 16)} UTC`
-export const day = (iso) => iso.slice(0, 10)
+const inZone = (iso, locale, timeZone, parts) =>
+  new Intl.DateTimeFormat(locale, { timeZone: timeZone ?? 'UTC', ...parts }).format(new Date(iso))
+/** Time and date of day in `project.timezone`, UTC when it names none. */
+export const hhmm = (iso, timeZone) =>
+  inZone(iso, 'en-GB', timeZone, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short'
+  })
+export const day = (iso, timeZone) =>
+  inZone(iso, 'en-CA', timeZone, { year: 'numeric', month: '2-digit', day: '2-digit' })
 export const forHow = (model, f) =>
   f.since ? ageWords(Math.round((Date.parse(model.at) - Date.parse(f.since)) / 60000)) : ''
 
@@ -32,7 +42,8 @@ export function listed(items, max, rest) {
 
 /** Changes of one feature, grouped, as markdown: a bold feature name, then its lines. */
 export function groupedByFeature(changes, model, max) {
-  const order = [...model.features.map((f) => f.id), 'unsorted']
+  // model.features holds the Not sorted row when it has anything, so the id is named once
+  const order = [...new Set([...model.features.map((f) => f.id), 'unsorted'])]
   const names = Object.fromEntries(model.features.map((f) => [f.id, f.name]))
   names.unsorted = 'Not sorted'
   const by = new Map()

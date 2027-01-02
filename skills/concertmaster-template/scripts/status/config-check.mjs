@@ -9,6 +9,20 @@ export function repoProblem(config) {
     : 'features.yaml: repos[0].slug must be owner/name'
 }
 
+/** `project.timezone` cuts every time on the page, so it must be a zone the runtime knows. A sentence, or null. */
+export function timezoneProblem(config) {
+  const timeZone = config?.project?.timezone
+  if (timeZone === undefined || timeZone === null) {
+    return null
+  }
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone })
+    return null
+  } catch {
+    return 'features.yaml: project.timezone must be a time zone name such as UTC or Europe/Paris'
+  }
+}
+
 /** What the words command needs. A sentence naming the first thing wrong, or null. */
 export function wordsProblem(config) {
   const batch = config.words?.batch

@@ -203,7 +203,10 @@ esac
     )
   const status = join(dir, 'status')
   const files = (re) => readdirSync(status).filter((f) => re.test(f))
-  const snaps = () => readdirSync(join(status, 'snapshots')).length
+  const snaps = () =>
+    readdirSync(status)
+      .filter((f) => f.startsWith('snapshots-'))
+      .reduce((n, f) => n + readdirSync(join(status, f)).length, 0)
   const sent = (out) => JSON.parse(readFileSync(join(dir, out), 'utf8'))
   const calls = () => readFileSync(join(dir, 'calls'), 'utf8')
 

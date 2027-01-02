@@ -402,6 +402,7 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
   return {
     at: now,
     project: config.project?.name ?? '',
+    timezone: config.project?.timezone,
     hasVersions,
     tracks: tracks.map((t) => ({ id: t.id, name: t.name })),
     features: shownRows,
