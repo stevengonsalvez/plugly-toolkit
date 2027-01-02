@@ -75,6 +75,8 @@ scripts/status.sh detail            # the old view by computer, for faults
 ```
 
 - The page is published as a living page: it stays pinned in the owner's To read column, one for each project, and an unchanged republish does not make it unread again. A Plugly host from before reading refuses the mark; the page then goes without it and says so. Set `page.living: false` in `features.yaml` to leave the mark off.
+- Publish from the folder that published the page before. The app knows who holds an item by the folder, so a publish from another folder is refused.
+- Write everything that waits for the owner into the ledger's `ownerNeeds` list. The page cannot see a question asked only in a chat or a comment, and then says nothing waits.
 - One publish of a page runs at a time: a folder `status/item-<page>-<project>.lock`, made with mkdir. A lock left behind is never taken over by a script: the message names the process and the time, and says to remove the folder by hand (`rm -r`) once that run is gone.
 - A first publish whose answer is lost leaves a pending marker with its time, and the next publish refuses: the script never guesses. Look for the page in the app, or with `plugly item list`. If it is there, run with `--item <id>`; if it is not, run with `--new`. The item, the marker and the lock are kept for each `project.item_scope`.
 - The first run compares with the last 24 hours. A snapshot is kept when you publish or pass `--save`. Until the host can say that a page was opened, a publish within `news.min_gap_hours` (12) of the previous one keeps comparing with the older snapshot, so an unread page does not use up the news.

@@ -64,11 +64,12 @@ function sortChanges({ facts, config, words, features, allVersions, factCuts, ha
   const techScopes = new Set((config.technical?.scopes ?? []).map((s) => s.toLowerCase()))
   const main = mainRepo(config)
   const tracked = new Set((config.versions?.tracks ?? []).map((t) => trackRepo(config, t)))
-  // A release of unknown content makes "merged, not published" unknowable for every change not found in another.
-  // It is also unknown when the list of releases itself could not be read: nothing is then known to be unpublished.
-  const releaseUnknown = (repo) =>
-    allVersions.some((v) => v.repo === repo && v.unknown) ||
-    facts.sources?.[sourceName('versions', repo)]?.ok === false
+  // A release of unknown content can only hold what was merged before it was published: only that is unknowable, and
+  // only for a change found in no other. When the list of releases itself could not be read, nothing is known.
+  const releaseUnknown = (c) =>
+    allVersions.some(
+      (v) => v.repo === c.repo && v.unknown && !(ms(c.mergedAt) > ms(v.publishedAt))
+    ) || facts.sources?.[sourceName('versions', c.repo)]?.ok === false
   return (facts.merged ?? []).map((c) => {
     // a repository with no version track follows merge_ships on its own
     const versioned = hasVersions && tracked.has(c.repo)
@@ -107,7 +108,7 @@ function sortChanges({ facts, config, words, features, allVersions, factCuts, ha
       technical,
       versions,
       inVersion,
-      uncertain: versioned && releaseUnknown(c.repo) && !inVersion,
+      uncertain: versioned && releaseUnknown(c) && !inVersion,
       cut,
       sentence: mdSafe(w?.sentence ?? cleanTitle(redact(c.title))),
       hasWords: Boolean(w?.sentence),
@@ -153,8 +154,33 @@ function liveLanes({ facts, openPrs, features, many }) {
     }))
 }
 
+/** A ledger question that names an item is that item: shown once, with the ledger's words, feature and time. */
+function oncePerItem(needs) {
+  const listed = needs.filter((n) => n.kind === 'item')
+  const asked = new Set()
+  // the ledger may name an item by the first characters of its id, as the chat form shows it: only an id that fits
+  // one item names it, else both are shown
+  const itemOf = (id) => {
+    const exact = listed.find((i) => i.ref === id)
+    const starting = id.length >= 8 ? listed.filter((i) => String(i.ref).startsWith(id)) : []
+    return exact ?? (starting.length === 1 ? starting[0] : null)
+  }
+  const rest = needs
+    .filter((n) => n.kind !== 'item')
+    .map((n) => {
+      const item = itemOf(String(n.item ?? ''))
+      if (!item) {
+        return n
+      }
+      asked.add(item.ref)
+      // the item's own id is kept too: when the ledger entry goes, the item that still waits is not new
+      return { ...n, item: item.ref, also: item.id, since: n.since ?? item.since }
+    })
+  return [...rest, ...listed.filter((i) => !asked.has(i.ref))]
+}
+
 function placedNeeds({ facts, config, features }) {
-  return (facts.needs ?? []).map((n) => ({
+  return oncePerItem(facts.needs ?? []).map((n) => ({
     ...n,
     feature:
       n.feature ??
@@ -297,11 +323,36 @@ function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, h
     versions: finishedVersions,
     nextNote,
     noteProblems: noteProblems(facts, config),
-    branchProblems: (facts.unreadBranches ?? []).map(
-      (b) =>
-        `The release branch ${mdSafe(b)} could not be read, so what it holds is unknown. A change shown as in no version may be on it.`
+    gaps: gaps({ facts, tracks, allVersions }),
+    // while some change cannot be placed, or the merged ones were not read, a count of what is unpublished may be short
+    partial: changes.some((c) => c.uncertain) || sourceFailed(facts, 'github')
+  }
+}
+
+const sourceFailed = (facts, kind) =>
+  Object.entries(facts.sources ?? {}).some(
+    ([name, s]) => (name === kind || name.startsWith(`${kind} `)) && s.ok === false
+  )
+
+/** What of the releases and release branches is unknown, each named on its own. */
+function gaps({ facts, tracks, allVersions }) {
+  const branches = (facts.unreadBranches ?? []).map(
+    (b) =>
+      `The release branch ${mdSafe(b)} could not be read, so what it holds is unknown. A change shown as in no version may be on it.`
+  )
+  if (sourceFailed(facts, 'branches')) {
+    branches.push(
+      'The release branches were not read, so a change shown as in no version may be on one of them.'
     )
   }
+  const releases = allVersions
+    .filter((v) => v.unknown)
+    .slice(0, 10)
+    .map(
+      (v) =>
+        `What ${tracks.find((t) => t.id === v.track)?.name ?? v.track} ${mdSafe(v.version)} holds is unknown: its text names no commit whose history could be read.`
+    )
+  return [...branches, ...releases]
 }
 
 function whereItRuns({ facts, tracks, allVersions, nowMs }) {
@@ -401,7 +452,7 @@ function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows, main,
       text: `${tracks.find((t) => t.id === v.track)?.name ?? v.track} ${v.version} is published`
     })
   }
-  const newNeeds = needs.filter((x) => !prevNeeds.has(x.id))
+  const newNeeds = needs.filter((x) => !prevNeeds.has(x.id) && !prevNeeds.has(x.also))
   if (newNeeds.length > 3) {
     news.push({ kind: 'need', text: `${newNeeds.length} new questions for you, see Needs you` })
   } else {
@@ -454,7 +505,7 @@ function snapshotOf({ now, changes, allVersions, needs, rows, main, seen, earlie
     versions: seen
       ? [...new Set([...versions, ...kept('versions').filter(ofUnversioned)])]
       : versions,
-    needIds: needs.map((n) => n.id),
+    needIds: needs.flatMap((n) => (n.also ? [n.id, n.also] : [n.id])),
     features: Object.fromEntries(
       rows.map((f) => [f.id, { colour: f.colour, key: f.key, since: f.since ?? now }])
     )

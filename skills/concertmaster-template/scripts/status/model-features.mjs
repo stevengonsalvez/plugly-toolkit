@@ -296,6 +296,13 @@ function featureRow(f, ctx) {
   }
   const { colour, key, reason, since } = colourOf(f, cand, ctx)
   return {
+    // merged changes of this feature that no release is known to hold or not to hold
+    unsure: mine.filter((c) => c.uncertain).length,
+    // a repository it draws from was not read: its counts are unknown, never 0
+    unread: Object.entries(ctx.facts.sources ?? {}).some(([name, source]) => {
+      const [kind, repo] = name.split(' ')
+      return kind === 'github' && source.ok === false && drawsFrom(f, repo ?? mainRepo(ctx.config), ctx)
+    }),
     id: f.id,
     name: f.name,
     sentence: f.sentence,

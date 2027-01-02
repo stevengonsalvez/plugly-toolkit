@@ -10,7 +10,14 @@ export function road(model) {
   const onIt = latest ? model.runs.filter((r) => r.version === latest.version).length : 0
   const boxes = [
     ['In work', plural(inWork, 'change')],
-    ['Merged', `${waiting} not published`],
+    [
+      'Merged',
+      model.finished.partial
+        ? waiting
+          ? `${waiting}+ not published`
+          : 'count unknown'
+        : `${waiting} not published`
+    ],
     ['Published', latest ? `version ${latest.version}` : 'none yet'],
     ['On your computers', latest ? `${onIt} of ${model.runs.length}` : 'unknown']
   ]
