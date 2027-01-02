@@ -1,12 +1,31 @@
 // config-check.mjs: what of features.yaml must hold before anything is collected, and the message when it does not.
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
-/** What a collection needs: the main repository as owner/name. A sentence, or null. */
+const isSlug = (v) => typeof v === 'string' && SLUG.test(v)
+
+/** What a collection needs: the repositories as owner/name, the first one the main one, and features that name only those. A sentence, or null. */
 export function repoProblem(config) {
-  const slug = config?.repos?.[0]?.slug
-  return typeof slug === 'string' && SLUG.test(slug)
-    ? null
-    : 'features.yaml: repos[0].slug must be owner/name'
+  const repos = Array.isArray(config?.repos) ? config.repos : []
+  const bad = repos.length ? repos.findIndex((r) => !isSlug(r?.slug)) : 0
+  if (bad >= 0) {
+    return `features.yaml: repos[${bad}].slug must be owner/name`
+  }
+  const slugs = repos.map((r) => r.slug)
+  if (new Set(slugs.map((s) => s.toLowerCase())).size !== slugs.length) {
+    return 'features.yaml: repos names one repository twice'
+  }
+  for (const [i, r] of repos.entries()) {
+    const required = r.required_checks
+    if (required !== undefined && !(Array.isArray(required) && required.every((n) => typeof n === 'string'))) {
+      return `features.yaml: repos[${i}].required_checks must be a list of check names`
+    }
+  }
+  for (const f of config.features ?? []) {
+    if (f.repos !== undefined && !(Array.isArray(f.repos) && f.repos.every((s) => slugs.includes(s)))) {
+      return `features.yaml: the repos of feature ${f.id} must be a list of slugs from repos`
+    }
+  }
+  return null
 }
 
 /** `project.timezone` cuts every time on the page, so it must be a zone the runtime knows. A sentence, or null. */

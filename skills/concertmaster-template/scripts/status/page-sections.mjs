@@ -1,4 +1,5 @@
 // page-sections.mjs: one writer per section of the status page (page.mjs puts them together). Pure.
+import { refOf } from './keys.mjs'
 import { ageWords } from './model.mjs'
 import {
   cell,
@@ -98,7 +99,7 @@ function featureDetails(model, max) {
     if (f.open.length) {
       md.push(
         `**In work or in review** (${f.open.length})\n${listed(
-          f.open.map((p) => `${p.sentence} (#${p.number})${p.draft ? ', draft' : ''}`),
+          f.open.map((p) => `${p.sentence} (${refOf(p)})${p.draft ? ', draft' : ''}`),
           max
         )}`
       )
@@ -106,7 +107,7 @@ function featureDetails(model, max) {
     if (f.waiting.length) {
       md.push(
         `**Merged, not published** (${f.waiting.length})\n${listed(
-          f.waiting.filter((c) => !c.technical).map((c) => `${c.sentence} (#${c.number})`),
+          f.waiting.filter((c) => !c.technical).map((c) => `${c.sentence} (${refOf(c)})`),
           Math.min(max, 5),
           'in this feature'
         )}`

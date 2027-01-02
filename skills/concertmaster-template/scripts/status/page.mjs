@@ -2,6 +2,7 @@
 // No network, no clock, no project names. Words are for the owner: a change is what you get, then its number; no
 // codes, no legend. Limits of a rich item (48 KiB and 64 blocks per section, table cells up to 200 characters) are
 // kept by folding older versions and stopping lists at the configured length with a total.
+import { refOf } from './keys.mjs'
 import { cmpVersion } from './model.mjs'
 import { redactDeep } from './redact.mjs'
 
@@ -286,7 +287,7 @@ export function renderExplain(model, featureId, config) {
             [
               f.open.length
                 ? `**In work or in review** (${f.open.length})\n${listed(
-                    f.open.map((p) => `${p.sentence} (#${p.number})`),
+                    f.open.map((p) => `${p.sentence} (${refOf(p)})`),
                     max
                   )}`
                 : '',
@@ -294,13 +295,13 @@ export function renderExplain(model, featureId, config) {
                 ? `**Merged, not published** (${f.waiting.length})\n${listed(
                     f.waiting
                       .filter((c) => !c.technical)
-                      .map((c) => `${c.sentence} (#${c.number})`),
+                      .map((c) => `${c.sentence} (${refOf(c)})`),
                     max
                   )}`
                 : '',
               latest.length
                 ? `**Recently published** (${f.shipped.length})\n${listed(
-                    latest.map((c) => `${c.sentence} (#${c.number})`),
+                    latest.map((c) => `${c.sentence} (${refOf(c)})`),
                     max
                   )}`
                 : ''

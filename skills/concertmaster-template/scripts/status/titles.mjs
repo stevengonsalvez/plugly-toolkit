@@ -50,16 +50,24 @@ const hasWord = (title, w) =>
       .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`
   ).test(words(title))
 
+/** Whether a feature's issue numbers count for an item: in the repositories the feature names, else in the first one. */
+export const ownsIssuesOf = (f, item, first) =>
+  f.repos?.length ? f.repos.includes(item.repo ?? first) : !item.repo
+
 /**
- * Order: the issue a change closes; the title scope of a feature; a word of its title; its agent; last, the scope of a
- * fallback feature (the app itself). Else null (Not sorted).
+ * Order: the issue a change closes; the repository a feature names; the title scope of a feature; a word of its title;
+ * its agent; last, the scope of a fallback feature (the app itself). Else null (Not sorted).
  */
-export function featureOf(item, features) {
+export function featureOf(item, features, first = '') {
   const issues = item.issues ?? []
   for (const f of features) {
-    if (issues.some((n) => (f.issues ?? []).includes(n))) {
+    if (ownsIssuesOf(f, item, first) && issues.some((n) => (f.issues ?? []).includes(n))) {
       return f.id
     }
+  }
+  const named = features.find((f) => f.repos?.includes(item.repo ?? first))
+  if (named) {
+    return named.id
   }
   const scopes = item.scopes ?? parseTitle(item.title).scopes
   const main = features.filter((f) => !f.fallback)
