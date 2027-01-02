@@ -390,10 +390,10 @@ function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows, main,
   for (const slug of seen?.unread ?? []) {
     news.push({ kind: 'unknown', text: `What is new is unknown for ${slug}: it could not be read` })
   }
-  const newVersions = allVersions.filter((x) =>
-    !hadVersions || hadVersions.has(x.repo ?? main)
-      ? !prevVersions.has(`${x.track}:${x.version}`)
-      : ms(x.publishedAt) >= cutoff
+  const newVersions = allVersions.filter(
+    (x) =>
+      !prevVersions.has(`${x.track}:${x.version}`) &&
+      (!hadVersions || hadVersions.has(x.repo ?? main) || ms(x.publishedAt) >= cutoff)
   )
   for (const v of newVersions) {
     news.push({

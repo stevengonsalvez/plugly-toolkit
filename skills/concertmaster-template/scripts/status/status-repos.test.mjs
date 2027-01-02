@@ -517,3 +517,10 @@ test('f4: a release note of the second repository is written with its repository
   assert.match(text, /in issue two#40/)
   assert.match(text, /two#40, two#41/)
 })
+
+test('f5: a version the earlier snapshot holds is never news, also when its repository was not read then', () => {
+  const c = two('voice', { versions: { tracks: serviceTracks } })
+  const prev = { at: ago(13), read: [FIRST, TWO], versionsRead: [], mergedNumbers: [], versions: ['service:2.0.0'], needIds: [], features: {} }
+  const m = model({ versions: [{ repo: TWO, ...ver('service', '2.0.0', [], 16) }] }, c, { prev })
+  assert.doesNotMatch(JSON.stringify(m.news), /Service 2\.0\.0/)
+})
