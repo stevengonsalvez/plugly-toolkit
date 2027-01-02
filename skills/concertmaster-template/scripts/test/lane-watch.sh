@@ -22,11 +22,9 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
-SKIP=0; skip() { SKIP=$((SKIP + 1)); printf 'SKIP %s: %s\n' "$1" "$2"; }
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }   # GNU stat, else BSD stat (stock macOS)
-# what this host gives the pid check (lib.sh cm_watch_pid): a /proc to read argv from, and the `mapfile -d` (bash 4.4) it reads it with
+# what this host gives the pid check (lib.sh cm_watch_pid): a /proc to read argv from
 HAVE_PROC=0; [ -r /proc/self/cmdline ] && HAVE_PROC=1
-HAVE_MAPFILE=0; bash -c "mapfile -d '' -t a </dev/null" 2>/dev/null && HAVE_MAPFILE=1
 # not_a_watch <pid in the lock> <label> <short name>, after a run (RC, OUT): with a /proc the run takes the lock; without one the
 # command line is ps text, which cannot be split safely, so a line that names lane-watch.sh is "cannot be judged" and the lock is kept
 not_a_watch() {
@@ -218,7 +216,6 @@ OUT="$("$W" --once 2>/dev/null)"; RC=$?
 kill "$OP" 2>/dev/null; wait "$OP" 2>/dev/null; rm -f -- "$LK"
 # argv shapes through a fake /proc entry (CM_PROC): a -c runs a command string, never a script; env and its words are skipped
 fakeargv() { mkdir -p "$ROOT/fp/777001"; printf '%s\0' "$@" > "$ROOT/fp/777001/cmdline"; ln -sfn 777001 "$LK"; }
-if [ "$HAVE_MAPFILE" = 1 ]; then
 fakeargv bash -c -x "$FAKE/lane-watch.sh"
 OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "bash -c -x .../lane-watch.sh is a command string, not a watch" || fail "bash -c" "rc=$RC $OUT"
@@ -231,11 +228,11 @@ OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
 fakeargv; : > "$ROOT/fp/777001/cmdline"   # a kernel thread: its cmdline is empty
 OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && ! grep -q 'unbound' <<<"$OUT" && pass "a lock pid with an empty cmdline (a kernel thread) is not a watch: the lock is taken" || fail "empty cmdline" "rc=$RC $OUT"
-else
-  for c in "bash -c -x is a command string" "env wrapper" "--rcfile value is not the script" "empty cmdline (a kernel thread)"; do
-    skip "$c" "needs mapfile -d (bash 4.4): lib.sh reads a /proc cmdline with it, and stock macOS has neither"
-  done
-fi
+# bash below 4.4 has no `mapfile -d` (stock macOS has no mapfile at all): the same read must work there (#501). A mapfile that fails
+# stands in for it on a newer bash, so this case is red wherever the read still needs it
+fakeargv bash "$FAKE/lane-watch.sh"
+OUT="$(mapfile() { return 2; }; export -f mapfile; CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" = 4 ] && pass "without mapfile (bash below 4.4) a /proc cmdline naming lane-watch.sh is still a watch" || fail "no mapfile" "rc=$RC $OUT"
 rm -f -- "$LK"
 # a failed temp dir after the lock is taken still releases the lock
 OUT="$(TMPDIR="$ROOT/no-such-dir" "$W" --once 2>&1)"; RC=$?
@@ -416,5 +413,5 @@ rm -f -- "$CM_HOME/watch/pr-7.alive"
 OUT="$(CM_HOME="$ROOT/empty" "$C")"; RC=$?
 [ "$RC" = 1 ] && grep -q '^WATCH MISSING lane-watch' <<<"$OUT" && pass "watch-check: no lane-watch stamp at all is MISSING" || fail "missing" "rc=$RC $OUT"
 
-printf '%s passed, %s failed, %s skipped\n' "$PASS" "$FAIL" "$SKIP"
+printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
