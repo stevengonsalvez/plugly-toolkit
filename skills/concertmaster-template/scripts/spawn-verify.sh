@@ -101,16 +101,16 @@ cm_resolve_claude() {
 screen_win() {
   local pre='^(( |│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]'   # any case, as screen_live reads it (sed has no portable flag for it)
   local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]' sfx='( ?\[1[Mm]\]|·1[Mm]| \(1[Mm] [Cc]ontext\))' ver='[ -]?([^ ]*[0-9][^ ]*|[Ll]atest)?( ?[[(][^])]*[])])?'
-  local sep='(·|•|\|)'
+  local sep='(·|•|\|)' end='( ?[^[:alnum:] ,.].*| )?'   # end: nothing, or a sign that is no comma or full stop (the separator, the side of a box)
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
-    sed -E -e 's/[[:space:]]+/ /g' -e 's/( [Ee][Ff][Ff]([Oo][Rr][Tt])? [[:alpha:]]+)⚡/\1/' \
+    sed -E -e 's/[[:space:]]+/ /g' -e 's/( [Ee][Ff][Ff]([Oo][Rr][Tt])? [[:alpha:]]+)⚡( |$)/\1\3/' \
       -e "s/$pre($api )?$fam ([0-9]+[.][0-9]+$sfx*$eff)/\\1\\4-\\5/" \
       -e "s/$pre$fam ([0-9]+[.][0-9]+)$sfx+($with)/\\1\\3 \\4\\6/" \
       -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?$sfx*( |\$)/\\1\\4-\\5.\\6\\9/" \
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
       -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /" \
-      -e "s/$pre.*$eff(lo|low|med|medium|high|xhi|xhigh|max)( .*)?\$/\\1unread-0 · eff /" \
-      -e "s/$pre(([[:alpha:]][^ ]* ){0,2}[^ ]*[0-9][^ ]*( ?[[(][^])]*[])])?$with( $sep.*)?|[[:alpha:]][^ ]*$with $sep.*)\$/\\1unread-0 · eff /"   # both the same for a name of no known family (`unknown`, `us.anthropic.claude-...`); as a banner it has a digit, or is one word with the separator behind it, so a sentence stays one
+      -e "s/${pre}[[:alnum:]][^ ]*( [^ ]+){0,3}( ?[[(][^])]*[])])?$with$end\$/\\1unread-0 · eff /" \
+      -e "s/$pre.* $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( .*)?\$/\\1unread-0 · eff /"   # both the same for a name of no known family (`unknown`, `us.anthropic.claude-...`); a banner is at most four words before `with <x> effort`, and the line ends there or goes on with a sign (the separator, the side of a box): a longer sentence stays one, a short one fails, the safe side
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"

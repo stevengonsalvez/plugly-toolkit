@@ -506,24 +506,24 @@ for f in cs-wide cs-widebanner cs-two; do
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
 case_pane 'Claude Code runs with high effort by default.' cs-words; case_pane 'Opus runs with max effort' cs-words2
-for f in cs-words cs-words2; do
+for f in cs-words; do
   check "read: $f (a sentence, no banner) leaves the banner above to answer" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
 done
 check "read: cs-banner (a banner with a 1M suffix) reads as opus-4.8 max" test "$(readf cs-banner.txt 2>&1)/$(sfx56 cs-banner)" = "live: opus-4.8 max/1"
-for f in cs-prose cs-second; do
+for f in cs-prose cs-second cs-words2; do
   check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
 
 # A banner of a model of no known family, below an older banner: it must fail, as the status line does.
 i=0
-for m in 'us.anthropic.claude-opus-4-6 with max effort' 'us.anthropic.claude-opus-4-6[1m] with max effort · API Usage Billing' 'Claude Mythos 5.2 with max effort' 'Nova 6 (1M context) with low effort · Claude Max' 'some-model with max effort · Claude Max'; do
+for m in 'us.anthropic.claude-opus-4-6 with max effort' 'us.anthropic.claude-opus-4-6[1m] with max effort · API Usage Billing' 'Claude Mythos 5.2 with max effort' 'Nova 6 (1M context) with low effort · Claude Max' 'some-model with max effort · Claude Max' 'some-model with max effort' 'Claude Mythos with max effort' $'us.anthropic.claude-opus-4-6 with max effort\r' 'some-model with max effort   │' 'us.anthropic.claude-opus-4-6 with max effort│' 'sonnet-5.6 · eff hi⚡gh' $'opus-4.8 · eff \n  max' $'opus-4.8 · eff\n  max' $'us.anthropic.claude-opus-4-6 · eff ma\n  x · 🟢 0/50 · ctx [█]'; do
   i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n│   %s\n❯\n  ? for shortcuts\n' "$m" > "$P/cs-unb$i.txt"
   check "read: the banner '$m' fails, it does not answer from the one above" test "$(readf "cs-unb$i.txt" 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
   check "check: the banner '$m' does not pass for sonnet-5.6" test "$(sfx56 "cs-unb$i")" = 1
 done
 i=0
-for m in 'Plan 3 runs with high effort by default.' 'It runs with high effort'; do   # a sentence leaves the banner above to answer
+for m in 'Plan 3 runs with high effort by default.' 'The review agent always runs with high effort' '● Every task runs with low effort'; do   # a sentence leaves the banner above to answer
   i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n  %s\n  ? for shortcuts\n' "$m" > "$P/cs-uns$i.txt"
   check "read: the sentence '$m' is no banner" test "$(readf "cs-uns$i.txt" 2>&1)" = "live: sonnet-5.6 high"
 done
