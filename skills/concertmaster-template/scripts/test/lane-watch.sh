@@ -22,6 +22,22 @@ trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, ke
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+SKIP=0; skip() { SKIP=$((SKIP + 1)); printf 'SKIP %s: %s\n' "$1" "$2"; }
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }   # GNU stat, else BSD stat (stock macOS)
+# what this host gives the pid check (lib.sh cm_watch_pid): a /proc to read argv from, and the `mapfile -d` (bash 4.4) it reads it with
+HAVE_PROC=0; [ -r /proc/self/cmdline ] && HAVE_PROC=1
+HAVE_MAPFILE=0; bash -c "mapfile -d '' -t a </dev/null" 2>/dev/null && HAVE_MAPFILE=1
+# not_a_watch <pid in the lock> <label> <short name>, after a run (RC, OUT): with a /proc the run takes the lock; without one the
+# command line is ps text, which cannot be split safely, so a line that names lane-watch.sh is "cannot be judged" and the lock is kept
+not_a_watch() {
+  if [ "$HAVE_PROC" = 1 ]; then
+    [ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "$2" || fail "$3" "rc=$RC $OUT"
+  else
+    [ "$RC" = 1 ] && grep -q 'cannot be judged' <<<"$OUT" && [ "$(readlink "$LK")" = "$1" ] \
+      && pass "$2 (no /proc here: never read as a watch or as stale, the lock is kept)" || fail "$3" "rc=$RC $OUT"
+  fi
+  rm -f -- "$LK"
+}
 
 BIN="$ROOT/bin"; FX="$ROOT/fx"; mkdir -p "$BIN" "$FX"
 cat > "$BIN/plugly" <<STUB
@@ -115,7 +131,7 @@ printf '{"trunc' > "$SEEN"; wlp local 'lane-a=cm:merge-ready #12 abcdef123456'
 OUT="$("$W" --once 2>"$ROOT/err")"; RC=$?
 [ "$RC" = 0 ] && grep -q '^EVENT cm:merge-ready local' <<<"$OUT" && [ -s "$SEEN.bak" ] && ! grep -q primed "$ROOT/err" \
   && pass "a torn seen file is kept as .bak and every current line is printed, never a silent prime" || fail "torn" "rc=$RC $OUT $(cat "$ROOT/err")"
-[ "$(stat -c %a "$SEEN")" = 600 ] && pass "the seen file is mode 0600" || fail "mode" "$(stat -c %a "$SEEN")"
+[ "$(mode "$SEEN")" = 600 ] && pass "the seen file is mode 0600" || fail "mode" "$(mode "$SEEN")"
 LK="$CM_HOME/watch/lane-watch.lock"; FAKE="$ROOT/fake"; mkdir -p "$FAKE"
 printf 'sleep 30\n' > "$FAKE/lane-watch.sh"; bash "$FAKE/lane-watch.sh" & LIVE=$!   # argv[1] is a lane-watch.sh: a live watch
 ln -sfn "$LIVE" "$LK"
@@ -193,8 +209,8 @@ OUT="$(PATH="$MVB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && [ -s "$CM_HOME/watch/lane-watch.alive" ] && pass "with a BSD mv and a GNU ln the stamp is still written (mv is probed too)" || fail "BSD mv" "rc=$RC $OUT"
 # argv[0] must be a shell; an option's value is not the script
 tail -f "$FAKE/lane-watch.sh" >/dev/null 2>&1 & TL=$!; ln -sfn "$TL" "$LK"
-OUT="$("$W" --once 2>/dev/null)"; RC=$?
-[ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "tail -f .../lane-watch.sh is not a watch (argv[0] is no shell)" || fail "tail" "rc=$RC $OUT"
+OUT="$("$W" --once 2>&1)"; RC=$?
+not_a_watch "$TL" "tail -f .../lane-watch.sh is not a watch (argv[0] is no shell)" "tail"
 kill "$TL" 2>/dev/null; wait "$TL" 2>/dev/null
 bash -o pipefail "$FAKE/lane-watch.sh" & OP=$!; ln -sfn "$OP" "$LK"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
@@ -202,6 +218,7 @@ OUT="$("$W" --once 2>/dev/null)"; RC=$?
 kill "$OP" 2>/dev/null; wait "$OP" 2>/dev/null; rm -f -- "$LK"
 # argv shapes through a fake /proc entry (CM_PROC): a -c runs a command string, never a script; env and its words are skipped
 fakeargv() { mkdir -p "$ROOT/fp/777001"; printf '%s\0' "$@" > "$ROOT/fp/777001/cmdline"; ln -sfn 777001 "$LK"; }
+if [ "$HAVE_MAPFILE" = 1 ]; then
 fakeargv bash -c -x "$FAKE/lane-watch.sh"
 OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "bash -c -x .../lane-watch.sh is a command string, not a watch" || fail "bash -c" "rc=$RC $OUT"
@@ -214,6 +231,11 @@ OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>/dev/null)"; RC=$?
 fakeargv; : > "$ROOT/fp/777001/cmdline"   # a kernel thread: its cmdline is empty
 OUT="$(CM_PROC="$ROOT/fp" "$W" --once 2>&1)"; RC=$?
 [ "$RC" != 4 ] && [ "$RC" != 1 ] && ! grep -q 'unbound' <<<"$OUT" && pass "a lock pid with an empty cmdline (a kernel thread) is not a watch: the lock is taken" || fail "empty cmdline" "rc=$RC $OUT"
+else
+  for c in "bash -c -x is a command string" "env wrapper" "--rcfile value is not the script" "empty cmdline (a kernel thread)"; do
+    skip "$c" "needs mapfile -d (bash 4.4): lib.sh reads a /proc cmdline with it, and stock macOS has neither"
+  done
+fi
 rm -f -- "$LK"
 # a failed temp dir after the lock is taken still releases the lock
 OUT="$(TMPDIR="$ROOT/no-such-dir" "$W" --once 2>&1)"; RC=$?
@@ -230,8 +252,8 @@ OUT="$("$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" = 4 ] && grep -q "already armed (pid $XOPT" <<<"$OUT" && pass "a watch run as bash -x .../lane-watch.sh is still a watch" || fail "bash -x" "rc=$RC $OUT"
 kill "$XOPT" 2>/dev/null; wait "$XOPT" 2>/dev/null
 bash -c 'exec -a "$0" sleep 30' "$(printf 'x\n%s' "$FAKE/lane-watch.sh")" & NL=$!; sleep 0.3; ln -sfn "$NL" "$LK"
-OUT="$("$W" --once 2>/dev/null)"; RC=$?
-[ "$RC" != 4 ] && [ "$RC" != 1 ] && pass "a newline inside argv[0] does not forge a lane-watch.sh argument" || fail "argv newline" "rc=$RC $OUT"
+OUT="$("$W" --once 2>&1)"; RC=$?
+not_a_watch "$NL" "a newline inside argv[0] does not forge a lane-watch.sh argument" "argv newline"
 kill "$NL" 2>/dev/null; wait "$NL" 2>/dev/null; rm -f -- "$LK"
 # no /proc entry: the command line comes from ps; a live pid neither shows is never taken over (exit 1, lock kept); a ps
 # line whose path holds a space reads as cannot-tell, never as stale
@@ -239,6 +261,9 @@ PSB="$ROOT/psbin"; mkdir -p "$PSB"; printf '#!/usr/bin/env bash\n[ -s "%s" ] || 
 sleep 30 & PSL=$!; ln -sfn "$PSL" "$LK"; printf 'bash %s\n' "$FAKE/lane-watch.sh" > "$ROOT/ps.out"
 OUT="$(CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$W" --once 2>/dev/null)"; RC=$?
 [ "$RC" = 4 ] && grep -q "already armed (pid $PSL" <<<"$OUT" && pass "with no /proc entry, a ps line naming lane-watch.sh is a watch" || fail "ps watch" "rc=$RC $OUT"
+printf '/usr/bin/env FOO=1 -i bash %s\n' "$FAKE/lane-watch.sh" > "$ROOT/ps.out"
+OUT="$(CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$W" --once 2>/dev/null)"; RC=$?
+[ "$RC" = 4 ] && pass "with no /proc entry, a ps line with env and its words before the shell is a watch" || fail "ps env wrapper" "rc=$RC $OUT"
 : > "$ROOT/ps.out"
 OUT="$(CM_PROC="$ROOT/noproc" PATH="$PSB:$PATH" "$W" --once 2>&1)"; RC=$?
 [ "$RC" = 1 ] && grep -q 'cannot be judged' <<<"$OUT" && [ "$(readlink "$LK")" = "$PSL" ] && pass "a live pid with no /proc entry and no ps line is never taken over: exit 1, lock kept" || fail "unjudgeable" "rc=$RC $OUT"
@@ -283,12 +308,12 @@ rm -f -- "$LK"
 # 3. a failed print commits nothing, even with no usable seen file; files are private under any umask; the deadline and
 # the stamp hold around a slow read or an overlong sleep
 rm -rf -- "${CM_HOME:?}/watch"; wlp local 'lane-a=cm:ask first-run line'
-(umask 022; "$W" --once >/dev/full 2>/dev/null); RC=$?
+(umask 022; "$W" --once >&- 2>/dev/null); RC=$?
 [ "$RC" = 1 ] && [ ! -e "$SEEN" ] && pass "a first run whose print fails exits 1 and writes no seen file (the line is printed next time)" || fail "first full" "rc=$RC $(ls "$CM_HOME/watch")"
-[ "$(stat -c %a "$CM_HOME/watch")" = 700 ] && [ "$(stat -c %a "$CM_HOME/watch/lane-watch.alive")" = 600 ] \
-  && pass "under umask 022 the watch dir is 0700 and its stamp 0600" || fail "umask" "$(stat -c '%a %n' "$CM_HOME/watch" "$CM_HOME/watch"/*)"
+[ "$(mode "$CM_HOME/watch")" = 700 ] && [ "$(mode "$CM_HOME/watch/lane-watch.alive")" = 600 ] \
+  && pass "under umask 022 the watch dir is 0700 and its stamp 0600" || fail "umask" "$(ls -ld "$CM_HOME/watch" "$CM_HOME/watch"/*)"
 printf '{"torn' > "$SEEN"
-"$W" --once >/dev/full 2>/dev/null; RC=$?
+"$W" --once >&- 2>/dev/null; RC=$?
 [ "$RC" = 1 ] && [ "$(cat "$SEEN")" = '{"torn' ] && [ ! -e "$SEEN.bak" ] \
   && pass "a torn seen file whose print fails stays where it is (no .bak before the print)" || fail "torn full" "rc=$RC $(ls "$CM_HOME/watch")"
 OUT="$("$W" --once 2>/dev/null)"; RC=$?
@@ -391,5 +416,5 @@ rm -f -- "$CM_HOME/watch/pr-7.alive"
 OUT="$(CM_HOME="$ROOT/empty" "$C")"; RC=$?
 [ "$RC" = 1 ] && grep -q '^WATCH MISSING lane-watch' <<<"$OUT" && pass "watch-check: no lane-watch stamp at all is MISSING" || fail "missing" "rc=$RC $OUT"
 
-printf '%s passed, %s failed\n' "$PASS" "$FAIL"
+printf '%s passed, %s failed, %s skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" = 0 ]
