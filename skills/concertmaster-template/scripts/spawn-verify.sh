@@ -107,7 +107,8 @@ screen_win() {
       -e "s/$pre$fam ([0-9]+[.][0-9]+)$sfx+($with)/\\1\\3 \\4\\6/" \
       -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?$sfx*( |\$)/\\1\\4-\\5.\\6\\9/" \
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
-      -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /"
+      -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /" \
+      -e "s/$pre.*$eff(lo|low|med|medium|high|xhi|xhigh|max)( .*)?\$/\\1unread-0 · eff /"   # the same for a name of no known family (`unknown`, `us.anthropic.claude-...`)
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"

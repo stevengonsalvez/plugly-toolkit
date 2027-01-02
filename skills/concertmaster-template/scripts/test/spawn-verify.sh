@@ -460,6 +460,10 @@ for pair in lo=low med=medium high=high xhi=xhigh max=max; do
   done
 done
 
+for m in unknown us.anthropic.claude-opus-4-6 'us.anthropic.claude-opus-4-6·1m' 'claude mythos 5.2' some-model; do   # a model of no known family, as the script prints its id or name
+  case_pane "$m · eff max" ef-unk
+  check "the status line's '$m' fails, it does not answer from the banner" test "$(readf ef-unk.txt 2>&1; echo $?)/$(sfx56 ef-unk)" = "$(printf 'read: FAIL no-model-line\n1/1')"
+done
 case_pane 'claude fable 5.2·1m · eff high' ef-fable   # its display name when the script does not know the family
 for m in 'claude-sonnet-5-6[1m]·1m' 'sonnet-5.6[1m]·1m' 'claude-sonnet-5-6 (1m context)·1m'; do   # the display name holds the suffix already and the script adds its own
   case_pane "$m · eff high" ef-two
