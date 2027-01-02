@@ -50,6 +50,8 @@ read_register() {
   if absent; then printf '[]'; return 0; fi
   all="$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["entries"]) | .entries | select(type == "array")' "$FILE" 2>/dev/null)" \
     || die "the register $FILE cannot be read (it must be one object with only an entries list): nothing checked or written"
+  # jq keeps the last of two equal keys, so a doubled key would hide entries and the next write would drop them
+  held="$(cm_input_dupkeys "$FILE" 2>/dev/null)" && [ -z "$held" ] || die "the register $FILE holds a key twice, or cannot be checked for that: correct it by hand"
   bad="$(jq -r "$ISO"' def plain: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\\z");
     first(to_entries[] | select(.value | (type == "object" and keys == ["expires", "name", "owner"] and (.name | plain) and (.owner | plain)
       and (.expires as $e | ($e | type) == "string" and ((try ($e | iso) catch null) // null) == $e)) | not)

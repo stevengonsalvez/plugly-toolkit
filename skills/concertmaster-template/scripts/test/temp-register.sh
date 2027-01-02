@@ -96,6 +96,8 @@ a name over 80 characters|{"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 an empty expiry|{"name":"x","owner":"o","expires":""}
 no expiry|{"name":"x","owner":"o"}
 BAD
+printf '{"entries":[%s],"entries":[]}' "$GOOD" > "$F"; before="$(cat "$F")"; tr_ check; A="$RC"; tr_ add t3 --owner o --expires 2026-12-01
+[ "$A$RC" = 22 ] && [ "$(cat "$F")" = "$before" ] && pass "entries given twice: check and add exit 2, nothing hidden or dropped" || fail "doubled key" "$A$RC $OUT"
 # the reader that lists the names for the credential check fails: nothing is taken as checked
 mkdir -p "$ROOT/stub"; REAL_JQ="$(command -v jq)"
 printf '#!/usr/bin/env bash\ncase "$*" in *".name, .owner"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$REAL_JQ" > "$ROOT/stub/jq"; chmod +x "$ROOT/stub/jq"
