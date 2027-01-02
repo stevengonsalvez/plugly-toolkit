@@ -720,4 +720,20 @@ check "TERM during the removal: the run still ends FAILED with its reason (exit 
 check "the lock another process made right after the removal is still there" "$([ -e "$CM_RESEARCH_CLONE.lock/foreign" ] && echo there || echo gone)" "there"
 mv -- "$CM_RESEARCH_CLONE.lock" "$ROOT/foreign-lock.moved"
 
+# ---- #233 point 7: bash 3.2 has no BASHPID. Unset here (bash 4+ then treats it as an ordinary unset name), the working subshell
+# still owns the lock under its own pid, so the lock of a run that died is taken over
+rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
+B32="$ROOT/bash32lane"; mklane "$B32"; printf '# Old bash\n\nx\n' > "$B32/.agents/research/old-bash.md"
+mkdir -p "$ROOT/b32bin"; REALGIT="$(command -v git)"; export B32_SEEN="$ROOT/b32owner" B32_MAIN="$$"
+# at the fetch, before anything is written in the clone, the stub keeps the owner file; with B32_KILL=1 it also kills the owner,
+# never this test itself (a worker killed later leaves a dirty clone, which every bash asks to be cleaned by hand)
+printf '#!/bin/sh\ncase " $* " in *" fetch "*) cp "$CM_RESEARCH_CLONE.lock/owner" "$B32_SEEN"; p="$(cut -d" " -f1 "$B32_SEEN")"; if [ "${B32_KILL:-0}" = 1 ] && [ "$p" != "$B32_MAIN" ]; then kill -9 "$p"; exit 1; fi ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/b32bin/git"; chmod +x "$ROOT/b32bin/git"
+OUT="$( ( unset BASHPID; PATH="$ROOT/b32bin:$PATH"; B32_KILL=1 research_salvage --apply "$B32" 2>&1 ) )"
+check "no BASHPID: the owner is the working subshell's own pid, marked exact" "$(awk -v main="$$" '{ print ($1 != main ? "own" : "outer") " " $3 }' "$B32_SEEN" 2>/dev/null)" "own exact"
+check "no BASHPID: a run whose worker died leaves its lock behind" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "held"
+OUT="$( ( unset BASHPID; PATH="$ROOT/b32bin:$PATH"; research_salvage --apply "$B32" 2>&1 ) )"; RC=$?
+check "no BASHPID: the next run takes that lock over and files the note" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+check "no BASHPID: the lock is released after a run" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
+rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
+
 exit "$fail"

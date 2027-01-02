@@ -126,8 +126,9 @@ _rs_out_hit() { _rs_secret_text_rc "$1"; }
 # _rs_unlock <lock>: remove the lock only while it is still ours (owner = this run's pid and host), so a successor's lock
 # is never deleted by a late cleanup
 _rs_unlock() {
-  local o h; o="$(cat -- "$1/owner" 2>/dev/null | awk '{ print $1 " " $2 }')"; h="$(hostname 2>/dev/null || echo host)"
-  { [ "$o" = "$$ $h" ] || [ "$o" = "${BASHPID:-$$} $h" ]; } && rm -rf -- "${1:?}"
+  local o h me; o="$(cat -- "$1/owner" 2>/dev/null | awk '{ print $1 " " $2 }')"; h="$(hostname 2>/dev/null || echo host)"
+  me="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"   # this shell's own pid, on bash 3.2 too (see _rs_locked)
+  { [ "$o" = "$$ $h" ] || [ "$o" = "$me $h" ]; } && rm -rf -- "${1:?}"
   return 0
 }
 
@@ -365,7 +366,7 @@ _rs_main() {
   until mkdir -m 700 -- "$lock" 2>/dev/null; do
     # a lock whose owner (pid and host written below) is a dead process on this host is stale: take it over
     own="$(cat -- "$lock/owner" 2>/dev/null || true)"
-    # only an owner marked "exact" can be judged dead: the bash 3.2 owner is the outer shell, which can die while its worker lives
+    # only an owner marked "exact" can be judged dead: any other is the outer shell, which can die while its worker lives
     if [ -n "$own" ] && [ "${own##* }" = exact ] && [ "$(printf '%s' "$own" | awk '{ print $2 }')" = "$host" ] && ! _rs_pid_alive "${own%% *}"; then
       # one taker at a time, and the owner is read AGAIN under the taker lock: a lock another run made fresh meanwhile is left alone
       if mkdir -- "$lock.takeover" 2>/dev/null; then
@@ -514,10 +515,12 @@ _rs_locked() {
   trap '_rs_unlock "$_RS_LOCK"; exit 143' HUP INT TERM
   export GIT_NO_REPLACE_OBJECTS=1   # verification reads real objects, never a replacement ref
   export GIT_TERMINAL_PROMPT=0   # a credential prompt must fail, not hang a teardown
-  # the owner is this subshell's own pid (bash 4+): killing only the outer shell leaves a live owner, not a stealable lock
-  # a third word "exact" says the pid is this working subshell's own (bash 4+); without it a takeover is never automatic
-  _rs_own="${BASHPID:-$$}"   # read here: inside the umask subshell below BASHPID would be the subshell's own pid
-  (umask 077; printf '%s %s%s\n' "$_rs_own" "$(hostname 2>/dev/null || echo host)" "${BASHPID:+ exact}" > "$clone.lock/owner") \
+  # the owner is this subshell's own pid: killing only the outer shell leaves a live owner, not a stealable lock. bash 3.2 has no
+  # BASHPID: there the pid is asked of a child that replaces the command substitution, so its parent is this subshell
+  # a third word "exact" says the pid is this working subshell's own; without it a takeover is never automatic
+  _rs_own="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"   # read here: inside the umask subshell below it would be that subshell's pid
+  local exact=" exact"; [ -n "$_rs_own" ] || { _rs_own=$$; exact=""; }
+  (umask 077; printf '%s %s%s\n' "$_rs_own" "$(hostname 2>/dev/null || echo host)" "$exact" > "$clone.lock/owner") \
     || { rm -rf -- "${clone:?}.lock"; _rs_fail "cannot write the lock owner file"; return 1; }
   if [ ! -d "$clone/.git" ]; then
     git clone -q -- "$repo" "$clone" >/dev/null 2>&1 || { _rs_fail "cannot clone the archive repo (url not shown: it may carry a credential)"; return 1; }
