@@ -566,11 +566,16 @@ under w490-1 'Step 2 · done'; under w490-2 'Python 3.12 is installed'; under w4
 for i in 1 2 3 4 5 6 7 8; do
   check "#490 w490-$i: other words below the banner are no status line, the banner still answers" test "$(rc "$SV" check --file "$P/w490-$i.txt" --model sonnet-5.6 --effort high)" = 0
 done
-# 2. a banner with a custom model label of five or more words is a banner, not a sentence
-for m in 'Meta Llama 3.1 70B Instruct with max effort' 'Meta Llama 3.1 70B Instruct (1M context) with max effort · Claude Max' 'Mistral Large Instruct Preview Edition with low effort'; do
-  under b490 "$m"
-  check "#490 a long custom label '$m': read fails, not the banner above" test "$("$SV" read --file "$P/b490.txt" 2>&1)" = "read: FAIL no-model-line"
-  check "#490 ...and check fails" test "$(rc "$SV" check --file "$P/b490.txt" --model sonnet-5.6 --effort high)" = 1
+# 2. a prompt of several lines that ends in an effort is no banner: five or more words before `with` stay a sentence
+for m in 'Review PRs 490, 491, 492 with high effort' 'Meta Llama 3.1 70B Instruct with max effort'; do
+  under s490 "$m"
+  check "#490 words of a prompt ('$m'): the banner above still answers" test "$(rc "$SV" check --file "$P/s490.txt" --model sonnet-5.6 --effort high)" = 0
+done
+# 3. a line picked by its `ctx` field is read as a banner only with the gap a banner has before `with`
+for m in 'Sonnet 5.6 ------- with high effort' 'Sonnet 5.6 · · · · with high effort'; do
+  printf '%s\n' '│   Opus 4.8 with max effort · Claude Max' '❯ Compare these settings:' "  $m · ctx [██░░░░] 31%" '  ? for shortcuts' > "$P/g490.txt"
+  check "#490 a long gap before 'with' ('$m') is no banner: read fails" test "$("$SV" read --file "$P/g490.txt" 2>&1)" = "read: FAIL no-model-line"
+  check "#490 ...and check fails for the model it names" test "$(rc "$SV" check --file "$P/g490.txt" --model sonnet-5.6 --effort high)" = 1
 done
 
 # ---- #492 point 1: after `effort` only the end of the line or a separator makes a banner, for every form of the name ----

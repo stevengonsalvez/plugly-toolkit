@@ -114,8 +114,7 @@ screen_win() {
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
       -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /" \
       -e "s/${pre}[[:alnum:]][^ ]*( [^ ]+){0,3}( ?[[(][^])]*[])])?$with$end\$/\\1unread-0 · eff /" \
-      -e "s/${pre}[[:upper:][:digit:]][^ ]*( [[:upper:][:digit:]([][^ ]*){4,}( ?[[(][^])]*[])])?$with$end\$/\\1unread-0 · eff /" \
-      -e "s/$pre.* $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( .*)?\$/\\1unread-0 · eff /"   # both the same for a name of no known family (`unknown`, `us.anthropic.claude-...`); a banner is at most four words before `with <x> effort`, or any number of words that each start with a capital or a digit (a custom model label, #490), and the line ends there or goes on with a sign (the separator, the side of a box): a longer sentence stays one, a short one fails, the safe side
+      -e "s/$pre.* $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( .*)?\$/\\1unread-0 · eff /"   # both the same for a name of no known family (`unknown`, `us.anthropic.claude-...`); a banner is at most four words before `with <x> effort`, and the line ends there or goes on with a sign (the separator, the side of a box): a longer sentence stays one, a short one fails, the safe side
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
@@ -181,7 +180,7 @@ screen_live() {
   # Both regexes start at the model (after the same box-drawing prefix the line check below allows), so the FIRST model on the
   # line is the live one: `Opus 4.8 · eff max; Sonnet 5.5 with high effort` is opus, never the second model.
   local re_pre='^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*'
-  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort[[:space:]]*($|;|·|•|\||│|┃|║)'   # only the line end or a separator after `effort`: a sentence is no banner (#492)
+  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^[:alnum:]]{1,6}with[ ]+([a-z]+)[ ]+effort[[:space:]]*($|;|·|•|\||│|┃|║)'   # only the line end or a separator after `effort`: a sentence is no banner (#492); the gap before `with` is the one CM_ANY_MODEL_RE allows, so a line picked by its `ctx` field is no easier to read as a banner (#490)
   # the status line's own separator (` · `, ` • ` or ` | `) before `eff`, and the effort ends at a space or the line end: an echoed
   # `sonnet-5.5 --effort high` from a wrapped spawn command, `sonnet-5.5, effort high`, `eff high2` or `eff high_extra` is not a status line
   local re_status="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[ ]+(·|•|\|)[ ]+eff(ort)?[ ]+([a-z]+)([ ]|$)'
