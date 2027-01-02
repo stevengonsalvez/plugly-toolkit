@@ -9,7 +9,7 @@
 // computers and the awaiting rich items). Nothing here knows a project: repositories, tags, labels and hosts come
 // from the config file. Facts file shape (all lists may be empty):
 //   { schema, at, sources: {name: {ok, at, error?}}, merged[], open[], issues[], versions[], notes[], lanes[],
-//     blockers[], needs[], hosts[], main }
+//     blockers[], needs[], hosts[], main, unreadBranches[] }
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -348,8 +348,10 @@ async function trackVersions(t, { hist, checkoutDir, fetchGit, merged }) {
 }
 
 // a version that is cut on a branch but not published yet: its changes are on their way
+/** Answers the release branches whose history could not be read: they are left out, never counted as empty. */
 async function collectCuts(facts, { config, hist, checkoutDir }) {
   const cuts = config.versions?.cuts
+  const unread = []
   if (cuts) {
     const re = new RegExp(cuts.branch)
     const published = new Set(
@@ -369,7 +371,11 @@ async function collectCuts(facts, { config, hist, checkoutDir }) {
       }
       const log = await run('git', ['log', '--format=%H%x1f%s%x1f%b%x1e', '-n', hist, ref], {
         cwd: checkoutDir ?? undefined
-      }).catch(() => '')
+      }).catch(() => null)
+      if (log === null) {
+        unread.push(ref.replace(/^origin\//, ''))
+        continue
+      }
       facts.cuts.push({
         track: cuts.track,
         version: m[1],
@@ -378,6 +384,7 @@ async function collectCuts(facts, { config, hist, checkoutDir }) {
       })
     }
   }
+  return unread
 }
 
 async function collectVersions(facts, { config, checkoutDir, fetchGit, mergedP }) {
@@ -401,11 +408,13 @@ async function collectVersions(facts, { config, checkoutDir, fetchGit, mergedP }
     const opts = { hist, checkoutDir, fetchGit, merged: facts.merged }
     facts.versions.push(...(await trackVersions(t, opts)))
   }
-  await collectCuts(facts, { config, hist, checkoutDir })
+  const unread = await collectCuts(facts, { config, hist, checkoutDir })
   // Release branches are read from the clone: after a failed fetch they may be old, so the source is not current.
   if (fetchError && config.versions?.cuts) {
     throw new Error('git fetch failed, so the release branches may be out of date')
   }
+  // an unread branch is named on its own: the published versions and the other branches are complete
+  facts.unreadBranches.push(...unread)
 }
 
 // ---- the notes and try-out issue of each version ----
@@ -567,7 +576,8 @@ export async function collect({
     needs: [],
     hosts: [],
     main: null,
-    cuts: []
+    cuts: [],
+    unreadBranches: []
   }
 
   // ---- ledger: lanes, blockers, asks ----

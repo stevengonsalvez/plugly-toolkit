@@ -109,7 +109,9 @@ function redReasons(f, own, ctx) {
   for (const l of activeLanes) {
     const quiet = l.lastAt ? minutes(ms(l.lastAt), nowMs) : Infinity
     const hasWork =
-      l.working || (l.pr && openPrs.some((p) => p.number === Number(l.pr) && p.repo === l.repo))
+      l.working ||
+      l.assigned ||
+      (l.pr && openPrs.some((p) => p.number === Number(l.pr) && p.repo === l.repo))
     if (hasWork && ['stopped', 'stuck'].includes(l.word) && quiet > 2 * interval) {
       cand.push({
         colour: 'red',
@@ -194,14 +196,21 @@ function amberReasons(f, own, ctx) {
 function workReasons(own, { hasVersions }) {
   const { mine, waiting, shipped, open, activeLanes, openIssues, myBlockers } = own
   const cand = []
-  const running = activeLanes.filter((l) => l.word === 'running' || l.working).length
-  if (open.length || running || waiting.length || openIssues.length) {
+  const running = activeLanes.filter(
+    (l) => l.word !== 'stopped' && (l.word === 'running' || l.working)
+  ).length
+  // work that is assigned to a stopped agent is still open, but nobody is working on it
+  const halted = activeLanes.filter((l) => l.word === 'stopped' && (l.assigned || l.working)).length
+  if (open.length || running || halted || waiting.length || openIssues.length) {
     const parts = []
     if (open.length) {
       parts.push(`${open.length} in review or in work`)
     }
     if (running) {
       parts.push(`${running} ${running === 1 ? 'agent' : 'agents'} working`)
+    }
+    if (halted) {
+      parts.push(`${halted} ${halted === 1 ? 'agent' : 'agents'} with work, not running`)
     }
     if (waiting.length) {
       parts.push(`${waiting.length} merged, not published yet`)
@@ -226,6 +235,7 @@ function workReasons(own, { hasVersions }) {
     !open.length &&
     !openIssues.length &&
     !running &&
+    !halted &&
     !myBlockers.length
   ) {
     cand.push({

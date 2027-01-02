@@ -155,11 +155,14 @@ async function checkItem(file) {
   return ran && answer?.ok === true ? answer : { ...answer, ok: false }
 }
 
-/** The unscoped item file of an earlier layout is taken only when it names this project. */
+/**
+ * The unscoped item file of an earlier layout is taken only when it names this project. Answers the file when it names
+ * no project at all: its page may be this one, so a publish must not start a second one unasked.
+ */
 function adoptLegacyItem(name, file) {
   const legacy = join(dir, `item-${name}.json`)
   if (existsSync(file) || !existsSync(legacy)) {
-    return
+    return null
   }
   let scope = null
   try {
@@ -174,6 +177,7 @@ function adoptLegacyItem(name, file) {
       `status: ${legacy} does not say it belongs to this project, so it is left alone. If its page is this project's, run once with --publish --item <id>.\n`
     )
   }
+  return scope ? null : legacy
 }
 
 /** The revision of a page the owner named with --item. */
@@ -198,8 +202,13 @@ const refusal = (file, error) => ({
 })
 
 /** Check (always) and publish (only with --publish) one page file. The same item is revised in place, one run at a time. */
-function deliver(name, body, file) {
-  const one = () => deliverOne(name, body, file)
+function deliver(name, body, file, after) {
+  // `after` runs while the lock is still held, so what it writes belongs to this publish
+  const one = async () => {
+    const res = await deliverOne(name, body, file)
+    after?.(res)
+    return res
+  }
   return has('publish') ? withLock(stateFile(`item-${name}`, 'lock'), one) : one()
 }
 
@@ -208,7 +217,7 @@ async function deliverOne(name, body, file) {
   const key = stateFile(`item-${name}`, 'json')
   // Written before the first publish and removed when its answer is clear. A script never guesses what a lost answer was.
   const pendingKey = stateFile(`item-${name}`, 'pending')
-  adoptLegacyItem(name, key)
+  const unnamed = adoptLegacyItem(name, key)
   let known = readJson(key, null)
   if (has('publish')) {
     if (opt('item')) {
@@ -216,6 +225,11 @@ async function deliverOne(name, body, file) {
       writeFileSync(key, JSON.stringify({ scope: scope.projectId, ...known }))
     } else if (has('new')) {
       rmSync(pendingKey, { force: true })
+    } else if (!known && unnamed) {
+      return refusal(
+        file,
+        `${unnamed} names no project, so nothing was published. If its page is this project's, run with --item <id>; if this project has no page yet, run with --new.`
+      )
     } else if (!known && existsSync(pendingKey)) {
       const since = readJson(pendingKey, {}).at ?? 'an unknown time'
       return refusal(
@@ -432,19 +446,21 @@ async function main() {
   if (mode === 'page') {
     const { doc, folded } = renderPage(model, config)
     const own = join(dir, `page-item-${process.pid}.json`)
+    // The next page compares with this one only when this one was published, or the owner said to keep it.
+    const keeps = (r) => r.published === true || (has('save') && !has('publish'))
     let res
     try {
-      res = await deliver('status', doc, opt('out', own))
+      res = await deliver('status', doc, opt('out', own), (r) => {
+        if (keeps(r)) {
+          saveSnapshot(model.snapshot)
+        }
+      })
     } finally {
       if (!opt('out')) {
         rmSync(own, { force: true })
       }
     }
-    // The next page compares with this one only when this one was published, or the owner said to keep it.
-    const snapshot = res.published === true || (has('save') && !has('publish'))
-    if (snapshot) {
-      saveSnapshot(model.snapshot)
-    }
+    const snapshot = keeps(res)
     if (!res.checked || (has('publish') && !res.published)) {
       process.exitCode = 1
     }

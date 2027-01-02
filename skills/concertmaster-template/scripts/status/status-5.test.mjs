@@ -367,3 +367,72 @@ cat "$conf"
   assert.equal(JSON.parse(second.out).project.item_scope, 'second')
   assert.equal(JSON.parse(one.out).project.item_scope, 'first', one.err)
 })
+
+test('a publish stops at an item file that names no project, until --item or --new is given', () => {
+  const answer = script('./fixtures/publish-answer.json')
+  const theirs = '00000000-0000-4000-8000-0000000000bb'
+  const publish = (scope, more = []) => {
+    const dir = temp('unnamed')
+    const cli = join(dir, 'cli.sh')
+    executable(
+      cli,
+      `#!/usr/bin/env bash
+case "$2" in
+  check) echo '{"ok":true,"result":{}}';;
+  publish) : > ${dir}/published; cat ${answer};;
+  list) echo '{"ok":true,"result":{"items":[{"ref":{"itemId":"${theirs}"},"revision":3}]}}';;
+esac
+`
+    )
+    mkdirSync(join(dir, 'status'))
+    writeFileSync(
+      join(dir, 'status', 'item-status.json'),
+      JSON.stringify({ scope, itemId: theirs, revision: 3 })
+    )
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(config()))
+    writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts({ at: now() })))
+    const args = ['--config', join(dir, 'config.json'), '--home', dir, '--publish', ...more]
+    const out = spawnSync(
+      process.execPath,
+      [script('./run.mjs'), 'page', ...args, '--facts', join(dir, 'facts.json')],
+      { encoding: 'utf8', env: { ...process.env, CM_STATUS_CLI: cli } }
+    )
+    return { ...out, published: existsSync(join(dir, 'published')) }
+  }
+  const stopped = publish(undefined)
+  assert.equal(stopped.status, 1)
+  assert.equal(stopped.published, false)
+  assert.match(stopped.stdout, /names no project.*--item <id>.*--new/)
+  for (const more of [['--new'], ['--item', theirs]]) {
+    const out = publish(undefined, more)
+    assert.equal(out.published, true, `${more[0]}: ${out.stderr}`)
+  }
+  assert.equal(
+    publish('github:other/app').published,
+    true,
+    'a file of another project stops nothing'
+  )
+})
+
+test('a just stopped agent is not counted as working, and its work still keeps the feature open', () => {
+  const ledger = {
+    workers: {
+      'voice-1': {
+        host: 'cloud-1',
+        state: 'running',
+        lastOutputAt: ago(0.1),
+        health: { word: 'stopped' }
+      }
+    }
+  }
+  const made = facts({
+    merged: [pr(1, 'feat(voice): talk')],
+    versions: [ver('desktop', '1.0.0', [1])]
+  })
+  ledgerLanes(ledger, made, Date.parse(NOW))
+  const voice = feat(model(made), 'voice')
+  assert.equal(voice.colour, 'blue')
+  assert.equal(voice.reason, '1 agent with work, not running')
+  made.lanes[0].lastAt = ago(3)
+  assert.equal(feat(model(made), 'voice').colour, 'red')
+})

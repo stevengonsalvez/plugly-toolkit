@@ -51,6 +51,7 @@ export function renderChat(model, _config) {
     L.push(
       `Merged and not published: ${n}${cutParts.length ? ` (${cutParts.join(', ')}${model.finished.noCut.length ? `, ${model.finished.noCut.length} in no version` : ''})` : ''}`
     )
+    L.push(...model.finished.branchProblems)
     if (model.finished.uncertain.length) {
       L.push(
         `Not counted: ${model.finished.uncertain.length} merged changes, because the release history could not be read`

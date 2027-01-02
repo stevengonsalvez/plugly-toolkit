@@ -27,7 +27,7 @@ esac
 for t in node yq; do command -v "$t" >/dev/null 2>&1 || { cm_warn "status.sh: missing dependency: $t"; exit 1; }; done
 
 # A ledger of another project is never read (cm_ledger_guard, lib.sh): exit 3 with the reason.
-cm_ledger_guard "$CM_HOME/ledger.json" || exit 3
+cm_ledger_guard "$(cm_ledger_path)" || exit 3
 
 CONF="${CM_FEATURES:-}"
 for f in "$HERE/../features.yaml" "$CM_HOME/features.yaml"; do [ -n "$CONF" ] && break; [ -r "$f" ] && CONF="$f"; done
