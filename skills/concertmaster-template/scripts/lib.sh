@@ -783,16 +783,19 @@ CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
 # The signs an agent puts before its output (a round dot and the like) are no status line.
 CM_STATUS_LINE_RE='^[[:space:]]*(⏵⏵|⏸|\? for shortcuts|esc to interrupt)'
 # cm_send_refusal <bottom 12 non-blank lines of a screen>: why nothing may be typed into it; nothing when a send is safe. One rule,
-# busy or not (hard rule 3): the LAST line is an agent status line, and where a prompt line shows, everything from it down to the
-# input box's lower edge (with no edge, down to the status line) is empty.
+# busy or not (hard rule 3): the LAST line is an agent status line, a prompt line shows, and everything from it down to the input
+# box's lower edge (with no edge, down to the status line) is empty. The prompt sign counts only at the start of a line or right
+# after the side of a box: the later lines of a draft are indented, whatever sign they hold. No prompt line (a draft longer than
+# the lines read pushes it out of sight) says nothing certain, so it is refused.
 cm_send_refusal() {
-  local n typed
+  local n typed side=""
   [ -n "$1" ] || { echo "its screen could not be read"; return; }
   if cm_menu_on_screen "$1"; then echo "a question menu is open there"; return; fi
-  printf '%s\n' "$1" | tail -n 1 | grep -qE "$CM_STATUS_LINE_RE" || { echo "its screen shows no empty prompt and no busy agent"; return; }
-  n="$(printf '%s\n' "$1" | grep -nE '^([[:space:]]|│|\|)*(>|❯)' | tail -n 1 | cut -d: -f1)"; [ -n "$n" ] || return 0
+  printf '%s\n' "$1" | tail -n 1 | grep -qE "$CM_STATUS_LINE_RE" || { echo "its screen shows no agent status line at the bottom"; return; }
+  n="$(printf '%s\n' "$1" | grep -nE '^(│[[:space:]]*)?(>|❯)' | tail -n 1 | cut -d: -f1)"; [ -n "$n" ] || { echo "its screen shows no prompt line"; return; }
+  printf '%s\n' "$1" | sed -n "${n}p" | grep -q '^│' && side='s/^│//; s/│[[:space:]]*$//'   # only the sides of a box go, never a sign in the text
   typed="$(printf '%s\n' "$1" | sed -n "$n,\$p" | sed '$d' | sed -E '/^[[:space:]]*(╰|└)?(─){8,}/,$d' \
-    | sed -E -e '1s/^([[:space:]]|│|\|)*(>|❯)//' -e 's/│|\|//g' -e "s/$(printf '\302\240')//g" | tr -d '[:space:]')"
+    | sed -E -e "$side" -e '1s/^[[:space:]]*(>|❯)//' -e "s/$(printf '\302\240')//g" | tr -d '[:space:]')"
   [ -z "$typed" ] || echo "its prompt holds unsent text"
 }
 # cm_menu_on_screen <the bottom of a screen>: a question menu shows (its footer, or two numbered lines after the last empty prompt).

@@ -101,16 +101,20 @@ goes() { menu "$2"; check "$1" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'; 
 says "a draft in the prompt: nothing typed" "$(pane '❯ half a sentence the lead was writ')" "its prompt holds unsent text"
 says "a draft under an empty prompt line: nothing typed" $'● Done.\n❯ \n  second line of a draft\n  ? for shortcuts' "its prompt holds unsent text"
 says "a draft under an empty prompt line of a busy agent: nothing typed" "$(pane $'❯ \n  second line of a draft' ' · esc to interrupt')" "its prompt holds unsent text"
-says "an old agent screen with a shell prompt below the border: nothing typed" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n~/work/acme $ ' "no empty prompt and no busy agent"
-says "a round dot is no status line: nothing typed" $'● esc to interrupt is what the help says\n● done' "no empty prompt and no busy agent"
+says "an old agent screen with a shell prompt below the border: nothing typed" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n~/work/acme $ ' "no agent status line at the bottom"
+says "a round dot is no status line: nothing typed" $'● esc to interrupt is what the help says\n● done' "no agent status line at the bottom"
 goes "a status bar of several lines below the border is sent to" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n  one\n  two\n  three\n  four\n  five\n  ? for shortcuts'
 goes "a boxed empty prompt is sent to" $'╭──────────────────╮\n│ ❯                │\n╰──────────────────╯\n  ? for shortcuts'
 says "a draft in the prompt of a busy agent: nothing typed" "$(pane '❯ queued by hand' ' · esc to interrupt')" "its prompt holds unsent text"
-says "a shell prompt is no agent prompt: nothing typed" $'done\n~/work/acme $ ' "no empty prompt and no busy agent"
-says "a bare prompt sign with no sign of an agent: nothing typed" $'done\n❯ ' "no empty prompt and no busy agent"
+says "a shell prompt is no agent prompt: nothing typed" $'done\n~/work/acme $ ' "no agent status line at the bottom"
+says "a bare prompt sign with no sign of an agent: nothing typed" $'done\n❯ ' "no agent status line at the bottom"
 goes "an empty prompt above a status bar is sent to" "$(pane '❯ ')"
 goes "a busy agent with an empty prompt is sent to" "$(pane '❯ ' ' · esc to interrupt')"
-goes "a busy agent that shows no prompt line is sent to" $'✻ Working… (12s)\n  ⏵⏵ bypass permissions on · esc to interrupt'
+says "a screen with no prompt line says nothing certain: nothing typed" $'✻ Working… (12s)\n  ⏵⏵ bypass permissions on · esc to interrupt' "no prompt line"
+says "a draft so long that its prompt line is out of sight: nothing typed" "$(printf '❯ first line\n'; printf '  line %s\n' 1 2 3 4 5 6 7 8 9 10 11 12; printf '  ? for shortcuts')" "no prompt line"
+says "a later line of a draft that is only a prompt sign: nothing typed" $'● Done.\n❯ draft\n  >\n  ? for shortcuts' "its prompt holds unsent text"
+says "a draft that is only a pipe sign: nothing typed" $'● Done.\n❯ |\n  ? for shortcuts' "its prompt holds unsent text"
+says "a pipe sign typed in a boxed prompt: nothing typed" $'╭──────────────────╮\n│ ❯ |              │\n╰──────────────────╯\n  ? for shortcuts' "its prompt holds unsent text"
 : > "$CLILOG"; OUT="$(STUB_READ_EXIT=7 "$P" comment acme-app 62 "failing read" --send lane-handle 2>&1)"; RC=$?
 check "a read that prints a screen and then fails counts as unread: nothing typed" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "screen could not be read, nothing was typed"'
 : > "$CLILOG.read"; : > "$CLILOG"
