@@ -737,6 +737,10 @@ kept "the line of the review finding" 'Authorization: Bearer "sample" status=403
 # text stuck to a closing quote is still masked, as before quoted values were read
 kept "a value stuck behind a closing quote is masked" 'token="x"qvSstuck after'                  'token="*** after'
 kept "...behind --token too"                          '--token "x"qvSstuck after'               '--token *** after'
+# a masked value never changes another field, and a word like basic only names a scheme behind Authorization
+kept "the same words in a field that is no secret stay" 'message="build failed" session="test failed" status=403' 'message="build failed" session="*** status=403'
+kept "a value that starts with a scheme word is masked whole" 'session="basic qvSone qvStwo" status=403'           'session="*** status=403'
+kept "a key in single quotes counts too"                 "{'token': 'qvSone qvStwo', 'n': 1} status=403"  "{'token': *** 'n': 1} status=403"
 # every step is bounded: a step that outlives CM_MERGE_STEP_TIMEOUT fails, nothing merged
 cfg "sleep 5; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?

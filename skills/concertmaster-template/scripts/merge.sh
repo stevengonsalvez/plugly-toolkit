@@ -81,7 +81,7 @@ run_out() { # run_out <command>: as run, but $OUT is stdout only and $ERR stderr
 }
 # Whatever a command printed reaches a lead's context only through clean: newlines and tabs become a space, escape
 # sequences and every other non-printable byte are dropped (so one inside a token cannot split it), and a credential is
-# masked up to the next space, a quoted value up to its closing quote or the end (perl, case-insensitive): a GitHub token, an Authorization header value, the password in a
+# masked up to the next space, a quoted value whole (perl, case-insensitive): a GitHub token, an Authorization header value, the password in a
 # https://user:pass@ url (to its last @), an x-access-token, the value after a key naming a token, password, passwd,
 # secret, api key, access key, private key, cookie or session (given with = or :, JSON included), a --token, --password
 # or --secret argument, an AWS key id (AKIA, ASIA), an sk-ant- or sk-proj- key and a JWT (eyJ...).
@@ -92,28 +92,14 @@ ESC=$'\033'; BEL=$'\007'; CR=$'\r'
 clean() {
   printf '%s' "$1" | LC_ALL=C sed -E "s/${ESC}\\[[0-9;?]*[ -\\/]*[@-~]//g; s/${ESC}[]P^_][^${BEL}${ESC}]*(${BEL}|${ESC}\\\\)?//g; s/${ESC}.//g" \
     | tr '\n\r\t' '   ' | LC_ALL=C tr -cd '[:print:]' \
-    | LC_ALL=C perl -pe '# hide: the rules of one run. What they leave of a quoted value behind its first word is then deleted; nothing is put in or
-        # moved before they run, so nothing they hide can show.
-        sub hide { local $_ = shift;
+    | LC_ALL=C perl -pe '# a quoted value behind a key is first made one word, so the rules below hide all of it and leave the text after it
+        s/((?:(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session|authorization)["\x27]?\s*[:=]\s*(?:(?:bearer|token|basic)\s+)?|authorization["\x27]?\s*(?:bearer|token|basic)\s+|--(?:token|password|secret)(?:\s+|=))(["\x27]))(?:\\.|(?!\2).)*(\2?)/$1x$3/gi;
         s/(gh[pousr]|github_pat)_[A-Za-z0-9_]{10,}/gh?_***/g;
-        s/(authorization"?\s*[:=]?\s*"?((bearer|token|basic)\s+)?"?)[^\s]+/$1***/gi;
+        s/(authorization["\x27]?\s*[:=]?\s*"?((bearer|token|basic)\s+)?"?)[^\s]+/$1***/gi;
         s#(://[^/:@\s]*):\S*@#$1:***@#g; s/x-access-token:[^@\s]+/x-access-token:***/gi;
-        s/([A-Za-z_-]*(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session)"?\s*[:=]\s*"?)(?!\*\*\*)[^\s]+/$1***/gi;
+        s/([A-Za-z_-]*(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session)["\x27]?\s*[:=]\s*"?)(?!\*\*\*)[^\s]+/$1***/gi;
         s/(--(token|password|secret))(\s+|=)[^\s]+/$1$3***/gi;
-        s/\b(AKIA|ASIA)[0-9A-Z]{16}/$1***/g; s/\bsk-(ant|proj)-[A-Za-z0-9_-]+/sk-$1-***/g; s/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)*/eyJ***/g;
-        $_ }
-        my @rest;
-        while (/(?:(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session|authorization)["\x27]?\s*[:=]\s*(?:(?:bearer|token|basic)\s+)?|authorization["\x27]?\s*(?:bearer|token|basic)\s+|--(?:token|password|secret)(?:\s+|=))(["\x27])((?:\\.|(?!\1).)*)(\1?)/gi) {
-          my ($quote, $value, $closed) = ($1, $2, $3);
-          $value =~ s/^(?:bearer|token|basic)\s+//i;
-          push @rest, [$1, $quote, $closed] if $value =~ /^\S*(\s.*)$/s;
-        }
-        $_ = hide($_);
-        for my $r (@rest) {
-          my ($tail, $quote, $closed) = @$r;
-          my $end = $closed ? "(?=\Q$quote\E)" : "\\z";
-          for my $form ($tail, hide($tail)) { last if s/\Q$form\E$end// }   # as written, or as the rules left it
-        }'
+        s/\b(AKIA|ASIA)[0-9A-Z]{16}/$1***/g; s/\bsk-(ant|proj)-[A-Za-z0-9_-]+/sk-$1-***/g; s/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)*/eyJ***/g'
 }
 show() { clean "$1" | cut -c1-200; }
 
