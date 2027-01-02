@@ -151,7 +151,7 @@ LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|�
 
 # live_line <window>: the bottom-most model line. A line that starts with the prompt sign is text the user typed, whatever it quotes
 # (status fields, a model and an effort): never the status line or a banner (#513).
-live_line() { printf '%s\n' "$1" | grep -vE '^([[:space:]]|│|┃|║|\|)*❯' | grep -iE "$LIVE_LINE_RE" | tail -n 1; }
+live_line() { printf '%s\n' "$1" | grep -vE "$CM_PROMPT_LINE_RE" | grep -iE "$LIVE_LINE_RE" | tail -n 1; }
 
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both
@@ -206,7 +206,7 @@ screen_live() {
   line="${line%$'\r'}"   # a CRLF line end is not part of the line: `eff high<CR>` still ends the effort
   printf '%s\n' "$line" | grep -qiE '^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(sonnet|opus|haiku|fable)' || { echo no-model-line; return 1; }
   last="$(printf '%s\n' "$win" | tail -n 1)"
-  printf '%s\n' "$last" | grep -qiE "$CM_FOOTER_RE" || { echo claude-not-running; return 1; }
+  grep -qiE "$CM_FOOTER_RE" <<<"$(cm_footer_text "$last")" || { echo claude-not-running; return 1; }
   lc="$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')"
   if [[ "$lc" =~ $re_banner ]]; then
     fam="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"; m="${BASH_REMATCH[5]}"; eff="${BASH_REMATCH[6]}"

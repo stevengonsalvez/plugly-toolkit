@@ -238,7 +238,7 @@ while IFS='|' read -r handle wt; do
   if [ "$TICK" = 1 ]; then
     # tick mode runs every few minutes against lanes that may be dead: type only into a pane whose LAST line
     # is a Claude footer (a zsh prompt under Claude scrollback passes the looser checks above)
-    if ! tail -n 1 <<<"$bottom" | grep -qiE "$CM_FOOTER_RE"; then add "$name" "$handle" report "last screen line is not a Claude footer (shell prompt or exited): resume.sh respawns it"; kept=$((kept+1)); continue; fi
+    if ! grep -qiE "$CM_FOOTER_RE" <<<"$(cm_footer_text "$(tail -n 1 <<<"$bottom")")"; then add "$name" "$handle" report "last screen line is not a Claude footer (shell prompt or exited): resume.sh respawns it"; kept=$((kept+1)); continue; fi
     # a lane that takes a turn after each nudge but never re-arms its loop is capped across episodes
     if [ "$(awk -F'\t' -v h="$handle" -v s="$(( $(now_s) - 21600 ))" '$1==h && $2>=s' "$HIST" 2>/dev/null | wc -l | tr -d ' ')" -ge 3 ]; then
       add "$name" "$handle" gave-up "nudged 3 times in 6 h and still not re-arming: left to the concertmaster tick (resume.sh, handover)"; kept=$((kept+1)); continue

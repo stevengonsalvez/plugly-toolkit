@@ -148,7 +148,7 @@ pane_state() {
   if cm_menu_on_screen "$bottom"; then echo menu; return; fi
   if grep -qE 'esc to interrupt' <<<"$bottom"; then echo busy; return; fi
   if tail -n 1 <<<"$bottom" | grep -qE '^[^[:space:]]*[$#%] *$'; then echo shell; return; fi
-  if ! cm_pane_last "$bottom" | grep -qiE "$CM_FOOTER_RE"; then echo nofooter; return; fi
+  if ! grep -qiE "$CM_FOOTER_RE" <<<"$(cm_footer_text "$(cm_pane_last "$bottom")")"; then echo nofooter; return; fi
   echo ready
 }
 

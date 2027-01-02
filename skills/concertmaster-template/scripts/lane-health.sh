@@ -644,7 +644,7 @@ pane_state() {   # a limit or an error is judged on the bottom 6 lines only: the
   if l="$(printf '%s\n' "$b6" | grep -iE -- "$ERROR_RE" | tail -n 1)" && [ -n "$l" ]; then printf 'error\t%s\n' "$l"; return; fi
   if l="$(printf '%s\n' "$b" | grep -iE -- "$CM_MENU_RE" | tail -n 1)" && [ -n "$l" ]; then printf 'menu\t%s\n' "$(printf '%s\n' "$b" | grep -E '[?]' | tail -n 1)"; return; fi
   if printf '%s\n' "$b" | tail -n 1 | grep -qE '^[^[:space:]]*[$#%] *$'; then printf 'shell\t\n'; return; fi
-  if printf '%s\n' "$b" | grep -qiE -- "$CM_FOOTER_RE|$CM_CLAUDE_RE"; then printf 'idle\t\n'; return; fi
+  if grep -qiE -- "$CM_FOOTER_RE" <<<"$(cm_footer_text "$b")" || grep -qiE -- "$CM_CLAUDE_RE" <<<"$b"; then printf 'idle\t\n'; return; fi
   printf 'other\t\n'
 }
 
