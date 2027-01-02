@@ -166,6 +166,11 @@ tick_stale() { mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; 
 check "tick mode: a real footer on the last line is nudged" "$(tick_stale 'claude code\n  sonnet-5.6 · eff high')" "would-nudge"
 check "tick mode: a quoting prompt on the last line is no footer: reported, never typed into" "$(tick_stale 'claude code\n❯ opus-5.5 · eff max')" "report"
 mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; : > "$STUB_DIR/calls.log"
+# boot mode looks for any sign of Claude on the screen before it types: one quoted at the prompt is none (#513)
+boot_stale() { mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; OUT="$(STUB_STALE_SCREEN="$1" "$SCRIPT" --dry-run --no-wait 2>"$ROOT/err")"; res stale; }
+check "boot mode: a real shortcuts hint is a sign of Claude: nudged" "$(boot_stale '❯ \n  ? for shortcuts')" "would-nudge"
+check "boot mode: an indicator quoted at the prompt is no sign of Claude: never typed into" "$(boot_stale '❯ Explain bypass permissions')" "unreadable"
+mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; : > "$STUB_DIR/calls.log"
 cp "$CM_HOME/ledger.json" "$ROOT/ledger.keep"
 # a standing that is not the boolean (text "true", 1, {}) is never read as false ("not-standing", the lane dropped from the sweep
 # and its protection with it): it is reported and nothing is sent. A state that is a near miss ("Asleep") on a standing lead is the same.

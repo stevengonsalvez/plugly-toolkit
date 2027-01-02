@@ -651,6 +651,12 @@ quoted="$(printf '%s\n' "$old" '❯ Explain · ctx [bar] 31%')"; live="$(printf 
 check "#513 codemode-recover: a quoting prompt line is no footer (nofooter), a status line is" test "$(footer_state codemode-recover.sh "$quoted")/$(footer_state codemode-recover.sh "$live")" = "nofooter/ready"
 check "#513 lane-health: a quoting prompt line is no footer (not idle), a status line is" test "$(footer_state lane-health.sh "$quoted")/$(footer_state lane-health.sh "$live")" = "other/idle"
 
+# ---- review of PR 517, last round: a sign of Claude quoted at the prompt is no sign of Claude either (CM_CLAUDE_RE readers) ----
+typed="$(printf '%s\n' '❯ Explain bypass permissions')"
+check "#513 lane-health: an indicator quoted at the prompt is not idle, the real bypass footer is" test "$(footer_state lane-health.sh "$typed")/$(footer_state lane-health.sh "$(printf '%s\n' "$old" '  ⏵⏵ bypass permissions on')")" = "other/idle"
+printf '%s\n' "$typed" > "$P/f-typed.txt"
+check "#513 check: a shell prompt that only quotes an indicator is a shell prompt, not a Claude pane still loading" test "$("$SV" check --file "$P/f-typed.txt" --model sonnet-5.6 --effort high 2>&1)" = "verify: FAIL shell-prompt"
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude

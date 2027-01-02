@@ -178,7 +178,7 @@ screen_reason() {
     echo "claude-not-running: the model line is on screen but the last line is not a Claude footer (exited, crashed or stale scrollback)"; return
   fi
   if [ -n "$other" ]; then echo "wrong-model: $(printf '%s' "$other" | tr -s ' ' | cut -c1-80)"; return; fi
-  if printf '%s\n' "$win" | tail -n 1 | grep -qE '[%$#>]|❯|➜' && ! printf '%s\n' "$win" | grep -qiE "$CM_CLAUDE_RE"; then echo shell-prompt; return; fi
+  if printf '%s\n' "$win" | tail -n 1 | grep -qE '[%$#>]|❯|➜' && ! grep -qiE "$CM_CLAUDE_RE" <<<"$(cm_footer_text "$win")"; then echo shell-prompt; return; fi
   echo no-banner
 }
 
