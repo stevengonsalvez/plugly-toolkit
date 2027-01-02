@@ -228,6 +228,7 @@ function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, h
     (facts.notes ?? []).find((n) => !allVersions.some((v) => v.version === n.version)) ?? null
   return {
     merged: hasVersions ? [] : changes.filter((c) => !c.technical),
+    mergedTechnical: hasVersions ? 0 : changes.filter((c) => c.technical).length,
     unreleased,
     uncertain,
     cuts,

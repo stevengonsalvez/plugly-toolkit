@@ -296,6 +296,10 @@ export function finishedSection(model, o) {
     })
   } else {
     const grp = groupedByFeature(model.finished.merged, model, max)
+    const technical = model.finished.mergedTechnical
+    if (technical) {
+      grp.push(`${plural(technical, 'small technical change')} left out of the list.`)
+    }
     fin.push({
       type: 'text',
       id: 'finished-merged',
