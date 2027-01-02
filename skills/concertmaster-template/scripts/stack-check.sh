@@ -22,6 +22,7 @@
 #                           was, so read these paths. The line says what to look at first: the child's side taken whole, a
 #                           file one side deleted, a line (or a copy of one) the default branch added that is not there as
 #                           written (dropped, or joined with the child's edit of the same line)
+# A file added in a directory the other side renamed can belong in either place: READ too.
 # A merge driver (one of the config, or the built-in union) can drop a change without a conflict: each is made to fail here, so a
 # path it would have merged is a conflict to read, never an OK.
 set -uo pipefail
@@ -67,25 +68,39 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/cm-stack.XXXXXX")" || die "cannot create a tem
 trap 'rm -rf -- "${TMP:?}"' EXIT
 drivers=(-c merge.union.driver=false)
 while IFS= read -r -d '' k; do drivers+=(-c "$k=false"); done < <(g config -z --name-only --get-regexp '^merge\..*\.driver$')
-g "${drivers[@]}" merge-tree --write-tree -z --name-only --no-messages --merge-base="$BOTTOM" "$P1" "$P2" >"$TMP/merge" 2>/dev/null
-[ $? -le 1 ] || die "git merge-tree failed (git 2.40 or later is needed)"
-# NUL-delimited reads and plain lists: macOS ships bash 3.2
-tree="" conflicted=()
-{ IFS= read -r -d '' tree; while IFS= read -r -d '' p; do [ -z "$p" ] || conflicted+=("$p"); done; } <"$TMP/merge"
-[[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] || die "git merge-tree gave no tree"
+# The merge is made twice: with files that one side added moved along with a directory the other side renamed, and without. Either
+# place can be right, so only a path that fits neither is LOST. NUL-delimited reads and plain lists: macOS ships bash 3.2
+lost=0 toread=0 trees=() conflicted=()
+for moved in true false; do
+  g "${drivers[@]}" -c merge.directoryRenames="$moved" merge-tree --write-tree -z --name-only --no-messages --merge-base="$BOTTOM" "$P1" "$P2" >"$TMP/merge" 2>/dev/null
+  rc=$?; [ "$rc" -le 1 ] || die "git merge-tree failed (git 2.40 or later is needed)"
+  tree="" n=0
+  { IFS= read -r -d '' tree; while IFS= read -r -d '' p; do [ -z "$p" ] || { conflicted+=("$p"); n=$((n + 1)); }; done; } <"$TMP/merge"
+  [[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] || die "git merge-tree gave no tree"
+  trees+=("$tree")
+  [ "$rc$n" != 10 ] || { say "READ (git reports a conflict and names no path, as for a renamed directory: read the whole merge)"; toread=1; }
+done
 is_conflicted() { local c; for c in ${conflicted[@]+"${conflicted[@]}"}; do [ "$c" != "$1" ] || return 0; done; return 1; }
-g diff-tree -r -z --name-only --no-renames "$tree" "$M^{tree}" >"$TMP/differs" || die "cannot compare the trees"
+entry() { g --literal-pathspecs ls-tree "$1" -- "$2"; } # entry <tree> <path>: mode and blob, empty when it is not there
+: >"$TMP/differs"
+for tree in "${trees[@]}"; do g diff-tree -r -z --name-only --no-renames "$tree" "$M^{tree}" >>"$TMP/differs" || die "cannot compare the trees"; done
 
-lost=0 toread=0
+seen=()
 while IFS= read -r -d '' p; do
   ! is_conflicted "$p" || continue
-  say "LOST $p (the merge does not hold the default branch's state plus the child's own change)"; lost=1
+  for s in ${seen[@]+"${seen[@]}"}; do [ "$s" != "$p" ] || continue 2; done; seen+=("$p")
+  got="$(entry "$M" "$p")"
+  if [ "$got" != "$(entry "${trees[0]}" "$p")" ] && [ "$got" != "$(entry "${trees[1]}" "$p")" ]; then
+    say "LOST $p (the merge does not hold the default branch's state plus the child's own change)"; lost=1
+  else say "READ $p (in a renamed directory: the file can belong in the old or the new place)"; toread=1; fi
 done <"$TMP/differs"
 
 blob() { g rev-parse --verify --quiet "$1:$2" || echo none; }
 fill() { : >"$1"; [ "$2" = none ] || g cat-file blob "$2" >"$1" || die "cannot read a file of the merge"; } # fill <file> <blob>
 copies() { grep -cxF -e "$1" "$2" || true; }                                                           # copies <line> <file>
+seen=()
 for p in ${conflicted[@]+"${conflicted[@]}"}; do
+  for s in ${seen[@]+"${seen[@]}"}; do [ "$s" != "$p" ] || continue 2; done; seen+=("$p")   # both merges list it
   base="$(blob "$BOTTOM" "$p")" theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
   toread=1 side=""
   if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then side="to the child's side"; else side="by hand"; fi

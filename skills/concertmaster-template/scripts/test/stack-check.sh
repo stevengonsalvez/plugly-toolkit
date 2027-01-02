@@ -88,6 +88,19 @@ stack; g checkout -q child; put b.txt alpha beta main-added child-added; save "c
 reparent; g checkout -q --ours -- b.txt 2>/dev/null; g diff --quiet --diff-filter=U || amend_merge; run
 is "the child's side holds main's addition: exit 3 with no line named, not LOST" 3 "^stack-check: READ b.txt (conflict resolved to the child's side)$"
 
+# the child renames a directory, main adds a file in the old one: it may stay there or move along; only gone is LOST
+renamed() { # a stack whose bottom already holds old/, the child renames it, main adds old/b
+  n=$((n + 1)); R="$ROOT/r$n"; git init -q -b main "$R"; mkdir "$R/old"; put old/x 1 2 3 4 5; put old/y 6 7 8 9; put a.txt one; save base
+  g checkout -qb bottom; put a.txt one two; save bottom; BOTTOM="$(g rev-parse HEAD)"
+  g checkout -qb child; g mv old new; save "rename old to new"
+  g checkout -q main; g merge -q --squash bottom >/dev/null; save "bottom (squashed)"; put old/b main-file; save "main adds old/b"
+  g checkout -q child; g merge -q --no-ff --no-commit main >/dev/null 2>&1; mkdir -p "$R/old"
+}
+place() { g rm -qrf --cached --ignore-unmatch old/b new/b; mv -f "$R/old/b" "$R/new/b" 2>/dev/null; [ "$1" = new ] || mv -f "$R/new/b" "$R/$1"; amend_merge; }
+renamed; place new; run; is "a renamed directory, main's new file moved along: to be read (exit 3)" 3 '^stack-check: READ '
+renamed; place old/b; run; is "...and left in the old directory: to be read (exit 3), not LOST" 3 '^stack-check: READ '
+if grep -q LOST <<<"$OUT"; then fail "old place" "$OUT"; else pass "...with no LOST line"; fi
+
 # from a subdirectory of the repository the paths are still read from its root
 stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta; save "main edits b"
 reparent; put b.txt alpha child-beta main-beta; amend_merge; mkdir -p "$R/sub"
