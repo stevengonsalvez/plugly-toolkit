@@ -210,11 +210,11 @@ export function renderExplain(model, featureId, config) {
           id: 'pipe',
           title: 'Where its changes are',
           viewBox: { w: 400, h: 84 },
-          alt: `${f.open.length} in work, ${counted(f.waiting.length, f.unsure > 0)} merged and not published, ${f.shipped.length} published.`,
+          alt: `${counted(f.open.length, f.unread)} in work, ${counted(f.waiting.length, f.unsure > 0 || f.unread)} merged and not published, ${counted(f.shipped.length, f.unread)} published.`,
           shapes: [
-            ['In work', f.open.length],
-            ['Merged, not published', counted(f.waiting.length, f.unsure > 0)],
-            ['Published', f.shipped.length]
+            ['In work', counted(f.open.length, f.unread)],
+            ['Merged, not published', counted(f.waiting.length, f.unsure > 0 || f.unread)],
+            ['Published', counted(f.shipped.length, f.unread)]
           ].flatMap(([a, n], i) => [
             {
               type: 'rect',
@@ -222,7 +222,7 @@ export function renderExplain(model, featureId, config) {
               y: 20,
               w: 110,
               h: 44,
-              stroke: i === 1 && n > 0 ? 'accent' : 'fg'
+              stroke: i === 1 && f.waiting.length > 0 ? 'accent' : 'fg'
             },
             { type: 'text', x: 63 + i * 130, y: 38, text: a, anchor: 'middle', fill: 'fg' },
             { type: 'text', x: 63 + i * 130, y: 54, text: String(n), anchor: 'middle', fill: 'fg' },
@@ -290,6 +290,9 @@ export function renderExplain(model, featureId, config) {
                     f.open.map((p) => `${p.sentence} (${refOf(p)})`),
                     max
                   )}`
+                : '',
+              f.unread
+                ? 'GitHub could not be read for this feature, so what is in work or not published is unknown.'
                 : '',
               f.unsure
                 ? `${plural(f.unsure, 'merged change')} cannot be placed: the release history could not be read.`

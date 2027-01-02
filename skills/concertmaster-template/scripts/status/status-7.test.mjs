@@ -87,3 +87,30 @@ test('release branches that were not read are said, and the published history st
   assert.equal(m.finished.unreleased.length, 1)
   assert.match(renderChat(m, config()), /release branches were not read/)
 })
+
+const ID = '0a1b2c3d-0000-4000-8000-000000000001'
+const TWIN = '0a1b2c3d-0000-4000-8000-000000000002'
+const item = (ref) => ({ id: `item:${ref}`, kind: 'item', text: `Item ${ref.slice(-1)}`, since: ago(1), ref })
+const asked = (ref) => ({ id: 'need:1', kind: 'ledger', text: 'Pick one', since: ago(9), item: ref })
+
+test('the first characters of an id that fit two items name neither', () => {
+  const m = model({ needs: [asked('0a1b2c3d'), item(ID), item(TWIN)] })
+  assert.deepEqual(m.needs.map((n) => n.text).sort(), ['Item 1', 'Item 2', 'Pick one'])
+  const full = model({ needs: [asked(TWIN), item(ID), item(TWIN)] })
+  assert.deepEqual(full.needs.map((n) => n.text).sort(), ['Item 1', 'Pick one'])
+})
+
+test('a question the ledger drops is not new while its item still waits, nor the other way round', () => {
+  const both = model({ needs: [asked(ID), item(ID)] })
+  const fresh = (needs, prev) =>
+    model({ needs }, config(), { prev }).news.filter((n) => n.kind === 'need')
+  assert.deepEqual(fresh([item(ID)], both.snapshot), [])
+  const alone = model({ needs: [item(ID)] })
+  assert.deepEqual(fresh([asked(ID), item(ID)], alone.snapshot), [])
+})
+
+test('the drawing of a feature never says 0 for a repository that was not read', () => {
+  const page = JSON.stringify(renderExplain(model({ sources: down('github') }), 'voice', config()))
+  assert.match(page, /unknown in work, unknown merged and not published, unknown published/)
+  assert.match(page, /GitHub could not be read for this feature/)
+})

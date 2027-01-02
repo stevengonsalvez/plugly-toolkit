@@ -158,17 +158,23 @@ function liveLanes({ facts, openPrs, features, many }) {
 function oncePerItem(needs) {
   const listed = needs.filter((n) => n.kind === 'item')
   const asked = new Set()
+  // the ledger may name an item by the first characters of its id, as the chat form shows it: only an id that fits
+  // one item names it, else both are shown
+  const itemOf = (id) => {
+    const exact = listed.find((i) => i.ref === id)
+    const starting = id.length >= 8 ? listed.filter((i) => String(i.ref).startsWith(id)) : []
+    return exact ?? (starting.length === 1 ? starting[0] : null)
+  }
   const rest = needs
     .filter((n) => n.kind !== 'item')
     .map((n) => {
-      // the ledger may name an item by the first characters of its id, as the chat form shows it
-      const id = String(n.item ?? '')
-      const item = id.length >= 8 ? listed.find((i) => String(i.ref).startsWith(id)) : null
+      const item = itemOf(String(n.item ?? ''))
       if (!item) {
         return n
       }
       asked.add(item.ref)
-      return { ...n, item: item.ref, since: n.since ?? item.since }
+      // the item's own id is kept too: when the ledger entry goes, the item that still waits is not new
+      return { ...n, item: item.ref, also: item.id, since: n.since ?? item.since }
     })
   return [...rest, ...listed.filter((i) => !asked.has(i.ref))]
 }
@@ -446,7 +452,7 @@ function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows, main,
       text: `${tracks.find((t) => t.id === v.track)?.name ?? v.track} ${v.version} is published`
     })
   }
-  const newNeeds = needs.filter((x) => !prevNeeds.has(x.id))
+  const newNeeds = needs.filter((x) => !prevNeeds.has(x.id) && !prevNeeds.has(x.also))
   if (newNeeds.length > 3) {
     news.push({ kind: 'need', text: `${newNeeds.length} new questions for you, see Needs you` })
   } else {
@@ -499,7 +505,7 @@ function snapshotOf({ now, changes, allVersions, needs, rows, main, seen, earlie
     versions: seen
       ? [...new Set([...versions, ...kept('versions').filter(ofUnversioned)])]
       : versions,
-    needIds: needs.map((n) => n.id),
+    needIds: needs.flatMap((n) => (n.also ? [n.id, n.also] : [n.id])),
     features: Object.fromEntries(
       rows.map((f) => [f.id, { colour: f.colour, key: f.key, since: f.since ?? now }])
     )
