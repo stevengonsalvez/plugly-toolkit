@@ -114,7 +114,8 @@ screen_win() {
       -e "/$pre${fam}[ -]?[0-9]+([.][0-9]+)?($eff|$with)/b" \
       -e "s/$pre($api-[^ ]*|($api )?$fam)(.*$eff|$ver$with).*/\\1unread-0 · eff /" \
       -e "s/${pre}[[:alnum:]][^ ]*( [^ ]+){0,3}( ?[[(][^])]*[])])?$with$end\$/\\1unread-0 · eff /" \
-      -e "s/$pre.* $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( .*)?\$/\\1unread-0 · eff /"   # both the same for a name of no known family (`unknown`, `us.anthropic.claude-...`); a banner is at most four words before `with <x> effort`, and the line ends there or goes on with a sign (the separator, the side of a box): a longer sentence stays one, a short one fails, the safe side
+      -e "s/${pre}[[:upper:][:digit:]][^ ]*( [[:upper:][:digit:]([][^ ]*){4,}( ?[[(][^])]*[])])?$with$end\$/\\1unread-0 · eff /" \
+      -e "s/$pre.* $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( .*)?\$/\\1unread-0 · eff /"   # both the same for a name of no known family (`unknown`, `us.anthropic.claude-...`); a banner is at most four words before `with <x> effort`, or any number of words that each start with a capital or a digit (a custom model label, #490), and the line ends there or goes on with a sign (the separator, the side of a box): a longer sentence stays one, a short one fails, the safe side
 }
 
 # model_re <model> <effort>: "<Model> <ver> with <effort> effort" (banner) or "<model>-<ver> · eff <effort>"
@@ -134,10 +135,18 @@ norm_model() {
 # effort in fast mode, which screen_win takes off).
 norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh ;; *) printf '%s\n' "$1" ;; esac; }
 
-# A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480):
+# A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480, #490):
 # CM_ANY_MODEL_RE wants an effort, so such a line was skipped and an older banner above answered for it. It has no effort to read, so
-# `read` and `check` fail on it. The model is followed by a status separator or nothing; words that only start with a model are not one.
-LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))'
+# `read` and `check` fail on it. Three shapes, each with any 1M suffix: a family of Claude Code, a `claude-` id (also behind
+# `us.anthropic.`), and a display name of no known family with a version `n.m` or a 1M suffix (`Nova 5.5`). The model is followed by a
+# status separator or nothing; words that only start with a model are not one.
+_pre='^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*'
+_sfx='([[:space:]]?\[1m\]|·1m|[[:space:]]\(1m context\))'
+_end='([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))'
+_fam='(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*'
+_api='([a-z]+\.anthropic\.)?claude-[a-z0-9.-]*[0-9][a-z0-9.:-]*'
+_name="(claude )?[a-z]+ ([0-9]+\\.[0-9]+|[0-9]+$_sfx)"
+LIVE_LINE_RE="$CM_ANY_MODEL_RE|$_pre($_fam|$_api|$_name)$_sfx*$_end"
 
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both

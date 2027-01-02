@@ -546,6 +546,34 @@ for m in 'Plan 3 runs with high effort by default.' 'The review agent always run
   check "read: the sentence '$m' is no banner" test "$(readf "cs-uns$i.txt" 2>&1)" = "live: sonnet-5.6 high"
 done
 
+# ---- #490: the two limits left after #480 ----
+# 1. a status line with no effort field with a spaced 1M suffix, or of a model of no known family, is not skipped
+under() { printf '%s\n' '│   Sonnet 5.6 with high effort · Claude Max' '❯' "  $2" '  ? for shortcuts' > "$P/$1.txt"; }   # under <file> <line>: below a banner, above the footer
+under l490-1 'Sonnet 5.5 (1M context) · 🟢 0/50 · ctx [x] 3%'
+under l490-2 'Sonnet 5.5 [1m] · 🟢 0/50 · ctx [x] 3%'
+under l490-3 'Sonnet 5.5·1m · 🟢 0/50 · ctx [x] 3%'
+under l490-4 'Sonnet 5.5 [1m]·1m · 🟢 0/50 · ctx [x] 3%'
+under l490-5 'Nova 5.5 · 🟢 0/50 · ctx [x] 3%'
+under l490-6 'Claude Mythos 5.2 · 🟢 0/50 · ctx [x] 3%'
+under l490-7 'Nova 6 (1M context) · 🟢 0/50 · ctx [x] 3%'
+under l490-8 'claude-mythos-5-2 · 🟢 0/50 · ctx [x] 3%'
+under l490-9 'us.anthropic.claude-opus-4-6 · 🟢 0/50 · ctx [x] 3%'
+under l490-10 'Nova 5.5'
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  check "#490 l490-$i ($(tail -n 2 "$P/l490-$i.txt" | head -n 1 | tr -s ' ' | cut -c1-34)): check fails, the banner above does not answer" test "$(rc "$SV" check --file "$P/l490-$i.txt" --model sonnet-5.6 --effort high)" = 1
+  check "#490 l490-$i: read fails with no-model-line" test "$("$SV" read --file "$P/l490-$i.txt" 2>&1)" = "read: FAIL no-model-line"
+done
+under w490-1 'Step 2 · done'; under w490-2 'Python 3.12 is installed'; under w490-3 'Sonnet 5.6 (1M context) is what the notes name'; under w490-4 'Wrote 2.5 MB · 3 files'
+for i in 1 2 3 4; do
+  check "#490 w490-$i: other words below the banner are no status line, the banner still answers" test "$(rc "$SV" check --file "$P/w490-$i.txt" --model sonnet-5.6 --effort high)" = 0
+done
+# 2. a banner with a custom model label of five or more words is a banner, not a sentence
+for m in 'Meta Llama 3.1 70B Instruct with max effort' 'Meta Llama 3.1 70B Instruct (1M context) with max effort · Claude Max' 'Mistral Large Instruct Preview Edition with low effort'; do
+  under b490 "$m"
+  check "#490 a long custom label '$m': read fails, not the banner above" test "$("$SV" read --file "$P/b490.txt" 2>&1)" = "read: FAIL no-model-line"
+  check "#490 ...and check fails" test "$(rc "$SV" check --file "$P/b490.txt" --model sonnet-5.6 --effort high)" = 1
+done
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
