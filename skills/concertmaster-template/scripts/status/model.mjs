@@ -6,6 +6,7 @@
 // `facts` is what collect.mjs wrote (see its header). `words` maps a change number to { sentence, try }. `prev` is the
 // last snapshot (or null). The model is plain data; page.mjs turns it into a page, a chat text or an explainer.
 
+import { keyOf, mainRepo, refOf, requiredOf, sharedNames, sourceName, storedKey, trackRepo } from './keys.mjs'
 import { asLines, blockerFeatures, featureRows, minutes } from './model-features.mjs'
 import { mdSafe, redact } from './redact.mjs'
 import { cleanTitle, featureOf, laneFeature, ms, parseTitle, versionOf } from './titles.mjs'
@@ -41,35 +42,63 @@ function staleSources({ facts, conflicts, interval, nowMs }) {
   return stale
 }
 
+/** `fullName` for an item of a repository whose short name another entry has too. */
+const named = (config, item) =>
+  item.repo && sharedNames(config).has(item.repo.split('/')[1]) ? { fullName: true } : {}
+
+/**
+ * `versions.skipped` and `versions.stopped` name a version, or `track:version`. A bare one is of the first repository,
+ * whose releases and cuts carry no `repo`.
+ */
+const versionEntry = (tracks, value) => {
+  const text = String(value)
+  const at = text.indexOf(':')
+  const track = at > 0 ? tracks.find((t) => t.id === text.slice(0, at)) : null
+  return track ? { track: track.id, version: text.slice(at + 1) } : { version: text }
+}
+const isEntry = (entry, v) =>
+  String(v.version) === entry.version && (entry.track ? v.track === entry.track : !v.repo)
+
 function sortChanges({ facts, config, words, features, allVersions, factCuts, hasVersions }) {
   const techTypes = new Set((config.technical?.types ?? []).map((s) => s.toLowerCase()))
   const techScopes = new Set((config.technical?.scopes ?? []).map((s) => s.toLowerCase()))
+  const main = mainRepo(config)
+  const tracked = new Set((config.versions?.tracks ?? []).map((t) => trackRepo(config, t)))
   // A release of unknown content makes "merged, not published" unknowable for every change not found in another.
   // It is also unknown when the list of releases itself could not be read: nothing is then known to be unpublished.
-  const releaseUnknown =
-    hasVersions && (allVersions.some((v) => v.unknown) || facts.sources?.versions?.ok === false)
+  const releaseUnknown = (repo) =>
+    allVersions.some((v) => v.repo === repo && v.unknown) ||
+    facts.sources?.[sourceName('versions', repo)]?.ok === false
   return (facts.merged ?? []).map((c) => {
+    // a repository with no version track follows merge_ships on its own
+    const versioned = hasVersions && tracked.has(c.repo)
+    const stored = words[keyOf(c, main)] ?? (c.repo ? undefined : words[c.number])
     const pt = parseTitle(c.title)
-    let feature = featureOf({ ...c, scopes: pt.scopes }, features)
-    const guess = words[c.number]?.feature
+    let feature = featureOf({ ...c, scopes: pt.scopes }, features, main)
+    const guess = stored?.feature
     const guessed = !feature && Boolean(guess) && features.some((f) => f.id === guess)
     if (guessed) {
       feature = guess
     }
     const technical =
       (pt.type && techTypes.has(pt.type)) || pt.scopes.some((s) => techScopes.has(s))
-    const versions = hasVersions ? versionOf(c.number, allVersions) : {}
-    const inVersion = hasVersions
+    const versions = versioned
+      ? versionOf(c.number, allVersions.filter((v) => v.repo === c.repo))
+      : {}
+    const inVersion = versioned
       ? Object.values(versions).some(Boolean)
       : Boolean(config.project?.merge_ships)
     const cut = !inVersion
       ? (factCuts
-          .filter((k) => (k.prs ?? []).includes(c.number))
+          .filter((k) => k.repo === c.repo && (k.prs ?? []).includes(c.number))
           .map((k) => k.version)
           .sort(cmpVersion)[0] ?? null)
       : null
-    const w = words[c.number] ?? null
+    const w = stored ?? null
     return {
+      ...(c.repo && { repo: c.repo }),
+      ...named(config, c),
+      ...(!versioned && inVersion && { byMerge: true }),
       number: c.number,
       title: c.title,
       mergedAt: c.mergedAt,
@@ -78,7 +107,7 @@ function sortChanges({ facts, config, words, features, allVersions, factCuts, ha
       technical,
       versions,
       inVersion,
-      uncertain: releaseUnknown && !inVersion,
+      uncertain: versioned && releaseUnknown(c.repo) && !inVersion,
       cut,
       sentence: mdSafe(w?.sentence ?? cleanTitle(redact(c.title))),
       hasWords: Boolean(w?.sentence),
@@ -87,29 +116,32 @@ function sortChanges({ facts, config, words, features, allVersions, factCuts, ha
   })
 }
 
-function openChanges({ facts, features, requiredChecks }) {
+function openChanges({ facts, config, features }) {
   return (facts.open ?? []).map((p) => {
     const pt = parseTitle(p.title)
-    const failed = (p.failed ?? []).filter((n) =>
-      requiredChecks.size === 0 ? false : requiredChecks.has(n)
-    )
+    const required = new Set(requiredOf(config, p.repo))
+    const failed = (p.failed ?? []).filter((n) => required.has(n))
     return {
       ...p,
-      feature: featureOf({ ...p, scopes: pt.scopes }, features),
+      ...named(config, p),
+      feature: featureOf({ ...p, scopes: pt.scopes }, features, mainRepo(config)),
       sentence: mdSafe(cleanTitle(redact(p.title))),
       failed
     }
   })
 }
 
-function liveLanes({ facts, openPrs, features }) {
-  const openBy = (l) =>
-    openPrs.find(
-      (p) =>
-        (l.pr != null && p.number === Number(l.pr)) ||
-        (p.lanes ?? []).includes(l.name) ||
-        (l.lane && (p.lanes ?? []).includes(l.lane))
-    )
+function liveLanes({ facts, openPrs, features, many }) {
+  const openBy = (l) => {
+    // only a pull request of the lane's own repository; with several, the one with its number before one with its name
+    const mine = openPrs.filter((p) => p.repo === l.repo)
+    const exact = (p) => l.pr != null && p.number === Number(l.pr)
+    const byName = (p) =>
+      (p.lanes ?? []).includes(l.name) || (l.lane && (p.lanes ?? []).includes(l.lane))
+    return many
+      ? (mine.find(exact) ?? mine.find(byName))
+      : mine.find((p) => exact(p) || byName(p))
+  }
   const shownWord = (w) => (w === 'waiting on you' ? 'waiting for an answer' : w)
   return (facts.lanes ?? [])
     .filter((l) => !l.dead)
@@ -121,12 +153,16 @@ function liveLanes({ facts, openPrs, features }) {
     }))
 }
 
-function placedNeeds({ facts, features }) {
+function placedNeeds({ facts, config, features }) {
   return (facts.needs ?? []).map((n) => ({
     ...n,
     feature:
       n.feature ??
-      featureOf({ issues: n.issues, title: n.text, lane: n.lane, scopes: [] }, features)
+      featureOf(
+        { question: true, issues: n.issues, title: n.text, lane: n.lane, scopes: [] },
+        features,
+        mainRepo(config)
+      )
   }))
 }
 
@@ -136,7 +172,11 @@ function placedFaults({ facts, config, features }) {
     .filter((i) => (i.labels ?? []).some((l) => faultLabels.has(String(l).toLowerCase())))
     .map((i) => ({
       ...i,
-      feature: featureOf({ issues: [i.number], title: i.title, scopes: [] }, features)
+      feature: featureOf(
+        { repo: i.repo, issues: [i.number], title: i.title, scopes: [] },
+        features,
+        mainRepo(config)
+      )
     }))
 }
 
@@ -147,7 +187,9 @@ function needsByAge(needsAll, nowMs) {
 }
 
 // groups the changes by the first track that published them; marks each with it
-function publishedVersions({ facts, changes, tracks, allVersions }) {
+function publishedVersions({ facts, config, changes, tracks, allVersions }) {
+  // a release note is of the repository that holds the notes issue
+  const noteRepo = trackRepo(config, config.versions?.notes_issue ?? {})
   const finishedVersions = []
   const trackName = (id) => tracks.find((t) => t.id === id)?.name ?? id
   const groups = new Map()
@@ -177,18 +219,30 @@ function publishedVersions({ facts, changes, tracks, allVersions }) {
       url: pub?.url ?? null,
       changes: mine.filter((c) => !c.technical),
       technicalCount: mine.filter((c) => c.technical).length,
-      note: (facts.notes ?? []).find((n) => n.version === version) ?? null
+      note:
+        trackRepo(config, tracks.find((t) => t.id === track) ?? {}) === noteRepo
+          ? ((facts.notes ?? []).filter((n) => n.version === version).map(noteRef(config))[0] ??
+            null)
+          : null
     })
   }
   finishedVersions.sort((x, y) => ms(y.publishedAt) - ms(x.publishedAt))
   return finishedVersions
 }
 
+/** A release note with the repository that holds the notes issue, so that it is written with it. */
+const noteRef = (config) => {
+  const repo = trackRepo(config, config.versions?.notes_issue ?? {})
+  return (note) => (repo ? { ...note, repo, ...named(config, { repo }) } : note)
+}
+
 /** What the owner is told about release notes the page did not take as they came. */
-function noteProblems(facts) {
+function noteProblems(facts, config) {
+  // an issue of the notes repository is written like a change of it
+  const of = noteRef(config)
   const byVersion = new Map()
   for (const n of facts.notes ?? []) {
-    byVersion.set(n.version, [...(byVersion.get(n.version) ?? []), `#${n.number}`])
+    byVersion.set(n.version, [...(byVersion.get(n.version) ?? []), refOf(of(n))])
   }
   const problems = [...byVersion]
     .filter(([, issues]) => issues.length > 1)
@@ -201,7 +255,7 @@ function noteProblems(facts) {
     problems.push(
       `Left out of the release notes, because the author is not the owner, a member or a collaborator: ${leftOut
         .slice(0, 10)
-        .map((number) => `#${number}`)
+        .map((number) => refOf(of({ number })))
         .join(', ')}${leftOut.length > 10 ? ` and ${leftOut.length - 10} more` : ''}.`
     )
   }
@@ -209,33 +263,40 @@ function noteProblems(facts) {
 }
 
 function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, hasVersions }) {
-  const finishedVersions = publishedVersions({ facts, changes, tracks, allVersions })
+  const finishedVersions = publishedVersions({ facts, config, changes, tracks, allVersions })
   const unreleased = changes.filter((c) => !c.inVersion && !c.uncertain)
   const uncertain = changes.filter((c) => c.uncertain && !c.technical)
-  const stoppedBy = new Map(
-    (config.versions?.stopped ?? []).map((x) => [String(x.version), x.reason ?? 'stopped'])
-  )
+  const stopped = (config.versions?.stopped ?? []).map((x) => ({
+    ...versionEntry(tracks, x.version),
+    reason: x.reason ?? 'stopped'
+  }))
   const cuts = factCuts
     .map((k) => ({
       ...k,
-      stopped: stoppedBy.get(String(k.version)) ?? null,
+      stopped: stopped.find((e) => isEntry(e, k))?.reason ?? null,
       changes: unreleased.filter((c) => c.cut === k.version && !c.technical),
       technicalCount: unreleased.filter((c) => c.cut === k.version && c.technical).length
     }))
     .filter((k) => k.changes.length || k.technicalCount)
     .sort((a, b) => cmpVersion(a.version, b.version))
+  const noteRepo = trackRepo(config, config.versions?.notes_issue ?? {})
   const nextNote =
-    (facts.notes ?? []).find((n) => !allVersions.some((v) => v.version === n.version)) ?? null
+    (facts.notes ?? []).find(
+      (n) => !allVersions.some((v) => v.version === n.version && v.repo === noteRepo)
+    ) ?? null
+  const byMerge = hasVersions ? changes.filter((c) => c.byMerge) : []
   return {
     merged: hasVersions ? [] : changes.filter((c) => !c.technical),
     mergedTechnical: hasVersions ? 0 : changes.filter((c) => c.technical).length,
+    byMerge: byMerge.filter((c) => !c.technical),
+    byMergeTechnical: byMerge.filter((c) => c.technical).length,
     unreleased,
     uncertain,
     cuts,
     noCut: unreleased.filter((c) => !c.cut),
     versions: finishedVersions,
     nextNote,
-    noteProblems: noteProblems(facts),
+    noteProblems: noteProblems(facts, config),
     branchProblems: (facts.unreadBranches ?? []).map(
       (b) =>
         `The release branch ${mdSafe(b)} could not be read, so what it holds is unknown. A change shown as in no version may be on it.`
@@ -259,12 +320,47 @@ function whereItRuns({ facts, tracks, allVersions, nowMs }) {
   return { runs, latest, desktopLatest }
 }
 
-function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows }) {
+/**
+ * With several repositories, which of them this page could not read (their merged changes, or their versions). With one,
+ * nothing is recorded and the news stay as they were.
+ */
+function readOf({ config, facts, main }) {
+  const slugs = (config.repos ?? []).map((r) => String(r.slug).toLowerCase())
+  if (slugs.length < 2) {
+    return null
+  }
+  const failed = (kind) =>
+    slugs.filter((s) => facts.sources?.[sourceName(kind, s === main ? undefined : s)]?.ok === false)
+  const unread = failed('github')
+  const unversioned = failed('versions')
+  // a repository with no version track had no versions to read
+  const tracked = new Set((config.versions?.tracks ?? []).map((t) => trackRepo(config, t) ?? main))
+  return {
+    read: slugs.filter((s) => !unread.includes(s)),
+    unread,
+    unversioned,
+    versionsRead: slugs.filter((s) => tracked.has(s) && !unversioned.includes(s))
+  }
+}
+
+/** The repositories an earlier page read. One that does not say (a page of one repository): those its keys name. */
+const readIn = (snap, main) =>
+  new Set(snap.read ?? (snap.mergedNumbers ?? []).map((k) => storedKey(k, main).split('#')[0]))
+const versionsReadIn = (snap, config, main) =>
+  new Set(
+    snap.versionsRead ??
+      (snap.versions ?? []).flatMap((k) => {
+        const track = config.versions?.tracks?.find((t) => t.id === String(k).split(':')[0])
+        return track ? [trackRepo(config, track) ?? main] : []
+      })
+  )
+
+function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows, main, seen, config }) {
   // no earlier page: compare with the last 24 hours
   const cutoff = nowMs - 86400000
   const prevMerged = cmp
-    ? new Set(cmp.mergedNumbers ?? [])
-    : new Set(changes.filter((c) => ms(c.mergedAt) < cutoff).map((c) => c.number))
+    ? new Set((cmp.mergedNumbers ?? []).map((k) => storedKey(k, main)))
+    : new Set(changes.filter((c) => ms(c.mergedAt) < cutoff).map((c) => keyOf(c, main)))
   const prevVersions = cmp
     ? new Set(cmp.versions ?? [])
     : new Set(
@@ -274,7 +370,13 @@ function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows }) {
     ? new Set(cmp.needIds ?? [])
     : new Set(needs.filter((n) => ms(n.since) < cutoff).map((n) => n.id))
   const news = []
-  const fresh = changes.filter((c) => !prevMerged.has(c.number))
+  // a repository the earlier page never read is compared with the last 24 hours, not with an empty list
+  const had = seen && cmp ? readIn(cmp, main) : null
+  const before = (item) => !had || had.has(item.repo ?? main)
+  const hadVersions = seen && cmp ? versionsReadIn(cmp, config, main) : null
+  const fresh = changes.filter((c) =>
+    before(c) ? !prevMerged.has(keyOf(c, main)) : ms(c.mergedAt) >= cutoff
+  )
   if (fresh.length) {
     news.push({
       kind: 'merged',
@@ -282,10 +384,18 @@ function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows }) {
       items: fresh
         .filter((c) => !c.technical)
         .slice(0, 5)
-        .map((c) => `${c.sentence} (#${c.number})`)
+        .map((c) => `${c.sentence} (${refOf(c)})`)
     })
   }
-  for (const v of allVersions.filter((x) => !prevVersions.has(`${x.track}:${x.version}`))) {
+  for (const slug of seen?.unread ?? []) {
+    news.push({ kind: 'unknown', text: `What is new is unknown for ${slug}: it could not be read` })
+  }
+  const newVersions = allVersions.filter(
+    (x) =>
+      !prevVersions.has(`${x.track}:${x.version}`) &&
+      (!hadVersions || hadVersions.has(x.repo ?? main) || ms(x.publishedAt) >= cutoff)
+  )
+  for (const v of newVersions) {
     news.push({
       kind: 'version',
       text: `${tracks.find((t) => t.id === v.track)?.name ?? v.track} ${v.version} is published`
@@ -316,11 +426,34 @@ function newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows }) {
   return news
 }
 
-function snapshotOf({ now, changes, allVersions, needs, rows }) {
+/** What the next page compares with: what this one saw, and what was seen before of a repository it could not read. */
+function snapshotOf({ now, changes, allVersions, needs, rows, main, seen, earlier, tracks, config }) {
+  const kept = (list) => earlier.flatMap((s) => s?.[list] ?? []).map(String)
+  const ofUnread = (k) => seen.unread.some((slug) => storedKey(k, main).startsWith(`${slug}#`))
+  const ofUnversioned = (k) => {
+    const track = tracks.find((t) => t.id === k.slice(0, k.indexOf(':')))
+    return Boolean(track) && seen.unversioned.includes(trackRepo(config, track) ?? main)
+  }
+  const merged = changes.map((c) => keyOf(c, main))
+  const versions = allVersions.map((v) => `${v.track}:${v.version}`)
+  const pages = earlier.filter(Boolean)
+  const readBefore = new Set(pages.flatMap((s) => [...readIn(s, main)]))
+  const versionsBefore = new Set(pages.flatMap((s) => [...versionsReadIn(s, config, main)]))
   return {
     at: now,
-    mergedNumbers: changes.map((c) => c.number),
-    versions: allVersions.map((v) => `${v.track}:${v.version}`),
+    ...(seen && {
+      read: [...seen.read, ...seen.unread.filter((slug) => readBefore.has(slug))],
+      versionsRead: [
+        ...seen.versionsRead,
+        ...seen.unversioned.filter((slug) => versionsBefore.has(slug))
+      ]
+    }),
+    mergedNumbers: seen
+      ? [...new Set([...merged, ...kept('mergedNumbers').filter(ofUnread).map((k) => storedKey(k, main))])]
+      : merged,
+    versions: seen
+      ? [...new Set([...versions, ...kept('versions').filter(ofUnversioned)])]
+      : versions,
     needIds: needs.map((n) => n.id),
     features: Object.fromEntries(
       rows.map((f) => [f.id, { colour: f.colour, key: f.key, since: f.since ?? now }])
@@ -338,13 +471,14 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
   const interval = config.project?.interval_minutes ?? 15
   const hasVersions = Boolean(config.versions?.tracks?.length)
   const tracks = config.versions?.tracks ?? []
-  const requiredChecks = new Set(config.checks?.required ?? [])
+  const main = mainRepo(config)
+  const requiredChecks = new Set(requiredOf(config))
   const nowMs = ms(now)
-  const skipped0 = new Set((config.versions?.skipped ?? []).map(String))
-  const allVersions = (facts.versions ?? []).filter((v) => !skipped0.has(String(v.version)))
-  const conflicts = (facts.versions ?? []).filter((v) => skipped0.has(String(v.version)))
-  const skipped = new Set((config.versions?.skipped ?? []).map(String))
-  const factCuts = (facts.cuts ?? []).filter((k) => !skipped.has(String(k.version)))
+  const skipped = (config.versions?.skipped ?? []).map((x) => versionEntry(tracks, x))
+  const isSkipped = (v) => skipped.some((e) => isEntry(e, v))
+  const allVersions = (facts.versions ?? []).filter((v) => !isSkipped(v))
+  const conflicts = (facts.versions ?? []).filter(isSkipped)
+  const factCuts = (facts.cuts ?? []).filter((k) => !isSkipped(k))
   const stale = staleSources({ facts, conflicts, interval, nowMs })
   const changes = sortChanges({
     facts,
@@ -355,12 +489,16 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     factCuts,
     hasVersions
   })
-  const openPrs = openChanges({ facts, features, requiredChecks })
-  const lanes = liveLanes({ facts, openPrs, features })
+  const openPrs = openChanges({ facts, config, features })
+  const lanes = liveLanes({ facts, openPrs, features, many: (config.repos?.length ?? 0) > 1 })
   const blockers = facts.blockers ?? []
-  const needsAll = placedNeeds({ facts, features })
+  const needsAll = placedNeeds({ facts, config, features })
   const faultIssues = placedFaults({ facts, config, features })
   const mainFailed = (facts.main?.failed ?? []).filter((n) => requiredChecks.has(n))
+  const repoFailed = (facts.repoMain ?? []).map((r) => ({
+    repo: r.repo,
+    failed: r.failed.filter((n) => requiredOf(config, r.repo).includes(n))
+  }))
 
   const out = featureRows({
     facts,
@@ -373,6 +511,7 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     needsAll,
     faultIssues,
     mainFailed,
+    repoFailed,
     stale,
     requiredChecks,
     hasVersions,
@@ -401,8 +540,31 @@ export function buildModel({ facts, config, words = {}, prev = null, base, now }
     .map((b) => ({ blocker: b, features: blockerFeatures(b, features) }))
     .filter((h) => h.features.length >= 2)
 
-  const news = newSince({ cmp, nowMs, changes, allVersions, tracks, needs, rows: out })
-  const snapshot = snapshotOf({ now, changes, allVersions, needs, rows: out })
+  const seen = readOf({ config, facts, main })
+  const news = newSince({
+    cmp,
+    nowMs,
+    changes,
+    allVersions,
+    tracks,
+    needs,
+    rows: out,
+    main,
+    seen,
+    config
+  })
+  const snapshot = snapshotOf({
+    now,
+    changes,
+    allVersions,
+    needs,
+    rows: out,
+    main,
+    seen,
+    earlier: [prev, cmp],
+    tracks,
+    config
+  })
 
   return {
     at: now,

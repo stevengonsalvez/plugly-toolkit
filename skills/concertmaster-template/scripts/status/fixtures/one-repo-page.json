@@ -1,0 +1,342 @@
+{
+ "page": {
+  "title": "Acme status",
+  "summary": "No question to this session. 1 red, 0 amber, 2 blue, 0 green. 2 merged, not published.",
+  "surface": {
+   "kind": "interview",
+   "sections": [
+    {
+     "id": "needs",
+     "title": "Needs you",
+     "prompt": "No question to this session.",
+     "optional": true,
+     "blocks": [
+      {
+       "type": "text",
+       "markdown": "No question to this session right now."
+      }
+     ]
+    },
+    {
+     "id": "news",
+     "title": "New since you looked",
+     "prompt": "Compared with the page of 2027-01-09 06:00 UTC.",
+     "optional": true,
+     "blocks": [
+      {
+       "type": "text",
+       "markdown": "- 2 new changes merged\n    - Talk to the app (#1)\n- Desktop 1.0.0 is published"
+      }
+     ]
+    },
+    {
+     "id": "features",
+     "title": "Features",
+     "prompt": "One row per feature. Its colour is its worst state; an agent supplies facts, never a colour.",
+     "optional": true,
+     "blocks": [
+      {
+       "type": "table",
+       "id": "feature-table",
+       "columns": [
+        {
+         "id": "f",
+         "label": "Feature",
+         "type": "text"
+        },
+        {
+         "id": "c",
+         "label": "State",
+         "type": "text"
+        },
+        {
+         "id": "w",
+         "label": "Why",
+         "type": "text"
+        },
+        {
+         "id": "s",
+         "label": "For",
+         "type": "text"
+        }
+       ],
+       "rows": [
+        [
+         "The apps",
+         "🔴 Red",
+         "A check failed on \"List\" (and 1 more)",
+         "1 min"
+        ],
+        [
+         "Voice",
+         "🔵 Blue",
+         "1 agent working",
+         "1 min"
+        ],
+        [
+         "Hub",
+         "🔵 Blue",
+         "1 merged, not published yet",
+         "1 min"
+        ],
+        [
+         "The app itself",
+         "⚪ Grey",
+         "Asleep, nothing assigned",
+         "1 min"
+        ]
+       ],
+       "title": "The features"
+      },
+      {
+       "type": "accordion",
+       "items": [
+        {
+         "id": "apps",
+         "title": "The apps: A check failed on \"List\" (and 1 more)",
+         "blocks": [
+          {
+           "type": "text",
+           "markdown": "Desktop and phone.\n\n**In work or in review** (1)\n- List (#4)"
+          }
+         ]
+        },
+        {
+         "id": "voice",
+         "title": "Voice: 1 agent working",
+         "blocks": [
+          {
+           "type": "text",
+           "markdown": "Talking to it.\n\n**Agents** (1)\n- voice-1: running"
+          }
+         ]
+        },
+        {
+         "id": "hub",
+         "title": "Hub: 1 merged, not published yet",
+         "blocks": [
+          {
+           "type": "text",
+           "markdown": "The shared server.\n\n**Merged, not published** (1)\n- Steady link (#2)"
+          }
+         ]
+        },
+        {
+         "id": "app",
+         "title": "The app itself: Asleep, nothing assigned",
+         "blocks": [
+          {
+           "type": "text",
+           "markdown": "The rest."
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "finished",
+     "title": "Finished work",
+     "prompt": "By version, sorted by feature, in words for you.",
+     "optional": true,
+     "blocks": [
+      {
+       "type": "figure",
+       "id": "road",
+       "title": "The road to the next version",
+       "viewBox": {
+        "w": 400,
+        "h": 84
+       },
+       "alt": "In work: 1 change; Merged: 2 not published; Published: version 1.0.0; On your computers: 0 of 0.",
+       "shapes": [
+        {
+         "type": "rect",
+         "x": 8,
+         "y": 20,
+         "w": 84,
+         "h": 44,
+         "stroke": "fg"
+        },
+        {
+         "type": "text",
+         "x": 50,
+         "y": 38,
+         "text": "In work",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "text",
+         "x": 50,
+         "y": 54,
+         "text": "1 change",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "line",
+         "x1": 92,
+         "y1": 42,
+         "x2": 106,
+         "y2": 42,
+         "stroke": "accent"
+        },
+        {
+         "type": "rect",
+         "x": 106,
+         "y": 20,
+         "w": 84,
+         "h": 44,
+         "stroke": "accent"
+        },
+        {
+         "type": "text",
+         "x": 148,
+         "y": 38,
+         "text": "Merged",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "text",
+         "x": 148,
+         "y": 54,
+         "text": "2 not published",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "line",
+         "x1": 190,
+         "y1": 42,
+         "x2": 204,
+         "y2": 42,
+         "stroke": "accent"
+        },
+        {
+         "type": "rect",
+         "x": 204,
+         "y": 20,
+         "w": 84,
+         "h": 44,
+         "stroke": "fg"
+        },
+        {
+         "type": "text",
+         "x": 246,
+         "y": 38,
+         "text": "Published",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "text",
+         "x": 246,
+         "y": 54,
+         "text": "version 1.0.0",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "line",
+         "x1": 288,
+         "y1": 42,
+         "x2": 302,
+         "y2": 42,
+         "stroke": "accent"
+        },
+        {
+         "type": "rect",
+         "x": 302,
+         "y": 20,
+         "w": 84,
+         "h": 44,
+         "stroke": "fg"
+        },
+        {
+         "type": "text",
+         "x": 344,
+         "y": 38,
+         "text": "On your computers",
+         "anchor": "middle",
+         "fill": "fg"
+        },
+        {
+         "type": "text",
+         "x": 344,
+         "y": 54,
+         "text": "0 of 0",
+         "anchor": "middle",
+         "fill": "fg"
+        }
+       ]
+      },
+      {
+       "type": "accordion",
+       "items": [
+        {
+         "id": "no-cut",
+         "title": "Merged, in no version yet (2)",
+         "blocks": [
+          {
+           "type": "text",
+           "markdown": "**Hub** (1)\n- Steady link (#2)\n\n1 small technical change left out of the list."
+          }
+         ]
+        },
+        {
+         "id": "v-desktop-1-0-0",
+         "title": "Desktop 1.0.0, published 2027-01-06 (1)",
+         "blocks": [
+          {
+           "type": "text",
+           "markdown": "How to try it: there is no try-out list for this version.\n\n**Voice** (1)\n- Talk to the app (#1)"
+          }
+         ]
+        }
+       ],
+       "open": [
+        "no-cut"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "runs",
+     "title": "Where it runs",
+     "prompt": "The version each computer reports now.",
+     "optional": true,
+     "blocks": [
+      {
+       "type": "table",
+       "id": "runs",
+       "columns": [
+        {
+         "id": "c",
+         "label": "Computer",
+         "type": "text"
+        },
+        {
+         "id": "v",
+         "label": "Runs version",
+         "type": "text"
+        },
+        {
+         "id": "a",
+         "label": "Reported",
+         "type": "text"
+        }
+       ],
+       "rows": [],
+       "title": "The computers"
+      }
+     ]
+    }
+   ]
+  },
+  "living": true
+ },
+ "chat": "Acme status, 12:00 UTC\n\nNEEDS YOU: no question to this session\n\nNEW SINCE YOU LOOKED\n- 2 new changes merged\n    Talk to the app (#1)\n- Desktop 1.0.0 is published\n\nFEATURES\n🔴 The apps: A check failed on \"List\" (and 1 more) (1 min)\n🔵 Voice: 1 agent working (1 min)\n🔵 Hub: 1 merged, not published yet (1 min)\n⚪ The app itself: Asleep, nothing assigned\n\nMerged and not published: 2\nDesktop: 1.0.0 is the latest published, 0 of 0 computers run it"
+}

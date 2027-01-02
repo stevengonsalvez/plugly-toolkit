@@ -9,12 +9,14 @@
 // computers and the awaiting rich items). Nothing here knows a project: repositories, tags, labels and hosts come
 // from the config file. Facts file shape (all lists may be empty):
 //   { schema, at, sources: {name: {ok, at, error?}}, merged[], open[], issues[], versions[], notes[], lanes[],
-//     blockers[], needs[], hosts[], main, unreadBranches[] }
+//     blockers[], needs[], hosts[], main, unreadBranches[], repoMain[] }
+// Every entry of `repos` is read. What is not of the first one carries `repo: owner/name` (see keys.mjs).
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { ledgerBlockers, ledgerLanes, ledgerNeeds, readLedger } from './collect-ledger.mjs'
+import { requiredOf, sourceName, tagOf, trackRepo } from './keys.mjs'
 import { redact, safeText } from './redact.mjs'
 
 const sh = promisify(execFile)
@@ -182,7 +184,7 @@ const source = async (sources, name, fn) => {
 // ---- GitHub ----
 const gh = (a, o) => json('gh', a, o)
 
-async function collectGithub(facts, { slug, branch, limits, prLane }) {
+async function collectGithub({ slug, branch, tag, many, limits, prLane }) {
   const [merged, open, issues] = await Promise.all([
     gh([
       'pr',
@@ -224,39 +226,50 @@ async function collectGithub(facts, { slug, branch, limits, prLane }) {
       'number,title,labels,createdAt'
     ])
   ])
-  facts.merged = merged.map((p) => ({
+  // issue numbers count per repository: an issue of another one that a change closes is not one of these
+  const closed = (p) =>
+    (p.closingIssuesReferences ?? [])
+      .filter((i) => !many || !i.url || i.url.toLowerCase().includes(`/${slug.toLowerCase()}/issues/`))
+      .map((i) => i.number)
+  const laneNames = (n) => prLane.get(tag ? `${tag}#${n}` : n)?.names ?? []
+  const of = tag ? { repo: tag } : {}
+  const found = {}
+  found.merged = merged.map((p) => ({
+    ...of,
     number: p.number,
     title: redact(p.title),
     mergedAt: p.mergedAt,
     oid: p.mergeCommit?.oid ?? null,
-    issues: (p.closingIssuesReferences ?? []).map((i) => i.number),
-    lane: prLane.get(p.number)?.names[0] ?? null,
-    lanes: prLane.get(p.number)?.names ?? []
+    issues: closed(p),
+    lane: laneNames(p.number)[0] ?? null,
+    lanes: laneNames(p.number)
   }))
-  facts.open = open.map((p) => ({
+  found.open = open.map((p) => ({
+    ...of,
     number: p.number,
     title: redact(p.title),
     draft: p.isDraft,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
-    issues: (p.closingIssuesReferences ?? []).map((i) => i.number),
-    lane: prLane.get(p.number)?.names[0] ?? null,
-    lanes: prLane.get(p.number)?.names ?? [],
+    issues: closed(p),
+    lane: laneNames(p.number)[0] ?? null,
+    lanes: laneNames(p.number),
     failed: (p.statusCheckRollup ?? [])
       .filter((c) => ['FAILURE', 'TIMED_OUT', 'ERROR'].includes(c.conclusion ?? c.state))
       .map((c) => c.name ?? c.context)
   }))
-  facts.issues = issues.map((i) => ({
+  found.issues = issues.map((i) => ({
+    ...of,
     number: i.number,
     title: redact(i.title),
     labels: (i.labels ?? []).map((l) => l.name),
     createdAt: i.createdAt
   }))
+  return found
 }
 
 // ---- required checks on the main branch (only when the config names any) ----
-async function collectChecks(facts, { config, main, slug }) {
-  const required = config.checks?.required ?? []
+async function collectChecks(facts, { slug, branch, tag, required }) {
   if (!required.length) {
     return
   }
@@ -265,7 +278,7 @@ async function collectChecks(facts, { config, main, slug }) {
     [
       'api',
       '--paginate',
-      `repos/${slug}/commits/${main.branch ?? 'main'}/check-runs?per_page=100`,
+      `repos/${slug}/commits/${branch}/check-runs?per_page=100`,
       '--jq',
       '.check_runs[] | {name, conclusion}'
     ],
@@ -276,8 +289,13 @@ async function collectChecks(facts, { config, main, slug }) {
     .filter(Boolean)
     .map((l) => JSON.parse(l))
   // a failure that was read stays, also when another required check has no result
-  facts.main = {
-    failed: runs.filter((r) => ['failure', 'timed_out'].includes(r.conclusion)).map((r) => r.name)
+  const failed = runs
+    .filter((r) => ['failure', 'timed_out'].includes(r.conclusion))
+    .map((r) => r.name)
+  if (tag) {
+    ;(facts.repoMain ??= []).push({ repo: tag, failed })
+  } else {
+    facts.main = { failed }
   }
   const missing = required.filter((n) => !runs.some((r) => r.name === n))
   if (missing.length) {
@@ -387,12 +405,11 @@ async function collectCuts(facts, { config, hist, checkoutDir }) {
   return unread
 }
 
-async function collectVersions(facts, { config, checkoutDir, fetchGit, mergedP }) {
+async function collectVersions(facts, { config, checkoutDir, fetchGit }) {
   const tracks = config.versions?.tracks ?? []
   if (!tracks.length) {
     return
   }
-  await mergedP
   let fetchError = null
   if (fetchGit) {
     await run(
@@ -539,14 +556,28 @@ async function collectItems(facts, { config, cli }) {
 
 function markUnreadableReleases(facts, sources) {
   // A release whose commit history could not be read says nothing about which changes it holds.
-  const unreadable = facts.versions.filter((v) => v.unknown).map((v) => v.tag)
-  if (unreadable.length && sources.versions?.ok) {
-    sources.versions = {
-      ...sources.versions,
-      ok: false,
-      error: `release history could not be read for ${unreadable.join(', ')}`
+  for (const repo of new Set(facts.versions.map((v) => v.repo))) {
+    const unreadable = facts.versions.filter((v) => v.repo === repo && v.unknown).map((v) => v.tag)
+    const name = sourceName('versions', repo)
+    if (unreadable.length && sources[name]?.ok) {
+      sources[name] = {
+        ...sources[name],
+        ok: false,
+        error: `release history could not be read for ${unreadable.join(', ')}`
+      }
     }
   }
+}
+
+/** The versions of one repository: its tracks, read from its own checkout against its own merged changes. */
+async function repoVersions(part, { config, tag, checkoutDir, fetchGit }) {
+  const tracks = (config.versions?.tracks ?? []).filter((t) => trackRepo(config, t) === tag)
+  if (tag && tracks.length && !checkoutDir) {
+    throw new Error(`no checkout is set for ${tag}, so its release history is not read`)
+  }
+  const cuts = tracks.some((t) => t.id === config.versions?.cuts?.track) ? config.versions.cuts : undefined
+  const versions = { ...config.versions, tracks, cuts }
+  await collectVersions(part, { config: { versions }, checkoutDir, fetchGit })
 }
 
 export async function collect({
@@ -558,8 +589,7 @@ export async function collect({
 }) {
   const now = new Date()
   const sources = {}
-  const main = config.repos?.[0]
-  const slug = main?.slug
+  const repos = config.repos?.length ? config.repos : [{}]
   const limits = config.limits ?? {}
   const facts = {
     schema: 'concertmaster.status.facts/v1',
@@ -584,22 +614,51 @@ export async function collect({
   const ledger = await source(sources, 'ledger', async () => readLedger(home, sources))
   let prLane = new Map()
   if (ledger) {
-    prLane = ledgerLanes(ledger, facts, now)
+    prLane = ledgerLanes(ledger, facts, now, repos)
     ledgerBlockers(ledger, facts)
     ledgerNeeds(ledger, facts, config)
   }
 
-  const checkoutDir = checkout ?? main?.checkout ?? null
-  const mergedP = source(sources, 'github', () => collectGithub(facts, { slug, branch: main?.branch ?? 'main', limits, prLane }))
-  const checksP = source(sources, 'checks', () => collectChecks(facts, { config, main, slug }))
-  const versionsP = source(sources, 'versions', () =>
-    collectVersions(facts, { config, checkoutDir, fetchGit, mergedP })
-  )
+  const reads = repos.map((r, n) => {
+    const tag = n ? tagOf(config, r.slug) : undefined
+    const branch = r.branch ?? 'main'
+    const checkoutDir = (n ? r.checkout : (checkout ?? r.checkout)) ?? null
+    const part = { merged: [], versions: [], cuts: [], unreadBranches: [] }
+    const githubP = source(sources, sourceName('github', tag), () =>
+      collectGithub({ slug: r.slug, branch, tag, many: repos.length > 1, limits, prLane })
+    )
+    const checksP = source(sources, sourceName('checks', tag), () =>
+      collectChecks(facts, { slug: r.slug, branch, tag, required: requiredOf(config, tag) })
+    )
+    const tracked = (config.versions?.tracks ?? []).some((t) => trackRepo(config, t) === tag)
+    const versionsP =
+      tag && !tracked
+        ? null
+        : source(sources, sourceName('versions', tag), async () => {
+            part.merged = (await githubP)?.merged ?? []
+            await repoVersions(part, { config, tag, checkoutDir, fetchGit })
+          })
+    return { tag, part, githubP, checksP, versionsP }
+  })
   const notesP = source(sources, 'notes', () => collectNotes(facts, { config }))
   const hostsP = source(sources, 'hosts', () => collectHosts(facts, { config, cli }))
   const itemsP = source(sources, 'items', () => collectItems(facts, { config, cli }))
 
-  await Promise.all([mergedP, checksP, versionsP, notesP, hostsP, itemsP])
+  const found = await Promise.all(reads.map((r) => r.githubP))
+  await Promise.all([...reads.flatMap((r) => [r.checksP, r.versionsP]), notesP, hostsP, itemsP])
+  for (const kind of ['merged', 'open', 'issues']) {
+    facts[kind] = found.flatMap((f) => f?.[kind] ?? [])
+  }
+  // one list of several repositories: the newest first, so no limit hides it behind an older one of an earlier entry
+  if (repos.length > 1) {
+    facts.merged.sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)))
+  }
+  for (const { tag, part } of reads) {
+    const of = tag ? { repo: tag } : {}
+    facts.versions.push(...part.versions.map((v) => ({ ...of, ...v })))
+    facts.cuts.push(...part.cuts.map((k) => ({ ...of, ...k })))
+    facts.unreadBranches.push(...part.unreadBranches.map((b) => (tag ? `${b} of ${tag}` : b)))
+  }
   markUnreadableReleases(facts, sources)
   // the ledger is as fresh as its last health check: that is what "older than two intervals" is measured on
   stampLedger(sources)

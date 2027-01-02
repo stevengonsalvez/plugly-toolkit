@@ -1,4 +1,5 @@
 // page-text.mjs: the small pieces the page, the chat form and the drawings share. Pure.
+import { refOf } from './keys.mjs'
 import { ageWords } from './model.mjs'
 
 export const MARK = { red: '🔴', amber: '🟠', blue: '🔵', green: '🟢', grey: '⚪' }
@@ -29,7 +30,7 @@ export const forHow = (model, f) =>
 
 /** The one line of a change: what you get, then its number. */
 export const line = (c) =>
-  `${c.sentence.replace(/[.\s]+$/, '')}${c.guessed ? ' (placed by a guess)' : ''} (#${c.number}${(c.alsoIn ?? []).length ? `, also in ${c.alsoIn.join(' and ')}` : ''})${c.try ? ` Try it: ${c.try.replace(/[.\s]+$/, '')}.` : ''}`
+  `${c.sentence.replace(/[.\s]+$/, '')}${c.guessed ? ' (placed by a guess)' : ''} (${refOf(c)}${(c.alsoIn ?? []).length ? `, also in ${c.alsoIn.join(' and ')}` : ''})${c.try ? ` Try it: ${c.try.replace(/[.\s]+$/, '')}.` : ''}`
 
 export function listed(items, max, rest) {
   const shown = items.slice(0, max)

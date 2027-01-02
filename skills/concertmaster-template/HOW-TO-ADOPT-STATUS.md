@@ -33,7 +33,7 @@ The smallest ledger that works is `{"workers": {}, "blockers": {}, "ownerNeeds":
 | Block | What to put | If you have none |
 |---|---|---|
 | `project` | name, time zone, how often the concertmaster checks (`interval_minutes`), the id the page is published under | required |
-| `repos` | the repositories whose merged changes the page reports; the first is the main one. Only changes merged into its `branch` (default `main`) count | required |
+| `repos` | the repositories the page reports; the first is the main one. Each has its own `branch` (default `main`): only changes merged into it count. See "Several repositories" below | required |
 | `versions` | where published versions are recorded (`tracks`: a tag pattern and how the release text names its build commit), where cut but unpublished versions live (`cuts`), the issue that holds the notes and try-out list of a version | **leave `versions` out** and set `project.merge_ships: true` if a merge really deploys: a merged change is then green. Without that setting a merge alone is never evidence of a release and stays blue |
 | `hosts` | `source: plugly` to ask each paired computer for its version; `alias` renames a computer on the page (computer names appear as reported, so alias any that carries a person's name) | leave out: "Where it runs" says unknown |
 | `checks` | the names of required checks. A failed one turns the change red; `feature` is the feature that turns red when one fails on the main branch | `required: []`: GitHub checks are not part of the gate |
@@ -51,6 +51,17 @@ with `*`), and `words` (a word of the title that names it). A feature marked `fa
 sorts it. `blockers` names the ledger blockers that hold a feature. `versions.skipped` lists a version that will never be published: its changes count for the next cut that holds them. `faults.amber` lists known faults that are only amber. `hosts.alias` renames a computer on the page.
 
 A stopped agent with work turns its feature red. An agent the ledger knows but the health check cannot place, or that is silent for 7 days, is not shown and sets no colour; its name is printed at the end of each run so the ledger can be cleaned.
+
+## Several repositories
+
+Every entry of `repos` is read: merged changes, open pull requests, failed checks and live faults. With one entry nothing below applies.
+
+- A change or an issue of a repository other than the first is written `name#12` on the page, `owner/name#12` when two entries share the name; one of the first is `#12`. Names are compared without regard to case. What was stored by number alone is read as the first entry's of that moment; `words` rewrites its sentences so, and a run that saves a snapshot rewrites the snapshots.
+- A feature can name repositories (`repos: [owner/name]`, slugs from `repos`). A change of such a repository belongs to that feature unless an issue it closes sorts it elsewhere; scopes and words are looked at after that. A feature's `issues` are numbers of the repositories it names, or of the first one when it names none. `faults.amber` numbers are of the first repository; write `owner/name#12` for another.
+- A version track belongs to the entry whose `slug` is its `repo`; a track that names any other repository (a separate releases repository) belongs to the first. The release history is read from that entry's `checkout`. A repository with no track follows `project.merge_ships` on its own; what it ships by merging has its own list under Finished work. Two tracks may not share an `id`.
+- A `versions.skipped` or `versions.stopped` version is of the first repository; write `track:1.2.0` for one track. A release note belongs to the tracks of the repository that holds `notes_issue`.
+- Required checks are `checks.required` on each repository's own main branch; `required_checks` on an entry replaces the list for that repository (`[]`: none).
+- A repository that cannot be read is named under "Facts missing" and in the news as unknown; what was seen of it before is kept, so it is not reported as new later. A repository the last page never read is compared with the last 24 hours. An unreadable repository also makes unsure only its own part: the features that name it, and, when it is the first repository or no feature names it, the features that name none.
 
 ## Run it
 

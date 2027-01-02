@@ -14,7 +14,8 @@ project:
 # The command line that publishes rich items and lists paired computers.
 cli: plugly
 
-# Repositories. The first one is the main one: its merged changes are what the page reports.
+# Repositories. Every entry is read; the first one is the main one. Each may set its own `branch`, `checkout` and
+# `required_checks`, and a feature may name the ones that are its own (`repos: [owner/name]`). See HOW-TO-ADOPT-STATUS.md.
 repos:
   - id: main
     slug: acme/app

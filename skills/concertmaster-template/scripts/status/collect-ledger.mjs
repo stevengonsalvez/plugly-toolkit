@@ -41,8 +41,38 @@ export function readLedger(home, sources) {
   return l
 }
 
-// puts the live lanes in the facts; answers which lane each change belongs to
-export function ledgerLanes(ledger, facts, now) {
+/**
+ * The entry of repos a ledger row works in, as the `repo` of its items: nothing for the first (and with one entry always),
+ * null when it cannot be told, so that the lane is tied to no repository.
+ */
+const repoOfRow = (ledger, key, w, repos) => {
+  if (repos.length < 2) {
+    return undefined
+  }
+  let name = w.repo
+  if (!name) {
+    const same = Object.values(ledger.prs ?? {}).filter((p) => p.number === Number(w.pr))
+    const driven = same.filter((p) => p.driver === key)
+    const pick = driven.length ? driven : same
+    if (pick.length > 1) {
+      return null
+    }
+    name = pick[0]?.repo
+  }
+  if (!name) {
+    return undefined
+  }
+  const wanted = String(name).toLowerCase()
+  const slugs = repos.map((r) => String(r.slug).toLowerCase())
+  const full = slugs.indexOf(wanted)
+  const short = slugs.filter((s) => s.split('/')[1] === wanted)
+  const found = full >= 0 ? slugs[full] : short.length === 1 ? short[0] : null
+  return found === slugs[0] ? undefined : found
+}
+
+// puts the live lanes in the facts; answers which lane each change belongs to: by its number, and `owner/name#number`
+// for a repository other than the first
+export function ledgerLanes(ledger, facts, now, repos = []) {
   const prLane = new Map()
   const quiet = new Set(['retired', 'done', 'torn-down', 'teardown', 'gone'])
   const toPr = [] // [pr, names, alive]
@@ -54,9 +84,11 @@ export function ledgerLanes(ledger, facts, now) {
     // `stopped` is a finding, not an unknown: it should run and has no process, which the colour rules must see
     const found = ['running', 'idle', 'waiting on you', 'stuck', 'stopped', 'asleep'].includes(word)
     const silent = word !== 'asleep' && (!lastAt || now - Date.parse(lastAt) > 7 * 86400000)
-    if (w.pr != null) {
+    const repo = repoOfRow(ledger, key, w, repos)
+    if (w.pr != null && repo !== null) {
       const alive = known && found && !silent && word !== 'stopped'
-      toPr.push([Number(w.pr), [key, w.lane].filter(Boolean), alive])
+      const at = repo ? `${repo}#${Number(w.pr)}` : Number(w.pr)
+      toPr.push([at, [key, w.lane].filter(Boolean), alive])
     }
     if (!known) {
       continue
@@ -68,6 +100,7 @@ export function ledgerLanes(ledger, facts, now) {
       word: word ?? 'unknown',
       kind: w.kind ?? null,
       pr: w.pr ?? null,
+      ...(repo !== undefined && { repo }),
       task: safeText(ownerWords(w.task)),
       meaning: safeText(plain(w.health?.meaning)).slice(0, 200),
       dead: !found || silent,

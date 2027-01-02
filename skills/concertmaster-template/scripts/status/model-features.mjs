@@ -1,6 +1,7 @@
 // model-features.mjs: the per-feature step of model.mjs: the reasons of a feature and its colour. Pure.
+import { keyOf, mainRepo, namesRepo, storedKey } from './keys.mjs'
 import { mdSafe, redact } from './redact.mjs'
-import { cleanTitle, globToRe, ms } from './titles.mjs'
+import { cleanTitle, globToRe, ms, ownsIssuesOf } from './titles.mjs'
 
 const RANK = { red: 0, amber: 1, blue: 2, green: 3, grey: 4 }
 
@@ -14,7 +15,7 @@ export const blockerFeatures = (b, features) =>
 
 function featureParts(
   f,
-  { changes, openPrs, lanes, facts, faultIssues, blockers, needsAll, features }
+  { changes, openPrs, lanes, facts, faultIssues, blockers, needsAll, features, config }
 ) {
   const mine = changes.filter(
     (c) => (c.feature ?? (c.technical ? 'technical' : 'unsorted')) === f.id
@@ -25,7 +26,9 @@ function featureParts(
   const fLanes = lanes.filter((l) => (l.feature ?? 'unsorted') === f.id)
   const activeLanes = fLanes.filter((l) => l.word !== 'asleep')
   const sleeping = fLanes.length - activeLanes.length
-  const openIssues = (facts.issues ?? []).filter((i) => (f.issues ?? []).includes(i.number))
+  const openIssues = (facts.issues ?? []).filter(
+    (i) => ownsIssuesOf(f, i, mainRepo(config)) && (f.issues ?? []).includes(i.number)
+  )
   const faults = faultIssues.filter((i) => (i.feature ?? 'unsorted') === f.id)
   const myBlockers = blockers.filter((b) => blockerFeatures(b, features).includes(f.id))
   const needs = needsAll.filter((n) => (n.feature ?? 'unsorted') === f.id)
@@ -43,14 +46,29 @@ function featureParts(
   }
 }
 
+// A required check of another repository than the first one belongs to the features that name it, else to the checks feature.
+const checksOf = (f, repo, { config, features }) =>
+  features.some((x) => namesRepo(x, repo))
+    ? namesRepo(f, repo)
+    : f.id === config.checks?.feature
+
+// A repository that could not be read makes its own features unsure: those that name it; and those that name none, when
+// it is the first repository or no feature names it (its changes may then belong to any of them).
+const drawsFrom = (f, repo, { config, features }) =>
+  namesRepo(f, repo) ||
+  (!f.repos?.length &&
+    (repo === mainRepo(config) || !features.some((x) => namesRepo(x, repo))))
+
 // what is broken or held up
-function redReasons(f, own, { config, openPrs, mainFailed, interval, nowMs }) {
+function redReasons(f, own, ctx) {
+  const { config, openPrs, mainFailed, repoFailed = [], interval, nowMs } = ctx
+  const main = mainRepo(config)
   const { open, activeLanes, faults, myBlockers } = own
   const cand = []
   for (const p of open.filter((x) => x.failed.length)) {
     cand.push({
       colour: 'red',
-      key: `check:${p.number}`,
+      key: `check:${keyOf(p, main)}`,
       reason: `A check failed on "${p.sentence}"`
     })
   }
@@ -59,6 +77,13 @@ function redReasons(f, own, { config, openPrs, mainFailed, interval, nowMs }) {
       colour: 'red',
       key: 'main',
       reason: 'A required check failed on the main branch'
+    })
+  }
+  for (const r of repoFailed.filter((x) => x.failed.length && checksOf(f, x.repo, ctx))) {
+    cand.push({
+      colour: 'red',
+      key: `main:${r.repo}`,
+      reason: `A required check failed on the main branch of ${r.repo}`
     })
   }
   for (const b of myBlockers) {
@@ -71,8 +96,12 @@ function redReasons(f, own, { config, openPrs, mainFailed, interval, nowMs }) {
   }
   for (const i of faults) {
     cand.push({
-      colour: (config.faults?.amber ?? []).includes(i.number) ? 'amber' : 'red',
-      key: `fault:${i.number}`,
+      colour: (config.faults?.amber ?? []).some(
+        (a) => String(a).toLowerCase() === keyOf(i, main) || (!i.repo && a === i.number)
+      )
+        ? 'amber'
+        : 'red',
+      key: `fault:${keyOf(i, main)}`,
       reason: `Live fault: ${asLines(mdSafe(cleanTitle(redact(i.title))), 80)}`,
       since: i.createdAt
     })
@@ -80,7 +109,9 @@ function redReasons(f, own, { config, openPrs, mainFailed, interval, nowMs }) {
   for (const l of activeLanes) {
     const quiet = l.lastAt ? minutes(ms(l.lastAt), nowMs) : Infinity
     const hasWork =
-      l.working || l.assigned || (l.pr && openPrs.some((p) => p.number === Number(l.pr)))
+      l.working ||
+      l.assigned ||
+      (l.pr && openPrs.some((p) => p.number === Number(l.pr) && p.repo === l.repo))
     if (hasWork && ['stopped', 'stuck'].includes(l.word) && quiet > 2 * interval) {
       cand.push({
         colour: 'red',
@@ -94,7 +125,8 @@ function redReasons(f, own, { config, openPrs, mainFailed, interval, nowMs }) {
 }
 
 // what needs a look
-function amberReasons(f, own, { config, stale, requiredChecks }) {
+function amberReasons(f, own, ctx) {
+  const { config, stale, requiredChecks } = ctx
   const { mine, open, activeLanes, openIssues, needs } = own
   const staleNames = new Set(stale.map((s) => s.name))
   const cand = []
@@ -111,13 +143,22 @@ function amberReasons(f, own, { config, stale, requiredChecks }) {
   }
   if (f.id !== 'unsorted') {
     for (const s of stale) {
-      if (['github', 'ledger'].includes(s.name)) {
-        cand.push({
-          colour: 'amber',
-          key: `stale:${s.name}`,
-          reason: `Facts ${s.name === 'github' ? 'from GitHub' : 'about the agents'} ${s.why}`
-        })
+      // a source of another repository than the first one is named `github owner/name`
+      const [source, repo] = s.name.split(' ')
+      if (source === 'ledger' || (source === 'github' && drawsFrom(f, repo ?? mainRepo(config), ctx))) {
+        const from = source === 'github' ? `from GitHub${repo ? ` (${repo})` : ''}` : 'about the agents'
+        cand.push({ colour: 'amber', key: `stale:${s.name}`, reason: `Facts ${from} ${s.why}` })
       }
+    }
+  }
+  for (const s of stale.filter((x) => x.name.startsWith('checks '))) {
+    const repo = s.name.split(' ')[1]
+    if (checksOf(f, repo, ctx)) {
+      cand.push({
+        colour: 'amber',
+        key: `stale:${s.name}`,
+        reason: `The required checks on the main branch of ${repo} could not be read`
+      })
     }
   }
   if (f.id === config.checks?.feature && requiredChecks.size && staleNames.has('checks')) {
@@ -152,7 +193,7 @@ function amberReasons(f, own, { config, stale, requiredChecks }) {
 }
 
 // what is in work, uncertain or done
-function workReasons(own, { hasVersions }) {
+function workReasons(own) {
   const { mine, waiting, shipped, open, activeLanes, openIssues, myBlockers } = own
   const cand = []
   const running = activeLanes.filter(
@@ -197,16 +238,20 @@ function workReasons(own, { hasVersions }) {
     !halted &&
     !myBlockers.length
   ) {
-    cand.push({
-      colour: 'green',
-      key: 'done',
-      reason: `All ${shipped.length} changes are in a published version${hasVersions ? '' : ' (merging ships)'}`
-    })
+    const merged = shipped.filter((c) => c.byMerge).length
+    const how =
+      merged === 0
+        ? 'are in a published version'
+        : merged === shipped.length
+          ? 'are in a published version (merging ships)'
+          : `are shipped, ${merged} of them by merging`
+    cand.push({ colour: 'green', key: 'done', reason: `All ${shipped.length} changes ${how}` })
   }
   return cand
 }
 
-function colourOf(f, cand, { prev, now }) {
+function colourOf(f, cand, { prev, now, config }) {
+  const full = (k) => storedKey(k, mainRepo(config))
   const prevF = prev?.features ?? {}
   cand.sort((a, b) => RANK[a.colour] - RANK[b.colour])
   const top = cand[0]
@@ -215,7 +260,7 @@ function colourOf(f, cand, { prev, now }) {
   const p = prevF[f.id]
   // how long it has been so: the source's own time when it has one, else the first snapshot that saw it; the first page knows nothing
   const since =
-    p && p.colour === top.colour && p.key === top.key
+    p && p.colour === top.colour && full(p.key) === full(top.key)
       ? p.since
       : top.since && top.colour !== 'blue' && top.colour !== 'green'
         ? top.since

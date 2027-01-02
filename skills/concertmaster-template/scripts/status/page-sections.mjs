@@ -1,4 +1,5 @@
 // page-sections.mjs: one writer per section of the status page (page.mjs puts them together). Pure.
+import { refOf } from './keys.mjs'
 import { ageWords } from './model.mjs'
 import {
   cell,
@@ -98,7 +99,7 @@ function featureDetails(model, max) {
     if (f.open.length) {
       md.push(
         `**In work or in review** (${f.open.length})\n${listed(
-          f.open.map((p) => `${p.sentence} (#${p.number})${p.draft ? ', draft' : ''}`),
+          f.open.map((p) => `${p.sentence} (${refOf(p)})${p.draft ? ', draft' : ''}`),
           max
         )}`
       )
@@ -106,7 +107,7 @@ function featureDetails(model, max) {
     if (f.waiting.length) {
       md.push(
         `**Merged, not published** (${f.waiting.length})\n${listed(
-          f.waiting.filter((c) => !c.technical).map((c) => `${c.sentence} (#${c.number})`),
+          f.waiting.filter((c) => !c.technical).map((c) => `${c.sentence} (${refOf(c)})`),
           Math.min(max, 5),
           'in this feature'
         )}`
@@ -205,7 +206,7 @@ function noCutItem(model, max) {
 
 function versionItem(v, model, max) {
   const note = v.note
-    ? `How to try it: the notes and the try-out list are in issue #${v.note.number}.`
+    ? `How to try it: the notes and the try-out list are in issue ${refOf(v.note)}.`
     : 'How to try it: there is no try-out list for this version.'
   const grp = groupedByFeature(v.changes, model, max)
   return {
@@ -294,6 +295,18 @@ export function finishedSection(model, o) {
       items: acc,
       open: acc.length ? [acc[0].id] : []
     })
+    // what a repository with no version track shipped by merging is in no version: it has its own list
+    const shipped = groupedByFeature(model.finished.byMerge, model, max)
+    if (model.finished.byMergeTechnical) {
+      shipped.push(`${plural(model.finished.byMergeTechnical, 'small technical change')} left out of the list.`)
+    }
+    if (shipped.length) {
+      fin.push({
+        type: 'text',
+        id: 'finished-by-merging',
+        markdown: ['**Shipped by merging**', ...shipped].join('\n\n')
+      })
+    }
   } else {
     const grp = groupedByFeature(model.finished.merged, model, max)
     const technical = model.finished.mergedTechnical
