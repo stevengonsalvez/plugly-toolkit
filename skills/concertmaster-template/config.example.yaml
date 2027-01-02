@@ -248,6 +248,7 @@ tick:
     - { name: journal-rotate, cmd: 'scripts/lane-journal.sh rotate' }
     - { name: lessons-due, cmd: 'scripts/lessons-recon.sh --due' }
     - { name: backup-stale, cmd: 'scripts/backup-stale.sh' }
+    - { name: temp-register, cmd: 'scripts/temp-register.sh check', requires: [jq] }   # names only: temporary credentials, certificates, tunnels and demo debris that are expired or due; exit 1 while any is, 2 if the register cannot be read
     # opt-in: needs tick.sync_status above
     # - { name: sync-status, cmd: 'if grep -q "^rate rc=0 " "$CM_TICK_OUT/rc"; then scripts/sync-status.sh; else scripts/sync-status.sh --cached; fi', on_fail: fail, requires: [gh] }
     # cm:state is written by the agent only (scripts/fleet-state.sh write, SKILL.md § The tick step 4); cron never renews it, so a dead agent leaves the line stale
