@@ -29,7 +29,7 @@ prefix="$(cm_cfg .post.own_prefix '[cm] ')"
 own="${CM_OWN_LOGIN-$(cm_cfg .post.own_login)}"
 own="$(printf '%s' "$own" | tr '[:upper:]' '[:lower:]')"
 if [ -z "$own" ]; then cm_warn "comment-watch: post.own_login is not set: no comment can be proven to be an own post, so all are emitted"
-elif ! [[ $own =~ ^[a-z0-9][a-z0-9-]*(\[bot\])?$ ]]; then die "post.own_login '$own' is not a GitHub login" 2; fi
+elif ! [[ $own =~ ^[a-z0-9][a-z0-9_-]*(\[bot\])?$ ]]; then die "post.own_login '$own' is not a GitHub login" 2; fi
 TMO="${CM_GH_TIMEOUT:-60}"; [[ $TMO =~ ^[1-9][0-9]*$ ]] || die "CM_GH_TIMEOUT must be a positive whole number of seconds, got '$TMO'" 2
 
 # filter <after-id>: a JSON comment list on stdin; prints the lane comments newer than the id, then "NEWEST <id>"

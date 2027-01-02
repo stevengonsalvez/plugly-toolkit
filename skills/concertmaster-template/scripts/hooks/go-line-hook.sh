@@ -13,7 +13,7 @@
 # rules as a comment; one that carries no body (an approval, a label, a title or an assignee edit) passes. cm-post.sh counts only by the
 # file it resolves to (the skill's own scripts/cm-post.sh or the installed copy); any other file of that name is denied.
 # THE RULE: readable or denied. The command text is de-quoted (quotes and backslashes removed) before anything is decided; if that
-# text holds gh together with a comment, a comments path, graphql or addComment, or cm-post.sh together with comment, the command is this
+# text holds gh together with a comment, a comments path, graphql or addComment, or cm-post.sh together with comment or edit, the command is this
 # hook's business, and it passes only when scripts/hooks/cmd-parse.py reads it as ONE simple command whose first word is exactly gh (or
 # the path of cm-post.sh): no environment prefix, no wrapper, no quoted command word, no comment character, no glob character in an
 # unquoted word, every flag in a form the reader knows. Anything else is denied with a pointer to cm-post.sh. Then:
@@ -22,7 +22,7 @@
 #     here-document, a variable or an editor, and a GraphQL comment or a GraphQL call that reads its query from a file or stdin, are denied
 #   - another thread = a number that is known and differs as an INTEGER (099 is 99), or a repository that is known and differs;
 #     -R takes [HOST/]OWNER/REPO or a URL, before or after the subcommand; a repository of another host is another repository
-#   - `scripts/cm-post.sh comment ...` as one plain command passes: the helper reads and checks the body and refuses a go line itself
+#   - `scripts/cm-post.sh comment ...`, `ready ...` or `edit ...` as one plain command passes: the helper reads and checks the body and refuses a go line itself
 # Without jq only a command that can post is denied (gh issue|pr comment, gh api with a write, addComment, cm-post.sh); a read passes.
 # Fails closed: a payload that does not parse, or a missing lib.sh, cmd-parse.py or python3, denies a command that can post. Not seen, by
 # design: a go line built in a script file, an alias, another HTTP client, or a repository resolved from another remote
@@ -43,10 +43,10 @@ dequote() {
 RAW=1
 PARSER="$(dirname "$0")/cmd-parse.py"; [ -r "$PARSER" ] || PARSER="$HOME/.concertmaster/bin/cmd-parse.py"
 GH_RE='(^|[^A-Za-z0-9_-])gh([^A-Za-z0-9_-]|$)'
-GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment
+GUARDED_COMMENT() { # the de-quoted text holds gh with a comment, a comments path, graphql or addComment, or cm-post.sh with comment or edit
   local t; t="$(dequote "$1")"
   printf '%s' "$t" | grep -Eq "$GH_RE" && printf '%s' "$t" | grep -Eq '(^|[[:space:]/])comments?($|[[:space:]/?#%])|(^|[[:space:]/])graphql($|[[:space:]?#%])|addComment' && return 0
-  printf '%s' "$t" | grep -q 'cm-post\.sh' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])comment($|[^A-Za-z0-9_-])' && return 0
+  printf '%s' "$t" | grep -q 'cm-post\.sh' && printf '%s' "$t" | grep -Eq '(^|[^A-Za-z0-9_-])(comment|edit)($|[^A-Za-z0-9_-])' && return 0
   return 1
 }
 # a review or a body edit: gh pr review, gh issue|pr edit (an -R pair may stand between the words), or a pull request reviews path
@@ -234,7 +234,7 @@ pj() { printf '%s' "$parsed" | jq -r "$1" 2>/dev/null; }
 subs="$(pj '.subs')"; [ -z "$subs" ] || { GUARDED "${subs%[)\`]*}" && deny_hard "a substitution holds a comment, a review or an edit of its own. $POINT"; }
 kind="$(pj '.kind')"
 case "$kind" in
-  cm-post-comment|cm-post-ready) exit 0 ;;                       # the helper checks the body itself and refuses a go line on the thread
+  cm-post-comment|cm-post-ready|cm-post-edit) exit 0 ;;          # the helper checks the body itself and refuses a go line on the thread
   graphql) [ "$(pj '.posts')" = true ] && deny_hard "a GraphQL comment, or a GraphQL call whose query is read from a file or stdin, cannot be tied to a thread or its body read. $POINT"; exit 0 ;;
   api-comment) [ "$(pj '.posts')" = true ] || exit 0 ;;          # a read of a comments path is not a post
   comment) ;;

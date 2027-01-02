@@ -2182,6 +2182,88 @@ done
 mv "$G/out/start.set-aside" "$G/out/start"
 T0="$T0_KEEP"; [ -z "$NOW_KEEP" ] || export CM_NOW="$NOW_KEEP"; reset
 
+# ---- 13c. a nudge counts on the worker's ledger row (#256, P-R4): workers.<id>.nudges and lastNudgeAt --------------------------
+# lessons-recon.sh and digest.sh read both fields; SKILL.md said "nudges += 1" by hand and no script wrote them
+W="$ROOT/n256"; mkdir -p "$W/cm"
+NLED='{"workers":{"wn":{"state":"running","host":"local","path":"/w/wt/lane-n"},"wo":{"state":"running","host":"local","path":"/w/wt/lane-o"},
+ "wd1":{"state":"running","host":"local","path":"/a/dup"},"wd2":{"state":"running","host":"local","path":"/b/dup"},
+ "wr":{"state":"running","host":"h2","path":"/w/wt/lane-n"}}}'
+printf '%s\n' "$NLED" > "$W/led.json"
+nf() { jq -r --arg w "$1" --arg f "$2" '.workers[$w][$f] // "none"' "$W/led.json"; }
+nlines() { if [ -f "$W/cm/stall-actions.ndjson" ]; then wc -l < "$W/cm/stall-actions.ndjson" | tr -d ' '; else echo 0; fi; }
+act "$W" "$(ago 20)" lane lane-n nudge "nudged lane-n" --host local; RCA=$?
+check "P-R4 a nudge on a lane: recorded, and the worker's nudges is 1" "$RCA/$(nlines)/$(nf wn nudges)" "0/1/1"
+check "P-R4 ...and lastNudgeAt is the time of the action" "$(nf wn lastNudgeAt)" "$(ago 20)"
+act "$W" "$(ago 10)" lane lane-n nudge "nudged lane-n again" --host local
+check "P-R4 a second nudge: nudges is 2, lastNudgeAt moves on" "$(nf wn nudges) $(nf wn lastNudgeAt)" "2 $(ago 10)"
+check "P-R4 no other worker row changed" "$(jq -c '.workers | del(.wn)' "$W/led.json")" "$(printf '%s' "$NLED" | jq -c '.workers | del(.wn)')"
+act "$W" "$(ago 9)" lane lane-n nudge "nudged lane-n on the other host" --host h2 --path /w/wt/lane-n
+check "P-R4 host and path pick the row: the h2 worker counts 1, the local one stays 2" "$(nf wr nudges) $(nf wn nudges)" "1 2"
+act "$W" "$(ago 8)" lane lane-n relay "relayed"  --host local
+act "$W" "$(ago 8)" lane lane-n restart "restarted" --host local
+act "$W" "$(ago 8)" pr 12 nudge "nudged the author" --host local
+act "$W" "$(ago 8)" ask ask-1 nudge "nudged the owner of the ask" --host local
+check "P-R4 only a nudge on a lane counts: relay, restart, a PR nudge and an ask nudge do not" "$(nf wn nudges) $(nf wr nudges)" "2 1"
+N0="$(nlines)"
+act "$W" "$(ago 7)" lane dup nudge "nudged dup" --host local; RCA=$?
+check "P-R4 two workers match the name: the action is recorded, no counter moves" "$RCA/$(( $(nlines) - N0 ))/$(nf wd1 nudges)$(nf wd2 nudges)" "0/1/nonenone"
+has "P-R4 ...and stderr says why" "$(cat "$W/act.err")" "nudge counter not updated"
+act "$W" "$(ago 7)" lane lane-none nudge "nudged a lane with no worker row" --host local; RCA=$?
+check "P-R4 no worker matches: recorded, exit 0, nothing changed" "$RCA/$(nf wo nudges)" "0/none"
+act "$W" "$(ago 7)" lane lane-o nudge "nudged without a host"; RCA=$?
+check "P-R4 no --host: recorded, exit 0, the counter is left alone" "$RCA/$(nf wo nudges)" "0/none"
+cp "$W/led.json" "$W/led.keep"; printf 'not json\n' > "$W/led.json"; N0="$(nlines)"
+act "$W" "$(ago 6)" lane lane-o nudge "nudged lane-o" --host local; RCA=$?
+check "P-R4 an unreadable ledger: the nudge is still recorded (exit 0), with a warning" "$RCA/$(( $(nlines) - N0 ))/$(grep -c 'nudge counter not updated' "$W/act.err")" "0/1/1"
+mv "$W/led.keep" "$W/led.json"
+mv "$W/led.json" "$W/led.aside"; N0="$(nlines)"
+act "$W" "$(ago 5)" lane lane-o nudge "nudged lane-o, no ledger" --host local; RCA=$?
+check "P-R4 no ledger file: recorded, exit 0, no ledger made" "$RCA/$(( $(nlines) - N0 ))/$([ -e "$W/led.json" ] && echo made || echo none)" "0/1/none"
+mv "$W/led.aside" "$W/led.json"
+
+# ---- 13d. review of P-R4: dead rows do not count, the exactly-one test is made again in the locked write, a slash at the end of a path ----
+printf '%s\n' '{"workers":{"wg":{"state":"gone","host":"local","path":"/w/wt/lane-d"},"wl":{"state":"running","host":"local","path":"/w/wt/lane-d"},
+ "wg2":{"state":"gone","host":"local","path":"/w/wt/lane-e"},"wt":{"state":"torn-down","host":"local","path":"/w/wt/lane-t"},"wrp":{"state":"repurposed","host":"local","path":"/w/wt/lane-t"},
+ "ws":{"state":"running","host":"local","path":"/w/wt/lane-s/"},"wp":{"state":"running","host":"local","path":"/w/wt/lane-p"},"wr1":{"state":"running","host":"local","path":"/w/wt/lane-r"}}}' > "$W/led.json"
+act "$W" "$(ago 4)" lane lane-d nudge "nudged lane-d" --host local
+check "P-R4 a gone row and a live row on one path: the live one counts, the gone one does not" "$(nf wl nudges) $(nf wg nudges)" "1 none"
+act "$W" "$(ago 4)" lane lane-e nudge "nudged lane-e" --host local; RCA=$?
+check "P-R4 only a gone row: nothing counts, exit 0" "$RCA/$(nf wg2 nudges)" "0/none"
+has "P-R4 ...and the warning says there is no live row" "$(cat "$W/act.err")" "no live worker row"
+act "$W" "$(ago 4)" lane lane-t nudge "nudged lane-t" --host local
+check "P-R4 a legacy spelling of gone and a repurposed row are dead too: nothing counts" "$(nf wt nudges) $(nf wrp nudges)" "none none"
+act "$W" "$(ago 3)" lane lane-s nudge "nudged lane-s" --host local
+check "P-R4 a stored path with a slash at the end is found by the lane name" "$(nf ws nudges)" "1"
+act "$W" "$(ago 3)" lane lane-p nudge "nudged lane-p" --host local --path /w/wt/lane-p/
+check "P-R4 --path with a slash at the end finds the row" "$(nf wp nudges)" "1"
+mkdir -p "$W/jqbin"; REALJQ="$(command -v jq)"; export REALJQ
+cat > "$W/jqbin/jq" <<'EOS'
+#!/usr/bin/env bash
+# the row pick of the nudge counter runs, then a second row for the same lane is added (RACE_MODE=add) or the row is replaced by
+# another live row on the same path (RACE_MODE=replace) before the write
+out="$("$REALJQ" "$@")"; rc=$?
+case "$*" in *'--arg at '*) ;; *'--arg h '*)
+  case "${RACE_MODE:-add}" in
+    add) "$REALJQ" '.workers.wr2 = {state: "running", host: "local", path: "/x/lane-r"}' "$RACE_LEDGER" > "$RACE_LEDGER.x" && mv "$RACE_LEDGER.x" "$RACE_LEDGER" ;;
+    replace) "$REALJQ" '.workers |= (del(.wa1) + {wa2: {state: "running", host: "local", path: "/w/wt/lane-a"}})' "$RACE_LEDGER" > "$RACE_LEDGER.x" && mv "$RACE_LEDGER.x" "$RACE_LEDGER" ;;
+  esac ;;
+esac
+[ -z "$out" ] || printf '%s\n' "$out"; exit "$rc"
+EOS
+chmod +x "$W/jqbin/jq"; N0="$(nlines)"
+RACE_LEDGER="$W/led.json" PATH="$W/jqbin:$PATH" act "$W" "$(ago 2)" lane lane-r nudge "nudged lane-r" --host local; RCA=$?
+check "P-R4 a second row added between the pick and the write: recorded, exit 0, no counter moved" "$RCA/$(( $(nlines) - N0 ))/$(nf wr1 nudges) $(nf wr2 nudges)" "0/1/none none"
+has "P-R4 ...and the warning is printed" "$(cat "$W/act.err")" "nudge counter not updated"
+
+# ---- 13e. round 2 of the review of P-R4: the same row inside the lock, and lastNudgeAt never moves back ----
+jq '.workers.wa1 = {state: "running", host: "local", path: "/w/wt/lane-a"} | .workers.wb = {state: "running", host: "local", path: "/w/wt/lane-b", nudges: 2, lastNudgeAt: "'"$(ago 1)"'"}' "$W/led.json" > "$W/x" && mv "$W/x" "$W/led.json"
+N0="$(nlines)"
+RACE_MODE=replace RACE_LEDGER="$W/led.json" PATH="$W/jqbin:$PATH" act "$W" "$(ago 2)" lane lane-a nudge "nudged lane-a" --host local; RCA=$?
+check "P-R4 the row is replaced by another live row on the same path between the pick and the write: recorded, exit 0, neither row counts" "$RCA/$(( $(nlines) - N0 ))/$(nf wa1 nudges) $(nf wa2 nudges)" "0/1/none none"
+has "P-R4 ...and the warning is printed" "$(cat "$W/act.err")" "nudge counter not updated"
+act "$W" "$(ago 9)" lane lane-b nudge "an older nudge that writes second" --host local
+check "P-R4 an older nudge that writes second: the count goes up, lastNudgeAt stays the later time" "$(nf wb nudges) $(nf wb lastNudgeAt)" "3 $(ago 1)"
+
 # ---- 14. no fleet CLI, no gh --------------------------------------------------------------------------------------------
 check "plugly, gh and ssh were never called" "$(wc -l < "$CALLS" | tr -d ' ')" "0"
 

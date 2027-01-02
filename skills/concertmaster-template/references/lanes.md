@@ -1124,7 +1124,10 @@ and what its ticker does each tick.
 Decompose the epic into small PRs with explicit order and file ownership, and
 post that plan as "cm:blocked plan ready: <path>" once, before spawning, so
 {{owner}} can approve it. Then spawn one worker per PR (single-task brief), at
-most {{max_parallel}} at once, stacked only when the plan says so. Every worker
+most {{max_parallel}} at once, stacked only when the plan says so. After the bottom PR of a stack is squash-merged, the
+child takes the default branch in by a merge commit (no rebase, no force-push) and runs `scripts/stack-check.sh <merge> --bottom
+<bottom head> --default origin/<default>` before it pushes; exit 1 means a change of the default branch would be lost, exit 3
+means read the named paths, and the lines it names first. Every worker
 runs `claude-sonnet-5-6` at effort high (SKILL.md § Spawn recipe); a stronger model only
 when the concertmaster asks for one in writing. Each PR ends at cm:merge-ready on a PASS gates line, ready on
 everything except review= (no review of its own); the pr-sweeper runs the review of record and merges. Keep a running plan file with each
