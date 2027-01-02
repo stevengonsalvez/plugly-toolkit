@@ -11,6 +11,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SV="$HERE/../spawn-verify.sh"
+SCRIPTS_DIR="$(dirname "$SV")"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-spawn-verify.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
@@ -632,6 +633,23 @@ pane l-box '│   Mistral Large Instruct v2 Preview with max effort   │' '  ? 
 check "#513 a long custom label between the box sides is a banner: refused" refused l-box
 pane l-words '  Claude Code runs with high effort by default.' '  The review agent always runs the whole set with high effort' '● Every task runs with low effort · then reports' '  ? for shortcuts'
 check "#513 guard: sentences, and a bullet with a separator, stay sentences: the banner answers" answers l-words "live: sonnet-5.6 high/0"
+
+# ---- #513, review of PR 517: a line that starts with the prompt sign is no footer either, so a stale banner with only such a line below
+# it is not a live session
+pane f-model '❯ opus-5.5 · eff max'
+pane f-ctx '❯ Explain · ctx [bar] 31%'
+for f in f-model f-ctx; do
+  check "#513 $f: the prompt line is no footer: read and check refuse the stale banner" test "$(readf $f.txt 2>&1; echo $?)/$(sfx56 $f)" = "$(printf 'read: FAIL claude-not-running\n1/1')"
+done
+# the other scripts that read the footer, with their own pane_state and the shared pattern
+footer_state() { # <script> <screen>
+  ( set +u; . "$SCRIPTS_DIR/lib.sh" >/dev/null 2>&1; codemode_dialog() { return 1; }; cm_menu_on_screen() { return 1; }
+    cm_pane_last() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 1; }; LIMIT_RE='no-such-limit'; ERROR_RE='no-such-error'
+    eval "$(sed -n '/^pane_state()/,/^}/p' "$SCRIPTS_DIR/$1")"; pane_state "$2" | cut -f1 )
+}
+quoted="$(printf '%s\n' "$old" '❯ Explain · ctx [bar] 31%')"; live="$(printf '%s\n' "$old" '  sonnet-5.6 · eff high · ctx [x] 3%')"
+check "#513 codemode-recover: a quoting prompt line is no footer (nofooter), a status line is" test "$(footer_state codemode-recover.sh "$quoted")/$(footer_state codemode-recover.sh "$live")" = "nofooter/ready"
+check "#513 lane-health: a quoting prompt line is no footer (not idle), a status line is" test "$(footer_state lane-health.sh "$quoted")/$(footer_state lane-health.sh "$live")" = "other/idle"
 
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
