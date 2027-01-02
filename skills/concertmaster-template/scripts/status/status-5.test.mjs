@@ -16,6 +16,7 @@ import { delimiter, join } from 'node:path'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { renderPage, renderChat } from './page.mjs'
 import { timezoneProblem } from './config-check.mjs'
+import { ledgerLanes } from './collect-ledger.mjs'
 import { NOW, ago, config, facts, pr, ver, model, feat } from './test-kit.mjs'
 
 const script = (name) => new URL(name, import.meta.url).pathname
@@ -203,17 +204,86 @@ test('a project never compares with, or prunes, the snapshots of another project
   }
 })
 
-test('the one snapshot folder of the first release is moved to the project once', () => {
-  const { dir, run } = runner('legacysnaps')
-  mkdirSync(join(dir, 'status', 'snapshots'), { recursive: true })
+test('state of the first release that names no project is left where it is, and the run says so', () => {
+  const { dir, run } = runner('legacy')
+  const status = join(dir, 'status')
+  mkdirSync(join(status, 'snapshots'), { recursive: true })
   writeFileSync(
-    join(dir, 'status', 'snapshots', '2027-01-01T000000Z.json'),
+    join(status, 'snapshots', '2027-01-01T000000Z.json'),
     JSON.stringify({ at: '2027-01-01T00:00:00Z', mergedNumbers: [] })
   )
-  run(['chat'], config(), facts({ at: now() }))
-  assert.equal(existsSync(join(dir, 'status', 'snapshots')), false)
-  const folder = readdirSync(join(dir, 'status')).find((f) => f.startsWith('snapshots-'))
-  assert.equal(readdirSync(join(dir, 'status', folder)).length, 1)
+  writeFileSync(join(status, 'words.json'), JSON.stringify({ 1: { sentence: 'From before' } }))
+  const out = run(['chat'], config(), facts({ at: now(), merged: [pr(1, 'feat(voice): talk')] }))
+  assert.equal(existsSync(join(status, 'snapshots', '2027-01-01T000000Z.json')), true)
+  assert.equal(existsSync(join(status, 'words.json')), true)
+  assert.doesNotMatch(out.stdout, /From before/)
+  assert.match(out.stderr, /snapshots does not say which project/)
+  assert.match(out.stderr, /words\.json does not say which project/)
+})
+
+test('an unscoped item file is taken only when it names this project', () => {
+  for (const scope of ['github:other/app', undefined]) {
+    const { dir, run } = runner('foreignitem')
+    const legacy = join(dir, 'status', 'item-status.json')
+    mkdirSync(join(dir, 'status'))
+    writeFileSync(legacy, JSON.stringify({ scope, itemId: 'their-page', revision: 7 }))
+    const page = join(dir, 'page.json')
+    const out = run(['page', '--out', page], config(), facts({ at: now() }))
+    assert.equal(JSON.parse(readFileSync(page, 'utf8')).itemId, undefined, String(scope))
+    assert.equal(existsSync(legacy), true)
+    assert.match(out.stderr, /item-status\.json does not say it belongs to this project/)
+  }
+})
+
+test('nothing is published unless the check command succeeded and said ok', () => {
+  const ok = `echo '{"ok":true,"result":{}}'`
+  const cases = {
+    'no ok in the answer': `echo '{"result":{}}'`,
+    'a failed command that says ok': `${ok}; exit 1`,
+    'no ok after the retry without living': `if grep -q '"living"' "$4"; then echo '{"ok":false,"error":"update Plugly"}'; else echo '{"result":{}}'; fi`
+  }
+  const answer = script('./fixtures/publish-answer.json')
+  for (const [name, check] of Object.entries(cases)) {
+    const dir = temp('check')
+    const cli = join(dir, 'cli.sh')
+    executable(
+      cli,
+      `#!/usr/bin/env bash
+case "$2" in
+  check) ${check};;
+  publish) : > ${dir}/published; cat ${answer};;
+esac
+`
+    )
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(config()))
+    writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts({ at: now() })))
+    const args = ['--config', join(dir, 'config.json'), '--home', dir, '--publish']
+    const out = spawnSync(
+      process.execPath,
+      [script('./run.mjs'), 'page', ...args, '--facts', join(dir, 'facts.json')],
+      { encoding: 'utf8', env: { ...process.env, CM_STATUS_CLI: cli } }
+    )
+    assert.equal(out.status, 1, `${name}: ${out.stderr}`)
+    assert.equal(existsSync(join(dir, 'published')), false, name)
+  }
+})
+
+test('a stopped agent with an open change turns its feature red, from the ledger on', () => {
+  const ledger = {
+    workers: {
+      'voice-1': {
+        host: 'cloud-1',
+        state: 'running',
+        pr: 5,
+        lastOutputAt: ago(3),
+        health: { word: 'stopped' }
+      }
+    }
+  }
+  const made = facts({ open: [{ ...pr(5, 'feat(voice): talk'), draft: false, failed: [] }] })
+  ledgerLanes(ledger, made, Date.parse(NOW))
+  assert.equal(made.lanes[0].dead, false)
+  assert.equal(feat(model(made), 'voice').colour, 'red')
 })
 
 test('a project without versions gets a sentence for its merged changes', () => {

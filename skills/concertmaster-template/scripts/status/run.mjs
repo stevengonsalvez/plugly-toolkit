@@ -103,48 +103,76 @@ function baseline(prev, now) {
 const tag = createHash('sha1').update(String(config.project?.item_scope)).digest('hex').slice(0, 8)
 const stateFile = (name, ext) => join(dir, `${name}-${tag}.${ext}`)
 
-/** The folder of this project's snapshots. The one folder of the first release is moved here once. */
-function snapshotDir() {
-  const own = join(dir, `snapshots-${tag}`)
-  const legacy = join(dir, 'snapshots')
-  if (!existsSync(own) && existsSync(legacy)) {
-    renameSync(legacy, own)
+/** State of an earlier layout that names no project is never guessed to be this one's: it stays, and the run says so. */
+function noteLegacy(legacy, own) {
+  if (existsSync(legacy) && !existsSync(own)) {
+    process.stderr.write(
+      `status: ${legacy} does not say which project it belongs to, so it is not used. If it is this project's, rename it to ${own}.\n`
+    )
   }
-  mkdirSync(own, { recursive: true })
-  return own
 }
+
+const snapshotDir = join(dir, `snapshots-${tag}`)
 const snapshots = () =>
-  readdirSync(snapshotDir())
-    .filter((f) => f.endsWith('.json'))
-    .sort()
+  existsSync(snapshotDir)
+    ? readdirSync(snapshotDir)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+    : []
 const lastSnapshot = () => {
+  noteLegacy(join(dir, 'snapshots'), snapshotDir)
   const files = snapshots()
-  return files.length ? readJson(join(snapshotDir(), files.at(-1)), null) : null
+  return files.length ? readJson(join(snapshotDir, files.at(-1)), null) : null
 }
 const saveSnapshot = (snap) => {
-  writeFileSync(join(snapshotDir(), `${snap.at.replace(/[:]/g, '')}.json`), JSON.stringify(snap))
+  mkdirSync(snapshotDir, { recursive: true })
+  writeFileSync(join(snapshotDir, `${snap.at.replace(/[:]/g, '')}.json`), JSON.stringify(snap))
   const files = snapshots()
   for (const f of files.slice(0, Math.max(0, files.length - 60))) {
-    unlinkSync(join(snapshotDir(), f))
+    unlinkSync(join(snapshotDir, f))
   }
 }
 
+/** `ran` is false when the command itself failed, whatever it printed. */
 async function itemCall(args, file) {
+  let ran = true
   const out = await run(cli, ['item', ...args, '--file', file, '--json'], {
     timeout: 120000
-  }).catch((e) => e.stdout || String(e.message))
+  }).catch((e) => {
+    ran = false
+    return e.stdout || String(e.message)
+  })
   try {
-    return JSON.parse(out)
+    return { ran, answer: JSON.parse(out) }
   } catch {
-    return { ok: false, raw: String(out).slice(0, 600) }
+    return { ran, answer: { ok: false, raw: String(out).slice(0, 600) } }
   }
 }
 
-/** A file of the first release, kept in one piece for one project, is moved into the file of this project once. */
-function moveLegacy(legacy, file) {
-  if (!existsSync(file) && existsSync(legacy)) {
-    writeFileSync(file, readFileSync(legacy, 'utf8'))
-    rmSync(legacy)
+/** A page passed its check only when the command succeeded and said `ok: true`. */
+async function checkItem(file) {
+  const { ran, answer } = await itemCall(['check'], file)
+  return ran && answer?.ok === true ? answer : { ...answer, ok: false }
+}
+
+/** The unscoped item file of an earlier layout is taken only when it names this project. */
+function adoptLegacyItem(name, file) {
+  const legacy = join(dir, `item-${name}.json`)
+  if (existsSync(file) || !existsSync(legacy)) {
+    return
+  }
+  let scope = null
+  try {
+    scope = JSON.parse(readFileSync(legacy, 'utf8')).scope
+  } catch {
+    // unreadable: it proves nothing
+  }
+  if (scope && scope === config.project?.item_scope) {
+    renameSync(legacy, file)
+  } else if (!opt('item')) {
+    process.stderr.write(
+      `status: ${legacy} does not say it belongs to this project, so it is left alone. If its page is this project's, run once with --publish --item <id>.\n`
+    )
   }
 }
 
@@ -180,7 +208,7 @@ async function deliverOne(name, body, file) {
   const key = stateFile(`item-${name}`, 'json')
   // Written before the first publish and removed when its answer is clear. A script never guesses what a lost answer was.
   const pendingKey = stateFile(`item-${name}`, 'pending')
-  moveLegacy(join(dir, `item-${name}.json`), key)
+  adoptLegacyItem(name, key)
   let known = readJson(key, null)
   if (has('publish')) {
     if (opt('item')) {
@@ -200,19 +228,19 @@ async function deliverOne(name, body, file) {
     ? { itemId: known.itemId, baseRevision: known.revision, ...body }
     : { scope, ...body }
   writeFileSync(file, JSON.stringify(doc, null, 1))
-  let chk = await itemCall(['check'], file)
+  let chk = await checkItem(file)
   // A host from before reading refuses `living`: the page goes without it and says so.
-  if (chk.ok === false && doc.living && /living|too old|update plugly/i.test(JSON.stringify(chk))) {
+  if (!chk.ok && doc.living && /living|too old|update plugly/i.test(JSON.stringify(chk))) {
     delete doc.living
     writeFileSync(file, JSON.stringify(doc, null, 1))
-    chk = await itemCall(['check'], file)
-    if (chk.ok !== false) {
+    chk = await checkItem(file)
+    if (chk.ok) {
       process.stderr.write(
         'This host is too old to pin the page in To read; the page goes without `living`.\n'
       )
     }
   }
-  const problems = chk.ok === false ? chk : null
+  const problems = chk.ok ? null : chk
   if (!has('publish')) {
     return { file, checked: !problems, problems }
   }
@@ -222,7 +250,7 @@ async function deliverOne(name, body, file) {
   if (!known) {
     writeFileSync(pendingKey, JSON.stringify({ at: iso() }))
   }
-  const pub = await itemCall(['publish'], file)
+  const { answer: pub } = await itemCall(['publish'], file)
   if (pub.ok === false) {
     return { file, checked: true, published: false, problems: pub }
   }
@@ -235,7 +263,7 @@ async function deliverOne(name, body, file) {
 /** The sentences of this project's pages: one file for each project, so one project's words never show in another. */
 function wordsFile() {
   const file = join(dir, `words-${tag}.json`)
-  moveLegacy(join(dir, 'words.json'), file)
+  noteLegacy(join(dir, 'words.json'), file)
   return file
 }
 

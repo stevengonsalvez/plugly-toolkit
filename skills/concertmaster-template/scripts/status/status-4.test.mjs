@@ -262,7 +262,7 @@ esac
   rmSync(join(status, files(/^item-status-[0-9a-f]{8}\.json$/)[0]))
   writeFileSync(
     join(status, 'item-status.json'),
-    JSON.stringify({ itemId: 'old-page', revision: 7 })
+    JSON.stringify({ scope: 'github:acme/app', itemId: 'old-page', revision: 7 })
   )
   const moved = page('moved.json')
   assert.equal(moved.status, 0, moved.stderr)
@@ -344,14 +344,14 @@ test('words: off without a command, one file for each project, and a model that 
     readdirSync(join(dir, 'status')).filter((f) => /^words-[0-9a-f]{8}\.json$/.test(f)).length,
     2
   )
-  // the file of the first release is moved once
+  // the file of the first release names no project, so it stays
   cfg('github:third/app', on)
   writeFileSync(
     join(dir, 'status', 'words.json'),
     JSON.stringify({ 1: { sentence: 'From before' } })
   )
   words(JSON.stringify([{ number: 2, sentence: 'x', try: null, feature: null }]))
-  assert.equal(existsSync(join(dir, 'status', 'words.json')), false)
+  assert.equal(existsSync(join(dir, 'status', 'words.json')), true)
 })
 
 test('green only when every change of a feature is certain, even a technical one; an item list read by this session says no question to this session; no health time is unknown', () => {

@@ -50,7 +50,7 @@ closes (`issues`), then the scope of its title (`feat(voice): ...` is `voice`), 
 with `*`), and `words` (a word of the title that names it). A feature marked `fallback: true` (for example "The app itself") is read last, so an issue, a title word or an agent of another feature wins over its scopes. A change that still fits nothing is named by the model that writes its sentence (marked "placed by a guess"). What matches nothing is "Not sorted" and turns amber, so the list is never silently wrong: add the line that
 sorts it. `blockers` names the ledger blockers that hold a feature. `versions.skipped` lists a version that will never be published: its changes count for the next cut that holds them. `faults.amber` lists known faults that are only amber. `hosts.alias` renames a computer on the page.
 
-An agent the ledger knows but the health check does not find alive, or that is silent for 7 days, is not shown and sets no colour; its name is printed at the end of each run so the ledger can be cleaned.
+A stopped agent with work turns its feature red. An agent the ledger knows but the health check cannot place, or that is silent for 7 days, is not shown and sets no colour; its name is printed at the end of each run so the ledger can be cleaned.
 
 ## Run it
 

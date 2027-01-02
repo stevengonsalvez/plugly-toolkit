@@ -50,10 +50,12 @@ export function ledgerLanes(ledger, facts, now) {
     // an agent counts only with a positive health word; none, or one the check does not know, means not found alive
     const word = w.health?.word ?? null
     const lastAt = w.live?.lastTranscriptAt ?? w.lastOutputAt ?? w.updatedAt ?? null
-    const found = ['running', 'idle', 'waiting on you', 'stuck', 'asleep'].includes(word)
+    // `stopped` is a finding, not an unknown: it should run and has no process, which the colour rules must see
+    const found = ['running', 'idle', 'waiting on you', 'stuck', 'stopped', 'asleep'].includes(word)
     const silent = word !== 'asleep' && (!lastAt || now - Date.parse(lastAt) > 7 * 86400000)
     if (w.pr != null) {
-      toPr.push([Number(w.pr), [key, w.lane].filter(Boolean), known && found && !silent])
+      const alive = known && found && !silent && word !== 'stopped'
+      toPr.push([Number(w.pr), [key, w.lane].filter(Boolean), alive])
     }
     if (!known) {
       continue
@@ -69,7 +71,7 @@ export function ledgerLanes(ledger, facts, now) {
       meaning: safeText(plain(w.health?.meaning)).slice(0, 200),
       dead: !found || silent,
       lastAt,
-      working: w.state === 'running' && ['running', 'stuck'].includes(word)
+      working: w.state === 'running' && ['running', 'stuck', 'stopped'].includes(word)
     })
   }
   // a change belongs to the agent that is alive now; a dead one is only the fallback
