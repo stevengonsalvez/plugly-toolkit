@@ -660,6 +660,8 @@ check "#513 check: a shell prompt that only quotes an indicator is a shell promp
 # a prompt line that quotes an effort field takes no lone ctx half: the half stays a model line of its own and is refused (review of PR 517)
 pane f-join '❯ Explain opus-5.5 · eff max' ' · ctx [█░] 31%' '  ? for shortcuts'
 check "#513 a lone ctx half under a quoting prompt is not joined to it: refused, the older banner does not answer" refused f-join
+pane f-join0 '❯ Explain opus-5.5 · eff max' '· ctx [█░] 31%' '  ? for shortcuts'
+check "#513 the same half at the very start of the line is refused too" refused f-join0
 
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"

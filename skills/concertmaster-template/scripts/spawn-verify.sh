@@ -147,7 +147,7 @@ norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh
 # `read` and `check` fail on it. A known family is followed by a status separator or nothing; words that only start with a model are not one.
 # Any other name is known by the status line's fields, not by the name (#490): a separator, `ctx` and its `[` bar, whatever stands first
 # (`Nova 5.5`, `mythos-5-2`, `unknown`, `Sonnet 5.5 (1M context)`). Without those fields it is not a model line (`Python 3.12`).
-LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))|[[:space:]](·|•|\|)[[:space:]]+ctx[[:space:]]+\['
+LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))|(^|[[:space:]]|│|┃|║)(·|•|\|)[[:space:]]+ctx[[:space:]]+\['
 
 # live_line <window>: the bottom-most model line. A line that starts with the prompt sign is text the user typed, whatever it quotes
 # (status fields, a model and an effort): never the status line or a banner (#513).
