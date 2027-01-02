@@ -76,6 +76,7 @@ case "$cmd" in
       t_noclaude) s='just text\nnothing here' ;;
       *)         s='❯ \n  ? for shortcuts' ;;
     esac
+    [ "$h" = t_stale ] && [ -n "${STUB_STALE_SCREEN:-}" ] && s="$STUB_STALE_SCREEN"
     printf '{"ok":true,"result":{"screen":"%s"}}\n' "$s" ;;
   "terminal send")
     [ "$h" = t_failsend ] && { echo '{"ok":false}'; exit 0; }
@@ -160,6 +161,16 @@ check "confirmed concertmaster is not nudged twice (active now)" "$(res concertm
 check "unconfirmed lane is retried once" "$(res unconf)" "unconfirmed"
 OUT="$("$SCRIPT" --no-wait)"
 check "after two attempts the lane is left to the concertmaster" "$(res unconf)" "gave-up"
+# tick mode types only into a pane whose last line is a footer: a prompt line that quotes status fields is not one (#513)
+tick_stale() { mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; OUT="$(STUB_STALE_SCREEN="$1" "$SCRIPT" --dry-run --since "$(($(date +%s) - 60))" 2>"$ROOT/err")"; res stale; }
+check "tick mode: a real footer on the last line is nudged" "$(tick_stale 'claude code\n  sonnet-5.6 · eff high')" "would-nudge"
+check "tick mode: a quoting prompt on the last line is no footer: reported, never typed into" "$(tick_stale 'claude code\n❯ opus-5.5 · eff max')" "report"
+mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; : > "$STUB_DIR/calls.log"
+# boot mode looks for any sign of Claude on the screen before it types: one quoted at the prompt is none (#513)
+boot_stale() { mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; OUT="$(STUB_STALE_SCREEN="$1" "$SCRIPT" --dry-run --no-wait 2>"$ROOT/err")"; res stale; }
+check "boot mode: a real shortcuts hint is a sign of Claude: nudged" "$(boot_stale '❯ \n  ? for shortcuts')" "would-nudge"
+check "boot mode: an indicator quoted at the prompt is no sign of Claude: never typed into" "$(boot_stale '❯ Explain bypass permissions')" "unreadable"
+mkp "$(wt stale)" -3600; rm -f "${CM_HOME:?}/cache/"*sweep*.tsv; : > "$STUB_DIR/calls.log"
 cp "$CM_HOME/ledger.json" "$ROOT/ledger.keep"
 # a standing that is not the boolean (text "true", 1, {}) is never read as false ("not-standing", the lane dropped from the sweep
 # and its protection with it): it is reported and nothing is sent. A state that is a near miss ("Asleep") on a standing lead is the same.

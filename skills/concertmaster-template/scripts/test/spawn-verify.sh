@@ -11,6 +11,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SV="$HERE/../spawn-verify.sh"
+SCRIPTS_DIR="$(dirname "$SV")"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-spawn-verify.XXXXXX")" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
@@ -596,6 +597,71 @@ for line in 'Sonnet 5.6 with high effort' 'Sonnet 5.6 with high effort · Claude
   over b492 "$line"
   check "#492 '$line' is a banner still" test "$("$SV" read --file "$P/b492.txt" 2>&1)" = "live: sonnet-5.6 high"
 done
+
+# ---- #513: four screens left after #491 ----
+old='│   Sonnet 5.6 with high effort · Claude Max'
+pane() { local f="$P/$1.txt"; shift; printf '%s\n' "$old" "$@" > "$f"; }   # the banner of the expected model above the lines under test
+refused() { test "$(readf "$1.txt" 2>&1; echo $?)/$(sfx56 "$1")" = "$(printf 'read: FAIL no-model-line\n1/1')"; }
+answers() { test "$(readf "$1.txt" 2>&1)/$(sfx56 "$1")" = "$2"; }
+
+# 1. a narrow pane breaks the status line before ` · ctx [`: the two halves are one line
+pane n-good '❯' '  sonnet-5.6 · eff high · 🟢 0/50' ' · ctx [█░░░░░] 31%'
+check "#513 narrow pane: a status line broken before ctx is read whole, the good pane passes" answers n-good "live: sonnet-5.6 high/0"
+pane n-wrong '❯' '  opus-5.5 · eff max · 🟢 0/50' ' · ctx [█░░░░░] 31%'
+check "#513 narrow pane: the broken status line of another model answers, not the banner above" answers n-wrong "live: opus-5.5 max/1"
+pane n-unk '❯' '  unknown · eff max · 🟢 0/50' ' · ctx [█░░░░░] 31%'
+check "#513 narrow pane: a broken status line of an unknown model is refused" refused n-unk
+pane n-bare '❯' '  unknown' ' · 🟢 0/50 · ctx [█░░░░░] 31%'
+check "#513 narrow pane: fields broken off an unknown model with no effort are still refused" refused n-bare
+
+# 2. a separator right after `with <x> effort` is a banner, whatever the name looks like
+pane l-sep '│   Mistral Large Instruct v2 Preview with max effort · API Usage Billing' '  ? for shortcuts'
+check "#513 a long custom label with a separator behind the effort is a banner: refused, the older banner does not answer" refused l-sep
+
+# 3. a line that starts with the prompt sign is text the user typed, never the status line
+pane q-ctx '❯ Explain 🟢 0/50 · ctx [bar] 31%' '  ? for shortcuts'
+check "#513 status fields quoted at the prompt are no status line: the banner answers" answers q-ctx "live: sonnet-5.6 high/0"
+pane q-model '❯ opus-5.5 · eff max is what the other lane runs' '  ? for shortcuts'
+check "#513 a model and effort typed at the prompt are no status line" answers q-model "live: sonnet-5.6 high/0"
+pane q-real '❯ Explain 🟢 0/50 · ctx [bar] 31%' '  unknown · eff max · 🟢 0/50 · ctx [█░░░░░] 31%'
+check "#513 an unknown model in the real status line below a quoting prompt is still refused" refused q-real
+
+# 4. the same custom label with nothing behind the effort: the logo blocks or the box sides of a banner tell it from a sentence
+pane l-logo '▝▜█████▛▘  Mistral Large Instruct v2 Preview with max effort' '  ? for shortcuts'
+check "#513 a long custom label behind the logo blocks is a banner: refused" refused l-logo
+pane l-box '│   Mistral Large Instruct v2 Preview with max effort   │' '  ? for shortcuts'
+check "#513 a long custom label between the box sides is a banner: refused" refused l-box
+pane l-words '  Claude Code runs with high effort by default.' '  The review agent always runs the whole set with high effort' '● Every task runs with low effort · then reports' '  ? for shortcuts'
+check "#513 guard: sentences, and a bullet with a separator, stay sentences: the banner answers" answers l-words "live: sonnet-5.6 high/0"
+
+# ---- #513, review of PR 517: a line that starts with the prompt sign is no footer either, so a stale banner with only such a line below
+# it is not a live session
+pane f-model '❯ opus-5.5 · eff max'
+pane f-ctx '❯ Explain · ctx [bar] 31%'
+for f in f-model f-ctx; do
+  check "#513 $f: the prompt line is no footer: read and check refuse the stale banner" test "$(readf $f.txt 2>&1; echo $?)/$(sfx56 $f)" = "$(printf 'read: FAIL claude-not-running\n1/1')"
+done
+# the other scripts that read the footer, with their own pane_state and the shared pattern
+footer_state() { # <script> <screen>
+  ( set +u; . "$SCRIPTS_DIR/lib.sh" >/dev/null 2>&1; codemode_dialog() { return 1; }; cm_menu_on_screen() { return 1; }
+    cm_pane_last() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 1; }; LIMIT_RE='no-such-limit'; ERROR_RE='no-such-error'
+    eval "$(sed -n '/^pane_state()/,/^}/p' "$SCRIPTS_DIR/$1")"; pane_state "$2" | cut -f1 )
+}
+quoted="$(printf '%s\n' "$old" '❯ Explain · ctx [bar] 31%')"; live="$(printf '%s\n' "$old" '  sonnet-5.6 · eff high · ctx [x] 3%')"
+check "#513 codemode-recover: a quoting prompt line is no footer (nofooter), a status line is" test "$(footer_state codemode-recover.sh "$quoted")/$(footer_state codemode-recover.sh "$live")" = "nofooter/ready"
+check "#513 lane-health: a quoting prompt line is no footer (not idle), a status line is" test "$(footer_state lane-health.sh "$quoted")/$(footer_state lane-health.sh "$live")" = "other/idle"
+
+# ---- review of PR 517, last round: a sign of Claude quoted at the prompt is no sign of Claude either (CM_CLAUDE_RE readers) ----
+typed="$(printf '%s\n' '❯ Explain bypass permissions')"
+check "#513 lane-health: an indicator quoted at the prompt is not idle, the real bypass footer is" test "$(footer_state lane-health.sh "$typed")/$(footer_state lane-health.sh "$(printf '%s\n' "$old" '  ⏵⏵ bypass permissions on')")" = "other/idle"
+printf '%s\n' "$typed" > "$P/f-typed.txt"
+check "#513 check: a shell prompt that only quotes an indicator is a shell prompt, not a Claude pane still loading" test "$("$SV" check --file "$P/f-typed.txt" --model sonnet-5.6 --effort high 2>&1)" = "verify: FAIL shell-prompt"
+
+# a prompt line that quotes an effort field takes no lone ctx half: the half stays a model line of its own and is refused (review of PR 517)
+pane f-join '❯ Explain opus-5.5 · eff max' ' · ctx [█░] 31%' '  ? for shortcuts'
+check "#513 a lone ctx half under a quoting prompt is not joined to it: refused, the older banner does not answer" refused f-join
+pane f-join0 '❯ Explain opus-5.5 · eff max' '· ctx [█░] 31%' '  ? for shortcuts'
+check "#513 the same half at the very start of the line is refused too" refused f-join0
 
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
