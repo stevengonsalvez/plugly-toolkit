@@ -27,10 +27,11 @@
 # CM_LIST_JQ: jq definition shared by every read of a Plugly list answer (worktree ps, worktree list, terminal list). A list is whole
 # when the rows under .<key> are an array, `truncated` is absent or the boolean false, and `totalCount` is absent or a number the
 # rows reach. A flag or count of any other type (the string "true", "3", null, 1) is malformed: never whole.
-CM_LIST_JQ='def list_whole($k): ((.[$k] | type) == "array") and ((has("truncated") | not) or .truncated == false) and ((has("totalCount") | not) or (((.totalCount | type) == "number") and .totalCount <= (.[$k] | length))); '
-# cm_list_ok <key> <body>: 0 only when the body is exactly one JSON document whose .result is a whole list under <key>. An empty
+# With the --limit of the read as $lim, a reply that carries neither field and fills the limit may be cut: not whole (#235).
+CM_LIST_JQ='def list_whole($k): ((.[$k] | type) == "array") and ((has("truncated") | not) or .truncated == false) and ((has("totalCount") | not) or (((.totalCount | type) == "number") and .totalCount <= (.[$k] | length))); def list_whole($k; $lim): list_whole($k) and (($lim == null) or has("truncated") or has("totalCount") or ((.[$k] | length) < $lim)); '
+# cm_list_ok <key> <body> [limit]: 0 only when the body is exactly one JSON document whose .result is a whole list under <key>. An empty
 # body, garbage, two documents and any jq failure return 1, so a caller refuses on `! cm_list_ok`.
-cm_list_ok() { printf '%s' "$2" | jq -s -e --arg k "$1" "$CM_LIST_JQ"'length == 1 and (.[0].result | list_whole($k))' >/dev/null 2>&1; }
+cm_list_ok() { printf '%s' "$2" | jq -s -e --arg k "$1" --argjson lim "${3:-null}" "$CM_LIST_JQ"'length == 1 and (.[0].result | list_whole($k; $lim))' >/dev/null 2>&1; }
 
 # cm_fleet_is_repo_not_found <exit code> <sanitised reply>: true for the one answer the proof applies to,
 # `{"ok":false,"error":{"code":"repo_not_found"}}` with exit 1. Every caller that scopes a list asks this.
@@ -144,7 +145,7 @@ cm_fleet_worktrees() {
       continue
     fi
     jq -cn --arg h "$hname" --arg f "$wl" '{host:$h, file:$f}' >> "$out/hosts.ndjson"
-    if ! cm_list_ok worktrees "$(cat "$wl")"; then
+    if ! cm_list_ok worktrees "$(cat "$wl")" "${CM_FLEET_LIMIT:-500}"; then
       jq -cn --arg h "$hname" '{host:$h, error:"worktree list truncated or malformed: some comments may not be read"}' >> "$out/unreach.ndjson"
     fi
   done < <(jq -r '.result.hosts[] | [((.kind // "") | if . == "" then "-" else . end), (.name // "")] | @tsv' "$hl")
