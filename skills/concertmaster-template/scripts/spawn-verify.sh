@@ -108,7 +108,7 @@ screen_win() {
   # first, a narrow pane that broke a status line before ` · ctx [` (#513): that half goes back onto the line with the effort field.
   # Any other line in front of it leaves it alone, and it is then a model line on its own, which fails
   grep -v '^[[:space:]]*$' "$1" | awk '
-    /^[[:space:]]*(·|•|[|])[[:space:]]+ctx[[:space:]]+[[]/ && prev ~ /[[:space:]](·|•|[|])[[:space:]]+[Ee][Ff][Ff]([Oo][Rr][Tt])?[[:space:]]/ { sub(/\r$/, "", prev); prev = prev " " $0; next }
+    /^[[:space:]]*(·|•|[|])[[:space:]]+ctx[[:space:]]+[[]/ && prev !~ /^([[:space:]]|│|┃|║|[|])*❯/ && prev ~ /[[:space:]](·|•|[|])[[:space:]]+[Ee][Ff][Ff]([Oo][Rr][Tt])?[[:space:]]/ { sub(/\r$/, "", prev); prev = prev " " $0; next }
     { if (NR > 1) print prev; prev = $0 }
     END { if (NR) print prev }' | tail -n 12 |
     sed -E -e 's/[[:space:]]+/ /g' -e 's/( [Ee][Ff][Ff]([Oo][Rr][Tt])? [[:alpha:]]+)⚡( |$)/\1\3/' \

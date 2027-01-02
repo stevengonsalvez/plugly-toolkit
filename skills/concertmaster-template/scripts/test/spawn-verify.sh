@@ -657,6 +657,10 @@ check "#513 lane-health: an indicator quoted at the prompt is not idle, the real
 printf '%s\n' "$typed" > "$P/f-typed.txt"
 check "#513 check: a shell prompt that only quotes an indicator is a shell prompt, not a Claude pane still loading" test "$("$SV" check --file "$P/f-typed.txt" --model sonnet-5.6 --effort high 2>&1)" = "verify: FAIL shell-prompt"
 
+# a prompt line that quotes an effort field takes no lone ctx half: the half stays a model line of its own and is refused (review of PR 517)
+pane f-join '❯ Explain opus-5.5 · eff max' ' · ctx [█░] 31%' '  ? for shortcuts'
+check "#513 a lone ctx half under a quoting prompt is not joined to it: refused, the older banner does not answer" refused f-join
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
