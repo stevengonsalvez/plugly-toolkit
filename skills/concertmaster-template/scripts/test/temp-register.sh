@@ -45,6 +45,16 @@ tr_ "done" demo-db; A=$RC; tr_ check; B=$RC
 tr_ "done" never-there
 [ "$RC" = 2 ] && pass "done of an unknown name: exit 2" || fail "done unknown" "rc=$RC $OUT"
 
+# two `done` calls at once: the entry is looked up under the writer lock, so exactly one of them takes it out (#492)
+tr_ add twice --owner o --expires 2026-12-24
+mkdir "$F.lock"
+bash "$T" "done" twice >/dev/null 2>&1 & P1=$!
+bash "$T" "done" twice >/dev/null 2>&1 & P2=$!
+sleep 2; rmdir "$F.lock"
+wait "$P1"; A=$?; wait "$P2"; B=$?
+{ [ "$A$B" = 02 ] || [ "$A$B" = 20 ]; } && [ "$(jq '[.entries[] | select(.name == "twice")] | length' "$F")" = 0 ] \
+  && pass "two done calls at once: one takes the entry out, the other exits 2" || fail "concurrent done" "$A$B $(cat "$F")"
+
 # a value never gets in, and is never repeated back
 TOK="gh""p_$(printf 'a%.0s' $(seq 1 36))"; before="$(cat "$F")"; BAD=""
 for try in "add|$TOK|--owner|o|--expires|2026-12-01" "add|n|--owner|$TOK|--expires|2026-12-01" "add|n|--owner|o|--expires|2026-12-01|$TOK" "add|n|--owner|o|--expires|$TOK" "add|n|--value|$TOK" "done|$TOK" "$TOK"; do

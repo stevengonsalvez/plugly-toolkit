@@ -81,10 +81,13 @@ write_register() { # write_register <jq filter over the entry list> [jq args...]
   until mkdir "$FILE.lock" 2>/dev/null; do i=$((i + 1)); [ "$i" -le 50 ] || die "$FILE.lock is held: nothing written (remove it if no temp-register.sh runs)"; sleep 0.1; done
   trap 'rmdir "$FILE.lock" 2>/dev/null' EXIT
   all="$(read_register)" || exit 2
+  # looked up under the lock, so of two `done` calls at once only one finds the entry (#492)
+  [ -z "$NEEDS" ] || jq -e --arg n "$NEEDS" 'any(.[]; .name == $n)' <<<"$all" >/dev/null || die "no entry of that name"
   tmp="$FILE.tmp.$$"
   jq "$@" "{entries: ($filter)}" <<<"$all" >"$tmp" && mv -- "$tmp" "$FILE" || die "cannot write $FILE"
 }
 
+NEEDS=""   # the name `done` takes out: it must be in the register that is rewritten
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   add)
@@ -101,8 +104,7 @@ case "$cmd" in
   done)
     [ $# = 1 ] || usage
     token name "$1"
-    all="$(read_register)" || exit 2
-    jq -e --arg n "$1" 'any(.[]; .name == $n)' <<<"$all" >/dev/null || die "no entry of that name"
+    NEEDS="$1"
     write_register 'map(select(.name != $n))' --arg n "$1"
     printf 'temp-register: done %s\n' "$1" ;;
   list)
