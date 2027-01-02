@@ -1948,7 +1948,10 @@ cm_pid_alive() {
 cm_watch_pid() {
   local -a a=(); local i=0 args="" e src=proc w
   [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
-  if [ -r "${CM_PROC:-/proc}/$1/cmdline" ]; then mapfile -d '' -t a < "${CM_PROC:-/proc}/$1/cmdline" 2>/dev/null
+  if [ -r "${CM_PROC:-/proc}/$1/cmdline" ]; then
+    # read -d '' splits on the NULs on every bash; mapfile -d needs 4.4 (#501). In the C locale, so that no byte of an argument can
+    # swallow the NUL behind it. 2>/dev/null stands first: a process that ends here takes its file with it
+    w=""; while IFS= LC_ALL=C read -r -d '' w || [ -n "$w" ]; do a+=("$w"); w=""; done 2>/dev/null < "${CM_PROC:-/proc}/$1/cmdline"
   elif args="$(LC_ALL=C ps -o args= -p "$1" 2>/dev/null)" && [ -n "$args" ]; then read -r -a a <<<"$args"; src=ps
   else
     e="$(LC_ALL=C kill -0 "$1" 2>&1)" && return 2
