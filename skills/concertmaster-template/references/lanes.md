@@ -254,8 +254,10 @@ recommended option, and ends its turn. The answer arrives as a typed message.
 - Gates and evidence before every `cm:merge-ready`, never a review of your own (owner rule, #247 T3): the
   merging lane runs the ONE review of record per head (§ Review of record). Run the local gates at the final
   head and post ONE comment `Local gates @<sha12>: PASS` (or `FAIL`) with the commands and counts; set `cm:merge-ready` only
-  on PASS (the evidence command stays NOT_READY on `review=` until the merging lane posts the review). Fix EVERY
-  finding of the review of record in ONE push: every push voids the verdict.
+  on PASS. Before the marker, run the evidence command, `CM_REPO=<repo> scripts/pr-evidence.sh <pr> <40-hex head>`: it names
+  what is missing at that head (no gates comment, a red or unfinished check, a changed head). It stays NOT_READY on
+  `review=` until the merging lane posts the review, so set the marker when no other reason is left; one you cannot clear
+  goes in a `cm:blocked` line. Fix EVERY finding of the review of record in ONE push: every push voids the verdict.
 - Screenshot gate before every `cm:merge-ready`: if the diff touches visible UI, the PR carries
   before/after screenshots (§ Screenshot gate: UI changes). A diff with no visible UI change says
   "no visible UI change" in the PR body.
