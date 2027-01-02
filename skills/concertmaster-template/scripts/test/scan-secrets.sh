@@ -306,9 +306,12 @@ if [ "$HAVE_YQ" = 1 ]; then
   check "an empty list falls back to the default dir" "$(CM_CONFIG="$ROOT/empty-list.yaml" run)" "0"
   # the real skill config.yaml next to SKILL.md, no CM_CONFIG: still falls back when it has no key
   SKILL_CFG="$(cd "$(dirname "$SCRIPT")/.." && pwd)/config.yaml"
-  if [ ! -r "$SKILL_CFG" ] || ! grep -q 'transcript_dirs' "$SKILL_CFG"; then
-    check "zero-arg run against the real skill config" "$(unset CM_CONFIG; CM_CLAUDE_PROJECTS="$D" run)" "1"
+  ZERO="$SCRIPT"
+  if [ -r "$SKILL_CFG" ] && grep -q 'transcript_dirs' "$SKILL_CFG"; then
+    # a project copy whose config.yaml names its own dirs: the same case on a copy whose config.yaml has no such key, never left out (#494)
+    mkdir -p "$ROOT/nokey/scripts"; cp "$(dirname "$SCRIPT")"/*.sh "$ROOT/nokey/scripts/"; printf 'credentials: {}\n' > "$ROOT/nokey/config.yaml"; ZERO="$ROOT/nokey/scripts/scan-secrets.sh"
   fi
+  check "zero-arg run against the real skill config" "$(unset CM_CONFIG; CM_CLAUDE_PROJECTS="$D" bash "$ZERO" > "$OUT" 2> "$ERR"; echo $?)" "1"
 fi
 
 # OpenAI service-account / admin and OpenRouter keys: bare, and as an assignment (which must not read clean)
