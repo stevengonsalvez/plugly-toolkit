@@ -150,6 +150,8 @@ check "CM_CONFIG refusal leaves the scripts untouched" "$(cksum < "$T6/scripts/l
 printf 'schema: concertmaster.config/v1\ncli: plugly\nworktrees:\n  plugly_repo: acme-app\n' > "$T6/config.yaml"
 out="$(CM_CONFIG="$ROOT/env-bad.yaml" "$SYNC" "$T6" 2>&1)"; rc=$?
 check "CM_CONFIG wins over a good target config.yaml (lib.sh order): refused" "$rc" "1"
+out="$(CM_CONFIG="$ROOT/no-such.yaml" "$SYNC" "$T6" 2>&1)"; rc=$?
+check "CM_CONFIG that cannot be read: refused, the good target config does not stand in (#497)" "$rc" "1"
 mkdir -p "$CM_HOME"; printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$CM_HOME/config.yaml"
 out="$(CM_CONFIG=none "$SYNC" --dry-run "$T6" 2>&1)"; rc=$?
 check "CM_CONFIG=none drops the CM_CONFIG and CM_HOME files (both bad here): the good target config decides" "$rc" "0"
@@ -176,10 +178,10 @@ if [ -p "$ROOT/cfg-as-pipe" ]; then
   case "$out" in *"$ROOT/cfg-as-pipe is not a regular file"*) echo "ok   pipe: the refusal names the path and the reason" ;; *) echo "FAIL pipe refusal text: $out"; fail=1 ;; esac
 fi
 check "both refusals leave the scripts untouched" "$(cksum < "$T10/scripts/lib.sh")" "$OLD10"
-# an unreadable file is not selected, as in lib.sh (-r)
+# an unreadable CM_CONFIG is refused, as lib.sh reads no other file in its place (#497)
 T9="$ROOT/project-unreadable/.agents/skills/concertmaster"; mkdir -p "$T9/scripts"; cp "$ROOT/env-good.yaml" "$T9/config.yaml"
 cp "$ROOT/env-bad.yaml" "$ROOT/env-bad-locked.yaml"; chmod 000 "$ROOT/env-bad-locked.yaml"
-if [ "$(id -u)" != 0 ]; then out="$(CM_CONFIG="$ROOT/env-bad-locked.yaml" "$SYNC" --dry-run "$T9" 2>&1)"; rc=$?; check "an unreadable CM_CONFIG file is skipped like lib.sh does: the target config decides" "$rc" "0"; fi
+if [ "$(id -u)" != 0 ]; then out="$(CM_CONFIG="$ROOT/env-bad-locked.yaml" "$SYNC" --dry-run "$T9" 2>&1)"; rc=$?; check "an unreadable CM_CONFIG file is refused, the target config does not stand in" "$rc" "1"; fi
 chmod 644 "$ROOT/env-bad-locked.yaml"
 T7="$ROOT/project-homecfg/.agents/skills/concertmaster"; mkdir -p "$T7/scripts" "$CM_HOME"; printf '# old script\n' > "$T7/scripts/lib.sh"
 printf 'schema: concertmaster.config/v1\ncli: bogus\nworktrees:\n  plugly_repo: acme-app\n' > "$CM_HOME/config.yaml"

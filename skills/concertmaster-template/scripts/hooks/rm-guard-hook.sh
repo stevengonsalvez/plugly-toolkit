@@ -64,6 +64,9 @@ if [ "$in_scope" = 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ] && command -v git >/dev
   url="$(git -C "$cwd" remote get-url origin 2>/dev/null || true)"
   if [ -n "$url" ] && cm_org_slug "$url" >/dev/null 2>&1; then in_scope=1; fi
 fi
+# A CM_CONFIG that names a file which cannot be read leaves no path match and no org (lib.sh, #497): nothing can show that the session
+# is outside this project, so it counts as inside and the checks below run.
+[ "${CM_CFG_BROKEN:-0}" = 1 ] && [ -z "${CM_CONFIG_FILE:-}" ] && in_scope=1
 # The raw worktree removal rule also applies when the command itself names a path in the match.
 cmd_scope=0
 if [ -n "${CM_PATH_MATCH:-}" ]; then

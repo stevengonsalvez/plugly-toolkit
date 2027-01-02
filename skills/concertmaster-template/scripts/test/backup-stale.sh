@@ -15,7 +15,7 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-backup-stale-test.XXXXXX")" || { echo "can
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 export CM_HOME="$ROOT/home" HOME="$ROOT/home" MC_BASE_URL="http://127.0.0.1:9" MC_QUIET=1
-export CM_CONFIG=/nonexistent
+export CM_CONFIG=none
 unset CM_BACKUP_HOST CM_BACKUP_MAX_AGE_HOURS CM_NOW
 mkdir -p "$CM_HOME/cache"
 fail=0

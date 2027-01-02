@@ -9,6 +9,9 @@
 # moves it for everything else).
 # CM_CONFIG=none reads no file at all: a test or a one-off run can say "no config"
 # without a project config.yaml next to scripts/ supplying values.
+# A CM_CONFIG that names anything else is the only candidate (#497): when it cannot be read no other file is read, the config counts
+# as broken and the script that sources this stops with exit 2. The hooks, and the scripts that answer for a broken or missing
+# config themselves (the list is at the foot of the config load), go on; mc-emit.sh and tick-emit.sh stop with exit 0.
 # It is read once per source with yq (mikefarah v4, or any yq that prints JSON
 # with -o=json) into JSON, then queried with jq. An env var always beats the
 # file, so tests and one-off runs can override any single value.
@@ -81,8 +84,12 @@ cm_claude_pids() {
 cm_config_file() {
   local f
   [ "${CM_CONFIG:-}" = none ] && return 1
-  for f in "${CM_CONFIG:-}" "$_cm_lib_dir/../config.yaml" "$CM_HOME/config.yaml"; do
-    if [ -n "$f" ] && [ -r "$f" ]; then printf '%s\n' "$f"; return 0; fi
+  if [ -n "${CM_CONFIG:-}" ]; then   # a named file is the only candidate
+    [ -r "$CM_CONFIG" ] && [ ! -d "$CM_CONFIG" ] || return 1
+    printf '%s\n' "$CM_CONFIG"; return 0
+  fi
+  for f in "$_cm_lib_dir/../config.yaml" "$CM_HOME/config.yaml"; do
+    if [ -r "$f" ]; then printf '%s\n' "$f"; return 0; fi
   done
   return 1
 }
@@ -104,6 +111,15 @@ if [ -n "$CM_CONFIG_FILE" ]; then
     cm_warn "yq not found: config $CM_CONFIG_FILE ignored, using env and defaults"
     CM_CFG_BROKEN=1
   fi
+fi
+if [ -z "$CM_CONFIG_FILE" ] && [ -n "${CM_CONFIG:-}" ] && [ "$CM_CONFIG" != none ]; then
+  cm_warn "CM_CONFIG cannot be read: '$CM_CONFIG' (no other config is read)"
+  CM_CFG_BROKEN=1
+  case "${0##*/}" in   # a hook denies on a broken config itself; the others say so in their own words and exit code
+    *-hook.sh|classify.sh|clock-check.sh|config-check.sh|scan-secrets.sh|tick-install.sh|tick-runner.sh) ;;
+    mc-emit.sh|tick-emit.sh) case $- in *i*) return 0 ;; esac; exit 0 ;;   # documented as always exit 0: warn, send nothing
+    *) case $- in *i*) return 2 ;; esac; exit 2 ;;   # `return` keeps a person's own shell open
+  esac
 fi
 
 # cm_cfg <jq path> [default]: a scalar from the config, else the default.

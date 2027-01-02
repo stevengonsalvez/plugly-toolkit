@@ -26,7 +26,7 @@ case "$*" in
 esac
 S
 chmod +x "$ROOT/bin/gh" "$ROOT/bin/plugly"
-export PATH="$ROOT/bin:$PATH" CM_HOME="$ROOT/home" HOME="$ROOT/home" CM_CONFIG=/nonexistent
+export PATH="$ROOT/bin:$PATH" CM_HOME="$ROOT/home" HOME="$ROOT/home" CM_CONFIG=none
 export CM_ORG=AcmeOrg CM_REPO=acme-app CM_PATH_MATCH=/acme-app/ PLUGLY_CLI_COMMAND="$ROOT/bin/plugly"
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; old="$(jq -nr 'now - 7200 | todate')"
 cat > "$CM_HOME/ledger.json" <<J

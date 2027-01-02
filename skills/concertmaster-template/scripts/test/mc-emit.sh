@@ -511,5 +511,11 @@ check "issue.state eventId sent as queued" "$(jq -r '.eventId | startswith("is-4
 check "token never in argv, queued or dead lines" \
   "$(cat "$STUB/curl.args" "$CM_HOME"/outbox*.jsonl 2>/dev/null | grep -c -- "$TOKEN")" "0"
 
+# a CM_CONFIG that names a file which cannot be read: exit 0, a warning, nothing queued or sent (#497)
+reset
+check "unreadable CM_CONFIG: call exits 0" "$(CM_CONFIG="$ROOT/no-such.yaml" MC_TENANT_ID="t-test" emit worker.done "w1 done")" "rc=0"
+check "unreadable CM_CONFIG: nothing queued, nothing sent" "$(lines "$CM_HOME/outbox.jsonl")/$(calls)" "0/0"
+check "unreadable CM_CONFIG: the warning names CM_CONFIG" "$(grep -c 'CM_CONFIG cannot be read' "$STUB/stderr")" "1"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]

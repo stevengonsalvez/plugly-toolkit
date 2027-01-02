@@ -431,6 +431,14 @@ mkdir -p "$LAY/here" "$LAY/there"; cp "$ON" "$LAY/here/rel.yaml"; grep -v 'threa
 rel() { ( cd "$LAY/here" && CM_CONFIG=rel.yaml python3 -I "$SCRIPTS/hooks/cmd-parse.py" --cwd "$1" --allow "$SCRIPTS/cm-post.sh" --config rel.yaml --home "$LAY/none" <<<"$SCRIPTS/cm-post.sh comment acme-app 99 hi" | jq -r .readable ); }
 r="$(rel "$LAY/here") $(rel "$LAY/there")"
 [ "$r" = "true false" ] && echo "ok   a relative CM_CONFIG is read from the directory of the command" || { echo "FAIL relative CM_CONFIG: $r"; fail=1; : > "$ROOT/failed"; }
+# a named CM_CONFIG is the only candidate (#497): rel.yaml exists where the hook runs and not where the command runs, and CM_HOME holds a
+# config of the same content, which the helper does not read
+NC="$ROOT/named"; mkdir -p "$NC/skill/scripts/hooks" "$NC/hookdir" "$NC/home"
+cp "$SCRIPTS/cm-post.sh" "$SCRIPTS/lib.sh" "$NC/skill/scripts/"; cp "$SCRIPTS/hooks/cmd-parse.py" "$SCRIPTS/hooks/go-line-hook.sh" "$NC/skill/scripts/hooks/"
+cp "$ON" "$NC/hookdir/rel.yaml"; cp "$ON" "$NC/home/config.yaml"
+out="$(B "$NC/skill/scripts/cm-post.sh comment acme-app 99 hi" | (cd "$NC/hookdir" && CM_HOME="$NC/home" CM_CONFIG=rel.yaml bash "$NC/skill/scripts/hooks/go-line-hook.sh") 2>&1)"; rc=$?
+case "$rc $out" in *"reads another config"*) echo "ok   a named CM_CONFIG the helper cannot read is refused: the configs differ" ;;
+  *) echo "FAIL named CM_CONFIG against a CM_HOME copy (rc=$rc): $out" | cut -c1-200; fail=1; : > "$ROOT/failed" ;; esac
 printf 'state_dir: %s\n' "$LAY/moved" >> "$LAY/home/.concertmaster/config.yaml"; mv "$LAY/checkout/config.yaml" "$LAY/checkout/config.off"; c="$(lay)"
 if [ "$c" = 0 ]; then echo "ok   a moved state_dir does not change where the helper's config is looked for"; else echo "FAIL moved state_dir: $c"; fail=1; : > "$ROOT/failed"; fi
 if [ "$a" = 0 ] && [ "$b" = 2 ]; then echo "ok   the installed helper passes with the hook's config and is denied with another one"; else echo "FAIL installed config: same=$a other=$b"; fail=1; : > "$ROOT/failed"; fi

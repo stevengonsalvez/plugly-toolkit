@@ -197,7 +197,9 @@ def same_config(helper):
     env = os.environ.get("CM_CONFIG", "")
     if ARG_CONFIG is None or env == "none": return True
     here = lambda f: f if os.path.isabs(f) or not f else (os.path.join(ARG_CWD, f) if ARG_CWD else "")   # the helper runs in --cwd, this reader does not
-    mine = next((f for f in (here(env), os.path.join(os.path.dirname(helper), "../config.yaml"), here(os.path.join(ARG_HOME, "config.yaml")) if ARG_HOME else "") if f and os.access(f, os.R_OK)), "")
+    # a named CM_CONFIG is the only candidate, as in lib.sh; the other two count when it is empty
+    names = (here(env),) if env else (os.path.join(os.path.dirname(helper), "../config.yaml"), here(os.path.join(ARG_HOME, "config.yaml")) if ARG_HOME else "")
+    mine = next((f for f in names if f and os.access(f, os.R_OK)), "")
     if not mine or not ARG_CONFIG: ok = mine == ARG_CONFIG
     else:
         with open(mine, "rb") as a, open(ARG_CONFIG, "rb") as b: ok = a.read() == b.read()

@@ -1993,7 +1993,7 @@ has "F22b ...and the dropped fragments are named in a warning" "$(cat "$W/err")"
 # F23 rung 2 of an ask has a non-closing action (escalate), so the ladder reaches the rung 3 verdict; close-ask and verdict
 # set the ledger ask's state in the same write, so ask-timeout.sh stops reporting the ask VERDICT DUE
 ASKT="$(dirname "$SCRIPT")/ask-timeout.sh"
-due() { CM_HOME="$1/cm" CM_CONFIG=/nonexistent CM_NOW="$T0" bash "$ASKT" --ledger "$1/led.json" 2>/dev/null | grep -o '^due=[0-9]*'; }
+due() { CM_HOME="$1/cm" CM_CONFIG=none CM_NOW="$T0" bash "$ASKT" --ledger "$1/led.json" 2>/dev/null | grep -o '^due=[0-9]*'; }
 reset; W="$ROOT/f23"
 LED="$(jq -nc --arg f "$(ago 95)" --arg t "$(ago 65)" '{workers: {}, asks: [
     {id: "d-esc", kind: "code", issue: 5, lane: "lx", askedAt: $f, timeoutAt: $t, question: "split it?", noCode: true, state: "open"}]}')"
@@ -2019,7 +2019,7 @@ gen "$W"; runj "$W"
 act "$W" "$(ago 40)" ask d-cls relay "relayed"
 act "$W" "$(ago 20)" ask d-cls close-ask "closed: decided no-go"; check "F23b --act close-ask on an ask: accepted" "$?" "0"
 check "F23b close-ask closes the ledger ask" "$(jq -r '.asks[0] | "\(.state) \(.closedBy) \(.closeReason)"' "$W/led.json")" "closed concertmaster closed: decided no-go"
-check "F23b ask-timeout.sh no longer reports the closed ask VERDICT DUE" "$(CM_HOME="$W/cm" CM_CONFIG=/nonexistent CM_NOW="$T0" bash "$ASKT" --ledger "$W/led.json" 2>/dev/null | grep -c 'VERDICT DUE d-cls')" "0"
+check "F23b ask-timeout.sh no longer reports the closed ask VERDICT DUE" "$(CM_HOME="$W/cm" CM_CONFIG=none CM_NOW="$T0" bash "$ASKT" --ledger "$W/led.json" 2>/dev/null | grep -c 'VERDICT DUE d-cls')" "0"
 act "$W" "$(ago 20)" ask d-twin close-ask "closed"
 check "F23b a duplicate open id is ambiguous: the action is recorded, the ledger asks stay open" "$(jq -r '[.asks[1:][] | .state] | join(",")' "$W/led.json")" "open,open"
 

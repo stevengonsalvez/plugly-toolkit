@@ -278,6 +278,23 @@ got="$(env CM_CONFIG="$ROOT/override.yaml" CM_HOME="$ROOT/home" bash -c '. "$1";
 if [ "$got" = "$ROOT/override.yaml" ]; then pass "CM_CONFIG overrides both"; else fail "CM_CONFIG override" "$got"; fi
 # CM_CONFIG set but unreadable: the doctor fails instead of checking another file.
 if env CM_CONFIG="$ROOT/nope.yaml" CM_HOME="$ROOT/home" bash "$DOCTOR" >/dev/null 2>&1; then fail "doctor, unreadable CM_CONFIG" "rc 0"; else pass "doctor fails when CM_CONFIG is set but unreadable"; fi
+# CM_CONFIG names a file that cannot be read: no other file is read (#497). config.yaml beside scripts/ and $CM_HOME/config.yaml both exist.
+for n in reader.sh reader-hook.sh; do
+  printf '%s\n' '#!/usr/bin/env bash' '. "$(dirname "$0")/lib.sh"' 'echo "ran schema=$(cm_cfg .schema) broken=$CM_CFG_BROKEN"' > "$ROOT/skill/scripts/$n"
+done
+# reads <script> <CM_CONFIG>: prints "<rc> <what it printed>"
+reads() { local o rc=0; o="$(env CM_CONFIG="$2" CM_HOME="$ROOT/home" bash "$ROOT/skill/scripts/$1" 2>"$ROOT/named.err")" || rc=$?; printf '%s %s' "$rc" "$o"; }
+is() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "got [$2] want [$3]"; fi; }
+is "a named missing file: the script stops, the config beside scripts/ is not read" "$(reads reader.sh "$ROOT/nope.yaml")" "2 "
+is "...and it names CM_CONFIG" "$(grep -c "CM_CONFIG cannot be read: '$ROOT/nope.yaml'" "$ROOT/named.err")" 1
+is "a named directory is not a config either" "$(reads reader.sh "$ROOT/home")" "2 "
+is "a hook goes on with no config, marked broken" "$(reads reader-hook.sh "$ROOT/nope.yaml")" "0 ran schema= broken=1"
+is "CM_CONFIG=none reads no file, and nothing is broken" "$(reads reader.sh none)" "0 ran schema= broken=0"
+is "an empty CM_CONFIG is an unset one" "$(reads reader.sh "")" "0 ran schema=z broken=0"
+cp "$HERE/../scan-secrets.sh" "$ROOT/skill/scripts/"
+# HOME and the transcript dir are empty ones of the test: a script that reads another config must not scan this host's transcripts
+mkdir -p "$ROOT/notranscripts"
+is "scan-secrets exits 2 in a project copy with a config.yaml of its own" "$(env HOME="$ROOT/notranscripts" CM_CLAUDE_PROJECTS="$ROOT/notranscripts" CM_CONFIG="$ROOT/nope.yaml" CM_HOME="$ROOT/home" bash "$ROOT/skill/scripts/scan-secrets.sh" >/dev/null 2>&1; echo $?)" 2
 # The doctor with no config at all fails.
 rm -f -- "${ROOT:?}/skill/config.yaml" "${ROOT:?}/home/config.yaml"
 cp "$DOCTOR" "$ROOT/skill/scripts/config-check.sh"

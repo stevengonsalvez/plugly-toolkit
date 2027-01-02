@@ -12,7 +12,7 @@ fail=0
 TMP="$(mktemp -d)" || { echo "cannot create a temp dir" >&2; exit 1; }
 [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $TMP" >&2 || rm -rf -- "${TMP:?}"' EXIT
-export CM_CONFIG=/nonexistent CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
+export CM_CONFIG=none CM_PATH_MATCH="/acme-app/" CM_ORG=acme CM_HOME="$TMP/cm"
 unset CM_ALLOW_OPUS_AGENT CM_OPUS_PINNED_TYPES CM_OPUS_REVIEW_TYPES
 CWD="${CWD:-/home/user/plugly/workspaces/acme-app/lane}"
 run() { # $1 = subagent_type, $2 = model ("" = none), $3 = prompt, $4 = cwd (optional)
@@ -76,4 +76,9 @@ want allow "outside the project"                   general-purpose opus "survey"
 # the deny output names the fix
 out="$(run general-purpose opus 'survey')"
 printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason' | grep -q 'model sonnet' && echo "ok   deny reason names the fix" || { echo "FAIL deny reason"; fail=1; }
+# a CM_CONFIG that names a file which cannot be read: the session still counts as inside the project (#497)
+nocfg() { env -u CM_PATH_MATCH -u CM_ORG CM_CONFIG="$TMP/no-such.yaml" bash -c 'jq -n --arg t "$1" --arg m "$2" --arg w "$3" "{tool_name:\"Agent\",cwd:\$w,tool_input:{subagent_type:\$t,description:\"d\",prompt:\"p\",model:\$m}}" | "$4" 2>/dev/null' _ "$1" "$2" "$CWD" "$HOOK"; }
+out="$(nocfg general-purpose opus)"
+[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ] && echo "ok   unreadable CM_CONFIG: an Opus agent that is no review is denied" || { echo "FAIL unreadable CM_CONFIG: Opus agent allowed"; fail=1; }
+[ -z "$(nocfg code-reviewer opus)" ] && [ -z "$(nocfg general-purpose sonnet)" ] && echo "ok   unreadable CM_CONFIG: a review agent and a Sonnet agent pass" || { echo "FAIL unreadable CM_CONFIG: ordinary agent denied"; fail=1; }
 exit $fail
