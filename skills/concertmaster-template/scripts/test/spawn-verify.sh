@@ -423,6 +423,129 @@ check "#480 words that only start with a model, with no status separator, are no
 printf '%s\n' '  sonnet-5.5 · 🟢 0/50 · ctx [x] 3%' '❯' '  sonnet-5.6 · eff high · ctx [x] 3%' > "$P/noeff-above.txt"
 check "#480 a line without effort ABOVE the live status line changes nothing" test "$(rc "$SV" check --file "$P/noeff-above.txt" --model sonnet-5.6 --effort high)" = 0
 
+# a session switched with the API id shows it as it is on the status line (claude-sonnet-5-6 · eff high), issue #471
+printf '❯\n  claude-sonnet-5-6 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/api-status.txt"
+printf '❯\n  sonnet-5.6 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/disp-status.txt"
+printf '❯\n  claude-sonnet-5-5 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/api-other.txt"
+printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n  claude-sonnet-5-5 · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' > "$P/api-switched.txt"
+printf '│   claude-sonnet-5-6 with high effort · Claude Max\n ? for shortcuts\n' > "$P/api-banner.txt"
+for f in api-status disp-status api-banner; do
+  check "read: $f gives 'live: sonnet-5.6 high'" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
+  check "check: $f passes for --model claude-sonnet-5-6 and for sonnet-5.6" test "$(rc "$SV" check --file "$P/$f.txt" --model claude-sonnet-5-6 --effort high)/$(rc "$SV" check --file "$P/$f.txt" --model sonnet-5.6 --effort high)" = 0/0
+done
+check "check: an API id that is not the expected model fails as wrong-model" test "$("$SV" check --file "$P/api-other.txt" --model claude-sonnet-5-6 --effort high 2>/dev/null | cut -c1-25)" = "verify: FAIL wrong-model:"
+check "check: a session switched away (API id on the status line, old banner above) does not pass on the banner" test "$(rc "$SV" check --file "$P/api-switched.txt" --model claude-sonnet-5-6 --effort high)" = 1
+check "read: a switched session reads the status line, not the banner above" test "$(readf api-switched.txt 2>&1)" = "live: sonnet-5.5 high"
+
+# a model with a suffix on the newer status line must never leave the older API-id banner to answer for it (issue #472)
+suffix_pane() { printf '│   claude-sonnet-5-6 with high effort · Claude Max\n❯\n  %s · eff high · 🟢 0/50 · ctx [█░░░░░] 31%%\n' "$1" > "$P/$2.txt"; }
+sfx56() { rc "$SV" check --file "$P/$1.txt" --model sonnet-5.6 --effort high; }
+suffix_pane 'opus-5.5[1m]' sfx-opus; suffix_pane 'claude-sonnet-5-5[1m]' sfx-api; suffix_pane 'claude-haiku-4-5-20251001' sfx-dated
+suffix_pane 'claude-opus-5-5-fast' sfx-fast; suffix_pane 'claude-opus-5' sfx-nominor; suffix_pane 'claude-sonnet-5-6[1m]' sfx-same
+suffix_pane 'sonnet-5.6·1m' sfx-ctxsame; suffix_pane 'opus-5.5·1m' sfx-ctx   # the form baselines/claude-code-4.5/statusline.sh prints for a 1M session
+for pair in sfx-ctx=opus-5.5 sfx-opus=opus-5.5 sfx-api=sonnet-5.5 sfx-dated=haiku-4.5; do
+  f="${pair%=*}"; m="${pair#*=}"
+  check "read: $f reads the status line as $m, not the banner above" test "$(readf $f.txt 2>&1)" = "live: $m high"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+for f in sfx-fast sfx-nominor; do
+  check "read: $f (a model in no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+for f in sfx-same sfx-ctxsame; do
+  check "read: $f (the expected model with a 1M suffix) reads as sonnet-5.6" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
+  check "check: $f passes for sonnet-5.6" test "$(sfx56 $f)" = 0
+done
+
+# any case, any suffix, spaces: a status line that starts with a model and is not in the exact known form is never skipped (round 2 of PR 478)
+case_pane() { printf '│   claude-sonnet-5-6[1m] with high effort · Claude Max\n❯\n  %s · 🟢 0/50 · ctx [█░░░░░] 31%%\n' "$1" > "$P/$2.txt"; }
+case_pane 'Opus-5.5[1m] · eff high' cs-cap; case_pane 'Opus-5.5 · Eff High' cs-caps
+case_pane 'claude-sonnet-5-6[fast] · eff high' cs-fast; case_pane 'Opus 5.5[1m] · eff high' cs-space; case_pane 'Opus 5.5 [1m] · eff high' cs-space2
+case_pane 'Opus 5.5 (1M context) · eff high' cs-context
+case_pane 'Opus 5.5 (1M context) with high effort' cs-ctxbanner
+for f in cs-cap cs-caps cs-space cs-space2 cs-context cs-ctxbanner; do
+  check "read: $f (capitals, or a 1M suffix) reads the status line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 high"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+check "read: cs-fast (no known form) fails, it does not answer from the banner" test "$(readf cs-fast.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+check "check: cs-fast does not pass for sonnet-5.6" test "$(sfx56 cs-fast)" = 1
+
+# every effort the toolkit's own status line prints (baselines/claude-code-4.5/statusline.sh: lo, med, high, xhi, other words as they are), with and without its fast-mode sign
+for pair in lo=low med=medium high=high xhi=xhigh max=max; do
+  for fast in '' '⚡'; do
+    case_pane "sonnet-5.6·1m · eff ${pair%=*}$fast" ef; w="${pair#*=}"; o=max; [ "$w" != max ] || o=low
+    check "the status line's 'eff ${pair%=*}$fast' reads as $w, and check passes for it only" test "$(readf ef.txt 2>&1)/$(rc "$SV" check --file "$P/ef.txt" --model sonnet-5.6 --effort "$w")/$(rc "$SV" check --file "$P/ef.txt" --model sonnet-5.6 --effort "$o")" = "live: sonnet-5.6 $w/0/1"
+  done
+done
+
+for m in unknown us.anthropic.claude-opus-4-6 'us.anthropic.claude-opus-4-6·1m' 'claude mythos 5.2' some-model; do   # a model of no known family, as the script prints its id or name
+  case_pane "$m · eff max" ef-unk
+  check "the status line's '$m' fails, it does not answer from the banner" test "$(readf ef-unk.txt 2>&1; echo $?)/$(sfx56 ef-unk)" = "$(printf 'read: FAIL no-model-line\n1/1')"
+done
+case_pane 'claude fable 5.2·1m · eff high' ef-fable   # its display name when the script does not know the family
+for m in 'claude-sonnet-5-6[1m]·1m' 'sonnet-5.6[1m]·1m' 'claude-sonnet-5-6 (1m context)·1m'; do   # the display name holds the suffix already and the script adds its own
+  case_pane "$m · eff high" ef-two
+  check "the status line's '$m' reads as sonnet-5.6 and passes" test "$(readf ef-two.txt 2>&1)/$(sfx56 ef-two)" = "live: sonnet-5.6 high/0"
+done
+check "the status line's 'claude fable 5.2·1m' reads as fable-5.2, not as the banner above" test "$(readf ef-fable.txt 2>&1)/$(sfx56 ef-fable)" = "live: fable-5.2 high/1"
+
+# a model with no number, and a real banner with a second model later on its line (round 3 of PR 478)
+case_pane 'opus-latest · eff high' nn-latest; case_pane 'opus · eff high' nn-bare
+for f in nn-latest nn-bare; do
+  check "read: $f (a model with no number) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+printf '  Opus 4.8 with max effort · Sonnet 5.5 · eff high\n ? for shortcuts\n' > "$P/nn-two.txt"
+check "read: a banner with a second model later on its line reads as the first, opus-4.8 max" test "$(readf nn-two.txt 2>&1)" = "live: opus-4.8 max"
+# generated: every form of another model on the status line, under a banner of the expected model, answers as that model or fails.
+# `read` is enough: `check` judges the same line. Run in batches so the case stays short on a loaded host
+GEN="$P/gen"; mkdir -p "$GEN"; i=0
+for fam in opus Haiku; do for pre in '' claude-; do for ver in -5.5 -5-5 ' 5.5' -5 -latest ''; do for sfx in '' '[1m]' ' (1M context)' '[fast]'; do
+  i=$((i + 1))
+  printf '│   claude-sonnet-5-6[1m] with high effort · Claude Max\n❯\n  %s%s%s%s · eff max · 🟢 0/50\n' "$pre" "$fam" "$ver" "$sfx" > "$GEN/$i.txt"
+  echo "$fam" > "$GEN/$i.fam"
+  "$SV" read --file "$GEN/$i.txt" > "$GEN/$i.out" 2>&1 &
+  [ $((i % 16)) -ne 0 ] || wait
+done; done; done; done
+wait
+gen_bad=""; gen_n=0
+for n in $(seq 1 "$i"); do
+  out="$(cat "$GEN/$n.out")"; fam="$(tr '[:upper:]' '[:lower:]' < "$GEN/$n.fam")"; gen_n=$((gen_n + 1))
+  case "$out" in "read: FAIL "*|"live: $fam-5.5 max") ;; *) gen_bad="$gen_bad [$(sed -n '3s/ · .*//p' "$GEN/$n.txt") => $out]" ;; esac
+done
+check "generated: $gen_n forms of another model, none answered from the banner or as another model${gen_bad:+; wrong:$gen_bad}" test "$gen_n/$gen_bad" = "96/"
+
+# wide spaces, a banner form and a second model on the line: the line answers for itself or fails, never the banner above (ruling read of PR 478, #480)
+case_pane 'opus-5.5    ·    eff max' cs-wide; case_pane 'Opus-5.5  with  max  effort' cs-widebanner
+case_pane 'Opus 5.5  with max effort · Sonnet 5.6 with high effort' cs-two
+case_pane 'Claude Sonnet-5.6 with high effort is what the doc says' cs-prose; case_pane 'Opus 4.8[1m] with max effort' cs-banner; case_pane 'Opus latest · eff max · sonnet-5.6 · eff high' cs-second
+for f in cs-wide cs-widebanner cs-two; do
+  check "read: $f reads the line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 max"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+case_pane 'Claude Code runs with high effort by default.' cs-words; case_pane 'Opus runs with max effort' cs-words2
+for f in cs-words; do
+  check "read: $f (a sentence, no banner) leaves the banner above to answer" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
+done
+check "read: cs-banner (a banner with a 1M suffix) reads as opus-4.8 max" test "$(readf cs-banner.txt 2>&1)/$(sfx56 cs-banner)" = "live: opus-4.8 max/1"
+for f in cs-prose cs-second cs-words2; do
+  check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
+done
+
+# A banner of a model of no known family, below an older banner: it must fail, as the status line does.
+i=0
+for m in 'us.anthropic.claude-opus-4-6 with max effort' 'us.anthropic.claude-opus-4-6[1m] with max effort · API Usage Billing' 'Claude Mythos 5.2 with max effort' 'Nova 6 (1M context) with low effort · Claude Max' 'some-model with max effort · Claude Max' 'some-model with max effort' 'Claude Mythos with max effort' $'us.anthropic.claude-opus-4-6 with max effort\r' 'some-model with max effort   │' 'us.anthropic.claude-opus-4-6 with max effort│' 'sonnet-5.6 · eff hi⚡gh' $'opus-4.8 · eff \n  max' $'opus-4.8 · eff\n  max' $'us.anthropic.claude-opus-4-6 · eff ma\n  x · 🟢 0/50 · ctx [█]'; do
+  i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n│   %s\n❯\n  ? for shortcuts\n' "$m" > "$P/cs-unb$i.txt"
+  check "read: the banner '$m' fails, it does not answer from the one above" test "$(readf "cs-unb$i.txt" 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: the banner '$m' does not pass for sonnet-5.6" test "$(sfx56 "cs-unb$i")" = 1
+done
+i=0
+for m in 'Plan 3 runs with high effort by default.' 'The review agent always runs with high effort' '● Every task runs with low effort'; do   # a sentence leaves the banner above to answer
+  i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n  %s\n  ? for shortcuts\n' "$m" > "$P/cs-uns$i.txt"
+  check "read: the sentence '$m' is no banner" test "$(readf "cs-uns$i.txt" 2>&1)" = "live: sonnet-5.6 high"
+done
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
