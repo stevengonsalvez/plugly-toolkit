@@ -515,6 +515,19 @@ for f in cs-prose cs-second; do
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
 
+# A banner of a model of no known family, below an older banner: it must fail, as the status line does.
+i=0
+for m in 'us.anthropic.claude-opus-4-6 with max effort' 'us.anthropic.claude-opus-4-6[1m] with max effort · API Usage Billing' 'Claude Mythos 5.2 with max effort' 'Nova 6 (1M context) with low effort · Claude Max' 'some-model with max effort · Claude Max'; do
+  i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n│   %s\n❯\n  ? for shortcuts\n' "$m" > "$P/cs-unb$i.txt"
+  check "read: the banner '$m' fails, it does not answer from the one above" test "$(readf "cs-unb$i.txt" 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+  check "check: the banner '$m' does not pass for sonnet-5.6" test "$(sfx56 "cs-unb$i")" = 1
+done
+i=0
+for m in 'Plan 3 runs with high effort by default.' 'It runs with high effort'; do   # a sentence leaves the banner above to answer
+  i=$((i + 1)); printf '│   Sonnet 5.6 with high effort · Claude Max\n❯\n  %s\n  ? for shortcuts\n' "$m" > "$P/cs-uns$i.txt"
+  check "read: the sentence '$m' is no banner" test "$(readf "cs-uns$i.txt" 2>&1)" = "live: sonnet-5.6 high"
+done
+
 # resolve: fake HOME, no claude on the login PATH.
 H="$ROOT/h"; mkdir -p "$H/.local/bin" "$H/.npm-global/bin"
 run_resolve() { HOME="$H" PATH="/usr/bin:/bin" CM_CLAUDE_SYSTEM_PATHS="" "$SV" resolve; }  # hide the host's own /usr/local/bin/claude
