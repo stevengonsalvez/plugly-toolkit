@@ -145,6 +145,60 @@ g merge -q --no-ff --no-commit main >/dev/null 2>&1; g checkout -q HEAD -- b.txt
 grep -q main-added "$R/b.txt" && pass "(the second merge keeps the line main took out)" || fail "setup second merge" "$(cat "$R/b.txt")"
 run; is "the child took the default branch in after the bottom: exit 2, not OK" 2 'after --bottom'
 
+# ---- #484 ----
+# a conflict on a submodule path is to be read, not "cannot read"
+SUB3=3333333333333333333333333333333333333333
+stack; printf '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n' > "$ROOT/gitmodules"
+g checkout -q bottom; link "$SUB1"; g commit -qm "bottom adds lib"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child; link "$SUB3"; g commit -qm "child moves lib"
+g checkout -q -f main; link "$SUB1"; g commit -qm "bottom (squashed, lib)"; link "$SUB2"; g commit -qm "main moves lib on"
+g read-tree main; link "$SUB2"; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
+is "a conflict on a submodule: to be read (exit 3), not cannot read" 3 '^stack-check: READ lib (.*submodule'
+
+# only the bottom holds the submodule: both sides put a file of their own where it was, so no side has a commit id there
+stack; printf '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n' > "$ROOT/gitmodules"
+g checkout -q bottom; link "$SUB1"; g commit -qm "bottom adds lib"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child
+file() { g update-index --add --cacheinfo "100644,$(printf '%s\n' "$1" | g hash-object -w --stdin),lib"; }   # file <content>: lib as a file
+g update-index --force-remove lib; file childs-file; g commit -qm "child replaces lib with a file"
+g checkout -q -f main; link "$SUB1"; g commit -qm "bottom (squashed, lib)"; g update-index --force-remove lib; file mains-file; g commit -qm "main replaces lib with a file"
+g read-tree main; file both-files; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
+is "a submodule only the bottom holds, replaced by two files: to be read (exit 3), not cannot read" 3 '^stack-check: READ lib (.*submodule'
+
+# the bottom holds a directory where both sides put a file, and a file whose own name holds the text of a submodule entry
+stack; g checkout -q bottom; mkdir "$R/d"; echo in > "$R/d/f"; g add d; g commit -qm "bottom adds d/"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child
+dfile() { g update-index --add --cacheinfo "100644,$(printf '%s\n' "$1" | g hash-object -w --stdin),d"; }   # dfile <content>: d as a file
+g update-index --force-remove d/f; dfile childs-file; g commit -qm "child replaces d with a file"
+g checkout -q -f main; mkdir -p "$R/d"; echo in > "$R/d/f"; g add d; g commit -qm "bottom (squashed, d/)"; g update-index --force-remove d/f; dfile mains-file; g commit -qm "main replaces d with a file"
+g read-tree main; dfile both-files; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
+is "a directory in the bottom, a file on both sides: to be read (exit 3), not cannot read" 3 '^stack-check: READ d (.*directory'
+stack; N='160000 commit log'; g checkout -q bottom; printf 'a\nb\n' > "$R/$N"; g add -- "$N"; g commit -qm "bottom adds a file"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child; printf 'a\nchild\n' > "$R/$N"; g commit -qam "child edits it"
+g checkout -q main; printf 'a\nb\n' > "$R/$N"; g add -- "$N"; g commit -qm "bottom (squashed, file)"; printf 'a\nmain\n' > "$R/$N"; g commit -qam "main edits it"; reparent; printf 'a\nchild\n' > "$R/$N"; amend_merge; run
+is "a file named like a submodule entry keeps its line count" 3 'READ 160000 commit log (.*1 line(s) the default branch added.*first: main'
+
+# a line main deleted that the resolution brings back is named
+stack; g checkout -q bottom; put b.txt alpha beta gamma; save "bottom adds gamma"; BOTTOM="$(g rev-parse HEAD)"
+g checkout -q -B child; put b.txt alpha child-beta gamma; save "child edits b"; g checkout -q main; put b.txt alpha beta gamma; save "bottom (squashed, b)"
+put b.txt alpha main-beta; save "main drops gamma"; reparent
+put b.txt alpha main-beta child-beta gamma; amend_merge; run
+is "a line main deleted that is back in the resolution is named" 3 'line(s) the default branch deleted are back.*first: gamma'
+g reset -q --hard HEAD~1; reparent; put b.txt alpha main-beta child-beta; amend_merge; run
+if [ "$RC" = 3 ] && ! grep -q 'deleted are back' <<<"$OUT"; then pass "...and not named when it stays out"; else fail "deleted stays out" "rc=$RC $OUT"; fi
+
+# the count is of copies, not of listed lines: two equal lines deleted and one back is one; two added and one missing is one
+stack; g checkout -q bottom; put b.txt alpha beta gamma gamma; save "bottom adds two gamma"; BOTTOM="$(g rev-parse HEAD)"
+g checkout -q -B child; put b.txt alpha child-beta gamma gamma; save "child edits b"; g checkout -q main; put b.txt alpha beta gamma gamma; save "bottom (squashed, b)"
+put b.txt alpha main-beta; save "main drops both gamma"; reparent; put b.txt alpha main-beta child-beta gamma; amend_merge; run
+is "two equal lines deleted, one back: 1 line" 3 ' 1 line(s) the default branch deleted are back.*first: gamma'
+stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta dup dup; save "main adds two dup"
+reparent; put b.txt alpha main-beta child-beta dup; amend_merge; run
+is "two equal lines added, one missing: 1 line" 3 ' 1 line(s) the default branch added are not in it.*first: dup'
+
+# the lines of each file are counted once: no search per added line
+stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; { echo alpha; seq -f 'main-line-%g' 1 60; } > "$R/b.txt"; save "main adds 60 lines"
+reparent; { echo alpha; seq -f 'main-line-%g' 1 59; echo child-beta; } > "$R/b.txt"; amend_merge
+mkdir -p "$ROOT/count"; REAL_GREP="$(command -v grep)"; printf '#!/usr/bin/env bash\necho x >> "%s"\nexec "%s" "$@"\n' "$ROOT/count/calls" "$REAL_GREP" > "$ROOT/count/grep"; chmod +x "$ROOT/count/grep"; : > "$ROOT/count/calls"
+OUT="$(PATH="$ROOT/count:$PATH" "$SC" "$(g rev-parse child)" --bottom "$BOTTOM" --default main --repo "$R" 2>&1)"; RC=$?; N="$(wc -l < "$ROOT/count/calls")"
+if [ "$RC" = 3 ] && grep -q '1 line(s) the default branch added are not in it.*first: main-line-60' <<<"$OUT" && [ "$N" -lt 10 ]; then pass "60 added lines: the missing one is named, with no search per line ($N grep runs)"; else fail "per line search" "rc=$RC grep=$N $OUT"; fi
+
 stack; g checkout -q main; put b.txt alpha beta main-added; save later; reparent
 M="$(g rev-parse child)"
 bad() { OUT="$("$SC" "$@" 2>&1)"; RC=$?; }

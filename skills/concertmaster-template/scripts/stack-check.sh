@@ -23,7 +23,8 @@
 #   3  stack-check: READ    only conflicts resolved by hand: a script can show neither that something was lost nor that nothing
 #                           was, so read these paths. The line says what to look at first: the child's side taken whole, a
 #                           file one side deleted, a line (or a copy of one) the default branch added that is not there as
-#                           written (dropped, or joined with the child's edit of the same line)
+#                           written (dropped, or joined with the child's edit of the same line), a line the default branch deleted that is back, a
+#                           conflict on a submodule or a directory
 # A file added in a directory the other side renamed can belong in either place: READ too.
 # A merge driver (one of the config, or the built-in union) can drop a change without a conflict: each is made to fail here, so a
 # path it would have merged is a conflict to read, never an OK.
@@ -103,29 +104,55 @@ done <"$TMP/differs"
 
 blob() { g rev-parse --verify --quiet "$1:$2" || echo none; }
 fill() { : >"$1"; [ "$2" = none ] || g cat-file blob "$2" >"$1" || die "cannot read a file of the merge"; } # fill <file> <blob>
-copies() { grep -cxF -e "$1" "$2" || true; }                                                           # copies <line> <file>
+# counted <base> <ours> <theirs> <got> <list> <sign>: each file is read once. For every line of <list> that is not blank, the copies
+# in <got> against what is due. sign=missing: due is the default branch's copies less those the child took out; prints how many
+# lines are short and the first. sign=back: due is the default branch's copies plus those the child added; prints how many of
+# the lines the default branch deleted are over, and the first
+counted() {
+  awk -v sign="$6" '
+    FILENAME == ARGV[1] { b[$0]++; next }
+    FILENAME == ARGV[2] { o[$0]++; next }
+    FILENAME == ARGV[3] { t[$0]++; next }
+    FILENAME == ARGV[4] { g[$0]++; next }
+    /[^[:space:]]/ {
+      d = (sign == "missing") ? b[$0] - o[$0] : o[$0] - b[$0]; if (d < 0) d = 0
+      over = (sign == "missing") ? t[$0] - d - g[$0] : g[$0] - t[$0] - d
+      if (++k[$0] <= over) { n++; if (n == 1) first = $0 }
+    }
+    END { print n + 0; print first }' "$1" "$2" "$3" "$4" "$5"
+}
 seen=()
 for p in ${conflicted[@]+"${conflicted[@]}"}; do
   for s in ${seen[@]+"${seen[@]}"}; do [ "$s" != "$p" ] || continue 2; done; seen+=("$p")   # both merges list it
   base="$(blob "$BOTTOM" "$p")" theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
   toread=1 side=""
+  other=""
+  for c in "$BOTTOM" "$P2" "$P1" "$M"; do   # by the mode, never by the path text: a submodule is a commit id and a directory a tree, no file to read
+    e="$(entry "$c" "$p")"; case "${e%% *}" in ""|100644|100755|120000) ;; *) other=1 ;; esac
+  done
+  if [ -n "$other" ]; then say "READ $p (conflict on a submodule or a directory: compare it by hand)"; continue; fi
   if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then side="to the child's side"; else side="by hand"; fi
   if { [ "$theirs" = none ] && [ "$got" != none ]; } || { [ "$theirs" != none ] && [ "$got" = none ]; }; then
     say "READ $p (conflict resolved $side; the default branch $([ "$theirs" = none ] && echo deleted || echo keeps) it, the merge does not follow)"; continue
   fi
   # every line the default branch added since the bottom should be in the result, in as many copies as the default branch has,
-  # less the copies the child itself took out. One that is not is named, not judged: a right resolution can join both edits of a line
-  g diff --no-color --text --no-ext-diff --no-textconv --no-renames --ignore-submodules=none -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" \
-    | awk '/^@@/ { h = 1; next } h && /^\+/ { print substr($0, 2) }' >"$TMP/added" || die "cannot read the default branch's change of $p"
+  # less the copies the child itself took out, and a line it deleted should not be back. Either is named, not judged: a right
+  # resolution can join both edits of a line
+  g diff --no-color --text --no-ext-diff --no-textconv --no-renames --ignore-submodules=none -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" >"$TMP/diff" \
+    || die "cannot read the default branch's change of $p"
+  awk '/^@@/ { h = 1; next } h && /^\+/ { print substr($0, 2) }' "$TMP/diff" >"$TMP/added" || die "cannot read the default branch's change of $p"
+  awk '/^@@/ { h = 1; next } h && /^-/ { print substr($0, 2) }' "$TMP/diff" >"$TMP/deleted" || die "cannot read the default branch's change of $p"
   fill "$TMP/base" "$base"; fill "$TMP/ours" "$ours"; fill "$TMP/theirs" "$theirs"; fill "$TMP/got" "$got"
-  missing="" n=0
-  while IFS= read -r line; do
-    [[ "$line" =~ [^[:space:]] ]] || continue
-    removed=$(( $(copies "$line" "$TMP/base") - $(copies "$line" "$TMP/ours") )); [ "$removed" -gt 0 ] || removed=0
-    [ "$(copies "$line" "$TMP/got")" -ge $(( $(copies "$line" "$TMP/theirs") - removed )) ] || { n=$((n + 1)); [ -n "$missing" ] || missing="$line"; }
-  done <"$TMP/added"
-  if [ "$n" -gt 0 ]; then say "READ $p (conflict resolved $side; $n line(s) the default branch added are not in it as written, or not in as many copies, first: ${missing:0:80})"
-  else say "READ $p (conflict resolved $side)"; fi
+  note=""
+  for sign in missing back; do
+    list=added; [ "$sign" = missing ] || list=deleted
+    out="$(counted "$TMP/base" "$TMP/ours" "$TMP/theirs" "$TMP/got" "$TMP/$list" "$sign")" || die "cannot count the lines of $p"
+    n="${out%%$'\n'*}" first=""; [ "$out" = "$n" ] || first="${out#*$'\n'}"
+    [ "$n" != 0 ] || continue
+    if [ "$sign" = missing ]; then note="$note; $n line(s) the default branch added are not in it as written, or not in as many copies, first: ${first:0:80}"
+    else note="$note; $n line(s) the default branch deleted are back, first: ${first:0:80}"; fi
+  done
+  say "READ $p (conflict resolved $side$note)"
 done
 
 [ "$lost" = 0 ] || exit 1
