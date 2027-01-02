@@ -44,7 +44,7 @@ test('an item list that is not a list of items with ids was not read, and what w
 test('a change is never green beside one that cannot be placed, and a failed release list makes nothing unpublished', () => {
   const m = model({
     merged: [pr(1, 'feat(voice): talk'), pr(2, 'feat(voice): more')],
-    versions: [ver('desktop', '1.0.0', [1]), { ...ver('desktop', '0.9.0', []), unknown: true }]
+    versions: [ver('desktop', '1.0.0', [1]), { ...ver('desktop', '0.9.0', [], 1), unknown: true }]
   })
   assert.notEqual(feat(m, 'voice').colour, 'green')
   assert.match(feat(m, 'voice').reason, /cannot be placed/)
@@ -357,7 +357,7 @@ test('words: off without a command, one file for each project, and a model that 
 test('green only when every change of a feature is certain, even a technical one; an item list read by this session says no question to this session; no health time is unknown', () => {
   const m = model({
     merged: [pr(1, 'feat(voice): talk'), pr(2, 'test(voice): cover it')],
-    versions: [ver('desktop', '1.0.0', [1]), { ...ver('desktop', '0.9.0', []), unknown: true }]
+    versions: [ver('desktop', '1.0.0', [1]), { ...ver('desktop', '0.9.0', [], 1), unknown: true }]
   })
   assert.notEqual(feat(m, 'voice').colour, 'green')
   assert.match(feat(m, 'voice').reason, /^Unsure/)

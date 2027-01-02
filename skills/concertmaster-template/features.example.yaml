@@ -29,7 +29,7 @@ versions:
       name: Web app
       repo: acme/app-releases                        # where the published versions are recorded
       tag: '^v(\d+\.\d+\.\d+)$'                      # a published version; the group is its number
-      built_from: 'Built from \S+@([0-9a-f]{40})'    # how the release text names the commit it was built from
+      built_from: 'Built from \S+@([0-9a-f]{40})'    # how the release text names the commit it was built from; leave out to take the commit the tag points to
   # The notes and the try-out list of a version live in one issue.
   notes_issue:
     repo: acme/app

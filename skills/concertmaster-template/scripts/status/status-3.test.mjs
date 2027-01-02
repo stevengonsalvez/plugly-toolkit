@@ -238,7 +238,7 @@ test('a listed item is read by ref.itemId, and what waits for the owner is unkno
 test('a release whose history could not be read does not turn its changes into "merged, not published"', () => {
   const m = model({
     merged: [pr(1, 'feat(voice): talk')],
-    versions: [{ ...ver('desktop', '1.0.0', []), unknown: true }]
+    versions: [{ ...ver('desktop', '1.0.0', [], 1), unknown: true }]
   })
   assert.equal(m.finished.unreleased.length, 0)
   assert.equal(m.finished.uncertain.length, 1)

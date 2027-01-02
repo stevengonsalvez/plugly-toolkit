@@ -324,7 +324,7 @@ export function finishedSection(model, o) {
       markdown: grp.join('\n\n') || 'Nothing merged yet.'
     })
   }
-  const problems = [...model.finished.branchProblems, ...model.finished.noteProblems]
+  const problems = [...model.finished.gaps, ...model.finished.noteProblems]
   if (problems.length) {
     fin.push({
       type: 'text',

@@ -12,6 +12,8 @@ export const cell = (s, n = 200) => {
     .trim()
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
 }
+/** A count that may be short is never printed bare, above all not as 0. */
+export const counted = (n, partial) => (partial ? (n ? `at least ${n}` : 'unknown') : String(n))
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const inZone = (iso, locale, timeZone, parts) =>
   new Intl.DateTimeFormat(locale, { timeZone: timeZone ?? 'UTC', ...parts }).format(new Date(iso))

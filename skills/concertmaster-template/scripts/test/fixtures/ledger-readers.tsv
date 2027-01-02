@@ -55,3 +55,4 @@ stall.sh	seam	state,freeze,worker	every field: scripts/test/fixtures/stall-field
 teardown.sh	scan	standing,state,project,worker	standing via standingUnknown (a non-boolean standing is named and refuses), issue and issueUrl through cm_fu_esc (typed, blank text is no escalation), project via the ledger guard
 tick-install.sh	none		names CM_LEDGER only to carry it into the cron line and check it is CM_HOME/ledger.json; reads no ledger field
 unlinked-worktrees.sh	scan	standing	standing via cm_standing_any
+status.sh	none		passes the ledger path (cm_ledger_path) to cm_ledger_guard, which refuses a ledger of another project; reads no ledger field (the page reads it in status/collect-ledger.mjs)
