@@ -74,6 +74,7 @@ test('a tag that cannot be resolved is unknown, never a version with no changes'
     const { facts, calls } = collected(p, tagged)
     assert.match(calls, /commits\/tags\/desktop\/v1\.0\.0/)
     assert.deepEqual(facts.versions.map((v) => [v.prs, v.unknown]), [[[], true]], String(tagged))
-    assert.equal(facts.sources.versions.ok, false, String(tagged))
+    // the releases were read: only this one is unknown, and the page names it instead of failing the whole source
+    assert.equal(facts.sources.versions.ok, true, String(tagged))
   }
 })
