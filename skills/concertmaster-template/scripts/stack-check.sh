@@ -126,7 +126,7 @@ for p in ${conflicted[@]+"${conflicted[@]}"}; do
   for s in ${seen[@]+"${seen[@]}"}; do [ "$s" != "$p" ] || continue 2; done; seen+=("$p")   # both merges list it
   base="$(blob "$BOTTOM" "$p")" theirs="$(blob "$P2" "$p")" ours="$(blob "$P1" "$p")" got="$(blob "$M" "$p")"
   toread=1 side=""
-  case "$(entry "$P2" "$p") $(entry "$P1" "$p") $(entry "$M" "$p")" in *160000\ commit*)   # a submodule: a commit id, no file to read
+  case "$(entry "$BOTTOM" "$p") $(entry "$P2" "$p") $(entry "$P1" "$p") $(entry "$M" "$p")" in *160000\ commit*)   # a submodule: a commit id, no file to read
     say "READ $p (conflict on a submodule: compare its commit by hand)"; continue ;;
   esac
   if [ "$got" = "$ours" ] && [ "$ours" != "$theirs" ]; then side="to the child's side"; else side="by hand"; fi

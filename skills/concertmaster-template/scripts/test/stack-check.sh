@@ -154,6 +154,15 @@ g checkout -q -f main; link "$SUB1"; g commit -qm "bottom (squashed, lib)"; link
 g read-tree main; link "$SUB2"; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
 is "a conflict on a submodule: to be read (exit 3), not cannot read" 3 '^stack-check: READ lib (.*submodule'
 
+# only the bottom holds the submodule: both sides put a file of their own where it was, so no side has a commit id there
+stack; printf '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n' > "$ROOT/gitmodules"
+g checkout -q bottom; link "$SUB1"; g commit -qm "bottom adds lib"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child
+file() { g update-index --add --cacheinfo "100644,$(printf '%s\n' "$1" | g hash-object -w --stdin),lib"; }   # file <content>: lib as a file
+g update-index --force-remove lib; file childs-file; g commit -qm "child replaces lib with a file"
+g checkout -q -f main; link "$SUB1"; g commit -qm "bottom (squashed, lib)"; g update-index --force-remove lib; file mains-file; g commit -qm "main replaces lib with a file"
+g read-tree main; file both-files; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p child -p main -m reparent)"; run
+is "a submodule only the bottom holds, replaced by two files: to be read (exit 3), not cannot read" 3 '^stack-check: READ lib (.*submodule'
+
 # a line main deleted that the resolution brings back is named
 stack; g checkout -q bottom; put b.txt alpha beta gamma; save "bottom adds gamma"; BOTTOM="$(g rev-parse HEAD)"
 g checkout -q -B child; put b.txt alpha child-beta gamma; save "child edits b"; g checkout -q main; put b.txt alpha beta gamma; save "bottom (squashed, b)"
