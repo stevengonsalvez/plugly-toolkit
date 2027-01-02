@@ -86,7 +86,8 @@ done
 is_conflicted() { local c; for c in ${conflicted[@]+"${conflicted[@]}"}; do [ "$c" != "$1" ] || return 0; done; return 1; }
 entry() { g --literal-pathspecs ls-tree "$1" -- "$2"; } # entry <tree> <path>: mode and blob, empty when it is not there
 : >"$TMP/differs"
-for tree in "${trees[@]}"; do g diff-tree -r -z --name-only --no-renames "$tree" "$M^{tree}" >>"$TMP/differs" || die "cannot compare the trees"; done
+# a submodule set to ignore=all would drop out of the comparison
+for tree in "${trees[@]}"; do g diff-tree --ignore-submodules=none -r -z --name-only --no-renames "$tree" "$M^{tree}" >>"$TMP/differs" || die "cannot compare the trees"; done
 
 seen=()
 while IFS= read -r -d '' p; do
@@ -114,7 +115,7 @@ for p in ${conflicted[@]+"${conflicted[@]}"}; do
   fi
   # every line the default branch added since the bottom should be in the result, in as many copies as the default branch has,
   # less the copies the child itself took out. One that is not is named, not judged: a right resolution can join both edits of a line
-  g diff --no-color --text --no-ext-diff --no-textconv --no-renames -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" \
+  g diff --no-color --text --no-ext-diff --no-textconv --no-renames --ignore-submodules=none -U0 "$BOTTOM" "$P2" -- ":(top,literal)$p" \
     | awk '/^@@/ { h = 1; next } h && /^\+/ { print substr($0, 2) }' >"$TMP/added" || die "cannot read the default branch's change of $p"
   fill "$TMP/base" "$base"; fill "$TMP/ours" "$ours"; fill "$TMP/theirs" "$theirs"; fill "$TMP/got" "$got"
   missing="" n=0

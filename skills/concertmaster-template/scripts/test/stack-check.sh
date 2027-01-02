@@ -126,6 +126,17 @@ is "...and with both copies kept nothing is named: exit 3" 3 '^stack-check: READ
 # macOS ships bash 3.2, which has neither of these
 if grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC" >/dev/null; then fail "bash 3.2" "$(grep -nE '^[^#]*(mapfile|readarray|declare +-A|local +-A)' "$SC")"; else pass "the script uses nothing bash 3.2 lacks (no mapfile, no associative array)"; fi
 
+# a submodule that main moved on, in a repository that hides submodule changes
+SUB1=1111111111111111111111111111111111111111; SUB2=2222222222222222222222222222222222222222
+link() { cp "$ROOT/gitmodules" "$R/.gitmodules"; g add .gitmodules; g update-index --add --cacheinfo "160000,$1,lib"; }
+stack; g config submodule.lib.ignore all; printf '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n' > "$ROOT/gitmodules"
+g checkout -q bottom; link "$SUB1"; g commit -qm "bottom adds lib"; BOTTOM="$(g rev-parse HEAD)"; g checkout -q -B child; put c.txt childs-work; g add c.txt; g commit -qm child
+g checkout -q -f main; link "$SUB1"; g commit -qm "bottom (squashed, lib)"; link "$SUB2"; g commit -qm "main moves lib on"
+T="$(g merge-tree --write-tree --merge-base="$BOTTOM" child main)"; g update-ref refs/heads/child "$(g commit-tree "$T" -p child -p main -m reparent)"; GOOD="$(g rev-parse child)"; run
+is "a submodule main moved on is in the merge: exit 0" 0 '^stack-check: OK'
+g read-tree "$T"; link "$SUB1"; g update-ref refs/heads/child "$(g commit-tree "$(g write-tree)" -p "$GOOD^1" -p "$GOOD^2" -m reparent)"; run
+is "...and its old commit kept, with submodule changes hidden by the config: exit 1" 1 '^stack-check: LOST lib'
+
 # the child merged the default branch once already, after the bottom: a line that came in then looks like the child's own when
 # the default branch takes it back out, so the check cannot judge the shape
 stack; g checkout -q main; put b.txt alpha beta main-added; save later; reparent
