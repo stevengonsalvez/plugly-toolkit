@@ -212,7 +212,7 @@ test('the one snapshot folder of the first release is moved to the project once'
   )
   run(['chat'], config(), facts({ at: now() }))
   assert.equal(existsSync(join(dir, 'status', 'snapshots')), false)
-  const [folder] = readdirSync(join(dir, 'status')).filter((f) => f.startsWith('snapshots-'))
+  const folder = readdirSync(join(dir, 'status')).find((f) => f.startsWith('snapshots-'))
   assert.equal(readdirSync(join(dir, 'status', folder)).length, 1)
 })
 
