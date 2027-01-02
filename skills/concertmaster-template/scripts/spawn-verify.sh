@@ -104,8 +104,10 @@ screen_win() {
   local pre='^(( |│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*)' fam='([Ss][Oo][Nn][Nn][Ee][Tt]|[Oo][Pp][Uu][Ss]|[Hh][Aa][Ii][Kk][Uu]|[Ff][Aa][Bb][Ll][Ee])' api='[Cc][Ll][Aa][Uu][Dd][Ee]'   # any case, as screen_live reads it (sed has no portable flag for it)
   local eff=' (·|•|\|) [Ee][Ff][Ff]([Oo][Rr][Tt])? ' with='[^[:alnum:]]+[Ww][Ii][Tt][Hh] [[:alpha:]]+ [Ee][Ff][Ff][Oo][Rr][Tt]' sfx='( ?\[1[Mm]\]|·1[Mm]| \(1[Mm] [Cc]ontext\))' ver='[ -]?([^ ]*[0-9][^ ]*|[Ll]atest)?( ?[[(][^])]*[])])?'
   local sep='(·|•|\|)' end='( ?[^[:alnum:] ,.].*| )?'   # end: nothing, or a sign that is no comma or full stop (the separator, the side of a box)
+  # the first rule below: one model and two efforts on a line (a display name that holds a banner text or an effort) says nothing certain, so it fails
   grep -v '^[[:space:]]*$' "$1" | tail -n 12 |
     sed -E -e 's/[[:space:]]+/ /g' -e 's/( [Ee][Ff][Ff]([Oo][Rr][Tt])? [[:alpha:]]+)⚡( |$)/\1\3/' \
+      -e "/($with|$eff).*$fam.*($with|$eff)/!s/$pre.*($with|$eff).*($with| $sep [Ee][Ff][Ff]([Oo][Rr][Tt])?( |\$)).*/\\1unread-0 · eff /" \
       -e "s/$pre($api )?$fam ([0-9]+[.][0-9]+$sfx*$eff)/\\1\\4-\\5/" \
       -e "s/$pre$fam ([0-9]+[.][0-9]+)$sfx+($with)/\\1\\3 \\4\\6/" \
       -e "s/$pre($api-)?$fam-([0-9]+)[.-]([0-9]+)(-[0-9]{8})?$sfx*( |\$)/\\1\\4-\\5.\\6\\9/" \
