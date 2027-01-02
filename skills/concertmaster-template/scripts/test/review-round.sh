@@ -21,7 +21,9 @@ command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
 # keeps the pipe of a $(...) open and the case still hangs.
 command -v timeout >/dev/null 2>&1 || timeout() { perl -e 'my $s = shift; my $p = fork; exit 125 unless defined $p;
   if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
-  $SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0;
+  setpgrp($p, $p);   # set on both sides: the group is there before any kill, whoever runs first
+  my %rc = (ALRM => 124, HUP => 129, INT => 130, TERM => 143);   # the group no longer gets the signals sent to this one: end it with us
+  for my $n (keys %rc) { $SIG{$n} = sub { kill "KILL", -$p; waitpid $p, 0; exit $rc{$n} } } alarm $s; waitpid $p, 0;
   exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' -- "$@"; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
