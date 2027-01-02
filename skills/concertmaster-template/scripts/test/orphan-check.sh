@@ -280,6 +280,18 @@ cp "$FX1/show-"* "$FX4TL/"
 OUT="$(run_check "$FX4TL")"; rc=$?
 [ "$rc" -eq 3 ] && has "truncated terminal list prints UNREACHABLE mac-1 and exits 3" "UNREACHABLE mac-1 terminal-list-truncated" || bad "trunc tl" "rc=$rc out=$OUT"
 
+# A list with exactly its row limit and neither `truncated` nor `totalCount` may be cut: never read as whole (#235)
+for key in wl tl; do
+  FX4Z="$ROOT/fx4z-$key"; mkdir -p "$FX4Z"; cp -R "$FX4TL/." "$FX4Z/"; cp "$FX1/tl-mac-1.json" "$FX4Z/tl-mac-1.json"; cp "$FX1/wl-mac-1.json" "$FX4Z/wl-mac-1.json"
+  field=worktrees; name=worktree; [ "$key" = wl ] || { field=terminals; name=terminal; }
+  jq -cn --arg f "$field" '{ok:true,result:{($f):[range(10000) | {id:"r\(.)", path:"/elsewhere/w\(.)", worktreeId:"r::\(.)"}]}}' > "$FX4Z/$key-mac-1.json"
+  OUT="$(run_check "$FX4Z")"; rc=$?
+  [ "$rc" -eq 3 ] && has "$name list of exactly 10000 rows with no count: cut" "UNREACHABLE mac-1 $name-list-truncated" || bad "full $name list" "rc=$rc out=$(head -c 300 <<<"$OUT")"
+  jq -c '.result.truncated = false' "$FX4Z/$key-mac-1.json" > "$FX4Z/x" && mv "$FX4Z/x" "$FX4Z/$key-mac-1.json"
+  OUT="$(run_check "$FX4Z")"
+  hasnt "...and with truncated false it is whole" "$name-list-truncated"
+done
+
 # Failed host list -> exit 3 + UNREACHABLE host-list
 FX4H="$ROOT/fx4h"; mkdir -p "$FX4H"
 echo '1' > "$FX4H/hosts.rc"; echo '{}' > "$FX4H/hosts.json"

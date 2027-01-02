@@ -15,7 +15,8 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-research.XXXXXX")" || { echo "cannot creat
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v ssh-keygen >/dev/null 2>&1 || { echo "skip: ssh-keygen needed to sign the test commits"; exit 0; }
-if ! tar --version 2>/dev/null | grep -q GNU; then echo "skip: GNU tar needed (salv3.sh)"; exit 0; fi
+# only the salv3.sh cases need GNU tar: the rest runs on stock macOS too (bash 3.2, BSD tools), which skipped this whole file (#233 point 7)
+GNU_TAR=0; if tar --version 2>/dev/null | grep -q GNU; then GNU_TAR=1; fi
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm" GIT_CONFIG_GLOBAL="$ROOT/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
 mkdir -p "$HOME"
 ssh-keygen -q -t ed25519 -N '' -f "$ROOT/signkey" >/dev/null || { echo "cannot make a signing key" >&2; exit 1; }
@@ -183,7 +184,7 @@ IA="$ROOT/ignalllane"; mklane "$IA"; printf '# Ignall\n\nx\n' > "$IA/.agents/res
 C5="$(origin_count)"
 OUT="$(research_salvage --apply "$IA" 2>&1)"; RC=$?
 check "note ignored by the clone's rules: FAILED, nothing pushed" "$RC:$(printf '%s' "$OUT" | grep -c 'git add failed'):$(( $(origin_count) - C5 ))" "1:1:0"
-sed -i '/ignall/d' "$CM_RESEARCH_CLONE/.git/info/exclude"; rm -f "$CM_RESEARCH_CLONE"/research/*_ignall*
+sed -i.bak '/ignall/d' "$CM_RESEARCH_CLONE/.git/info/exclude"; rm -f "$CM_RESEARCH_CLONE/.git/info/exclude.bak" "$CM_RESEARCH_CLONE"/research/*_ignall*
 git -C "$CM_RESEARCH_CLONE" status --porcelain | grep -q . && git -C "$CM_RESEARCH_CLONE" reset -q --hard HEAD
 # an unreadable source dir is a failure, not "none"
 if [ "$(id -u)" != 0 ]; then
@@ -530,6 +531,7 @@ check "after the fix: the kept commit is pushed" "$(origin_has "research/${TODAY
 check "after the fix: exactly one commit more" "$(( $(origin_count) - C3 ))" "1"
 
 # salv3.sh: research=filed, none, blocked (exit 1), skipped
+if [ "$GNU_TAR" = 1 ]; then
 mkdir -p "$ROOT/wts"; mv "$W" "$ROOT/wts/lane"; mv "$E" "$ROOT/wts/empty"; mv "$S" "$ROOT/wts/secretlane"
 printf 'two\n' >> "$ROOT/wts/lane/.agents/research/notes-a.md"
 # OFF by default: salv3 scans and reports, files nothing
@@ -557,6 +559,7 @@ OUT="$(CM_WORKTREE_BASE="$ROOT/wts" bash -s -- lane < "$SD/salv3.sh" 2>&1)"; RC=
 check "salv3 streamed alone, research files: FAILED, not a success" "$RC:$(printf '%s' "$OUT" | grep -c 'RESULT lane FAILED.*research-unavailable')" "1:1"
 OUT="$(cat "$SD/secret-shape.sh" "$SD/research-salvage.sh" "$SD/salv3.sh" | CM_WORKTREE_BASE="$ROOT/wts" bash -s -- secretlane 2>&1)"; RC=$?
 check "salv3 streamed with helpers: a secret blocks" "$(printf '%s' "$OUT" | grep -c 'research-blocked')" "1"
+else echo "skip the salv3.sh cases: GNU tar needed"; fi
 
 # ---- plugly-toolkit#233 follow-ups ----
 # git stub: KIND says what to do on `push`; a shared counter file lets a case move origin by a commit per push
@@ -713,11 +716,27 @@ check "a folder named 'lane dropped=7': the FAILED line carries no dropped= coun
 RMK="$ROOT/rmmark"; mkdir -p "$RMK"
 L2="$ROOT/lockfail2"; mklane "$L2"; printf '# Lock fail two\n\nx\n' > "$L2/.agents/research/lockfail2.md"
 OUT="$( MAINPID="$(exec sh -c 'echo "$PPID"')"; export PATH="$LK:$PATH"
-  rm() { case "$*" in *.lock*) if [ ! -e "$RMK/once" ]; then : > "$RMK/once"; kill -TERM "$MAINPID"; sleep 1; command rm "$@"; [ -e "$CM_RESEARCH_CLONE.lock" ] && echo stuck > "$RMK/state" || echo gone > "$RMK/state"; command mkdir "$CM_RESEARCH_CLONE.lock" && : > "$CM_RESEARCH_CLONE.lock/foreign"; return 0; fi ;; esac; command rm "$@"; }
+  rm() { case "$*" in (*.lock*) if [ ! -e "$RMK/once" ]; then : > "$RMK/once"; kill -TERM "$MAINPID"; sleep 1; command rm "$@"; [ -e "$CM_RESEARCH_CLONE.lock" ] && echo stuck > "$RMK/state" || echo gone > "$RMK/state"; command mkdir "$CM_RESEARCH_CLONE.lock" && : > "$CM_RESEARCH_CLONE.lock/foreign"; return 0; fi ;; esac; command rm "$@"; }
   research_salvage --apply "$L2" 2>&1; echo "rc=$?" )"
 check "TERM during the removal on the owner-write failure: the lock was gone right after the removal" "$(cat "$RMK/state" 2>/dev/null)" "gone"
 check "TERM during the removal: the run still ends FAILED with its reason (exit 1), not killed" "$(printf '%s' "$OUT" | grep -c 'FAILED cannot write the lock owner'):$(printf '%s' "$OUT" | grep -c 'rc=1')" "1:1"
 check "the lock another process made right after the removal is still there" "$([ -e "$CM_RESEARCH_CLONE.lock/foreign" ] && echo there || echo gone)" "there"
 mv -- "$CM_RESEARCH_CLONE.lock" "$ROOT/foreign-lock.moved"
+
+# ---- #233 point 7: bash 3.2 has no BASHPID. Unset here (bash 4+ then treats it as an ordinary unset name), the working subshell
+# still owns the lock under its own pid, so the lock of a run that died is taken over
+rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
+B32="$ROOT/bash32lane"; mklane "$B32"; printf '# Old bash\n\nx\n' > "$B32/.agents/research/old-bash.md"
+mkdir -p "$ROOT/b32bin"; REALGIT="$(command -v git)"; export B32_SEEN="$ROOT/b32owner" B32_MAIN="$$"
+# at the fetch, before anything is written in the clone, the stub keeps the owner file; with B32_KILL=1 it also kills the owner,
+# never this test itself (a worker killed later leaves a dirty clone, which every bash asks to be cleaned by hand)
+printf '#!/bin/sh\ncase " $* " in *" fetch "*) cp "$CM_RESEARCH_CLONE.lock/owner" "$B32_SEEN"; p="$(cut -d" " -f1 "$B32_SEEN")"; if [ "${B32_KILL:-0}" = 1 ] && [ "$p" != "$B32_MAIN" ]; then kill -9 "$p"; exit 1; fi ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$ROOT/b32bin/git"; chmod +x "$ROOT/b32bin/git"
+OUT="$( ( unset BASHPID; PATH="$ROOT/b32bin:$PATH"; B32_KILL=1 research_salvage --apply "$B32" 2>&1 ) )"
+check "no BASHPID: the owner is the working subshell's own pid, marked exact" "$(awk -v main="$$" '{ print ($1 != main ? "own" : "outer") " " $3 }' "$B32_SEEN" 2>/dev/null)" "own exact"
+check "no BASHPID: a run whose worker died leaves its lock behind" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "held"
+OUT="$( ( unset BASHPID; PATH="$ROOT/b32bin:$PATH"; research_salvage --apply "$B32" 2>&1 ) )"; RC=$?
+check "no BASHPID: the next run takes that lock over and files the note" "$RC:$(printf '%s' "$OUT" | grep -c 'ok new=1')" "0:1"
+check "no BASHPID: the lock is released after a run" "$([ -e "$CM_RESEARCH_CLONE.lock" ] && echo held || echo free)" "free"
+rm -rf -- "${CM_RESEARCH_CLONE:?}.lock" "${CM_RESEARCH_CLONE:?}.lock.takeover"
 
 exit "$fail"

@@ -240,12 +240,14 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 # CENSUS_JQ: jq definitions shared by every read of a `worktree ps` or `worktree list` answer. A census counts as whole only when its
 # rows are an array, `truncated` is absent or the boolean false, and `totalCount` is absent or a number that the rows reach. A
-# flag or count of any other type (the string "true", "3", null, 1) is a malformed answer: never whole, always cut. Callers
+# flag or count of any other type (the string "true", "3", null, 1) is a malformed answer: never whole, always cut. A reply with
+# neither field that fills the --limit of its read is cut too: census_whole is the 10000 of the cross-store scan, census_ok the 500
+# of every other census read. Callers
 # use census_ok below, never a bare jq call, so that a failed read counts as cut.
-CENSUS_JQ="$CM_LIST_JQ"'def census_whole: list_whole("worktrees"); '
+CENSUS_JQ="$CM_LIST_JQ"'def census_whole: list_whole("worktrees"; 10000); '
 # census_ok <body>: 0 only when the body is exactly one JSON document whose .result is a whole census. An empty body, garbage,
 # two documents, or any jq failure returns 1, so every caller refuses on `! census_ok`.
-census_ok() { cm_list_ok worktrees "$1"; }
+census_ok() { cm_list_ok worktrees "$1" 500; }
 
 # ledger_guard: the ledger at $CM_HOME/ledger.json must be this project's (cm_ledger_guard, lib.sh).
 # Asked before EVERY ledger read below, once (memoised); a foreign ledger is never read: the

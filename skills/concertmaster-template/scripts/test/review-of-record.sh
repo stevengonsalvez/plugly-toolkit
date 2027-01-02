@@ -67,6 +67,7 @@ for sent in re.split(r"(?<=[.;])\s+", text):
             print("handed: " + m.group(0)[:120])
     s2 = re.sub(r"cm:merge-ready|merge gate|merge-gate|merging lane|merge command|--match-head-commit", " ", sent, flags=re.I)
     s2 = re.sub(r"\bnot only\b", " ", s2, flags=re.I)  # "not only journaled lines count" is the lenient reading
+    s2 = re.sub(r"review-plan\.sh counts Opus reviews from that line", " ", s2)  # a count of reviews for the cap, no line counted at the gate
     lenient_verb = re.search(r"\b(counts?|counted|sufficient|enough|suffices|decides?|(is|are) accepted|merges? (on|using|with)|merge (on|using|with)|using the (latest|newest))\b", s2, re.I)
     line_noun = re.search(r"machine line|in-session review|verdict line|APPROVED comment|comment at the head|\bline (from|at)|\b(a|any|each|every|matching|latest|newest) (\S+ )?line\b|allowlisted login|that login", s2, re.I) \
         and re.search(r"APPROVED|machine|review|journal|login|comment at the head", s2, re.I)
@@ -347,5 +348,8 @@ accept "workers do not run the review of record" references/lanes.md "$(ins "$FO
 accept "no worker or lead posts the machine line" references/lanes.md "$(ins "$FOOT" '- No worker or lead posts the machine line.')"
 accept "the merging lane's group worker runs the review of record" references/lanes.md "$(ins "$FOOT" "- The merging lane's group worker runs the review of record.")"
 accept "a worker journals its gate results" references/lanes.md "$(ins "$FOOT" "- A worker journals its gate results.")"
+# the one exempted phrase (the Opus count of review-plan.sh) hides nothing else in its sentence
+mutate "a lenient claim beside the Opus review count" references/lanes.md "$(sub 'counts Opus reviews from that line, and' 'counts Opus reviews from that line, any APPROVED machine line counts, and')" "a permissive journal rule"
+mutate "the Opus review count turned into a lenient claim" references/lanes.md "$(sub 'counts Opus reviews from that line, and' 'counts any APPROVED machine line from that line, and')" "a permissive journal rule"
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

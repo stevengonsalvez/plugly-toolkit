@@ -45,6 +45,7 @@ case "$1 $2" in
         ""|host-a) printf '%s\n' "$normal" ;;
         host-f) printf '%s\n' '{"ok":false,"error":{"code":"unauthorized","message":"no access"}}'; exit 1 ;;
         host-g) printf 'this is not json at all' ;;
+        host-z) printf '%s\n' '{"ok":true,"result":{"truncated":false,"worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
         host-u) printf '%s\n' '{"ok":true,"result":{"truncated":"true","worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
         host-v) printf '%s\n' '{"ok":true,"result":{"totalCount":null,"worktrees":[{"path":"/w/proj-x/lane-a","displayName":"lane-a"}]}}' ;;
         host-w) : ;;
@@ -144,6 +145,12 @@ STUB_HL_EXTRA=',"totalCount":40' STUB_HOSTS="host-a" cm_fleet_worktrees "$OUT6"
 jq -e 'select(.host == "host list") | .error | test("only the local host was read")' "$OUT6/unreach.ndjson" >/dev/null 2>&1 \
   && pass "a host list with a totalCount above its rows: flagged" || fail "host list totalCount" "$(head -c 300 "$OUT6/unreach.ndjson")"
 why4 host-y | grep -q 'repo list failed' && pass "host-y (repo list truncated): incomplete" || fail "host-y repo list" "$(why4 host-y)"
+# a list of exactly its row limit with neither truncated nor totalCount may be cut (#235)
+OUT7="$ROOT/out7"; mkdir -p "$OUT7"
+CM_FLEET_LIMIT=1 STUB_HOSTS="host-a host-z" cm_fleet_worktrees "$OUT7"
+jq -e 'select(.host == "host-a") | .error | test("truncated or malformed")' "$OUT7/unreach.ndjson" >/dev/null 2>&1 \
+  && pass "a scoped list of exactly the limit with no count: flagged incomplete" || fail "full list" "$(head -c 300 "$OUT7/unreach.ndjson")"
+! jq -e 'select(.host == "host-z")' "$OUT7/unreach.ndjson" >/dev/null 2>&1 && pass "...and with truncated false it is whole" || fail "full list with flag" "$(head -c 300 "$OUT7/unreach.ndjson")"
 for h in host-w host-x; do
   why4 $h | grep -q 'not a worktree list' && pass "$h (scoped list empty or two documents): unreachable" || fail "$h scoped body" "$(why4 $h)"
 done

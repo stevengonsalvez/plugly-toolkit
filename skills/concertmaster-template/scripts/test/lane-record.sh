@@ -226,5 +226,22 @@ unset JQ_FAIL; PATH="$OLDPATH"
 [ "$R1" = "1/out" ] && [ "$R2" = 1 ] && [ "$R3" = 1 ] && [ "$(posts)" = "$P0" ] \
   && ok "a failed newest or same selection: exit 1, nothing printed by the read, nothing posted" || bad "jq status" "read=$R1 post-newest=$R2 post-same=$R3 posts=$(( $(posts) - P0 ))"
 
+# ---- a reply that exits 0 but is no page of comments is a failed read, never an empty list (#492) ----
+mkdir -p "$ROOT/raw"
+cat > "$ROOT/raw/gh" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" POST "*) echo POST >> "$STUB/gh.log"; echo '{}' ;; *) printf '%s' "$RAW" ;; esac
+EOF
+chmod +x "$ROOT/raw/gh"
+for RAW in '' 'null' '{"message":"Not Found"}' '[] null'; do
+  export RAW; P0="$(posts)"
+  PATH="$ROOT/raw:$PATH" lr handover-read lane-h; R1=$RC
+  PATH="$ROOT/raw:$PATH" hp "$BLOCK"; R2=$RC
+  PATH="$ROOT/raw:$PATH" lr read lane-a; R3=$RC
+  [ "$R1$R2$R3" = 111 ] && [ "$(posts)" = "$P0" ] && ok "a reply of [$RAW]: both reads and the post exit 1, nothing posted" || bad "reply [$RAW]" "rc=$R1$R2$R3 posts=$P0/$(posts)"
+done
+export RAW='[]'; PATH="$ROOT/raw:$PATH" lr read lane-a
+[ "$RC" = 0 ] && ok "one empty page is an empty list" || bad "empty page" "rc=$RC $OUT"
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" = 0 ]
