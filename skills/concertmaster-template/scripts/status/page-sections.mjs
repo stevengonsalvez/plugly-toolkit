@@ -129,6 +129,11 @@ export function featuresSection(model, max) {
     forHow(model, f)
   ])
   const items = featureDetails(model, max)
+  // an accordion holds 12 items at most: a dozen features and the Not sorted row take two
+  const details = []
+  for (let i = 0; i < items.length; i += 12) {
+    details.push({ type: 'accordion', items: items.slice(i, i + 12) })
+  }
   return sec(
     'features',
     'Features',
@@ -145,7 +150,7 @@ export function featuresSection(model, max) {
         ],
         rows
       },
-      { type: 'accordion', id: 'feature-detail', items }
+      ...details
     ]
   )
 }

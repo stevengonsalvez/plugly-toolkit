@@ -8,6 +8,10 @@
 #   scripts/cm-status.sh --lead <id>      # one lead's children only (what a lead runs on its own host)
 #   scripts/cm-status.sh --from <file>    # render a saved `lane-health.sh --json` document instead of a fresh pass
 #
+# health.document_cmd (config.yaml) names a script of the project, by its path from the skill folder, that prints the
+# same document as `lane-health.sh --json`: for agents that script cannot check. It is then run in place of it, and
+# --lead filters its document. A script that fails or prints no document fails the view: old data is never shown.
+#
 # Layout (companions/cm-status.md):
 #   NEEDS A LOOK (n)        every session that is not running, idle or asleep: mark, name, word, one-line meaning;
 #                           a host that did not answer is ONE row here (its sessions are counted on it, never listed)
@@ -44,10 +48,38 @@ command -v jq >/dev/null 2>&1 || { cm_warn "cm-status.sh: missing dependency: jq
 # document): that is reported. A lead is never quiet. Needs $ok0, the hosts that answered. One rule for the view and the count.
 # shellcheck disable=SC2016  # a jq expression, spliced into the jq programs below
 RETIRED_QUIET='((.state // "") | IN("retired", "done", "teardown")) and (.isLead | not) and ((.unknown // false) | not) and (.host as $qh | $ok0 | index($qh) == null)'
+# own_document: the path of health.document_cmd when it is an executable file inside the skill folder, not a link
+own_document() {
+  local root dir path
+  case "$1" in /*) return 1 ;; esac
+  root="$(cd "$HERE/.." && pwd -P)" || return 1
+  dir="$(cd "$root/$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  path="$dir/$(basename "$1")"
+  case "$path" in "$root"/*) ;; *) return 1 ;; esac
+  [ -f "$path" ] && [ ! -L "$path" ] && [ -x "$path" ] || return 1
+  printf '%s\n' "$path"
+}
+# a field that could not be read shows as "-" or "?"; with a lead, only that session and the ones it owns stay
+# shellcheck disable=SC2016  # a jq program
+OWN_DOC='
+  if length != 1 or (.[0].sessions | type) != "array" or (.[0].hosts | type) != "array" then error("no status document") else .[0] end
+  | .sessions |= map(.name //= (.key // "?") | .host //= "?" | .word //= "?" | .mark //= "-")
+  | if $lead == "" then . else
+      ([.sessions[] | select(.key == $lead or .name == $lead) | .key]) as $keys
+      | if ($keys | length) == 0 then error("no such lead") else . end
+      | .sessions |= map(select((.key | IN($keys[])) or (.parent | IN($keys[]))))
+      | ([.sessions[].host]) as $on | .hosts |= map(select(.host | IN($on[])))
+      | .mode = "lead" | .lead = $lead
+    end'
+CMD="$(cm_cfg .health.document_cmd)"
 if [ -n "$FROM" ]; then DOC="$(cat "$FROM")"
+elif [ -n "$CMD" ]; then
+  SCRIPT="$(own_document "$CMD")" || { cm_warn "cm-status.sh: health.document_cmd must name an executable file inside the skill folder: $CMD"; exit 1; }
+  DOC="$("$SCRIPT")" || { cm_warn "cm-status.sh: health.document_cmd failed, so no status is shown: $CMD"; exit 1; }
+  DOC="$(printf '%s' "$DOC" | jq -s -c --arg lead "$LEAD" "$OWN_DOC")" || { cm_warn "cm-status.sh: health.document_cmd gave no status document${LEAD:+ with the lead $LEAD}: $CMD"; exit 1; }
 elif [ -n "$LEAD" ]; then DOC="$("$HERE/lane-health.sh" --lead "$LEAD" --no-write --json)"
 else DOC="$("$HERE/lane-health.sh" --all --no-write --json)"; fi
-printf '%s' "$DOC" | jq -e '.sessions | type == "array"' >/dev/null 2>&1 || { cm_warn "cm-status.sh: lane-health.sh gave no status document"; exit 1; }
+printf '%s' "$DOC" | jq -e '.sessions | type == "array"' >/dev/null 2>&1 || { cm_warn "cm-status.sh: no status document (lane-health.sh, or the file of --from)"; exit 1; }
 
 # idle time and the reap verdict per lane (auto-reap.sh --verdicts reads the saved sweep files; none readable: no verdicts shown)
 VERD="$("$HERE/auto-reap.sh" --verdicts 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t")) | map(select(length == 3) | {key: (.[0] + "|" + .[1]), value: .[2]}) | from_entries' 2>/dev/null)" || VERD='{}'

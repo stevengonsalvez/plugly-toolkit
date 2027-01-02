@@ -286,6 +286,7 @@ respawn:
 # and why did one stop. The concertmaster runs `lane-health.sh --all --act` every tick; each lead runs
 # `lane-health.sh --lead <its worker id> --act` every loop for its own children. [script] Env CM_HEALTH_<KEY> wins.
 health:
+  document_cmd: null               # [script] a script of yours, by its path from the skill folder, that prints the document of `lane-health.sh --json`; `status.sh detail` then shows that (agents lane-health.sh cannot check)
   settle_minutes: 5                # after a boot or a daemon restart nothing is resumed on that host for this long: the host's own resume runs first
   stuck_minutes: 30                # a question menu on screen this long is stuck; a stuck session this long raises one alert
   running_seconds: 120             # a transcript written this recently counts as running (no busy footer needed)
