@@ -163,6 +163,15 @@ is "a line main deleted that is back in the resolution is named" 3 'line(s) the 
 g reset -q --hard HEAD~1; reparent; put b.txt alpha main-beta child-beta; amend_merge; run
 if [ "$RC" = 3 ] && ! grep -q 'deleted are back' <<<"$OUT"; then pass "...and not named when it stays out"; else fail "deleted stays out" "rc=$RC $OUT"; fi
 
+# the count is of copies, not of listed lines: two equal lines deleted and one back is one; two added and one missing is one
+stack; g checkout -q bottom; put b.txt alpha beta gamma gamma; save "bottom adds two gamma"; BOTTOM="$(g rev-parse HEAD)"
+g checkout -q -B child; put b.txt alpha child-beta gamma gamma; save "child edits b"; g checkout -q main; put b.txt alpha beta gamma gamma; save "bottom (squashed, b)"
+put b.txt alpha main-beta; save "main drops both gamma"; reparent; put b.txt alpha main-beta child-beta gamma; amend_merge; run
+is "two equal lines deleted, one back: 1 line" 3 ' 1 line(s) the default branch deleted are back.*first: gamma'
+stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta dup dup; save "main adds two dup"
+reparent; put b.txt alpha main-beta child-beta dup; amend_merge; run
+is "two equal lines added, one missing: 1 line" 3 ' 1 line(s) the default branch added are not in it.*first: dup'
+
 # the lines of each file are counted once: no search per added line
 stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; { echo alpha; seq -f 'main-line-%g' 1 60; } > "$R/b.txt"; save "main adds 60 lines"
 reparent; { echo alpha; seq -f 'main-line-%g' 1 59; echo child-beta; } > "$R/b.txt"; amend_merge

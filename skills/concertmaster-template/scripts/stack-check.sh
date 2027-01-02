@@ -116,8 +116,8 @@ counted() {
     FILENAME == ARGV[4] { g[$0]++; next }
     /[^[:space:]]/ {
       d = (sign == "missing") ? b[$0] - o[$0] : o[$0] - b[$0]; if (d < 0) d = 0
-      bad = (sign == "missing") ? (g[$0] + 0 < t[$0] - d) : (g[$0] + 0 > t[$0] + d)
-      if (bad) { n++; if (n == 1) first = $0 }
+      over = (sign == "missing") ? t[$0] - d - g[$0] : g[$0] - t[$0] - d
+      if (++k[$0] <= over) { n++; if (n == 1) first = $0 }
     }
     END { print n + 0; print first }' "$1" "$2" "$3" "$4" "$5"
 }
