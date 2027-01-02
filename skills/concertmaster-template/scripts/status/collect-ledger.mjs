@@ -31,7 +31,8 @@ export const ownerWords = (t) => {
 }
 
 export function readLedger(home, sources) {
-  const path = join(home, 'ledger.json')
+  // the same override as cm_ledger_path in lib.sh
+  const path = process.env.CM_LEDGER || join(home, 'ledger.json')
   if (!existsSync(path)) {
     throw new Error('no ledger in the state directory')
   }
@@ -71,7 +72,9 @@ export function ledgerLanes(ledger, facts, now) {
       meaning: safeText(plain(w.health?.meaning)).slice(0, 200),
       dead: !found || silent,
       lastAt,
-      working: w.state === 'running' && ['running', 'stuck', 'stopped'].includes(word)
+      // assigned is what it was given, working is what runs: a stopped one has the first only
+      assigned: w.state === 'running',
+      working: w.state === 'running' && ['running', 'stuck'].includes(word)
     })
   }
   // a change belongs to the agent that is alive now; a dead one is only the fallback

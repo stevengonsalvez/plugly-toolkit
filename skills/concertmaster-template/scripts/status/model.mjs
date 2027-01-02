@@ -228,13 +228,18 @@ function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, h
     (facts.notes ?? []).find((n) => !allVersions.some((v) => v.version === n.version)) ?? null
   return {
     merged: hasVersions ? [] : changes.filter((c) => !c.technical),
+    mergedTechnical: hasVersions ? 0 : changes.filter((c) => c.technical).length,
     unreleased,
     uncertain,
     cuts,
     noCut: unreleased.filter((c) => !c.cut),
     versions: finishedVersions,
     nextNote,
-    noteProblems: noteProblems(facts)
+    noteProblems: noteProblems(facts),
+    branchProblems: (facts.unreadBranches ?? []).map(
+      (b) =>
+        `The release branch ${mdSafe(b)} could not be read, so what it holds is unknown. A change shown as in no version may be on it.`
+    )
   }
 }
 
