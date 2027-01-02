@@ -27,6 +27,8 @@ FILE="$CM_HOME/temp-register.json"
 secret() { printf '%s' "$1" | cm_text_looks_secret; }
 # a check whose tools fail says "no credential" to everything: it must first know a made-up one, or nothing is stored or printed
 secret "gh""p_$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)" || die "the credential check does not work on this host: nothing checked, written or printed"
+# and one whose tools fail says "credential" to everything: a plain word must pass
+if secret plain; then die "the credential check does not work on this host: nothing checked, written or printed"; fi
 token() { # token <what> <value>: one plain token that does not look like a credential; the value is never repeated
   local LC_ALL=C
   [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$ ]] || die "refused: the $1 must be one plain token (letters, digits, . _ : / -, at most 80)"
@@ -37,14 +39,9 @@ ISO='def iso: if test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z") then . + "T23:59:59Z" 
   | select(test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")) | . as $t | select((fromdateiso8601 | todateiso8601) == $t);'
 iso() { local o; o="$(jq -rn --arg t "$1" "$ISO"' $t | iso' 2>/dev/null)" && [ -n "$o" ] && printf '%s' "$o"; }
 
-# the register is truly not there: no file and no link, and every folder on the way can be looked into. A folder that cannot be
-# entered, a CM_HOME that is a file and a link that leads nowhere are all "cannot be read", never "empty"
-absent() {
-  local p="$FILE"
-  [ ! -e "$p" ] && [ ! -L "$p" ] || return 1
-  while p="$(dirname "$p")"; [ ! -e "$p" ]; do [ ! -L "$p" ] || return 1; done
-  [ -d "$p" ] && [ -x "$p" ]
-}
+# the register is truly not there: its folder can be made and entered, and holds no file and no link of that name. A folder that
+# cannot be entered, a name too long for the disk, a CM_HOME that is a file and a link that leads nowhere are all "cannot be read", never "empty"
+absent() { mkdir -p -- "$CM_HOME" 2>/dev/null && (CDPATH='' cd -- "$CM_HOME" 2>/dev/null && [ ! -e "${FILE##*/}" ] && [ ! -L "${FILE##*/}" ]); }
 # the entries as a JSON list, each one held to the rules of add: exactly name, owner and expires, each in the shape add writes.
 # The file may have been edited by hand, so this runs on every read and before every write; nothing else passes
 read_register() {

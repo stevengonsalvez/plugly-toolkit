@@ -101,6 +101,12 @@ printf '{"entries":[%s],"entries":[]}' "$GOOD" > "$F"; before="$(cat "$F")"; tr_
 printf '#!/usr/bin/env bash\nexit 2\n' > "$ROOT/grep-fails"; mkdir -p "$ROOT/stub2"; mv "$ROOT/grep-fails" "$ROOT/stub2/grep"; chmod +x "$ROOT/stub2/grep"
 printf '{"entries":[%s]}' "$GOOD" > "$F"; before="$(cat "$F")"; PATH="$ROOT/stub2:$PATH" tr_ add "$TOK" --owner o --expires 2026-12-01; A="$RC$OUT"; PATH="$ROOT/stub2:$PATH" tr_ list
 [ "$A$RC$OUT" = 22 ] && [ "$(cat "$F")" = "$before" ] && ! grep -qF "$TOK" <<<"$ERR" && pass "the credential check itself fails: add and list exit 2, nothing stored or printed" || fail "broken check" "$A $RC $OUT"
+# only one kind of grep fails: the made-up token is still known, the shape that grep looks for is not
+REAL_GREP="$(command -v grep)"; mkdir -p "$ROOT/stub3"; printf '#!/usr/bin/env bash\n[ "$1" != -Eqi ] || exit 2\nexec "%s" "$@"\n' "$REAL_GREP" > "$ROOT/stub3/grep"; chmod +x "$ROOT/stub3/grep"
+GL="gl""pat-abcdefghijkl"; before="$(cat "$F")"; PATH="$ROOT/stub3:$PATH" tr_ add "$GL" --owner o --expires 2026-12-01; A="$RC$OUT"; PATH="$ROOT/stub3:$PATH" tr_ check; B="$RC$OUT"
+[ "$A$B" = 22 ] && [ "$(cat "$F")" = "$before" ] && ! grep -qF "$GL" <<<"$ERR" && pass "one scanner of the credential check fails: add and check exit 2, nothing stored or printed" || fail "partly broken check" "$A $B"
+LONG="$ROOT/$(printf 'd%.0s' $(seq 1 256))"; CM_HOME="$LONG"; tr_ check; A="$RC$OUT"; tr_ list; B="$RC$OUT"; export CM_HOME="$ROOT/home"
+[ "$A$B" = 22 ] && pass "a CM_HOME with a name too long for the disk: check and list exit 2, never a clean check" || fail "long name" "$A $B"
 # the reader that lists the names for the credential check fails: nothing is taken as checked
 mkdir -p "$ROOT/stub"; REAL_JQ="$(command -v jq)"
 printf '#!/usr/bin/env bash\ncase "$*" in *".name, .owner"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$REAL_JQ" > "$ROOT/stub/jq"; chmod +x "$ROOT/stub/jq"
