@@ -142,6 +142,7 @@ bad "$M" --bottom "$(g rev-parse main)" --default main --repo "$R"; is "a --bott
 bad "$M" --bottom "$BOTTOM" --default bottom --repo "$R"; is "a second parent that is not on the default branch: exit 2" 2 'default'
 bad "$M" --bottom 0000000000000000000000000000000000000000 --default main --repo "$R"; is "an unknown commit: exit 2" 2 'cannot read'
 bad "$M" --default main --repo "$R"; is "no --bottom: exit 2" 2 'usage'
+g rev-parse main > "$R/.git/shallow"; bad "$M" --bottom "$BOTTOM" --default main --repo "$R"; is "a shallow clone: exit 2, never OK" 2 'shallow'
 
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

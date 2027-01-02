@@ -16,7 +16,7 @@
 # Output, one line per path, then the exit:
 #   0  stack-check: OK      the merge holds exactly the child's changes on the default branch
 #   1  stack-check: LOST    a path that differs although the merge made again has no conflict there
-#   2  stack-check: ...     usage, or a commit that cannot be read or is not that shape: nothing was checked. That includes a child
+#   2  stack-check: ...     usage, a shallow clone, or a commit that cannot be read or is not that shape: nothing was checked. That includes a child
 #                           that took the default branch in after --bottom (a merge base of the two parents is not in --bottom)
 #   3  stack-check: READ    only conflicts resolved by hand: a script can show neither that something was lost nor that nothing
 #                           was, so read these paths. The line says what to look at first: the child's side taken whole, a
@@ -48,6 +48,7 @@ done
 g() { git -C "$REPO" "$@"; }
 # every path is read from the repository root: from a subdirectory git merge-tree would give them relative to it
 top="$(g rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] && REPO="$top"   # a bare repository has none: as given
+[ "$(g rev-parse --is-shallow-repository 2>/dev/null)" = false ] || die "$REPO is a shallow clone (or no repository): an earlier merge of the default branch can be cut off, fetch the whole history first"
 commit() { g rev-parse --verify --quiet --end-of-options "$1^{commit}" || die "cannot read the commit $1 in $REPO"; }
 M="$(commit "$M")" || exit 2
 BOTTOM="$(commit "$BOTTOM")" || exit 2
