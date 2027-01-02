@@ -101,6 +101,12 @@ renamed; place new; run; is "a renamed directory, main's new file moved along: t
 renamed; place old/b; run; is "...and left in the old directory: to be read (exit 3), not LOST" 3 '^stack-check: READ '
 if grep -q LOST <<<"$OUT"; then fail "old place" "$OUT"; else pass "...with no LOST line"; fi
 
+# the child has a file where main makes a directory: git puts the file beside it under a name of its own (x~HEAD)
+stack; g checkout -q child; put x childs-file; save "child adds x"; g checkout -q main; mkdir "$R/x"; put x/f main-file; save "main adds x/f"
+reparent; amend_merge; run
+is "a file beside a directory of the same name, as git left it: to be read (exit 3)" 3 '^stack-check: READ '
+if grep -q LOST <<<"$OUT"; then fail "file and directory" "$OUT"; else pass "...with no LOST line"; fi
+
 # from a subdirectory of the repository the paths are still read from its root
 stack; g checkout -q child; put b.txt alpha child-beta; save "child edits b"; g checkout -q main; put b.txt alpha main-beta; save "main edits b"
 reparent; put b.txt alpha child-beta main-beta; amend_merge; mkdir -p "$R/sub"

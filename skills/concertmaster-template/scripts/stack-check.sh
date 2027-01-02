@@ -90,7 +90,9 @@ while IFS= read -r -d '' p; do
   ! is_conflicted "$p" || continue
   for s in ${seen[@]+"${seen[@]}"}; do [ "$s" != "$p" ] || continue 2; done; seen+=("$p")
   got="$(entry "$M" "$p")"
-  if [ "$got" != "$(entry "${trees[0]}" "$p")" ] && [ "$got" != "$(entry "${trees[1]}" "$p")" ]; then
+  if [ -z "$(entry "${trees[0]}" "$p")$(entry "${trees[1]}" "$p")$(entry "$BOTTOM" "$p")" ]; then   # in the merge commit only: nothing of the default branch
+    say "READ $p (only in the merge commit: neither side has it under this name)"; toread=1
+  elif [ "$got" != "$(entry "${trees[0]}" "$p")" ] && [ "$got" != "$(entry "${trees[1]}" "$p")" ]; then
     say "LOST $p (the merge does not hold the default branch's state plus the child's own change)"; lost=1
   else say "READ $p (in a renamed directory: the file can belong in the old or the new place)"; toread=1; fi
 done <"$TMP/differs"
