@@ -16,9 +16,13 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-review-round.XXXXXX")" || { echo "cannot c
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
-# stock macOS ships no `timeout` (12 cases bound a run with it): perl's alarm then does the same, so no case is skipped there. A run
-# that hangs ends with 142 instead of 124, and every case wants 0 or 1, so a hang still fails.
-command -v timeout >/dev/null 2>&1 || timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' -- "$@"; }
+# stock macOS ships no `timeout` (12 cases bound a run with it): this runs the command in a process group of its own and, at the
+# limit, kills the whole group and exits 124 like timeout(1). A bare perl alarm ends only the exec'd shell: a child it left behind
+# keeps the pipe of a $(...) open and the case still hangs.
+command -v timeout >/dev/null 2>&1 || timeout() { perl -e 'my $s = shift; my $p = fork; exit 125 unless defined $p;
+  if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+  $SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0;
+  exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' -- "$@"; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME"
