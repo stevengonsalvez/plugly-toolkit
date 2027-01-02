@@ -17,6 +17,7 @@ clock-check.sh	(.state // "") | tostring | IN("done", "skipped", "stopped")	a de
 clock-check.sh	select(((.state // "") | IN("done", "skipped", "stopped") | not)	same exact finished set on the worker lookup: a garbled window state is unfinished, the protective direction
 clock-check.sh	(.state // "" | tostring | gsub(	display text of a deploy window row in the clock report; the window state decision uses the exact finished set elsewhere
 clock-check.sh	(.workers // {})[$w] | type == "object" and ((.state // "") | IN("spawning", "running", "blocked-on-owner"))	worker_live: only an exact live state counts as a live deploy worker; a missing, wrong-typed or unknown state reads as not live, which the report says (the safe direction here)
+cm-status.sh	RETIRED_QUIET='((.state // "") | IN("retired", "done", "teardown"))	a state of the status document, display only: it hides a finished session of a host that did not answer
 config-check.sh	(.issue // null) == null or (.issue | type == "number" and . >= 1 and . == floor)	config validation, not a ledger read: the lanes[].issue is checked to be absent or a whole number of 1 or more
 digest.sh	((.state // "active") | tostring | ascii_downcase	a queue or project item state, display only; the worker state use is covered by the seam inventory
 digest.sh	(.issue // null) != null	display of an ask issue reference only; the field is in the seam inventory digest-fields.tsv
