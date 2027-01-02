@@ -44,6 +44,8 @@
 #      comment id nothing is sent at all and the exit is 1 with or without --send (`id=unknown` in the audit line, `sent=refused` with --send):
 #      the post stays, the pointer would have nothing to point at A terminal that sits at a shell prompt therefore has
 #      nothing to execute. The lane reads the comment itself. A failed send keeps the post and exits 1
+#      The screen is read first (hard rule 3): a question menu at its bottom, or a screen that cannot be read, and nothing is typed
+#      (sent=refused, the post stays, exit 1)
 #
 # Config: post.own_prefix (default "[cm] "), post.own_login (edit only), post.banned_chars (a list of text; [] turns the check off; env CM_POST_BANNED,
 # one character per line, wins). Env CM_GH_TIMEOUT (a positive whole number of seconds, default 60, per gh call).
@@ -172,7 +174,7 @@ else
 fi
 
 # 7. send a fixed-format pointer, never the text (a failure here still leaves the audit line to be written)
-sent=none; rc=0
+sent=none; rc=0; why=""
 if [ "$cid" = unknown ]; then
   # the comment was posted but gh gave no usable id: the post stays, the exit is non-zero with or without --send (the caller cannot
   # trust the record), and with --send there is nothing valid to point at, so nothing is typed into the terminal
@@ -184,11 +186,18 @@ elif [ -n "$handle" ]; then
   if [ -n "$PLUGLY" ] && cm_cli_host_into hostargs "$host"; then
     pointer="post $repo#$num comment $cid"   # no prefix: it is configurable text, and a prefix such as [cm] is a shell glob at a prompt
     # shellcheck disable=SC2154  # hostargs is filled by name by cm_cli_host_into (lib.sh), which shellcheck cannot follow
-    if cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
+    # what is typed into an open menu answers it: look first, and type nothing when the screen cannot be read
+    # shellcheck disable=SC2154
+    bottom="$(cm_timeout 30 "$PLUGLY" terminal read --terminal "$handle" --screen ${hostargs[@]+"${hostargs[@]}"} --json </dev/null 2>/dev/null \
+      | jq -r 'if .ok == true then (((.result.terminal.tail // empty) | if type == "array" then join("\n") else tostring end | select(length > 0)) // .result.screen // .result.text // .result.output // "") | tostring else "" end' 2>/dev/null \
+      | grep -v '^[[:space:]]*$' | tail -n 12)"
+    if [ -z "$bottom" ]; then sent=refused; why="its screen could not be read"
+    elif cm_menu_on_screen "$bottom"; then sent=refused; why="a question menu is open there"
+    elif cm_timeout 60 "$PLUGLY" terminal send --terminal "$handle" --text "$pointer" --enter ${hostargs[@]+"${hostargs[@]}"} --json </dev/null >/dev/null 2>&1; then
       sent="$handle"; rc=0
     fi
   fi
-  [ "$rc" = 0 ] || cm_warn "cm-post: posted, but the pointer was not sent to $handle"
+  [ "$rc" = 0 ] || cm_warn "cm-post: posted, but the pointer was not sent to $handle${why:+: $why, nothing was typed}"
 fi
 
 # 6. the audit line, for every successful post

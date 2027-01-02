@@ -779,6 +779,13 @@ cm_transcript_mtime() {
 # bottom ~12 non-empty lines of a screen, never the replayed transcript above it).
 # shellcheck disable=SC2034  # read by boot-sweep.sh
 CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
+# cm_menu_on_screen <the bottom of a screen>: a question menu shows (its footer, or two numbered lines after the last empty prompt).
+cm_menu_on_screen() {
+  local n
+  printf '%s\n' "$1" | grep -qiE "$CM_MENU_RE" && return 0
+  n="$(printf '%s\n' "$1" | awk -v num='^[[:space:]│|]*(>|❯|›|▸)?[[:space:]]*[0-9]+[.)][[:space:]]' -v emp='^[[:space:]│|]*(>|❯)[[:space:]│|]*$' '$0 ~ emp { n = 0; next } $0 ~ num { n++ } END { print n + 0 }')" || true
+  [[ "${n:-0}" =~ ^[0-9]+$ ]] && [ "${n:-0}" -ge 2 ]
+}
 # shellcheck disable=SC2034  # read by boot-sweep.sh
 CM_CLAUDE_RE='claude code|\? for shortcuts|esc to interrupt|shift\+tab|bypass permissions|accept edits|auto-accept'
 

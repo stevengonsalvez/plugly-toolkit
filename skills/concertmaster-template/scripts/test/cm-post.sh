@@ -32,6 +32,12 @@ printf '{"id":4242,"html_url":"https://example.test/c/4242"}\n'
 STUB
 cat > "$ROOT/bin/plugly-stub" <<STUB
 #!/usr/bin/env bash
+# a screen read is answered from STUB_SCREEN (a plain Claude prompt by default) and logged apart, so the send log holds sends only
+case "\$*" in "terminal read "*)
+  printf '%s\n' "\$*" >> "$CLILOG.read"
+  [ -z "\${STUB_READ_FAIL:-}" ] || exit 1
+  jq -cn --arg s "\${STUB_SCREEN-\$'❯ \n  ? for shortcuts'}" '{ok:true,result:{terminal:{tail:(\$s | split("\n"))}}}'; exit 0 ;;
+esac
 printf '%s\n' "\$*" >> "$CLILOG"
 [ -z "\${STUB_CLI_FAIL:-}" ] || exit 1
 echo '{"ok":true}'
@@ -74,9 +80,23 @@ check "one state line: time, repo#number, comment id, sent=none" '[ "$(calls "$L
 OUT="$(printf 'line one\nline two\n' | "$P" comment acme-app 13 - --send lane-handle 2>&1)"; RC=$?
 check "stdin text with --send: posted, and one terminal send of the fixed pointer (repo, number, comment id), not the text" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ] && grep -q "^terminal send --terminal lane-handle --text post acme-app#13 comment 4242 --enter" "$CLILOG" && ! grep -q "line one\|line two" "$CLILOG"'
 check "the state line says sent=lane-handle" 'tail -n 1 "$LOG" | grep -q "acme-app#13 id=4242 sent=lane-handle$"'
+# hard rule 3: what is typed into an open menu answers it, so the screen is read first
+menu() { : > "$CLILOG"; OUT="$(STUB_SCREEN="$1" "$P" comment acme-app 60 "into a menu" --send lane-handle 2>&1)"; RC=$?; }
+for screen in $'Which one?\n❯ 1. Yes\n  2. No\nEnter to select · Esc to cancel' $'Pick one\n  1. keep the branch\n  2. delete it'; do
+  menu "$screen"
+  check "a question menu on the screen: posted, nothing typed, exit 1, sent=refused" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "menu is open there, nothing was typed" && tail -n 1 "$LOG" | grep -q "sent=refused$"'
+done
+: > "$CLILOG"; OUT="$(STUB_READ_FAIL=1 "$P" comment acme-app 61 "no screen" --send lane-handle 2>&1)"; RC=$?
+check "a screen that cannot be read: nothing typed, exit 1" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "screen could not be read"'
+menu ''
+check "an empty screen is not a free prompt: nothing typed" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ]'
+menu $'Plan:\n1. read\n2. write\n❯ \n  ? for shortcuts'
+check "a numbered list above an empty prompt is no menu: sent" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'
+: > "$CLILOG.read"; : > "$CLILOG"
 : > "$CLILOG"
 "$P" comment acme-app 14 "remote note" --send lane-handle --host box2 >/dev/null 2>&1
 check "--host adds the environment selector" 'grep -q -- "--environment box2" "$CLILOG"'
+check "...and the screen is read on that host too" 'grep -q -- "--environment box2" "$CLILOG.read"'
 
 echo "--- failures"
 L0="$(calls "$LOG")"; : > "$CLILOG"
