@@ -235,7 +235,11 @@ function finishedWork({ facts, config, changes, tracks, allVersions, factCuts, h
     noCut: unreleased.filter((c) => !c.cut),
     versions: finishedVersions,
     nextNote,
-    noteProblems: noteProblems(facts)
+    noteProblems: noteProblems(facts),
+    branchProblems: (facts.unreadBranches ?? []).map(
+      (b) =>
+        `The release branch ${mdSafe(b)} could not be read, so what it holds is unknown. A change shown as in no version may be on it.`
+    )
   }
 }
 

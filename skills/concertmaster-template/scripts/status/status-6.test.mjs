@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { renderPage } from './page.mjs'
+import { renderPage, renderChat } from './page.mjs'
 import { NOW, config, facts, pr, model } from './test-kit.mjs'
 
 const script = (name) => new URL(name, import.meta.url).pathname
@@ -58,29 +58,66 @@ test('merges that are all technical are counted, not called nothing', () => {
   assert.doesNotMatch(text, /Nothing merged yet/)
 })
 
-test('a release branch that cannot be read is said, not counted as empty', () => {
+test('a release branch that cannot be read is named, and everything else stays known', () => {
   const dir = temp('branch')
   const clone = join(dir, 'clone')
-  execFileSync('git', ['init', '-q', clone])
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        clone,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args
+      ],
+      { encoding: 'utf8' }
+    ).trim()
+  execFileSync('git', ['init', '-q', '-b', 'main', clone])
+  git('commit', '-q', '--allow-empty', '-m', 'feat: first (#1)')
+  const released = git('rev-parse', 'HEAD')
+  git('commit', '-q', '--allow-empty', '-m', 'feat: second (#2)')
+  git('update-ref', 'refs/remotes/origin/release/1.1.0', 'HEAD')
   write(join(clone, '.git/refs/remotes/origin/release/9.9.9'), `${'1'.repeat(40)}\n`)
   const cfg = config({
     repos: [{ slug: 'acme/app' }],
+    checks: undefined,
     versions: {
       tracks: [{ id: 'desktop', repo: 'acme/app', tag: '^v(.*)$', built_from: 'sha (\\w+)' }],
       cuts: { track: 'desktop', branch: '^release/(.*)$' }
     }
   })
   const bin = join(dir, 'bin')
-  write(join(bin, 'gh'), `#!/usr/bin/env bash\necho '[]'\n`)
+  const merged = [1, 2].map((number) => ({ number, title: `feat: ${number}`, mergedAt: NOW }))
+  const release = { tagName: 'v1.0.0', publishedAt: NOW, isDraft: false, isPrerelease: false }
+  write(
+    join(bin, 'gh'),
+    `#!/usr/bin/env node
+const argv = process.argv.slice(2)
+const out = (v) => process.stdout.write(JSON.stringify(v))
+if (argv[0] === 'pr' && argv.includes('merged')) out(${JSON.stringify(merged)})
+else if (argv[0] === 'release' && argv[1] === 'list') out([${JSON.stringify(release)}])
+else if (argv[0] === 'release') out({ body: 'sha ${released}', url: null })
+else out([])
+`
+  )
   chmodSync(join(bin, 'gh'), 0o755)
   const got = collected(dir, cfg, { PATH: `${bin}:${process.env.PATH}` }, [
     '--checkout',
     clone,
     '--no-fetch'
   ])
-  assert.deepEqual(got.cuts, [])
-  assert.equal(got.sources.versions.ok, false)
-  assert.match(got.sources.versions.error, /release branch release\/9\.9\.9 could not be read/)
+  assert.equal(got.sources.versions.ok, true)
+  assert.deepEqual(got.unreadBranches, ['release/9.9.9'])
+  const chat = renderChat(model(got, cfg), cfg)
+  assert.match(chat, /^Merged and not published: 1 \(1 in 1\.1\.0\)$/m)
+  assert.match(chat, /release branch release\/9\.9\.9 could not be read/)
+  const page = JSON.stringify(renderPage(model(got, cfg), cfg).doc)
+  assert.match(page, /release branch release\/9\.9\.9 could not be read/)
 })
 
 test('the snapshot of a published page is saved while the publication lock is held', () => {

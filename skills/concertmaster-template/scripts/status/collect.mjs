@@ -9,7 +9,7 @@
 // computers and the awaiting rich items). Nothing here knows a project: repositories, tags, labels and hosts come
 // from the config file. Facts file shape (all lists may be empty):
 //   { schema, at, sources: {name: {ok, at, error?}}, merged[], open[], issues[], versions[], notes[], lanes[],
-//     blockers[], needs[], hosts[], main }
+//     blockers[], needs[], hosts[], main, unreadBranches[] }
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -413,9 +413,8 @@ async function collectVersions(facts, { config, checkoutDir, fetchGit, mergedP }
   if (fetchError && config.versions?.cuts) {
     throw new Error('git fetch failed, so the release branches may be out of date')
   }
-  if (unread.length) {
-    throw new Error(`release branch ${unread.join(', ')} could not be read`)
-  }
+  // an unread branch is named on its own: the published versions and the other branches are complete
+  facts.unreadBranches.push(...unread)
 }
 
 // ---- the notes and try-out issue of each version ----
@@ -577,7 +576,8 @@ export async function collect({
     needs: [],
     hosts: [],
     main: null,
-    cuts: []
+    cuts: [],
+    unreadBranches: []
   }
 
   // ---- ledger: lanes, blockers, asks ----
