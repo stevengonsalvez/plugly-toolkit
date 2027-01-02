@@ -63,6 +63,7 @@ load_lib() {
 # names. Used both when a name is recorded and when SendMessage is checked.
 plain_name() {
   local v="$1" self ids led n
+  [ "${CM_CFG_BROKEN:-0}" = 1 ] && [ -z "${CM_CONFIG_FILE:-}" ] && return 1   # unreadable CM_CONFIG: lane names unknown (#497)
   case "$v" in *[[:cntrl:]]*) return 1 ;; esac
   [[ $v =~ $NAME_RE ]] || return 1
   [[ $v =~ $CM_LANE_SHAPE_RE ]] && return 1

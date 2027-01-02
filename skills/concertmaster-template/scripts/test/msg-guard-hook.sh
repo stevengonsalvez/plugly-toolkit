@@ -154,6 +154,14 @@ out="$(run SendMessage 'rs-lead-g-4f')"
 nocfg() { jq -n --argjson i "$1" --arg w "$CWD" --arg s "$SID" '$i + {session_id:$s,cwd:$w}' | env -u CM_PATH_MATCH -u CM_ORG CM_CONFIG="$ROOT/no-such.yaml" "$HOOK" 2>/dev/null; }
 out="$(nocfg '{"tool_name":"SendMessage","tool_input":{"to":"rs-lead-g-4f","message":"hi"}}')"
 [ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" = deny ] && echo "ok   unreadable CM_CONFIG: a message to a lane is denied" || { echo "FAIL unreadable CM_CONFIG: lane message allowed"; fail=1; }
-nocfg '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"name":"nocfg-helper","prompt":"p"},"tool_response":{"content":[{"type":"text","text":"done"}]}}' >/dev/null
-[ -z "$(nocfg '{"tool_name":"SendMessage","tool_input":{"to":"nocfg-helper","message":"hi"}}')" ] && echo "ok   unreadable CM_CONFIG: a message to the session's own subagent passes" || { echo "FAIL unreadable CM_CONFIG: own subagent denied"; fail=1; }
+# the configured lane names are unknown then, so no name is plain: not a subagent this session spawned, and not a lane name of the
+# ownership fixture that is not lane-shaped (lead-a). An agent id still passes.
+nocfg_spawned() { # $1 = name: spawn it, then print the hook's decision on a message to it
+  nocfg "$(jq -cn --arg n "$1" '{hook_event_name:"PostToolUse",tool_name:"Agent",tool_input:{name:$n,prompt:"p"},tool_response:{content:[{type:"text",text:"done"}]}}')" >/dev/null
+  nocfg "$(jq -cn --arg n "$1" '{tool_name:"SendMessage",tool_input:{to:$n,message:"hi"}}')" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null
+}
+for n in nocfg-helper lead-a; do
+  [ "$(nocfg_spawned "$n")" = deny ] && echo "ok   unreadable CM_CONFIG: a message to the spawned name $n is denied" || { echo "FAIL unreadable CM_CONFIG: message to $n allowed"; fail=1; }
+done
+[ -z "$(nocfg '{"tool_name":"SendMessage","tool_input":{"to":"af1bdeb37428c11e6","message":"hi"}}')" ] && echo "ok   unreadable CM_CONFIG: a message to an agent id passes" || { echo "FAIL unreadable CM_CONFIG: agent id denied"; fail=1; }
 exit $fail
