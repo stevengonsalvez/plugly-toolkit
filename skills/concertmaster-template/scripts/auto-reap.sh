@@ -305,6 +305,16 @@ BG_RE='[0-9]+ (local |background |remote )?(shell|task|agent|monitor|subagent|ba
 # the lane's agent terminals: handle, idle|busy. Idle needs POSITIVE evidence: a readable pane that ends on an empty prompt, no menu, no
 # interrupt hint, no background shell, task or agent (a "N shell", "N local agent", "Waiting for N background agent", a task row), no question
 # to the owner, and a numeric lastOutputAt older than QUIET_S. Anything else is busy.
+# the LAST prompt line of the pane is empty and nothing sits under it but the status bar (a footer line, a border): text typed under an
+# empty-looking prompt line, or a prompt with words in it, is a session someone is using
+prompt_empty() { # <screen text>
+  local n rest
+  n="$(printf '%s\n' "$1" | grep -nE '^[[:space:]│|]*[>❯]' | tail -1 | cut -d: -f1)"; [ -n "$n" ] || return 1
+  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$' || return 1
+  rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]╭╰─╮╯┌└┐┘│]*$')"
+  [ -z "$rest" ] && return 0
+  [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! printf '%s\n' "$rest" | grep -qvE "$CM_FOOTER_RE"
+}
 agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when the list could not be read
   local h="$1" p="$2" tl hnd scr last age out body
   [ -n "$BG_RE" ] || return 1
@@ -317,7 +327,7 @@ agent_terms() { # <host> <path> -> lines "handle<TAB>idle|busy"; non-zero when t
     case "$last" in ''|*[!0-9]*|0) printf '%s\tbusy\n' "$hnd"; continue ;; esac
     age=$(( $(now) - last / 1000 ))
     body="$(printf '%s\n' "$scr" | grep -vE '^[[:space:]│|╭╰─╮╯>❯]*$')"
-    if [ -n "$scr" ] && [ "$age" -ge "$QUIET_S" ] && cm_prompt_empty "$scr" \
+    if [ -n "$scr" ] && [ "$age" -ge "$QUIET_S" ] && prompt_empty "$scr" \
        && ! printf '%s\n' "$scr" | grep -qiE "$CM_MENU_RE" \
        && ! printf '%s\n' "$scr" | tail -n 6 | grep -qiE "$BG_RE" && ! printf '%s\n' "$scr" | grep -qE '^[[:space:]]*◯' \
        && ! printf '%s\n' "$scr" | grep -Eqi 'esc to interrupt|ctrl\+c to interrupt|press esc to cancel|[0-9]s · .*tokens|waiting for|\(y/n\)|\[y/n\]' \

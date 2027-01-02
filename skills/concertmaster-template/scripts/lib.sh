@@ -779,30 +779,21 @@ cm_transcript_mtime() {
 # bottom ~12 non-empty lines of a screen, never the replayed transcript above it).
 # shellcheck disable=SC2034  # read by boot-sweep.sh
 CM_MENU_RE='enter to select|enter to confirm|esc to cancel|arrow keys|tab/arrow'
-# cm_prompt_empty <screen> [box]: the LAST prompt line of the pane is empty and nothing sits under it but the status bar (a footer
-# line, a border): text typed under an empty-looking prompt line, or a prompt with words in it, is a session someone is using
-cm_prompt_empty() { # <screen text> [box]
-  local n rest
-  n="$(printf '%s\n' "$1" | grep -nE '^[[:space:]│|]*[>❯]' | tail -1 | cut -d: -f1)"; [ -n "$n" ] || return 1
-  printf '%s\n' "$1" | sed -n "${n}p" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$' || return 1
-  # with `box`: a line of the input box's lower edge right under the prompt ends the input; what is below it is the status bar
-  [ "${2:-}" != box ] || ! printf '%s\n' "$1" | sed -n "$((n + 1))p" | grep -qE '^[[:space:]]*[╰└]?─{8,}[╯┘]?[[:space:]]*$' || return 0
-  rest="$(printf '%s\n' "$1" | sed -n "$((n + 1)),\$p" | grep -vE '^[[:space:]╭╰─╮╯┌└┐┘│]*$')"
-  [ -z "$rest" ] && return 0
-  [ "$(printf '%s\n' "$rest" | grep -c .)" -le 3 ] && ! printf '%s\n' "$rest" | grep -qvE "$CM_FOOTER_RE"
-}
-# cm_send_refusal <bottom 12 non-blank lines of a screen>: why nothing may be typed into it; nothing when a send is safe. Hard rule 3:
-# only at an empty prompt or while the agent is busy.
+# An agent's own status line, strictly: the mode line, the default-mode hint or the interrupt hint, each at the start of the line.
+# The signs an agent puts before its output (a round dot and the like) are no status line.
+CM_STATUS_LINE_RE='^[[:space:]]*(⏵⏵|⏸|\? for shortcuts|esc to interrupt)'
+# cm_send_refusal <bottom 12 non-blank lines of a screen>: why nothing may be typed into it; nothing when a send is safe. One rule,
+# busy or not (hard rule 3): the LAST line is an agent status line, and where a prompt line shows, everything from it down to the
+# input box's lower edge (with no edge, down to the status line) is empty.
 cm_send_refusal() {
-  local last
+  local n typed
   [ -n "$1" ] || { echo "its screen could not be read"; return; }
   if cm_menu_on_screen "$1"; then echo "a question menu is open there"; return; fi
-  last="$(printf '%s\n' "$1" | grep -E '^[[:space:]│|]*[>❯]' | tail -n 1)"
-  if [ -n "$last" ] && ! printf '%s\n' "$last" | grep -Eq '^[[:space:]]*(│[[:space:]]*)?[>❯][[:space:]]*(│[[:space:]]*)?$'; then echo "its prompt holds unsent text"; return; fi
-  if printf '%s\n' "$1" | grep -qiE "$CM_FOOTER_RE|$CM_CLAUDE_RE"; then
-    if printf '%s\n' "$1" | grep -qE 'esc to interrupt' || cm_prompt_empty "$1" box; then return; fi
-  fi
-  echo "its screen shows no empty prompt and no busy agent"
+  printf '%s\n' "$1" | tail -n 1 | grep -qE "$CM_STATUS_LINE_RE" || { echo "its screen shows no empty prompt and no busy agent"; return; }
+  n="$(printf '%s\n' "$1" | grep -nE '^([[:space:]]|│|\|)*(>|❯)' | tail -n 1 | cut -d: -f1)"; [ -n "$n" ] || return 0
+  typed="$(printf '%s\n' "$1" | sed -n "$n,\$p" | sed '$d' | sed -E '/^[[:space:]]*(╰|└)?(─){8,}/,$d' \
+    | sed -E -e '1s/^([[:space:]]|│|\|)*(>|❯)//' -e 's/│|\|//g' -e "s/$(printf '\302\240')//g" | tr -d '[:space:]')"
+  [ -z "$typed" ] || echo "its prompt holds unsent text"
 }
 # cm_menu_on_screen <the bottom of a screen>: a question menu shows (its footer, or two numbered lines after the last empty prompt).
 cm_menu_on_screen() {

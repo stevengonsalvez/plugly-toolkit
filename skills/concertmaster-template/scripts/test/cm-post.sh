@@ -99,7 +99,12 @@ pane() { printf '● Done.\n%s\n%s\n%s\n%s%s' "$RULE" "$1" "$RULE" "$BAR" "${2:-
 says() { menu "$2"; check "$1" '[ "$RC" = 1 ] && [ "$(calls "$CLILOG")" = 0 ] && printf "%s" "$OUT" | grep -q "'"$3"', nothing was typed" && tail -n 1 "$LOG" | grep -q "sent=refused$"'; }
 goes() { menu "$2"; check "$1" '[ "$RC" = 0 ] && [ "$(calls "$CLILOG")" = 1 ]'; }
 says "a draft in the prompt: nothing typed" "$(pane '❯ half a sentence the lead was writ')" "its prompt holds unsent text"
-says "a draft under an empty prompt line: nothing typed" $'● Done.\n❯ \n  second line of a draft\n  ? for shortcuts' "no empty prompt and no busy agent"
+says "a draft under an empty prompt line: nothing typed" $'● Done.\n❯ \n  second line of a draft\n  ? for shortcuts' "its prompt holds unsent text"
+says "a draft under an empty prompt line of a busy agent: nothing typed" "$(pane $'❯ \n  second line of a draft' ' · esc to interrupt')" "its prompt holds unsent text"
+says "an old agent screen with a shell prompt below the border: nothing typed" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n~/work/acme $ ' "no empty prompt and no busy agent"
+says "a round dot is no status line: nothing typed" $'● esc to interrupt is what the help says\n● done' "no empty prompt and no busy agent"
+goes "a status bar of several lines below the border is sent to" $'● Done.\n'"$RULE"$'\n❯ \n'"$RULE"$'\n  one\n  two\n  three\n  four\n  five\n  ? for shortcuts'
+goes "a boxed empty prompt is sent to" $'╭──────────────────╮\n│ ❯                │\n╰──────────────────╯\n  ? for shortcuts'
 says "a draft in the prompt of a busy agent: nothing typed" "$(pane '❯ queued by hand' ' · esc to interrupt')" "its prompt holds unsent text"
 says "a shell prompt is no agent prompt: nothing typed" $'done\n~/work/acme $ ' "no empty prompt and no busy agent"
 says "a bare prompt sign with no sign of an agent: nothing typed" $'done\n❯ ' "no empty prompt and no busy agent"
