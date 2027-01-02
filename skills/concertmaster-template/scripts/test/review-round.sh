@@ -16,6 +16,9 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cm-review-round.XXXXXX")" || { echo "cannot c
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "temp dir missing" >&2; exit 1; }
 trap '[ "${CM_TEST_KEEP_TMP:-}" = 1 ] && echo "cm-test: CM_TEST_KEEP_TMP set, kept $ROOT" >&2 || rm -rf -- "${ROOT:?}"' EXIT
 command -v jq >/dev/null 2>&1 || { echo "missing dependency: jq" >&2; exit 1; }
+# stock macOS ships no `timeout` (12 cases bound a run with it): perl's alarm then does the same, so no case is skipped there. A run
+# that hangs ends with 142 instead of 124, and every case wants 0 or 1, so a hang still fails.
+command -v timeout >/dev/null 2>&1 || timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' -- "$@"; }
 command -v yq >/dev/null 2>&1 || { echo "missing dependency: yq" >&2; exit 1; }
 export HOME="$ROOT/home" CM_HOME="$ROOT/cm"
 mkdir -p "$HOME" "$CM_HOME"
