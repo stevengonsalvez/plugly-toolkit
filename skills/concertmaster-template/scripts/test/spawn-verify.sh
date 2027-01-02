@@ -562,8 +562,8 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   check "#490 l490-$i ($(tail -n 2 "$P/l490-$i.txt" | head -n 1 | tr -s ' ' | cut -c1-34)): check fails, the banner above does not answer" test "$(rc "$SV" check --file "$P/l490-$i.txt" --model sonnet-5.6 --effort high)" = 1
   check "#490 l490-$i: read fails with no-model-line" test "$("$SV" read --file "$P/l490-$i.txt" 2>&1)" = "read: FAIL no-model-line"
 done
-under w490-1 'Step 2 · done'; under w490-2 'Python 3.12 is installed'; under w490-3 'Sonnet 5.6 (1M context) is what the notes name'; under w490-4 'Wrote 2.5 MB · 3 files'; under w490-5 'Python 3.12'; under w490-6 'Nova 5.5'; under w490-7 'Nova 5.5 · done'
-for i in 1 2 3 4 5 6 7; do
+under w490-1 'Step 2 · done'; under w490-2 'Python 3.12 is installed'; under w490-3 'Sonnet 5.6 (1M context) is what the notes name'; under w490-4 'Wrote 2.5 MB · 3 files'; under w490-5 'Python 3.12'; under w490-6 'Nova 5.5'; under w490-7 'Nova 5.5 · done'; under w490-8 '| field | ctx | value |'
+for i in 1 2 3 4 5 6 7 8; do
   check "#490 w490-$i: other words below the banner are no status line, the banner still answers" test "$(rc "$SV" check --file "$P/w490-$i.txt" --model sonnet-5.6 --effort high)" = 0
 done
 # 2. a banner with a custom model label of five or more words is a banner, not a sentence

@@ -138,9 +138,9 @@ norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh
 # A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480):
 # CM_ANY_MODEL_RE wants an effort, so such a line was skipped and an older banner above answered for it. It has no effort to read, so
 # `read` and `check` fail on it. A known family is followed by a status separator or nothing; words that only start with a model are not one.
-# Any other name is known by the status line's fields, not by the name (#490): a separator and then `ctx`, whatever stands first
+# Any other name is known by the status line's fields, not by the name (#490): a separator, `ctx` and its `[` bar, whatever stands first
 # (`Nova 5.5`, `mythos-5-2`, `unknown`, `Sonnet 5.5 (1M context)`). Without those fields it is not a model line (`Python 3.12`).
-LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))|[[:space:]](·|•|\|)[[:space:]]+ctx([[:space:]]|$)'
+LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))|[[:space:]](·|•|\|)[[:space:]]+ctx[[:space:]]+\['
 
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both
