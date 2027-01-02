@@ -404,6 +404,9 @@ def load_list(hdir, stem, key):
     rows = res[key]
     trunc = res.get("truncated") is True
     tc = res.get("totalCount")
+    # ps and terminal reads ask for 10000 rows: a reply that fills that limit and carries neither field may be cut (#235)
+    if key != "repos" and "truncated" not in res and "totalCount" not in res and len(rows) >= 10000:
+        trunc = True
     if isinstance(tc, (int, float)) and not isinstance(tc, bool):
         if tc > len(rows):
             trunc = True

@@ -171,6 +171,14 @@ run "WORKERS I OWN list: last item, no parens"                0 'listed in the c
 lists 'cm:running 1 worker \n cm:child kid-6 | cm:followup-done x'
 run "literal \\n and ' | ' separated cm:child line"            0 'listed in the comment' "$K6" --owner lane-a
 lists $'cm:running\ncm:child kid-1'
+# the lead's worktree list with exactly its row limit (500) and neither truncated nor totalCount may be cut (#235)
+cp "$LIST" "$ROOT/list.keep"
+jq -c '.result.worktrees += [range(500 - (.result.worktrees | length)) | {path:"/filler/\(.)", displayName:"f\(.)", comment:""}]' "$ROOT/list.keep" > "$LIST"
+run "a lead list of exactly 500 rows with no count is cut off: refused" 3 'the worktree list on local was truncated' "$K1" --owner lane-a
+jq -c '.result.truncated = false' "$LIST" > "$LIST.x" && mv "$LIST.x" "$LIST"
+run "...and with truncated false it is whole" 0 'listed in the comment of lane-a' "$K1" --owner lane-a
+cp "$ROOT/list.keep" "$LIST"
+
 run "unlisted child refused"                                  3 'not listed in the comment of' "$K7" --owner lane-a
 lists $'cm:running\ncm:child kid-1' $'cm:running\ncm:child kid-7'
 run "listed by another lead: refusal names that lead"         3 "listed by 'lane-b'" "$K7" --owner lane-a
