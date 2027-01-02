@@ -135,18 +135,12 @@ norm_model() {
 # effort in fast mode, which screen_win takes off).
 norm_effort() { case "$1" in lo) echo low ;; med) echo medium ;; xhi) echo xhigh ;; *) printf '%s\n' "$1" ;; esac; }
 
-# A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480, #490):
+# A status line that starts with a model and has no effort field (`sonnet-5.5 · 🟢 0/50 · ctx`) is a model line too (#480):
 # CM_ANY_MODEL_RE wants an effort, so such a line was skipped and an older banner above answered for it. It has no effort to read, so
-# `read` and `check` fail on it. Three shapes, each with any 1M suffix: a family of Claude Code, a `claude-` id (also behind
-# `us.anthropic.`), and a display name of no known family with a version `n.m` or a 1M suffix (`Nova 5.5`). The model is followed by a
-# status separator or nothing; words that only start with a model are not one.
-_pre='^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*'
-_sfx='([[:space:]]?\[1m\]|·1m|[[:space:]]\(1m context\))'
-_end='([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))'
-_fam='(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*'
-_api='([a-z]+\.anthropic\.)?claude-[a-z0-9.-]*[0-9][a-z0-9.:-]*'
-_name="(claude )?[a-z]+ ([0-9]+\\.[0-9]+|[0-9]+$_sfx)"
-LIVE_LINE_RE="$CM_ANY_MODEL_RE|$_pre($_fam|$_api|$_name)$_sfx*$_end"
+# `read` and `check` fail on it. A known family is followed by a status separator or nothing; words that only start with a model are not one.
+# Any other name is known by the status line's fields, not by the name (#490): a separator and then `ctx`, whatever stands first
+# (`Nova 5.5`, `mythos-5-2`, `unknown`, `Sonnet 5.5 (1M context)`). Without those fields it is not a model line (`Python 3.12`).
+LIVE_LINE_RE="$CM_ANY_MODEL_RE"'|^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*(claude-)?(sonnet|opus|haiku|fable)[ -]?[0-9]+([.-][0-9]+)*(\[1m\]|·1m)?([[:space:]]*$|[[:space:]]+(·|•|\|)([[:space:]]|$))|[[:space:]](·|•|\|)[[:space:]]+ctx([[:space:]]|$)'
 
 # screen_ok <file> <model> <effort>: 0 when the live model line, read by screen_live (the parser `read` uses), names the model at
 # the effort AND the last line is a Claude footer, so a banner left above a crash or a shell prompt fails. One parser for both
@@ -187,7 +181,7 @@ screen_live() {
   # Both regexes start at the model (after the same box-drawing prefix the line check below allows), so the FIRST model on the
   # line is the live one: `Opus 4.8 · eff max; Sonnet 5.5 with high effort` is opus, never the second model.
   local re_pre='^([[:space:]]|│|┃|║|\||▐|▛|▜|▌|▝|▘|█|▞|▚|▖|▗|▙|▟)*'
-  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort'
+  local re_banner="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[^a-z0-9]+with[ ]+([a-z]+)[ ]+effort[[:space:]]*($|;|·|•|\||│|┃|║)'   # only the line end or a separator after `effort`: a sentence is no banner (#492)
   # the status line's own separator (` · `, ` • ` or ` | `) before `eff`, and the effort ends at a space or the line end: an echoed
   # `sonnet-5.5 --effort high` from a wrapped spawn command, `sonnet-5.5, effort high`, `eff high2` or `eff high_extra` is not a status line
   local re_status="${re_pre}"'(sonnet|opus|haiku|fable)[ -]?([0-9]+)(\.([0-9]+))?[ ]+(·|•|\|)[ ]+eff(ort)?[ ]+([a-z]+)([ ]|$)'
