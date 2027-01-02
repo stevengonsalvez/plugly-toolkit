@@ -98,6 +98,9 @@ no expiry|{"name":"x","owner":"o"}
 BAD
 printf '{"entries":[%s],"entries":[]}' "$GOOD" > "$F"; before="$(cat "$F")"; tr_ check; A="$RC"; tr_ add t3 --owner o --expires 2026-12-01
 [ "$A$RC" = 22 ] && [ "$(cat "$F")" = "$before" ] && pass "entries given twice: check and add exit 2, nothing hidden or dropped" || fail "doubled key" "$A$RC $OUT"
+printf '#!/usr/bin/env bash\nexit 2\n' > "$ROOT/grep-fails"; mkdir -p "$ROOT/stub2"; mv "$ROOT/grep-fails" "$ROOT/stub2/grep"; chmod +x "$ROOT/stub2/grep"
+printf '{"entries":[%s]}' "$GOOD" > "$F"; before="$(cat "$F")"; PATH="$ROOT/stub2:$PATH" tr_ add "$TOK" --owner o --expires 2026-12-01; A="$RC$OUT"; PATH="$ROOT/stub2:$PATH" tr_ list
+[ "$A$RC$OUT" = 22 ] && [ "$(cat "$F")" = "$before" ] && ! grep -qF "$TOK" <<<"$ERR" && pass "the credential check itself fails: add and list exit 2, nothing stored or printed" || fail "broken check" "$A $RC $OUT"
 # the reader that lists the names for the credential check fails: nothing is taken as checked
 mkdir -p "$ROOT/stub"; REAL_JQ="$(command -v jq)"
 printf '#!/usr/bin/env bash\ncase "$*" in *".name, .owner"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$REAL_JQ" > "$ROOT/stub/jq"; chmod +x "$ROOT/stub/jq"

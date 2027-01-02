@@ -25,6 +25,8 @@ usage() { die "usage: temp-register.sh add <name> --owner <who> --expires <date>
 FILE="$CM_HOME/temp-register.json"
 
 secret() { printf '%s' "$1" | cm_text_looks_secret; }
+# a check whose tools fail says "no credential" to everything: it must first know a made-up one, or nothing is stored or printed
+secret "gh""p_$(printf 'a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)" || die "the credential check does not work on this host: nothing checked, written or printed"
 token() { # token <what> <value>: one plain token that does not look like a credential; the value is never repeated
   local LC_ALL=C
   [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$ ]] || die "refused: the $1 must be one plain token (letters, digits, . _ : / -, at most 80)"
