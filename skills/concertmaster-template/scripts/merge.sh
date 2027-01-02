@@ -92,15 +92,28 @@ ESC=$'\033'; BEL=$'\007'; CR=$'\r'
 clean() {
   printf '%s' "$1" | LC_ALL=C sed -E "s/${ESC}\\[[0-9;?]*[ -\\/]*[@-~]//g; s/${ESC}[]P^_][^${BEL}${ESC}]*(${BEL}|${ESC}\\\\)?//g; s/${ESC}.//g" \
     | tr '\n\r\t' '   ' | LC_ALL=C tr -cd '[:print:]' \
-    | LC_ALL=C perl -pe 's/(gh[pousr]|github_pat)_[A-Za-z0-9_]{10,}/gh?_***/g;
+    | LC_ALL=C perl -pe '# hide: the rules of one run. What they leave of a quoted value behind its first word is then deleted; nothing is put in or
+        # moved before they run, so nothing they hide can show.
+        sub hide { local $_ = shift;
+        s/(gh[pousr]|github_pat)_[A-Za-z0-9_]{10,}/gh?_***/g;
         s/(authorization"?\s*[:=]?\s*"?((bearer|token|basic)\s+)?"?)[^\s]+/$1***/gi;
         s#(://[^/:@\s]*):\S*@#$1:***@#g; s/x-access-token:[^@\s]+/x-access-token:***/gi;
-        s/(authorization["\x27]?\s*[:=]?\s*(?:bearer|token|basic)\s+)(["\x27])(?:\\.|(?!\2).)*(\2?)/$1$2***$3/gi;
-        s/((?:token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session)["\x27]?\s*[:=]\s*)(["\x27])(?:\\.|(?!\2).)*(\2?)/$1$2***$3/gi;
-        s/(--(?:token|password|secret)(?:\s+|=))(["\x27])(?:\\.|(?!\2).)*(\2?)/$1$2***$3/gi;
-        s/([A-Za-z_-]*(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session)"?\s*[:=]\s*"?)(?!["\x27]?\*\*\*)[^\s]+/$1***/gi;
-        s/(--(token|password|secret))(\s+|=)(?!["\x27]\*\*\*)[^\s]+/$1$3***/gi;
-        s/\b(AKIA|ASIA)[0-9A-Z]{16}/$1***/g; s/\bsk-(ant|proj)-[A-Za-z0-9_-]+/sk-$1-***/g; s/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)*/eyJ***/g'
+        s/([A-Za-z_-]*(token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session)"?\s*[:=]\s*"?)(?!\*\*\*)[^\s]+/$1***/gi;
+        s/(--(token|password|secret))(\s+|=)[^\s]+/$1$3***/gi;
+        s/\b(AKIA|ASIA)[0-9A-Z]{16}/$1***/g; s/\bsk-(ant|proj)-[A-Za-z0-9_-]+/sk-$1-***/g; s/\beyJ[A-Za-z0-9_-]{8,}(\.[A-Za-z0-9_-]*)*/eyJ***/g;
+        $_ }
+        my @rest;
+        while (/(?:(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|cookie|session|authorization)["\x27]?\s*[:=]\s*(?:(?:bearer|token|basic)\s+)?|authorization["\x27]?\s*(?:bearer|token|basic)\s+|--(?:token|password|secret)(?:\s+|=))(["\x27])((?:\\.|(?!\1).)*)(\1?)/gi) {
+          my ($quote, $value, $closed) = ($1, $2, $3);
+          $value =~ s/^(?:bearer|token|basic)\s+//i;
+          push @rest, [$1, $quote, $closed] if $value =~ /^\S*(\s.*)$/s;
+        }
+        $_ = hide($_);
+        for my $r (@rest) {
+          my ($tail, $quote, $closed) = @$r;
+          my $end = $closed ? "(?=\Q$quote\E)" : "\\z";
+          for my $form ($tail, hide($tail)) { last if s/\Q$form\E$end// }   # as written, or as the rules left it
+        }'
 }
 show() { clean "$1" | cut -c1-200; }
 
