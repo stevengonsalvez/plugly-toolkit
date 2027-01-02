@@ -704,6 +704,43 @@ cfg "bash $ROOT/bin/creds3.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
 [ "$RC" = 1 ] && ! grep -qE 's3cr3tvalue[89AB]|efghijklmnopqrst' <<<"$OUT" && grep -q 'gh?_\*\*\*' <<<"$OUT" \
   && pass "a quoted bearer value, Authorization with =, GH_TOKEN with a colon, a JSON token and a token split by a high byte are masked" || fail "creds3" "rc=$RC $OUT"
+# a quoted value is masked to its closing quote, so one with spaces does not leave its tail behind (#291)
+cat > "$ROOT/bin/creds5.sh" <<'CREDS'
+#!/usr/bin/env bash
+printf '%s\n' 'a password="qv one qvTAIL1" b {"secret": "qv two \"qvTAIL2"} c token='"'"'qv three qvTAIL3'"'"' d --token "qv four qvTAIL4" e --password='"'"'qv five qvTAIL5'"'"' f Authorization: Bearer "qv six qvTAIL6" g Cookie: "qv7 qvTAIL7" h KEEPTHIS i api_key="qv8 unterminated qvTAIL8'
+exit 1
+CREDS
+chmod +x "$ROOT/bin/creds5.sh"
+cfg "bash $ROOT/bin/creds5.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+[ "$RC" = 1 ] && ! grep -qE 'qvTAIL[1-8]|qv (one|two|three|four|five|six)' <<<"$OUT" && grep -q 'h KEEPTHIS i api_key="\*\*\*' <<<"$OUT" \
+  && pass "a quoted value with spaces is masked whole (double, single, escaped quote, --token, Authorization, unterminated), the text after it stays" || fail "quoted values" "rc=$RC $OUT"
+# a quoted value of one word or two keeps the text behind it, for every kind of key: the older rules leave an already masked one alone
+kept() { # kept <label> <line a step prints> <what must come out> : one step line, so nothing is lost to the 200-character cut
+  { printf '#!/usr/bin/env bash\ncat <<'"'"'LINE'"'"'\n%s\nLINE\nexit 1\n' "$2"; } > "$ROOT/bin/kept.sh"; chmod +x "$ROOT/bin/kept.sh"
+  cfg "bash $ROOT/bin/kept.sh" "$GOOD_C" "$GOOD_M" "$GOOD_V"
+  OUT="$("$M" 12 "$H" 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && grep -qF -- "$3" <<<"$OUT" && ! grep -q 'qvS' <<<"$OUT" && pass "$1" || fail "$1" "rc=$RC $(head -n 1 <<<"$OUT")"
+}
+for words in qvSone 'qvSone qvStwo'; do
+  n=$((1 + $(grep -c ' ' <<<"$words"))); T='status=403 retry failed'
+  kept "Authorization, scheme then quoted ($n word)"     "Authorization: Bearer \"$words\" $T"   "$T"
+  kept "Authorization, quoted with its scheme ($n word)" "Authorization: \"Bearer $words\" $T"   "$T"
+  kept "Authorization, quoted without a scheme ($n word)" "Authorization: \"$words\" $T"         "$T"
+  kept "key and value, double quotes ($n word)"          "password=\"$words\" $T"                "$T"
+  kept "key and value, JSON ($n word)"                   "{\"token\": \"$words\"} $T"            "$T"
+  kept "key and value, single quotes ($n word)"          "api_key='$words' $T"                   "$T"
+  kept "--token, quoted ($n word)"                       "--token \"$words\" $T"                 "$T"
+  kept "--password=, quoted ($n word)"                   "--password='$words' $T"                "$T"
+done
+kept "the line of the review finding" 'Authorization: Bearer "sample" status=403 retry failed' 'status=403 retry failed'
+# text stuck to a closing quote is still masked, as before quoted values were read
+kept "a value stuck behind a closing quote is masked" 'token="x"qvSstuck after'                  'token="*** after'
+kept "...behind --token too"                          '--token "x"qvSstuck after'               '--token *** after'
+# a masked value never changes another field, and a word like basic only names a scheme behind Authorization
+kept "the same words in a field that is no secret stay" 'message="build failed" session="test failed" status=403' 'message="build failed" session="*** status=403'
+kept "a value that starts with a scheme word is masked whole" 'session="basic qvSone qvStwo" status=403'           'session="*** status=403'
+kept "a key in single quotes counts too"                 "{'token': 'qvSone qvStwo', 'n': 1} status=403"  "{'token': *** 'n': 1} status=403"
 # every step is bounded: a step that outlives CM_MERGE_STEP_TIMEOUT fails, nothing merged
 cfg "sleep 5; echo MERGE_READY" "$GOOD_C" "$GOOD_M" "$GOOD_V"
 OUT="$(CM_MERGE_STEP_TIMEOUT=1 "$M" 12 "$H" 2>&1)"; RC=$?
