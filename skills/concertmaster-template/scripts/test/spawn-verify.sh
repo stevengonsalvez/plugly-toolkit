@@ -444,14 +444,13 @@ case_pane() { printf '│   claude-sonnet-5-6[1m] with high effort · Claude Max
 case_pane 'Opus-5.5[1m] · eff high' cs-cap; case_pane 'Opus-5.5 · Eff High' cs-caps
 case_pane 'claude-sonnet-5-6[fast] · eff high' cs-fast; case_pane 'Opus 5.5[1m] · eff high' cs-space; case_pane 'Opus 5.5 [1m] · eff high' cs-space2
 case_pane 'Opus 5.5 (1M context) · eff high' cs-context
-for f in cs-cap cs-caps; do
-  check "read: $f (capitals) reads the status line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 high"
+case_pane 'Opus 5.5 (1M context) with high effort' cs-ctxbanner
+for f in cs-cap cs-caps cs-space cs-space2 cs-context cs-ctxbanner; do
+  check "read: $f (capitals, or a 1M suffix) reads the status line as opus-5.5, not the banner above" test "$(readf $f.txt 2>&1)" = "live: opus-5.5 high"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
-for f in cs-fast cs-space cs-space2 cs-context; do
-  check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
-  check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
-done
+check "read: cs-fast (no known form) fails, it does not answer from the banner" test "$(readf cs-fast.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
+check "check: cs-fast does not pass for sonnet-5.6" test "$(sfx56 cs-fast)" = 1
 
 # every effort the toolkit's own status line prints (baselines/claude-code-4.5/statusline.sh: lo, med, high, xhi, other words as they are), with and without its fast-mode sign
 for pair in lo=low med=medium high=high xhi=xhigh max=max; do
@@ -462,6 +461,10 @@ for pair in lo=low med=medium high=high xhi=xhigh max=max; do
 done
 
 case_pane 'claude fable 5.2·1m · eff high' ef-fable   # its display name when the script does not know the family
+for m in 'claude-sonnet-5-6[1m]·1m' 'sonnet-5.6[1m]·1m' 'claude-sonnet-5-6 (1m context)·1m'; do   # the display name holds the suffix already and the script adds its own
+  case_pane "$m · eff high" ef-two
+  check "the status line's '$m' reads as sonnet-5.6 and passes" test "$(readf ef-two.txt 2>&1)/$(sfx56 ef-two)" = "live: sonnet-5.6 high/0"
+done
 check "the status line's 'claude fable 5.2·1m' reads as fable-5.2, not as the banner above" test "$(readf ef-fable.txt 2>&1)/$(sfx56 ef-fable)" = "live: fable-5.2 high/1"
 
 # a model with no number, and a real banner with a second model later on its line (round 3 of PR 478)
@@ -502,7 +505,8 @@ case_pane 'Claude Code runs with high effort by default.' cs-words; case_pane 'O
 for f in cs-words cs-words2; do
   check "read: $f (a sentence, no banner) leaves the banner above to answer" test "$(readf $f.txt 2>&1)" = "live: sonnet-5.6 high"
 done
-for f in cs-prose cs-banner cs-second; do
+check "read: cs-banner (a banner with a 1M suffix) reads as opus-4.8 max" test "$(readf cs-banner.txt 2>&1)/$(sfx56 cs-banner)" = "live: opus-4.8 max/1"
+for f in cs-prose cs-second; do
   check "read: $f (no known form) fails, it does not answer from the banner" test "$(readf $f.txt 2>&1; echo $?)" = "$(printf 'read: FAIL no-model-line\n1')"
   check "check: $f does not pass for sonnet-5.6" test "$(sfx56 $f)" = 1
 done
