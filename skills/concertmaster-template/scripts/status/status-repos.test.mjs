@@ -334,10 +334,13 @@ test('p4: sentences and snapshots stored by number are rewritten once, so a new 
   const hash = readdirSync(status).find((f) => f.startsWith('snapshots-')).slice('snapshots-'.length)
   const words = join(status, `words-${hash}.json`)
   const snaps = join(status, `snapshots-${hash}`)
-  const snap = join(snaps, readdirSync(snaps)[0])
+  const snap = join(snaps, '2000-01-01T000000Z.json')
+  writeFileSync(snap, readFileSync(join(snaps, readdirSync(snaps)[0]), 'utf8'))
   writeFileSync(words, JSON.stringify({ 1: { sentence: 'Stored before' } }))
   writeFileSync(snap, JSON.stringify({ ...JSON.parse(readFileSync(snap, 'utf8')), mergedNumbers: [1], features: { hub: { colour: 'red', key: 'fault:9', since: NOW } } }))
-  run('chat')
+  run('page', '--save', '--out', join(dir, 'page.json'))
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(config({ repos, words: { command: ['true'] } })))
+  run('words')
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(words, 'utf8'))), ['acme/app#1'])
   assert.deepEqual(JSON.parse(readFileSync(snap, 'utf8')).mergedNumbers, ['acme/app#1'])
   assert.equal(JSON.parse(readFileSync(snap, 'utf8')).features.hub.key, 'fault:acme/app#9')
@@ -434,4 +437,83 @@ process.stdout.write(argv.includes('merged') ? JSON.stringify([{ number: 1, titl
   execFileSync(process.execPath, [script('./collect.mjs'), '--config', join(dir, 'config.json'), '--home', dir, '--out', join(dir, 'facts.json'), '--no-fetch'], { env, stdio: 'pipe' })
   const got = JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).merged
   assert.deepEqual(got.find((p) => p.repo === TWO).issues, [11])
+})
+
+// ---- the four faults of the second review (f1 to f4) ----
+
+/** A project of two repositories on disk, with one page saved, and what the runs need. */
+const project = (over = {}) => {
+  const dir = temp()
+  writeFileSync(join(dir, 'cli.sh'), `#!/usr/bin/env bash\necho '{"ok":true,"result":{}}'\n`)
+  chmodSync(join(dir, 'cli.sh'), 0o755)
+  const env = { ...ghOnPath(dir, `process.stdout.write('{}')`), CM_STATUS_CLI: join(dir, 'cli.sh') }
+  const put = (cfg) => writeFileSync(join(dir, 'config.json'), JSON.stringify(cfg))
+  put(config({ repos, ...over }))
+  writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts({ at: new Date().toISOString(), merged: [pr(1, 'feat(hub): a'), pr(2, 'feat(hub): b')] })))
+  const run = (...args) => execFileSync(process.execPath, [script('./run.mjs'), ...args, '--config', join(dir, 'config.json'), '--home', dir, '--facts', join(dir, 'facts.json')], { encoding: 'utf8', stdio: 'pipe', env })
+  run('page', '--save', '--out', join(dir, 'page.json'))
+  const status = join(dir, 'status')
+  const hash = readdirSync(status).find((f) => f.startsWith('snapshots-')).slice('snapshots-'.length)
+  const words = join(status, `words-${hash}.json`)
+  const snaps = join(status, `snapshots-${hash}`)
+  const first = join(snaps, '2000-01-01T000000Z.json')
+  writeFileSync(first, readFileSync(join(snaps, readdirSync(snaps)[0]), 'utf8'))
+  const old = { ...JSON.parse(readFileSync(first, 'utf8')), mergedNumbers: [1] }
+  writeFileSync(first, JSON.stringify(old))
+  writeFileSync(words, JSON.stringify({ 1: { sentence: 'Stored before', feature: null } }))
+  return { dir, put, run, status, words, first }
+}
+
+test('f1: chat and a page write neither the words file nor, unless they save, an old snapshot', () => {
+  const p = project()
+  const held = [readFileSync(p.words, 'utf8'), readFileSync(p.first, 'utf8')]
+  assert.match(p.run('chat'), /Acme status/)
+  p.run('page', '--out', join(p.dir, 'page.json'))
+  assert.deepEqual([readFileSync(p.words, 'utf8'), readFileSync(p.first, 'utf8')], held)
+  p.run('page', '--save', '--out', join(p.dir, 'page.json'))
+  assert.equal(readFileSync(p.words, 'utf8'), held[0])
+  assert.deepEqual(JSON.parse(readFileSync(p.first, 'utf8')).mergedNumbers, ['acme/app#1'])
+})
+
+test('f1: words reads the file again right before it writes, so a sentence stored meanwhile stays', () => {
+  const p = project()
+  const model = join(p.dir, 'model.mjs')
+  // while the model answers, another words run stores a sentence
+  writeFileSync(model, `import { writeFileSync } from 'node:fs'
+process.stdin.resume()
+writeFileSync(${JSON.stringify(p.words)}, JSON.stringify({ 1: { sentence: 'Stored before', feature: null }, 'acme/two#9': { sentence: 'Stored meanwhile', feature: null } }))
+process.stdout.write(JSON.stringify([{ number: 2, sentence: 'New one', try: null, feature: null }]))`)
+  p.put(config({ repos, words: { command: [process.execPath, model] } }))
+  p.run('words')
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(p.words, 'utf8'))).sort(), ['acme/app#1', 'acme/app#2', 'acme/two#9'])
+  assert.deepEqual(readdirSync(p.status).filter((f) => f.endsWith('.tmp')), [])
+})
+
+const serviceTracks = [{ id: 'desktop', name: 'Desktop', repo: FIRST }, { id: 'service', name: 'Service', repo: TWO }]
+
+test('f2: a repository whose versions were not read yet is compared with the last 24 hours for them', () => {
+  const c = two('voice', { versions: { tracks: serviceTracks } })
+  const prev = { at: ago(3), read: [FIRST], versionsRead: [FIRST], mergedNumbers: [], versions: [], needIds: [], features: {} }
+  const sources = { github: ok, ledger: ok, versions: ok, 'versions acme/two': { ok: false, at: NOW } }
+  const first = model({ sources }, c, { prev })
+  const got = model({ versions: [{ repo: TWO, ...ver('service', '1.0.0', []) }, { repo: TWO, ...ver('service', '2.0.0', [], 2) }] }, c, { prev: first.snapshot })
+  const news = JSON.stringify(got.news)
+  assert.doesNotMatch(news, /Service 1\.0\.0 is published/)
+  assert.match(news, /Service 2\.0\.0 is published/)
+})
+
+test('f3: a snapshot with no list of repositories takes them from its keys, whatever is first now', () => {
+  const c = config({ repos: [repos[1], repos[0]], versions: undefined })
+  const prev = { at: ago(2), mergedNumbers: ['acme/app#1'], versions: [], needIds: [], features: {} }
+  const m = model({ merged: [pr(1, 'feat: of the new first one'), { ...pr(1, 'feat: seen before'), repo: FIRST }] }, c, { prev })
+  assert.doesNotMatch(JSON.stringify(m.news), /new change/)
+})
+
+test('f4: a release note of the second repository is written with its repository', () => {
+  const c = two('voice', { versions: { tracks: serviceTracks, notes_issue: { repo: TWO } } })
+  const note = (number) => ({ version: '1.2.0', number, url: 'https://example.com/' + number })
+  const m = model({ merged: [inTwo(2, 'feat(voice): b')], versions: [{ repo: TWO, ...ver('service', '1.2.0', [2]) }], notes: [note(40), note(41)] }, c)
+  const text = page(m, c)
+  assert.match(text, /in issue two#40/)
+  assert.match(text, /two#40, two#41/)
 })

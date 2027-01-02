@@ -206,7 +206,7 @@ function noCutItem(model, max) {
 
 function versionItem(v, model, max) {
   const note = v.note
-    ? `How to try it: the notes and the try-out list are in issue #${v.note.number}.`
+    ? `How to try it: the notes and the try-out list are in issue ${refOf(v.note)}.`
     : 'How to try it: there is no try-out list for this version.'
   const grp = groupedByFeature(v.changes, model, max)
   return {

@@ -113,6 +113,45 @@ function noteLegacy(legacy, own) {
   }
 }
 
+// What was stored by number alone is of the first repository as it is now. Only `words` writes that back to the words file,
+// and only a run that saves a snapshot to the snapshots; every other run reads them so and leaves them.
+const first = mainRepo(config)
+const bare = (k) => Boolean(first) && storedKey(k, first) !== String(k)
+const rekeyWords = (words) => {
+  const entries = Object.entries(words)
+  const moved = entries.filter(([k]) => bare(k)).map(([k, v]) => [storedKey(k, first), v])
+  // an entry that already has its repository wins over one stored by number
+  return moved.length ? Object.fromEntries([...moved, ...entries.filter(([k]) => !bare(k))]) : words
+}
+/** Rewrites the keys of a snapshot and of the one it kept to compare with; true when one changed. */
+const rekeySnapshot = (snap) => {
+  let changed = false
+  const key = (k) => {
+    if (!bare(k)) {
+      return k
+    }
+    changed = true
+    return storedKey(k, first)
+  }
+  for (const s of [snap, snap?.cmp]) {
+    if (s?.mergedNumbers) {
+      s.mergedNumbers = s.mergedNumbers.map(key)
+    }
+    for (const f of Object.values(s?.features ?? {})) {
+      if (f.key !== undefined) {
+        f.key = key(f.key)
+      }
+    }
+  }
+  return changed
+}
+/** Replaced as a whole: a reader never sees half a file. */
+const writeAtomic = (file, value) => {
+  const tmp = `${file}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(value))
+  renameSync(tmp, file)
+}
+
 const snapshotDir = join(dir, `snapshots-${tag}`)
 const snapshots = () =>
   existsSync(snapshotDir)
@@ -123,55 +162,25 @@ const snapshots = () =>
 const lastSnapshot = () => {
   noteLegacy(join(dir, 'snapshots'), snapshotDir)
   const files = snapshots()
-  return files.length ? readJson(join(snapshotDir, files.at(-1)), null) : null
+  const snap = files.length ? readJson(join(snapshotDir, files.at(-1)), null) : null
+  if (snap) {
+    rekeySnapshot(snap)
+  }
+  return snap
 }
 const saveSnapshot = (snap) => {
   mkdirSync(snapshotDir, { recursive: true })
-  writeFileSync(join(snapshotDir, `${snap.at.replace(/[:]/g, '')}.json`), JSON.stringify(snap))
+  writeAtomic(join(snapshotDir, `${snap.at.replace(/[:]/g, '')}.json`), snap)
+  for (const name of snapshots()) {
+    const file = join(snapshotDir, name)
+    const old = readJson(file, null)
+    if (rekeySnapshot(old)) {
+      writeAtomic(file, old)
+    }
+  }
   const files = snapshots()
   for (const f of files.slice(0, Math.max(0, files.length - 60))) {
     unlinkSync(join(snapshotDir, f))
-  }
-}
-
-/**
- * What was stored by number alone is of the first repository as it is now: rewritten once, so that a later order of repos
- * does not give it to another one.
- */
-function rekeyStored() {
-  const main = mainRepo(config)
-  if (!main) {
-    return
-  }
-  const bare = (k) => storedKey(k, main) !== String(k)
-  const words = readJson(wordsFile(), null)
-  if (words && Object.keys(words).some(bare)) {
-    const keyed = Object.fromEntries(Object.entries(words).map(([k, v]) => [storedKey(k, main), v]))
-    writeFileSync(wordsFile(), JSON.stringify({ ...keyed, ...Object.fromEntries(Object.entries(words).filter(([k]) => !bare(k))) }))
-  }
-  const rekey = (snap) => {
-    let changed = false
-    const key = (k) => {
-      changed ||= bare(k)
-      return storedKey(k, main)
-    }
-    if (snap?.mergedNumbers) {
-      snap.mergedNumbers = snap.mergedNumbers.map(key)
-    }
-    for (const f of Object.values(snap?.features ?? {})) {
-      if (f.key !== undefined) {
-        f.key = key(f.key)
-      }
-    }
-    return changed
-  }
-  for (const name of snapshots()) {
-    const file = join(snapshotDir, name)
-    const snap = readJson(file, null)
-    const own = rekey(snap)
-    if (rekey(snap?.cmp) || own) {
-      writeFileSync(file, JSON.stringify(snap))
-    }
   }
 }
 
@@ -330,7 +339,13 @@ async function words() {
   }
   const facts = await loadFacts()
   const store = wordsFile()
-  const have = readJson(store, {})
+  // read again right before each write: another run may have stored a sentence since
+  const add = (entries) => writeAtomic(store, { ...rekeyWords(readJson(store, {})), ...entries })
+  const held = readJson(store, {})
+  if (Object.keys(held).some(bare)) {
+    add({})
+  }
+  const have = rekeyWords(held)
   const model = buildModel({ facts, config, words: have, prev: null, now: iso() })
   // only what the page shows: the first `list` changes of each feature in each group it opens
   const max = config.limits?.list ?? 10
@@ -437,10 +452,11 @@ async function words() {
       config.features.map((f) => f.id),
       iso()
     )
-    for (const [number, w] of Object.entries(got)) {
-      have[keyOf({ repo: part.repo, number }, main)] = w
-    }
-    writeFileSync(store, JSON.stringify(have))
+    const entries = Object.fromEntries(
+      Object.entries(got).map(([number, w]) => [keyOf({ repo: part.repo, number }, main), w])
+    )
+    Object.assign(have, entries)
+    add(entries)
     const kept = Object.keys(got).length
     if (kept === 0) {
       process.stderr.write(
@@ -471,12 +487,11 @@ async function main() {
     process.stderr.write(`status: ${problem}\n`)
     process.exit(2)
   }
-  rekeyStored()
   if (mode === 'words') {
     return words()
   }
   const facts = await loadFacts()
-  const wordsStore = readJson(wordsFile(), {})
+  const wordsStore = rekeyWords(readJson(wordsFile(), {}))
   const now = iso()
   const prev = lastSnapshot()
   const { base, cmp } = baseline(prev, now)
@@ -486,6 +501,7 @@ async function main() {
       ? {
           at: x.at,
           read: x.read,
+          versionsRead: x.versionsRead,
           mergedNumbers: x.mergedNumbers,
           versions: x.versions,
           needIds: x.needIds,
