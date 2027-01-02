@@ -1,6 +1,8 @@
 // titles.mjs: reading a change title and placing a change: which feature it belongs to, which version holds it.
 // Pure; model.mjs re-exports what the tests and page.mjs use.
 
+import { namesRepo } from './keys.mjs'
+
 export const ms = (iso) => (iso ? Date.parse(iso) : Number.NaN)
 
 export function globToRe(glob) {
@@ -52,7 +54,7 @@ const hasWord = (title, w) =>
 
 /** Whether a feature's issue numbers count for an item: in the repositories the feature names, else in the first one. */
 export const ownsIssuesOf = (f, item, first) =>
-  f.repos?.length ? f.repos.includes(item.repo ?? first) : !item.repo
+  f.repos?.length ? namesRepo(f, item.repo ?? first) : !item.repo
 
 /**
  * Order: the issue a change closes; the repository a feature names; the title scope of a feature; a word of its title;
@@ -65,7 +67,8 @@ export function featureOf(item, features, first = '') {
       return f.id
     }
   }
-  const named = features.find((f) => f.repos?.includes(item.repo ?? first))
+  // a question for the owner is of no repository
+  const named = item.question ? null : features.find((f) => namesRepo(f, item.repo ?? first))
   if (named) {
     return named.id
   }

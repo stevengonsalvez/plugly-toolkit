@@ -16,7 +16,7 @@ import { promisify } from 'node:util'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { ledgerBlockers, ledgerLanes, ledgerNeeds, readLedger } from './collect-ledger.mjs'
-import { requiredOf, sourceName, trackRepo } from './keys.mjs'
+import { requiredOf, sourceName, tagOf, trackRepo } from './keys.mjs'
 import { redact, safeText } from './redact.mjs'
 
 const sh = promisify(execFile)
@@ -620,7 +620,7 @@ export async function collect({
   }
 
   const reads = repos.map((r, n) => {
-    const tag = n ? r.slug : undefined
+    const tag = n ? tagOf(config, r.slug) : undefined
     const branch = r.branch ?? 'main'
     const checkoutDir = (n ? r.checkout : (checkout ?? r.checkout)) ?? null
     const part = { merged: [], versions: [], cuts: [], unreadBranches: [] }
@@ -648,6 +648,10 @@ export async function collect({
   await Promise.all([...reads.flatMap((r) => [r.checksP, r.versionsP]), notesP, hostsP, itemsP])
   for (const kind of ['merged', 'open', 'issues']) {
     facts[kind] = found.flatMap((f) => f?.[kind] ?? [])
+  }
+  // one list of several repositories: the newest first, so no limit hides it behind an older one of an earlier entry
+  if (repos.length > 1) {
+    facts.merged.sort((a, b) => String(b.mergedAt).localeCompare(String(a.mergedAt)))
   }
   for (const { tag, part } of reads) {
     const of = tag ? { repo: tag } : {}

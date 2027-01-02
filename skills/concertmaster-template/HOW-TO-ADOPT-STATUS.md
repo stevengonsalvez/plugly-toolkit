@@ -56,11 +56,12 @@ A stopped agent with work turns its feature red. An agent the ledger knows but t
 
 Every entry of `repos` is read: merged changes, open pull requests, failed checks and live faults. With one entry nothing below applies.
 
-- A change or an issue of a repository other than the first is written `name#12` on the page; one of the first is `#12`.
+- A change or an issue of a repository other than the first is written `name#12` on the page, `owner/name#12` when two entries share the name; one of the first is `#12`. Names are compared without regard to case. What was stored by number alone is rewritten, on the first run, as the first entry's of that moment.
 - A feature can name repositories (`repos: [owner/name]`, slugs from `repos`). A change of such a repository belongs to that feature unless an issue it closes sorts it elsewhere; scopes and words are looked at after that. A feature's `issues` are numbers of the repositories it names, or of the first one when it names none. `faults.amber` numbers are of the first repository; write `owner/name#12` for another.
-- A version track belongs to the entry whose `slug` is its `repo`; a track that names any other repository (a separate releases repository) belongs to the first. The release history is read from that entry's `checkout`. A repository with no track follows `project.merge_ships` on its own.
+- A version track belongs to the entry whose `slug` is its `repo`; a track that names any other repository (a separate releases repository) belongs to the first. The release history is read from that entry's `checkout`. A repository with no track follows `project.merge_ships` on its own; what it ships by merging has its own list under Finished work. Two tracks may not share an `id`.
+- A `versions.skipped` or `versions.stopped` version is of the first repository; write `track:1.2.0` for one track. A release note belongs to the tracks of the repository that holds `notes_issue`.
 - Required checks are `checks.required` on each repository's own main branch; `required_checks` on an entry replaces the list for that repository (`[]`: none).
-- A repository that cannot be read is named under "Facts missing" and makes unsure only its own part: the features that name it, and, when it is the first repository or no feature names it, the features that name none.
+- A repository that cannot be read is named under "Facts missing" and in the news as unknown; what was seen of it before is kept, so it is not reported as new later. A repository the last page never read is compared with the last 24 hours. An unreadable repository also makes unsure only its own part: the features that name it, and, when it is the first repository or no feature names it, the features that name none.
 
 ## Run it
 

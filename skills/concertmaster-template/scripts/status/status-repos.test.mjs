@@ -95,9 +95,8 @@ test('numbers stored before the repository was in the key are of the first repos
     prev: { at: ago(30), mergedNumbers: [1], versions: [], needIds: [], features: {} }
   })
   const news = JSON.stringify(m.news)
-  assert.match(news, /1 new change merged/)
-  assert.match(news, /two#1/)
   assert.doesNotMatch(news, /\(#1\)/)
+  assert.deepEqual([...m.snapshot.mergedNumbers].sort(), ['acme/app#1', 'acme/two#1'])
 })
 
 test('a repository that cannot be read is named as unknown, and only its own part is unsure', () => {
@@ -225,7 +224,10 @@ test('a ledger row works in the repository its pull request names', () => {
   const row = { host: 'cloud-1', state: 'running', health: { word: 'running' }, updatedAt: NOW }
   const ledger = {
     workers: { 'w-a': { ...row, pr: 5 }, 'w-b': { ...row, pr: 5 } },
-    prs: { 'two#5': { repo: 'Acme/Two', number: 5, driver: 'w-b' } }
+    prs: {
+      'app#5': { repo: 'Acme/App', number: 5, driver: 'w-a' },
+      'two#5': { repo: 'Acme/Two', number: 5, driver: 'w-b' }
+    }
   }
   const lanes = ledgerLanes(ledger, made, Date.parse(NOW), repos)
   assert.deepEqual(lanes.get(5).names, ['w-a'])
@@ -257,4 +259,179 @@ process.stdout.write('{"body":"text"}')`
   writeFileSync(seen, '')
   assert.equal(run().status, 0)
   assert.equal(readFileSync(seen, 'utf8'), '')
+})
+
+// ---- the twelve points of the review of the first head (p1 to p12) ----
+
+const withVersions = (c) => ({ ...c, versions: { tracks: [{ id: 'desktop', name: 'Desktop', repo: FIRST }] } })
+const page = (m, c) => JSON.stringify(renderPage(m, c).doc)
+
+test('p1: what merging ships in a repository with no track is listed, and each change says how it shipped', () => {
+  const c = withVersions(two('voice', { project: { name: 'Acme', interval_minutes: 15, merge_ships: true } }))
+  const m = model({ merged: [pr(1, 'feat(hub): a'), inTwo(2, 'feat: b')], versions: [ver('desktop', '1.0.0', [1])] }, c)
+  const finished = renderPage(m, c).doc.surface.sections.find((x) => x.id === 'finished')
+  assert.match(JSON.stringify(finished), /two#2/)
+  assert.match(feat(m, 'voice').reason, /merging ships/)
+  assert.doesNotMatch(feat(m, 'hub').reason, /merging/)
+  const dir = temp()
+  const words = join(dir, 'model.mjs')
+  writeFileSync(words, `process.stdin.resume(); process.stdout.write(JSON.stringify([{ number: 2, sentence: 'Shipped by merge', try: null, feature: null }]))`)
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...c, words: { command: [process.execPath, words] } }))
+  writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts({ at: new Date().toISOString(), merged: [inTwo(2, 'feat: b')] })))
+  mkdirSync(join(dir, 'status'))
+  const env = ghOnPath(dir, `process.stdout.write('{}')`)
+  spawnSync(process.execPath, [script('./run.mjs'), 'words', '--config', join(dir, 'config.json'), '--home', dir, '--facts', join(dir, 'facts.json')], { env })
+  const stored = readdirSync(join(dir, 'status')).find((f) => /^words-.*\.json$/.test(f))
+  assert.ok(stored && 'acme/two#2' in JSON.parse(readFileSync(join(dir, 'status', stored), 'utf8')), 'its sentence is asked for')
+})
+
+test('p2: a repository that cannot be read keeps what was seen, says unknown, and gives no false news after', () => {
+  const c = two()
+  const prev = { at: ago(2), read: [FIRST, TWO], mergedNumbers: ['acme/app#1', 'acme/two#5'], versions: [], needIds: [], features: {} }
+  const sources = { github: ok, ledger: ok, 'github acme/two': { ok: false, at: NOW } }
+  const blind = model({ sources, merged: [pr(1, 'feat(hub): a')] }, c, { prev })
+  assert.match(JSON.stringify(blind.news), /unknown for acme\/two/)
+  assert.ok(blind.snapshot.mergedNumbers.includes('acme/two#5'))
+  const back = model({ merged: [pr(1, 'feat(hub): a'), inTwo(5, 'feat: b')] }, c, { prev: blind.snapshot })
+  assert.doesNotMatch(JSON.stringify(back.news), /new change/)
+})
+
+test('p2: a repository the snapshot never had is compared with the last 24 hours', () => {
+  const prev = { at: ago(2), mergedNumbers: [1], versions: [], needIds: [], features: {} }
+  const m = model({ merged: [pr(1, 'feat(hub): a'), inTwo(1, 'feat: old'), inTwo(2, 'feat: fresh', { mergedAt: ago(2) })] }, two(), { prev })
+  const news = JSON.stringify(m.news)
+  assert.match(news, /1 new change merged/)
+  assert.match(news, /two#2/)
+})
+
+test('p3: a skipped or stopped version and a release note belong to one repository', () => {
+  const tracks = [{ id: 'desktop', name: 'Desktop', repo: FIRST }, { id: 'service', name: 'Service', repo: TWO }]
+  const c = two('voice', { versions: { tracks, skipped: ['1.2.0'], notes_issue: { repo: FIRST } } })
+  const of = (repo, v) => ({ ...v, ...(repo && { repo }) })
+  const f = { merged: [inTwo(2, 'feat: b')], versions: [of(TWO, ver('service', '1.2.0', [2]))] }
+  assert.equal(feat(model(f, c), 'voice').shipped.length, 1, 'a bare skipped entry is of the first repository')
+  const named = { ...c, versions: { ...c.versions, skipped: ['service:1.2.0'] } }
+  assert.equal(feat(model(f, named), 'voice').shipped.length, 0)
+  const noted = model({ ...f, notes: [{ version: '1.2.0', number: 40, url: 'https://example.com/40' }] }, { ...c, versions: { ...c.versions, skipped: [] } })
+  assert.equal(noted.finished.versions[0].note, null, 'a note of the first repository is not one of the second')
+  const cut = { merged: [inTwo(3, 'feat: c')], cuts: [of(TWO, { track: 'service', version: '1.3.0', prs: [3] })] }
+  const stopped = model(cut, { ...c, versions: { ...c.versions, skipped: [], stopped: [{ version: '1.3.0', reason: 'no' }] } })
+  assert.equal(stopped.finished.cuts[0].stopped, null)
+})
+
+test('p4: sentences and snapshots stored by number are rewritten once, so a new order of repos keeps them', () => {
+  const dir = temp()
+  mkdirSync(join(dir, 'status'))
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(config({ repos })))
+  writeFileSync(join(dir, 'facts.json'), JSON.stringify(facts({ at: new Date().toISOString(), merged: [pr(1, 'feat(hub): a')] })))
+  // the page check of the fleet command, answered by a stub
+  writeFileSync(join(dir, 'cli.sh'), `#!/usr/bin/env bash\necho '{"ok":true,"result":{}}'\n`)
+  chmodSync(join(dir, 'cli.sh'), 0o755)
+  const env = { ...process.env, CM_STATUS_CLI: join(dir, 'cli.sh') }
+  const run = (...args) => execFileSync(process.execPath, [script('./run.mjs'), ...args, '--config', join(dir, 'config.json'), '--home', dir, '--facts', join(dir, 'facts.json')], { encoding: 'utf8', stdio: 'pipe', env })
+  run('page', '--save', '--out', join(dir, 'page.json'))
+  const status = join(dir, 'status')
+  const hash = readdirSync(status).find((f) => f.startsWith('snapshots-')).slice('snapshots-'.length)
+  const words = join(status, `words-${hash}.json`)
+  const snaps = join(status, `snapshots-${hash}`)
+  const snap = join(snaps, readdirSync(snaps)[0])
+  writeFileSync(words, JSON.stringify({ 1: { sentence: 'Stored before' } }))
+  writeFileSync(snap, JSON.stringify({ ...JSON.parse(readFileSync(snap, 'utf8')), mergedNumbers: [1], features: { hub: { colour: 'red', key: 'fault:9', since: NOW } } }))
+  run('chat')
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(words, 'utf8'))), ['acme/app#1'])
+  assert.deepEqual(JSON.parse(readFileSync(snap, 'utf8')).mergedNumbers, ['acme/app#1'])
+  assert.equal(JSON.parse(readFileSync(snap, 'utf8')).features.hub.key, 'fault:acme/app#9')
+})
+
+test('p5: a lane shows the task of the pull request in its own repository', () => {
+  const row = { name: 'voice-1', lane: null, word: 'running', working: true, lastAt: NOW, repo: TWO }
+  const open = (number, title, repo) => ({ number, title, issues: [], failed: [], lanes: ['voice-1'], ...(repo && { repo }) })
+  const m = model({ open: [open(3, 'feat: first side'), open(4, 'feat: second side', TWO)], lanes: [{ ...row, pr: null }] }, two())
+  assert.equal(feat(m, 'voice').lanes[0].doing, 'Second side')
+})
+
+test('p6: the newest change comes first whatever the order of repos', () => {
+  const dir = temp()
+  const env = ghOnPath(dir, `const argv = process.argv.slice(2)
+const repo = argv[argv.indexOf('-R') + 1]
+process.stdout.write(argv.includes('merged') ? JSON.stringify([{ number: 1, title: 'feat: x', mergedAt: repo === 'acme/two' ? '${ago(1)}' : '${ago(9)}' }]) : '[]')`)
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(config({ repos, versions: undefined, checks: undefined })))
+  execFileSync(process.execPath, [script('./collect.mjs'), '--config', join(dir, 'config.json'), '--home', dir, '--out', join(dir, 'facts.json'), '--no-fetch'], { env, stdio: 'pipe' })
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).merged.map((p) => p.repo), [TWO, undefined])
+})
+
+test('p7: a lane is tied to the one pull request entry of its number, and to none when that is not certain', () => {
+  const row = { host: 'cloud-1', state: 'running', health: { word: 'running' }, updatedAt: NOW, pr: 5 }
+  const entry = (repo, driver) => ({ repo, number: 5, driver })
+  const of = (workers, prs, list = repos) => {
+    const made = facts()
+    const lanes = ledgerLanes({ workers, prs }, made, Date.parse(NOW), list)
+    return { lanes, repo: made.lanes.map((l) => l.repo) }
+  }
+  assert.deepEqual(of({ 'w-a': row }, { a: entry('acme/two', 'w-z') }).repo, [TWO])
+  const unsure = of({ 'w-a': row }, { a: entry('acme/two', 'w-y'), b: entry('acme/app', 'w-z') })
+  assert.deepEqual([unsure.repo, unsure.lanes.size], [[null], 0])
+  const shared = [{ slug: 'acme/tool' }, { slug: 'other/tool' }]
+  assert.deepEqual(of({ 'w-a': row }, { a: entry('tool', 'w-a') }, shared).repo, [null])
+})
+
+test('p8: a question for the owner does not land on the feature that names the first repository', () => {
+  const c = config({ repos })
+  c.features = c.features.map((f) => (f.id === 'voice' ? { ...f, repos: [FIRST] } : f))
+  const m = model({ needs: [{ id: 'q', text: 'Which colour?', since: ago(1), issues: [] }] }, c)
+  assert.notEqual(m.needs[0].feature, 'voice')
+})
+
+test('p9: repository names are compared and stored in lower case', () => {
+  const dir = temp()
+  const env = ghOnPath(dir, `process.stdout.write(process.argv.includes('merged') ? JSON.stringify([{ number: 1, title: 'feat: x', mergedAt: '${NOW}' }]) : '[]')`)
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(config({ repos: [repos[0], { slug: 'Acme/Two' }], versions: undefined, checks: undefined })))
+  execFileSync(process.execPath, [script('./collect.mjs'), '--config', join(dir, 'config.json'), '--home', dir, '--out', join(dir, 'facts.json'), '--no-fetch'], { env, stdio: 'pipe' })
+  assert.ok(JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).merged.some((p) => p.repo === TWO))
+  assert.equal(keyOf({ number: 3 }, 'x/y'), 'x/y#3')
+  const c = config({ repos: [{ slug: 'Acme/App' }, { slug: 'Acme/Two' }], faults: { labels: ['live-fault'], amber: ['ACME/Two#10'] } })
+  c.features = c.features.map((f) => (f.id === 'voice' ? { ...f, repos: ['Acme/Two'] } : f))
+  const m = model({ merged: [pr(1, 'feat(hub): a')], issues: [{ repo: TWO, number: 10, title: 'Crash', labels: ['live-fault'], createdAt: ago(2) }] }, c)
+  assert.equal(feat(m, 'voice').colour, 'amber')
+  assert.deepEqual(m.snapshot.mergedNumbers, ['acme/app#1'])
+})
+
+test('p10: two tracks with one id are refused', () => {
+  const track = { id: 'web', repo: FIRST }
+  assert.match(repoProblem({ repos, versions: { tracks: [track, { ...track, repo: TWO }] } }), /track web/)
+})
+
+test('p11: two repositories of one name are written with their owner', () => {
+  const c = config({ repos: [{ slug: 'acme/tool' }, { slug: 'other/tool' }], versions: undefined })
+  const m = model({ merged: [{ ...pr(2, 'feat(hub): b'), repo: 'other/tool' }] }, c)
+  assert.match(page(m, c), /\(other\/tool#2\)/)
+})
+
+test('p12: required_checks of an entry replaces checks.required for that repository', () => {
+  const c = two()
+  c.repos = [repos[0], { ...repos[1], required_checks: ['lint'] }]
+  const red = (name) => feat(model({ repoMain: [{ repo: TWO, failed: [name] }] }, c), 'voice').colour
+  assert.deepEqual([red('lint'), red('build') === 'red'], ['red', false])
+})
+
+test('p12: a failed versions read of the second repository only makes only its changes unsure', () => {
+  const tracks = [{ id: 'desktop', name: 'Desktop', repo: FIRST }, { id: 'service', name: 'Service', repo: TWO }]
+  const c = two('voice', { versions: { tracks } })
+  const sources = { github: ok, ledger: ok, versions: ok, 'versions acme/two': { ok: false, at: NOW } }
+  const m = model({ sources, merged: [pr(1, 'feat(hub): a'), inTwo(2, 'feat: b')], versions: [ver('desktop', '1.0.0', [1])] }, c)
+  assert.equal(feat(m, 'voice').colour, 'amber')
+  assert.equal(feat(m, 'hub').colour, 'green')
+  assert.equal(m.finished.uncertain.length, 1)
+})
+
+test('p12: an issue of another repository that a change closes is not one of its own', () => {
+  const dir = temp()
+  const env = ghOnPath(dir, `const argv = process.argv.slice(2)
+const repo = argv[argv.indexOf('-R') + 1]
+const ref = (n, of) => ({ number: n, url: 'https://github.com/' + of + '/issues/' + n })
+process.stdout.write(argv.includes('merged') ? JSON.stringify([{ number: 1, title: 'feat: x', mergedAt: '${NOW}', closingIssuesReferences: [ref(10, 'acme/app'), ref(11, repo)] }]) : '[]')`)
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(config({ repos, versions: undefined, checks: undefined })))
+  execFileSync(process.execPath, [script('./collect.mjs'), '--config', join(dir, 'config.json'), '--home', dir, '--out', join(dir, 'facts.json'), '--no-fetch'], { env, stdio: 'pipe' })
+  const got = JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).merged
+  assert.deepEqual(got.find((p) => p.repo === TWO).issues, [11])
 })

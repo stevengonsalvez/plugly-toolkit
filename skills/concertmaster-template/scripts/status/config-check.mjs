@@ -20,8 +20,14 @@ export function repoProblem(config) {
       return `features.yaml: repos[${i}].required_checks must be a list of check names`
     }
   }
+  const tracks = (config.versions?.tracks ?? []).map((t) => t.id)
+  const twice = tracks.find((id, i) => tracks.indexOf(id) !== i)
+  if (twice !== undefined) {
+    return `features.yaml: versions.tracks names the track ${twice} twice`
+  }
+  const known = new Set(slugs.map((s) => s.toLowerCase()))
   for (const f of config.features ?? []) {
-    if (f.repos !== undefined && !(Array.isArray(f.repos) && f.repos.every((s) => slugs.includes(s)))) {
+    if (f.repos !== undefined && !(Array.isArray(f.repos) && f.repos.every((s) => known.has(String(s).toLowerCase())))) {
       return `features.yaml: the repos of feature ${f.id} must be a list of slugs from repos`
     }
   }

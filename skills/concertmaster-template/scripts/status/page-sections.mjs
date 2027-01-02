@@ -295,6 +295,18 @@ export function finishedSection(model, o) {
       items: acc,
       open: acc.length ? [acc[0].id] : []
     })
+    // what a repository with no version track shipped by merging is in no version: it has its own list
+    const shipped = groupedByFeature(model.finished.byMerge, model, max)
+    if (model.finished.byMergeTechnical) {
+      shipped.push(`${plural(model.finished.byMergeTechnical, 'small technical change')} left out of the list.`)
+    }
+    if (shipped.length) {
+      fin.push({
+        type: 'text',
+        id: 'finished-by-merging',
+        markdown: ['**Shipped by merging**', ...shipped].join('\n\n')
+      })
+    }
   } else {
     const grp = groupedByFeature(model.finished.merged, model, max)
     const technical = model.finished.mergedTechnical

@@ -18,7 +18,7 @@ import {
   rmSync,
   renameSync
 } from 'node:fs'
-import { keyOf, mainRepo } from './keys.mjs'
+import { keyOf, mainRepo, storedKey } from './keys.mjs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { collect, run } from './collect.mjs'
@@ -131,6 +131,47 @@ const saveSnapshot = (snap) => {
   const files = snapshots()
   for (const f of files.slice(0, Math.max(0, files.length - 60))) {
     unlinkSync(join(snapshotDir, f))
+  }
+}
+
+/**
+ * What was stored by number alone is of the first repository as it is now: rewritten once, so that a later order of repos
+ * does not give it to another one.
+ */
+function rekeyStored() {
+  const main = mainRepo(config)
+  if (!main) {
+    return
+  }
+  const bare = (k) => storedKey(k, main) !== String(k)
+  const words = readJson(wordsFile(), null)
+  if (words && Object.keys(words).some(bare)) {
+    const keyed = Object.fromEntries(Object.entries(words).map(([k, v]) => [storedKey(k, main), v]))
+    writeFileSync(wordsFile(), JSON.stringify({ ...keyed, ...Object.fromEntries(Object.entries(words).filter(([k]) => !bare(k))) }))
+  }
+  const rekey = (snap) => {
+    let changed = false
+    const key = (k) => {
+      changed ||= bare(k)
+      return storedKey(k, main)
+    }
+    if (snap?.mergedNumbers) {
+      snap.mergedNumbers = snap.mergedNumbers.map(key)
+    }
+    for (const f of Object.values(snap?.features ?? {})) {
+      if (f.key !== undefined) {
+        f.key = key(f.key)
+      }
+    }
+    return changed
+  }
+  for (const name of snapshots()) {
+    const file = join(snapshotDir, name)
+    const snap = readJson(file, null)
+    const own = rekey(snap)
+    if (rekey(snap?.cmp) || own) {
+      writeFileSync(file, JSON.stringify(snap))
+    }
   }
 }
 
@@ -297,6 +338,7 @@ async function words() {
     model.finished.cuts.map((k) => k.changes),
     // a project without versions lists its merged changes
     [model.finished.merged],
+    [model.finished.byMerge],
     [model.finished.noCut.filter((c) => !c.technical)],
     ...model.finished.versions.slice(0, config.limits?.versions_open ?? 3).map((v) => [v.changes])
   ].flat()
@@ -429,6 +471,7 @@ async function main() {
     process.stderr.write(`status: ${problem}\n`)
     process.exit(2)
   }
+  rekeyStored()
   if (mode === 'words') {
     return words()
   }
@@ -442,6 +485,7 @@ async function main() {
     x
       ? {
           at: x.at,
+          read: x.read,
           mergedNumbers: x.mergedNumbers,
           versions: x.versions,
           needIds: x.needIds,

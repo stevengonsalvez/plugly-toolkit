@@ -1,5 +1,5 @@
 // model-features.mjs: the per-feature step of model.mjs: the reasons of a feature and its colour. Pure.
-import { keyOf, mainRepo, storedKey } from './keys.mjs'
+import { keyOf, mainRepo, namesRepo, storedKey } from './keys.mjs'
 import { mdSafe, redact } from './redact.mjs'
 import { cleanTitle, globToRe, ms, ownsIssuesOf } from './titles.mjs'
 
@@ -48,16 +48,16 @@ function featureParts(
 
 // A required check of another repository than the first one belongs to the features that name it, else to the checks feature.
 const checksOf = (f, repo, { config, features }) =>
-  features.some((x) => x.repos?.includes(repo))
-    ? Boolean(f.repos?.includes(repo))
+  features.some((x) => namesRepo(x, repo))
+    ? namesRepo(f, repo)
     : f.id === config.checks?.feature
 
 // A repository that could not be read makes its own features unsure: those that name it; and those that name none, when
 // it is the first repository or no feature names it (its changes may then belong to any of them).
 const drawsFrom = (f, repo, { config, features }) =>
-  Boolean(f.repos?.includes(repo)) ||
+  namesRepo(f, repo) ||
   (!f.repos?.length &&
-    (repo === mainRepo(config) || !features.some((x) => x.repos?.includes(repo))))
+    (repo === mainRepo(config) || !features.some((x) => namesRepo(x, repo))))
 
 // what is broken or held up
 function redReasons(f, own, ctx) {
@@ -97,7 +97,7 @@ function redReasons(f, own, ctx) {
   for (const i of faults) {
     cand.push({
       colour: (config.faults?.amber ?? []).some(
-        (a) => a === keyOf(i, main) || (!i.repo && a === i.number)
+        (a) => String(a).toLowerCase() === keyOf(i, main) || (!i.repo && a === i.number)
       )
         ? 'amber'
         : 'red',
@@ -193,7 +193,7 @@ function amberReasons(f, own, ctx) {
 }
 
 // what is in work, uncertain or done
-function workReasons(own, { hasVersions }) {
+function workReasons(own) {
   const { mine, waiting, shipped, open, activeLanes, openIssues, myBlockers } = own
   const cand = []
   const running = activeLanes.filter(
@@ -238,11 +238,14 @@ function workReasons(own, { hasVersions }) {
     !halted &&
     !myBlockers.length
   ) {
-    cand.push({
-      colour: 'green',
-      key: 'done',
-      reason: `All ${shipped.length} changes are in a published version${hasVersions ? '' : ' (merging ships)'}`
-    })
+    const merged = shipped.filter((c) => c.byMerge).length
+    const how =
+      merged === 0
+        ? 'are in a published version'
+        : merged === shipped.length
+          ? 'are in a published version (merging ships)'
+          : `are shipped, ${merged} of them by merging`
+    cand.push({ colour: 'green', key: 'done', reason: `All ${shipped.length} changes ${how}` })
   }
   return cand
 }
