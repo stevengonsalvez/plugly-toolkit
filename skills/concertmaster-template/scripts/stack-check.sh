@@ -12,6 +12,8 @@
 # back out: the child's old copy stays, with no conflict. Here the merge is made again with --bottom as the base, which is the
 # child's own changes on top of the default branch, and the merge commit is compared with it. Keep edits of your own out of
 # the merge commit (commit them after): a path that differs is reported.
+# Limit: a line the child itself moved or wrote again is the child's own. When the default branch deletes the old copy, git merges
+# that cleanly from any base and the child's copy stays: that is OK here. A child that moved lines the default branch works on needs a look by hand.
 #
 # Output, one line per path, then the exit:
 #   0  stack-check: OK      the merge holds exactly the child's changes on the default branch
